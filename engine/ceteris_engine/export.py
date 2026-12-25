@@ -24,19 +24,26 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS, renamed
+from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, mde_form, product_of, standardized
 from .regression.wald import (
     BLOCK_ROWS,
+    CELLS,
     CORRECT,
+    LEFT,
     REFIT,
+    TERMS,
     Ols,
-    adds,
+    clear_powers,
     combined,
     corrected,
+    exact_sum,
+    exactly_added,
     in_blocks,
     lm_statistic,
+    many_valued,
     mean,
     missed,
     no_f,
@@ -44,24 +51,38 @@ from .regression.wald import (
     ols,
     orthonormal,
     panel_ols,
+    pivots,
     powers_of_fitted,
     refined,
     scored,
     settled,
+    solved,
     sound,
     too_few_clusters,
+    typed,
     wald_f,
     white_regressors,
+    whole,
     with_powers,
     within_units,
 )
 
-_CONSTANTS = {"BLOCK_ROWS": BLOCK_ROWS, "CORRECT": CORRECT, "REFIT": REFIT}
+_CONSTANTS = {
+    "BLOCK_ROWS": BLOCK_ROWS,
+    "CELLS": CELLS,
+    "CORRECT": CORRECT,
+    "LEFT": LEFT,
+    "REFIT": REFIT,
+    "TERMS": TERMS,
+}
 _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
-_RULE += [sound, combined, too_few_clusters, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
-_RULE += [lm_statistic, no_f, no_se, standardized, collinear_sets]
+_RULE += [sound, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued]
+_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
+_RULE += [collinear_sets]
+_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
+_READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -79,13 +100,18 @@ $title
 #     python analysis.py
 # Run it in the unzipped project folder, beside data/.
 
+import csv
+import json
 import platform
+import re
 import warnings
-from io import BytesIO
-from math import sumprod
+from fractions import Fraction
+from io import BytesIO, TextIOWrapper
+from itertools import islice
+from math import fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -125,11 +151,7 @@ def load(hash, name, fmt):
     """A dataset as Ceteris reads it: only empty cells count as missing."""
     data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
-        try:
-            frame = read_csv(data, "utf-8-sig")
-        except UnicodeDecodeError:
-            # Excel on Windows saves CSV in its own code page.
-            frame = read_csv(data, "cp1252")
+        frame = read_csv(data)
     elif fmt in ("xlsx", "xls"):
         frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
     else:
@@ -140,38 +162,18 @@ def load(hash, name, fmt):
             frame = pd.read_stata(BytesIO(data), convert_categoricals=False)
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
-        frame[name] = tidy(frame[name])
+        frame[name] = unify(frame[name])
     return frame
 
 
-def read_csv(data, encoding):
-    # pandas' default float parser rounds differently on different processors; round_trip is exact everywhere.
-    return pd.read_csv(
-        BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""], float_precision="round_trip"
-    )
-
-
-def tidy(column):
-    """Value labels become their values, true and false become 1 and 0, and empty text is missing."""
-    if isinstance(column.dtype, pd.CategoricalDtype):
-        column = column.astype(column.cat.categories.dtype)
-    if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
-        return column.astype(float if column.hasnans else int)
-    if pd.api.types.is_string_dtype(column) or column.dtype == object:
-        return column.mask(column == "")
-    return column
+$reading
 
 
 def mark_missing(frame, columns, values):
     """The values become missing; a text column left holding only numbers becomes a number column."""
     frame = frame.copy()
     for name in columns:
-        column = frame[name].mask(frame[name].isin(values))
-        if not (pd.api.types.is_numeric_dtype(column) or pd.api.types.is_datetime64_any_dtype(column)):
-            parsed = pd.to_numeric(column, errors="coerce")
-            if parsed.notna().sum() == column.notna().sum():
-                column = parsed
-        frame[name] = column
+        frame[name] = without(frame[name], values)
     return frame
 
 
@@ -179,7 +181,7 @@ def dummy(frame, columns, values):
     """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
     hit = pd.Series(True, index=frame.index)
     for name, value in zip(columns, values, strict=True):
-        hit &= frame[name] == value
+        hit &= frame[name] == meant(frame[name], value)
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 
@@ -331,7 +333,7 @@ def panel_numbers(run):
 
 
 class NoTest(Exception):
-    """A test the data can't give, saying why."""
+    """A test there is no answer to, saying why."""
 
 
 def wald_or_why(fit, matrix, values=None, test="joint"):
@@ -392,11 +394,17 @@ def conclusion(result):
 
 
 def tested(name, test, *arguments, **options):
-    """A test's result with its conclusion, as for a coefficient, or why the data can't give the test."""
+    """A test's result with its conclusion, as for a coefficient, or why there is none."""
     try:
-        result = test(*arguments, **options)
+        with np.errstate(all="ignore"):
+            result = test(*arguments, **options)
     except NoTest as reason:
         return {"test": name, "unavailable": str(reason)}
+    try:
+        json.dumps(result, allow_nan=False)
+    except ValueError:
+        why = "The answer holds a number too large or undefined to state. Rescale the model's variables so their "
+        return {"test": name, "unavailable": why + "values lie nearer 1, or leave out the one that is far off."}
     return {**result, "conclusion": conclusion(result)}
 
 
@@ -486,7 +494,7 @@ def estimate(run, focus, unit, held, product=()):
 
 def reset(run):
     """RESET: do the squares and cubes of the fitted values help predict the outcome?"""
-    x, refused = with_powers(run.model)
+    x, refused = with_powers(run.model, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
@@ -514,7 +522,7 @@ def breusch_pagan(run):
 
 def white(run):
     """White's special form: does the error variance change with the fitted values and their square?"""
-    regressors, refused = white_regressors(run.classical)
+    regressors, refused = white_regressors(run.classical, run.y.to_numpy())
     if refused:
         raise NoTest(refused)
     return variance_test(run, "white", regressors)
@@ -527,13 +535,22 @@ def normality(run):
 
 
 def matrix(run, restrictions):
-    """Each restriction, a list of (term, weight) pairs and the value their weighted sum takes, as a row of R b = q."""
+    """The weights and values of the restrictions, each a list of (term, weight) pairs and the value their weighted sum
+    takes, solved for one another."""
     names = list(run.x.columns)
-    rows = np.zeros((len(restrictions), len(names)))
-    for row, (combination, _) in enumerate(restrictions):
-        for term, weight in combination:
-            rows[row, names.index(term)] += weight
-    return rows, np.array([value for _, value in restrictions], dtype=float)
+    placed = [([(names.index(term), weight) for term, weight in weights], value) for weights, value in restrictions]
+    rows = typed(placed, len(names))
+    if rows is None:
+        raise NoTest(
+            "A weight or value here has more than 15 significant digits, or lies too close to zero, so the engine "
+            "can't be sure of its last digits. Shorten it, or rescale the model's variables so it lies nearer 1."
+        )
+    apart = solved(run.classical, rows)
+    if apart is None:
+        raise NoTest(
+            "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel."
+        )
+    return apart
 
 
 def f_test(run, test, restrictions):
@@ -705,6 +722,12 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
+            reading="\n\n".join(
+                [
+                    f"EXACT = {EXACT}\nLONG_WHOLE = {LONG_WHOLE!r}\nBOOLS = {BOOLS}\n",
+                    *map(inspect.getsource, _READING),
+                ]
+            ).strip(),
             rule="\n\n".join(
                 [
                     "\n".join(f"{name} = {value}" for name, value in _CONSTANTS.items()) + "\n",
@@ -783,14 +806,14 @@ def _drop_missing(frame: str, params: dict[str, Any]) -> str:
 
 
 def _filter(frame: str, params: dict[str, Any]) -> str:
-    values = f"{frame}[{_literal(params['column'])}]"
     op = params["op"]
     # The comparison is the one value from the project written as code, so it must be one of the engine's own.
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     return (
         f"# A missing value meets no condition, so the filter keeps only rows known to meet it.\n"
-        f"{frame} = {frame}[({values} {op} {_literal(params['value'])}) & {values}.notna()]"
+        f"values, value = comparable({frame}[{_literal(params['column'])}], {_literal(params['value'])})\n"
+        f"{frame} = {frame}[(values {op} value) & values.notna()]"
     )
 
 

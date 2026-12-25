@@ -99,7 +99,8 @@ export type Ses = 'robust' | 'hc3' | 'classical';
 
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
- * rejection. null until every test the card follows has a verdict. The engine's full sentences show in Detailed.
+ * rejection. null while no test the card follows has a verdict; with one of MLR.5's two, what that one found, by its
+ * name. The engine's full sentences show in Detailed.
  * n: the rows the model used; strength: RESET's p and the rows it was read on ("p < 0.001, n = 517"), so MLR.1 says how strong the evidence is.
  */
 export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses: Ses, n: number, strength = ''): { verdict: string; then: string } | null {
@@ -115,10 +116,14 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
     }
     case 'mlr5': {
       const { breuschPagan: bp, white } = verdicts;
-      if (typeof bp !== 'boolean' || typeof white !== 'boolean') return null;
+      const then = { robust: 'Handled by robust SEs.', hc3: 'Handled by the HC3 SEs.', classical: 'Classical SEs assume it.' }[ses];
+      if (typeof bp !== 'boolean' || typeof white !== 'boolean') {
+        const [name, rejects] = typeof bp === 'boolean' ? ['Breusch-Pagan', bp] : ['White', white];
+        if (typeof rejects !== 'boolean') return null;
+        return rejects ? { verdict: `${name} rejects equal spread.`, then } : { verdict: `${name} doesn't reject equal spread.`, then: '' };
+      }
       if (!bp && !white) return { verdict: 'Neither test rejects equal spread.', then: '' };
-      const verdict = bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.";
-      return { verdict, then: { robust: 'Handled by robust SEs.', hc3: 'Handled by the HC3 SEs.', classical: 'Classical SEs assume it.' }[ses] };
+      return { verdict: bp && white ? 'Both tests reject equal spread.' : bp ? "Breusch-Pagan rejects equal spread; White doesn't." : "White rejects equal spread; Breusch-Pagan doesn't.", then };
     }
     case 'mlr6': {
       const jb = verdicts.jarqueBera;

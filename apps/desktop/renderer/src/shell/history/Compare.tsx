@@ -31,7 +31,9 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     let live = true;
     Promise.all(runs.map(async (run) => [run.id, await actions.runView(run.id)] as const)).then((read) => {
       if (live) setViews(new Map(read));
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };

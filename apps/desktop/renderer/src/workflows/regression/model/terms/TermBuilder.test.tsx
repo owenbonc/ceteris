@@ -43,12 +43,15 @@ const counts: Record<string, number> = { '[0,0]': 86, '[0,1]': 188, '[1,0]': 120
 /** How many categories occupation has. */
 let occupations = 120;
 
-/** The engine as WAGE1 answers it: tenure has 68 zeros, female and married are 0/1, occupation has `occupations` categories. */
+/** How many zeros tenure has: 68 in WAGE1. */
+let zeros = 68;
+
+/** The engine as WAGE1 answers it: tenure has `zeros` zeros, female and married are 0/1, occupation has `occupations` categories. */
 function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
   if (type === 'applyPipeline') {
     const recipes = payload.terms as TermRecipe[];
     if (recipes.some((r) => r.kind === 'log' && r.inputs[0] === 'tenure' && !r.params.dropNonPositive)) {
-      throw new EngineError({ kind: 'log-nonpositive', message: 'no log', column: 'tenure', rows: 68 });
+      throw new EngineError({ kind: 'log-nonpositive', message: 'no log', column: 'tenure', rows: zeros });
     }
     return frame;
   }
@@ -71,6 +74,7 @@ function wage1Engine(type: string, payload: Record<string, unknown>): unknown {
 
 beforeEach(() => {
   occupations = 120;
+  zeros = 68;
   store.seed(addDataset(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' }), { dataset: wage1, now: '2026-12-13T10:00:00.000Z' }).project);
   store.answer(wage1Engine);
 });
@@ -132,6 +136,16 @@ describe('the term builder', () => {
     await user.type(name, 'educ');
     expect(within(panel('Rescale')).getByText('educ is already a variable.')).toBeTruthy();
     expect(within(panel('Rescale')).getByRole('button', { name: 'Add to tray' })).toHaveProperty('disabled', true);
+  });
+
+  test('a log refused on one row, then left out, speaks of one row', async () => {
+    zeros = 1;
+    const user = userEvent.setup();
+    await open();
+    await pick(user, panel('Log'), 'Variable to log', 'tenure');
+    expect((await within(panel('Log')).findByRole('alert')).textContent).toContain('1 row has tenure of zero or less: no log.');
+    await user.click(within(panel('Log')).getByRole('button', { name: /^Leave that row out/ }));
+    expect(panel('Log').textContent).toContain('Leaves out the 1 row where tenure is zero or less.');
   });
 
   test('a log of zero or negative values is refused with both ways on, and leaving the rows out is its recipe', async () => {

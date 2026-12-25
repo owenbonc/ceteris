@@ -46,27 +46,30 @@ export function panelAt(log: LogEntry[], dataset: string, runId: string): Panel 
   return declared?.type === 'panelChange' ? declared.panel : null;
 }
 
-/** The estimand's entries with each undone lock left out along with its undo, so the label reads no lock whose result was never shown (rule 2). */
-export function threadLog(log: LogEntry[], threadId: string): LogEntry[] {
-  const kept: LogEntry[] = [];
-  for (const entry of log) {
-    if (!('threadId' in entry) || entry.threadId !== threadId) continue;
-    if (entry.type !== 'lockUndone') kept.push(entry);
-    else {
-      const undone = kept.findLastIndex((e) => e.type === 'lock');
-      if (kept[undone]?.type === 'lock' && kept[undone].runId === entry.runId) kept.splice(undone, 1);
-    }
-  }
-  return kept;
-}
+/** The estimand's own entries. */
+export const threadLog = (log: LogEntry[], threadId: string): LogEntry[] => log.filter((entry) => 'threadId' in entry && entry.threadId === threadId);
 
-/** The estimand's lock and lock log as its entries made them (lock, unlock, undoLock), which a reopen takes over the project's. */
+/** The estimand's lock and lock log as its entries made them (lock, unlock), which a reopen takes over the project's. */
 export function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
   const lockLog = threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
     if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
     return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
   });
   return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
+}
+
+/** The estimand's robustness rows as its entries made them (promote), by locked model, for the runs held: the project's. */
+export function rowsOf(log: LogEntry[], threadId: string, held: Set<string>): Thread['robustness'] {
+  const rows: Thread['robustness'] = {};
+  for (const e of threadLog(log, threadId)) {
+    if (e.type !== 'robustness' || !held.has(e.runId)) continue;
+    const under = (rows[e.lockedRunId] ??= []);
+    const row = { runId: e.runId, ...(e.standard && { standard: e.standard }) };
+    const at = under.findIndex((r) => r.runId === e.runId);
+    if (at < 0) under.push(row);
+    else under[at] = row;
+  }
+  return rows;
 }
 
 /** null until the estimand has a locked model. */

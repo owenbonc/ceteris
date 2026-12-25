@@ -10,7 +10,7 @@ from scipy import stats
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
 from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, two_sided, wald
-from .wald import Ols, combined, no_se
+from .wald import Ols, combined, no_se, solved, typed
 
 
 class Weighted(TypedDict):
@@ -62,20 +62,26 @@ def _all_zero(restrictions: list[Restriction]) -> bool:
 
 
 def _matrix(f: Fit, restrictions: list[Restriction]) -> tuple[np.ndarray, np.ndarray]:
+    """The restrictions' weights and values, solved for one another."""
     names = list(f.sample.exog.columns)
     absent = [term for term in _terms(restrictions) if term not in names]
     if absent:
         raise EngineError("bad-request", f"The model has no term called {listed(absent)}.")
-    matrix = np.zeros((len(restrictions), len(names)))
-    for row, restriction in enumerate(restrictions):
-        for part in restriction["combination"]:
-            matrix[row, names.index(part["term"])] += part["weight"]
-    if np.linalg.matrix_rank(matrix) < len(restrictions):
+    placed = [([(names.index(p["term"]), p["weight"]) for p in r["combination"]], r["value"]) for r in restrictions]
+    rows = typed(placed, len(names))
+    if rows is None:
+        raise EngineError(
+            "bad-request",
+            "A weight or value here has more than 15 significant digits, or lies too close to zero, so the engine "
+            "can't be sure of its last digits. Shorten it, or rescale the model's variables so it lies nearer 1.",
+        )
+    apart = solved(f.classical, rows)
+    if apart is None:
         raise EngineError(
             "bad-request",
             "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel.",
         )
-    return matrix, np.array([r["value"] for r in restrictions], dtype=float)
+    return apart
 
 
 def _reading(verdict: Conclusion, says: _Says, restrictions: list[Restriction]) -> str:

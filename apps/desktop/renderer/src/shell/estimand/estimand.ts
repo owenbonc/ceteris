@@ -3,7 +3,7 @@
 import type { Dataset, LogEntry, Project, Thread, VariableRef } from '@ceteris/contracts';
 import { columnName, copiedFrom, estimandMarking, variableName } from '@ceteris/project';
 import { formatPercent } from '../../ui/format';
-import { groupText, recipeText, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
+import { groupWords, recipeWords, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
 import type { Words } from '../../ui/name';
 import { builtWords } from '../datasets/builtFrom';
 import { datasetLabel } from '../tree';
@@ -53,7 +53,7 @@ function reasonOf(dataset: Dataset, v: Variable, hidden: ReadonlySet<string>): W
   if (v.recipe) {
     const { ref, recipe } = v;
     const dummy = recipe.kind === 'dummies' && 'dummy' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy);
-    return [dummy ? groupText(recipe.inputs, dummy.values) : recipeText(recipe)];
+    return dummy ? groupWords(recipe.inputs, dummy.values) : recipeWords(recipe);
   }
   const column = 'column' in v.ref ? v.ref.column : v.name;
   const current = dataset.meta.columns.find((c) => c.name === column)?.recipe;

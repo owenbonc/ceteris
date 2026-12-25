@@ -36,6 +36,8 @@ let refused: Record<string, EngineFailure> = {};
 let diagnoseRefusal: EngineFailure | null = null;
 // Why the last row has no studentized residual, when the engine leaves it out.
 let noStudentized: string | null = null;
+// Which of diagnose's rows that is: by its place, the last one unless a test says.
+let without = 3;
 // The statistics a test carries beside the model's own, by kind, as the engine sends them (rule 10).
 let beside: Record<string, { classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } }> = {};
 // The VIFs diagnose sends.
@@ -128,7 +130,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         residuals: [0.1, -0.2, 0.15, -0.05],
         leverage: [0.1, 0.2, 0.3, 0.9],
         cooks: [0.01, 0.6, 0.03, 2.5],
-        studentized: [0.5, -1.2, 0.8, noStudentized === null ? 3.141 : null],
+        studentized: [0.5, -1.2, 0.8, 3.141].map((r, i) => (noStudentized !== null && i === without ? null : r)),
         // The engine's cut-off and rows, which 4/n here (1) would not give: Check reads them, never works them out.
         influential: { cutoff: 0.5, rows: [11, 13] },
         qq: { theoretical: [-1, 0, 1, 2], sample: [-1.1, 0, 0.9, 2.2] },
@@ -194,6 +196,7 @@ beforeEach(async () => {
   refused = {};
   diagnoseRefusal = null;
   noStudentized = null;
+  without = 3;
   beside = {};
   vif = VIFS;
   inferred = [];
@@ -227,6 +230,9 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
 });
+
+/** What a screen reader hears with a cell beside its text: the reason it is described by. */
+const heard = (cell: Element | null | undefined) => document.getElementById(cell?.getAttribute('aria-describedby') ?? '')?.textContent;
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 
@@ -436,6 +442,7 @@ describe('Check', () => {
       const peek = within(await screen.findByRole('dialog'));
       const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
       expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
+      for (const cell of line?.cells ?? []) expect(heard(cell)).toBe(cell.textContent === 'can’t be given' ? `educ: ${why}` : undefined);
       // The intercept is named as the other tables name it.
       expect(peek.getByText('constant', { selector: 'td' })).toBeTruthy();
       expect(peek.queryByText('const', { selector: 'td' })).toBeNull();
@@ -456,10 +463,11 @@ describe('Check', () => {
   test.each([
     ['classical', { own: true, classical: true }, ['can’t be given', '0.011']],
     ['HC3', { own: true, hc3: true }, ['can’t be given', '0.007']],
-  ] as const)('MLR.5’s SE table marks a %s model’s SE the data can’t give in its one column (rule 10, section 8)', async (se, without, ses) => {
+  ] as const)('MLR.5’s SE table marks a %s model’s SE the data can’t give in its one column (rule 10, section 8)', async (se, none, ses) => {
     n = 120;
     const why = `There is no ${se} SE.`;
-    noSe = Object.fromEntries(Object.keys(without).map((column) => [column, why]));
+    // The column not drawn has a reason of its own, which nothing on the card would explain.
+    noSe = Object.fromEntries(Object.keys(none).map((column) => [column, column === 'own' ? why : 'The same, in other words.']));
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se }));
     show(threadId);
@@ -469,6 +477,15 @@ describe('Check', () => {
     const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
     expect([...(line?.cells ?? [])].map((c) => c.textContent)).toEqual(['educ', ...ses]);
     expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
+    expect(peek.queryByText(/in other words/)).toBeNull();
+  });
+
+  test('MLR.5’s SE table has no HC3 column outside a small-sample estimand (rule 10)', async () => {
+    show(await ready());
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const table = within(await screen.findByRole('dialog')).getByText('educ', { selector: 'td' }).closest('table');
+    expect(within(table as HTMLElement).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Term', 'HC1', 'Classical']);
   });
 
   test('5.7: a 0/1 variable of interest’s detectable effect compares its two groups, and no hidden number of it shows before the lock', async () => {
@@ -1116,7 +1133,8 @@ describe('Check', () => {
     await mlr1Says(user, "RESET didn't finish", why);
     await user.click(row('MLR.5 Homoskedasticity'));
     const card = await screen.findByRole('dialog');
-    expect(card.querySelector('.read')?.textContent).toBe(`White (special form) didn't finish. ${why}`);
+    // The lead is what the test that did answer found; why the other has no numbers follows.
+    expect([...card.querySelectorAll('.read')].map((line) => line.textContent)).toEqual(["Breusch-Pagan doesn't reject equal spread.", `White (special form) didn't finish. ${why}`]);
     expect(within(card).getAllByRole('table')[0]?.textContent).toContain('Breusch-Pagan');
     await user.keyboard('{Escape}');
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
@@ -1125,7 +1143,7 @@ describe('Check', () => {
     expect(dialog.textContent).not.toContain('still checking');
   });
 
-  test('a row whose studentized residual the engine leaves out has an empty cell with the reason under the table, and the VIFs and plots still show (5.6)', async () => {
+  test('a row whose studentized residual the engine leaves out reads can’t be given, with the reason under the table, and the VIFs and plots still show (5.6)', async () => {
     noStudentized = 'A studentized residual is the row’s residual in standard deviations estimated without that row. Without row 14 the model fits every other row exactly, within rounding, so there is no such standard deviation.';
     const threadId = await ready();
     show(threadId);
@@ -1138,12 +1156,23 @@ describe('Check', () => {
     const user = userEvent.setup();
     await user.click(row('Influential points'));
     const influence = await screen.findByRole('dialog');
-    // Nothing shows in the cell; a screen reader, which would say only "blank", is told why.
-    const withheld = within(influence).getByRole('row', { name: 'row 14 0.900 2.500 can’t be stated' });
-    expect(withheld.lastElementChild?.firstElementChild?.className).toBe('sr-said');
+    const withheld = within(influence).getByRole('row', { name: 'row 14 0.900 2.500 can’t be given' });
+    expect(heard(withheld.lastElementChild)).toBe(noStudentized);
     expect(within(influence).getByRole('row', { name: /^row 12 0.200 0.600 .1.200$/ })).toBeTruthy();
     expect(within(influence).getByText(noStudentized)).toBeTruthy();
     expect(within(influence).getByRole('img', { name: /2 rows lie above it/ })).toBeTruthy();
+  });
+
+  test('why a studentized residual is left out isn’t said when every row the table shows has one', async () => {
+    noStudentized = 'Without row 11 the model fits every other row exactly.';
+    without = 0;
+    show(await ready());
+    await settled();
+    await userEvent.setup().click(row('Influential points'));
+    const influence = within(await screen.findByRole('dialog'));
+    expect(influence.getByRole('row', { name: 'row 14 0.900 2.500 3.141' })).toBeTruthy();
+    expect(influence.queryByText(noStudentized)).toBeNull();
+    expect(influence.queryByText('can’t be given')).toBeNull();
   });
 
   test('when diagnose fails, no card that reads it keeps loading or looks fine: each says what went wrong, and the tests still answer', async () => {
@@ -1248,6 +1277,18 @@ describe('Check', () => {
     for (const line of ["MLR.1 Linear in parameters · RESET didn't finish", "MLR.3 No perfect collinearity · VIF didn't finish", "MLR.5 Homoskedasticity · Breusch-Pagan didn't finish", "MLR.6 Normality · Jarque-Bera didn't finish"])
       expect(dialog.textContent).toContain(line);
     expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('5.6: with Jarque-Bera alone failing, MLR.6 says why and keeps skewness and kurtosis', async () => {
+    refused = { jarqueBera: { kind: 'internal', message: 'The engine stopped.' } };
+    show(await ready());
+    await waitFor(() => {
+      expect(row('MLR.6 Normality').querySelector('.check-found')?.textContent).toBe("Jarque-Bera didn't finish");
+    });
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    const card = await screen.findByRole('dialog');
+    expect([...card.querySelectorAll('.check-said')].map((p) => p.textContent)).toEqual(["Jarque-Bera didn't finish. The engine stopped."]);
+    expect(within(card).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual(['Skewness of the residuals0.77', 'Kurtosis of the residuals5.68']);
   });
 
   test.each(['before', 'after'])("5.6: when the run's view fails %s diagnose answers, MLR.3's row and card agree VIF didn't finish and none of diagnose's numbers show", async (order) => {

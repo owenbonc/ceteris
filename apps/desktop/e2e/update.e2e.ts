@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, type Launched } from './support';
+import { invoke, launch, type Launched } from './support';
 
 const page = (tag: string) => `https://github.com/owenbonc/ceteris/releases/tag/${tag}`;
 const release = (tag: string, extra: object = {}) => ({ tag_name: tag, html_url: page(tag), draft: false, prerelease: false, ...extra });
@@ -64,6 +64,8 @@ test('a newer release shows the notice, its link asks main to open the release p
   await expect.poll(() => first.ceteris.evaluate(() => (globalThis as MainGlobal).opened)).toEqual([page('v0.2.0')]);
   await notice(first.page).getByRole('button', { name: 'Dismiss' }).click();
   await expect(notice(first.page)).toHaveCount(0);
+  // The notice goes before the dismissal is on disk, and closing the app in between would lose it.
+  await expect.poll(() => invoke(first.page, 'settings:get')).toMatchObject({ updateDismissed: '0.2.0' });
   await first.ceteris.close();
 
   const again = await start('newer');

@@ -3,7 +3,7 @@ import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
-import { appendFile, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, cp, mkdir, mkdtemp, open, readdir, readFile, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,7 +18,7 @@ vi.mock('electron', () => ({ ipcMain: {}, dialog, shell }));
 // hold a read to interleave two jobs.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile), rm: vi.fn(fs.rm), stat: vi.fn(fs.stat) };
+  return { ...fs, rename: vi.fn(fs.rename), readFile: vi.fn(fs.readFile), rm: vi.fn(fs.rm), stat: vi.fn(fs.stat), open: vi.fn(fs.open) };
 });
 const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
 
@@ -217,6 +217,47 @@ describe('saving a project', () => {
     expect(newLog?.subarray(0, oldLog?.length)).toEqual(oldLog);
     expect(lines(newLog?.subarray(oldLog?.length))).toEqual([look]);
     expect(new Uint8Array(await invoke('project:readData', { projectId: 'p1', hash }))).toEqual(csv);
+  });
+
+  it.each(['write', 'sync'] as const)('takes back what an append whose %s failed had written, so its entries land together or not at all (5.11)', async (step) => {
+    const { entries } = await started();
+    const at9 = { at: at(9), runId: 'A', threadId: 't1' };
+    const together: LogEntry[] = [{ type: 'lock', ...at9, openCards: [] }, { type: 'look', ...at9 }];
+    vi.mocked(open).mockImplementationOnce(async (...asked) => {
+      const handle = await fs.open(...asked);
+      const written = handle.writeFile.bind(handle);
+      // A full disk takes the first line and part of the second.
+      if (step === 'write') handle.writeFile = async (text) => { await written((text as string).slice(0, -20)); throw new Error('no space left'); };
+      else handle.sync = () => Promise.reject(new Error('no space left'));
+      return handle;
+    });
+    const log = path.join(userData, 'working', 'p1', 'log.jsonl');
+    await expect(invoke('project:appendLog', { projectId: 'p1', entries: together })).rejects.toThrow('no space left');
+    expect(lines(await readFile(log))).toEqual(entries);
+    await invoke('project:appendLog', { projectId: 'p1', entries: together });
+    expect(lines(await readFile(log))).toEqual([...entries, ...together]);
+  });
+
+  it('starts the next append on a line of its own when what a failed one wrote couldn’t be taken back', async () => {
+    const { entries } = await started();
+    const log = path.join(userData, 'working', 'p1', 'log.jsonl');
+    await appendFile(log, '{"type":"lo');
+    const next: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [next] });
+    expect(lines(await readFile(log))).toEqual([...entries, next]);
+  });
+
+  it('an append whose file won’t close stands once it is on disk', async () => {
+    const { entries } = await started();
+    vi.mocked(open).mockImplementationOnce(async (...asked) => {
+      const handle = await fs.open(...asked);
+      const close = handle.close.bind(handle);
+      handle.close = async () => { await close(); throw new Error('no answer'); };
+      return handle;
+    });
+    const next: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [next] });
+    expect(lines(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl')))).toEqual([...entries, next]);
   });
 
   it('leaves the previous file intact, and no temporary file, when a save fails before replacing it', async () => {

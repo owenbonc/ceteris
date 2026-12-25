@@ -1,10 +1,10 @@
-// Long names on Model, Result and Robustness: WAGE1's rows under descriptive column names, many alike up to their last
-// word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
-import type { ColumnMeta, LogEntry, Project, Run } from '@ceteris/contracts';
+// Long names on Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
+// alike up to their last word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
@@ -13,7 +13,11 @@ const shots = process.env.SHOTS ?? path.join(import.meta.dirname, 'screenshots')
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const question = 'What is the effect of education on wages?';
-const empty = createHash('sha256').update('[]').digest('hex');
+/** The engine's hash of a run's snapshot: its JSON with sorted keys. */
+const hashOf = (snapshot: object[]) =>
+  createHash('sha256')
+    .update(JSON.stringify(snapshot, (_key, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value)))
+    .digest('hex');
 
 const NAMES: Record<string, string> = {
   lwage: 'log_of_average_hourly_earnings_in_1976_dollars',
@@ -47,12 +51,27 @@ const X = named('educ');
 const CONTROLS = Object.keys(NAMES).slice(2).filter((column) => column !== 'wage').map(named);
 const numeric = new Set(['wage', 'lwage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
 
+/** Two dummy sets named alike up to their year, over WAGE1's own short names, so the equation shows a chip for each. */
+const SETS = ([['1976', 'female', 'married'], ['1980', 'nonwhite', 'smsa']] as const).map(([year, a, b]): TermRecipe => ({
+  id: year,
+  name: `household_type_and_place_of_residence_in_${year}`,
+  kind: 'dummies',
+  inputs: [a, b],
+  params: {
+    dummies: [[0, 1], [1, 0], [1, 1]].map((values) => ({ id: `${year}-${values.join('')}`, name: `household_type_and_place_of_residence_in_${year}_group_${values.join('')}`, values })),
+    base: [0, 0],
+  },
+}));
+const dummies = SETS.flatMap((set) => (set.kind === 'dummies' ? set.params.dummies.map((d) => d.name) : []));
+
 let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
 /** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's. */
-async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }): Promise<string> {
+async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }, sets: TermRecipe[] = []): Promise<string> {
+  const named = (column: string) => (sets.length > 0 ? column : (NAMES[column] ?? column));
+  const [Y, X] = [named('lwage'), named('educ')];
   const [head = '', ...body] = (await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'), 'utf8')).trim().split(/\r?\n/);
   const header = head.split(',').map((column) => column.replaceAll('"', ''));
   const lines = body.slice(0, rows).map((line) => {
@@ -70,23 +89,23 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     if (outcome) Object.assign(outcome, { kind: 'log', recipe: { kind: 'log', inputs: [named('wage')], params: {} } });
   }
   const focus = product?.focus ?? X;
-  const regressors = [focus, ...[X, ...CONTROLS, ...(product ? [product.name] : [])].filter((term) => term !== focus)];
+  const regressors = [focus, ...[X, ...(sets.length > 0 ? ['exper', ...dummies] : CONTROLS), ...(product ? [product.name] : [])].filter((term) => term !== focus)];
   const created = createProject({ id: `long-names-${name}`, name: question, track: 'data-first', now: at(0) });
   const entries: LogEntry[] = [];
   const step = (change: { project: Project; entries: LogEntry[] }): Project => {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 't1',
     estimand: { text: question, outcome: { column: Y }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
     now: at(0),
   }).project;
-  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: { kind: 'ols' }, se }, pipelineHash: empty, recipeHash: empty, tests: [] });
-  project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: [], n: rows, now: at(4) }));
-  project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: [], n: rows, now: at(5) }));
+  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: { kind: 'ols' }, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
+  project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: sets, n: rows, now: at(4) }));
+  project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: sets, n: rows, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   project = step(lock(project, { threadId: 't1', runId: 'B', openCards: [], now: at(6), log: entries }));
   entries.push({ type: 'look', at: at(6), runId: 'B', threadId: 't1' });
@@ -151,15 +170,40 @@ async function expectTellable(selector: string, count: number) {
   expect.soft(seen.filter((text, i) => seen.indexOf(text) !== i), `names in ${selector} that read alike`).toEqual([]);
 }
 
+/** Robustness's rows whose label isn't level with the numbers beside it. */
+const offLine = () =>
+  page.evaluate<string[]>(`[...document.querySelectorAll('.rob-table tbody tr')].flatMap((row) => {
+    const middle = (el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = range.getBoundingClientRect();
+      return (box.top + box.bottom) / 2;
+    };
+    const [label, number] = [row.querySelector('th .nm'), row.querySelector('td.num')];
+    return label && number && Math.abs(middle(label) - middle(number)) > 1 ? [label.textContent] : [];
+  })`);
+
 /** The scroll areas wider than their box, the window among them. */
 const sideways = () =>
-  page.evaluate<string[]>(`[...document.querySelectorAll('html, main, .step-body, .res-scroll, .rob-scroll')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className || el.tagName)`);
+  page.evaluate<string[]>(`[...document.querySelectorAll('html, main, .step-body, .cl-findings, .cl-flow, .res-scroll, .rob-scroll')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className || el.tagName)`);
+
+/** What scrolls around the step's own scroll area, which leaves a second scrollbar beside it. */
+const around = () =>
+  page.evaluate<string[]>(`(() => {
+    const found = [];
+    for (let el = document.querySelector('.step-body')?.parentElement; el; el = el.parentElement)
+      if (el.scrollHeight > el.clientHeight && !['visible', 'hidden', 'clip'].includes(getComputedStyle(el).overflowY)) found.push(el.className || el.tagName);
+    return found;
+  })()`);
 
 async function atEach(name: string, look: () => Promise<void>) {
   for (const [width, height] of SIZES) {
     await size(width, height);
     await page.screenshot({ path: path.join(shots, `long-names-${name}-${String(width)}.png`) });
-    await test.step(`${name} at ${String(width)} × ${String(height)}`, look);
+    await test.step(`${name} at ${String(width)} × ${String(height)}`, async () => {
+      expect.soft(await around(), 'a second scrollbar').toEqual([]);
+      await look();
+    });
   }
 }
 
@@ -185,7 +229,10 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     await atEach(`${name.slice(0, 3)}-result`, () => expectTellable(`.result-table ${rows}`, CONTROLS.length + 2));
     await toggle().click();
     await expect(page.locator('.result-table thead').first()).toContainText('classical');
-    await atEach(`${name.slice(0, 3)}-result-classical`, () => expectTellable(`.result-table ${rows}`, CONTROLS.length + 2));
+    await atEach(`${name.slice(0, 3)}-result-classical`, async () => {
+      await expectTellable(`.result-table ${rows}`, CONTROLS.length + 2);
+      expect.soft(await sideways()).toEqual([]);
+    });
 
     await step('Robustness').click();
     await page.getByRole('button', { name: 'Add row' }).click();
@@ -195,12 +242,24 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     await expect(page.locator('.rob-summary')).toBeVisible({ timeout: 60_000 });
     await atEach(`${name.slice(0, 3)}-robustness`, async () => {
       expect.soft(await sideways()).toEqual([]);
+      expect.soft(await offLine(), 'labels off their numbers’ line').toEqual([]);
+      const indent = await page.evaluate<number[]>(`[...document.querySelectorAll('.rob-table thead th:first-child, .rob-refused')].map((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return Math.round(range.getClientRects()[0].left);
+      })`);
+      expect.soft(indent, 'a refusal starts where the table does').toEqual(indent.map(() => indent[0]));
     });
+    if (size < 250) await expect(page.locator('.rob-refused')).toHaveCount(1);
 
     await step('Model').click();
     await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+    await toggle().click();
+    await expect(page.locator('.res-card thead').first()).toContainText('classical');
     await atEach(`${name.slice(0, 3)}-model`, async () => {
       await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      expect.soft(await sideways()).toEqual([]);
+      expect.soft(await page.locator('.eq-group').first().innerText()).toMatch(/^(controls\s+\d+|\+1 more)$/);
       await openGroup();
       await expectTellable('.eq-panel .term', CONTROLS.length);
     });
@@ -226,6 +285,8 @@ for (const [name, lines, shown, product] of [
 ] as const)
   test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {
     await openResult(await seed(name, 'HC1', 526, { ...product, of: [...product.of] }));
+    // The headline reads the coefficient alone until the engine has answered with the effect at each value.
+    await expect(page.locator('.result-name')).toHaveCount(shown.length, { timeout: 60_000 });
     await atEach(`${name}-result`, async () => {
       expect.soft(await headlineLines()).toBeLessThanOrEqual(lines);
       const names = await page.locator('.result-name').evaluateAll((all: { title: string }[]) => all.map((el) => el.title));
@@ -233,3 +294,103 @@ for (const [name, lines, shown, product] of [
       expect.soft(new Set(await read('.result-name')).size).toBe(new Set(shown).size);
     });
   });
+
+/** What runs past the side of the card it is in (a picker's hidden input aside), and the parts of a pipeline row that lie on one another; a grid scrolls. */
+const crowded = () =>
+  page.evaluate<string[]>(`(() => {
+    const box = (el) => el.getBoundingClientRect();
+    const drawn = (el) => box(el).width > 0;
+    const parts = (row) => [...row.children].filter(drawn);
+    const past = [...document.querySelectorAll('.card')].flatMap((card) =>
+      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, input[aria-hidden]') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
+    const covered = [...document.querySelectorAll('.cl-row')].flatMap((row) =>
+      [...row.querySelectorAll('.cl-row-text, .cl-row-text *')].filter((el) => !el.closest('.cut') && parts(row).some((part) => !part.contains(el) && box(el).left < box(part).right - 1 && box(el).right > box(part).left + 1)));
+    return [...new Set([...past, ...covered])].map((el) => el.tagName + '.' + el.getAttribute('class') + ' ' + el.textContent.slice(0, 40));
+  })()`);
+
+test('Clean and the Estimand page keep long names inside their cards, no two reading alike, and the pipeline uncrowded', async () => {
+  const stem = 'the_reported_number_of_hours_worked_per_week_'.repeat(4);
+  const [main, second, usual] = [`${stem}in_the_main_job`, `${stem}in_the_second_job`, `${stem}in_a_usual_week`];
+  const lines = Array.from({ length: 60 }, (_, i) => [i % 6 ? i % 40 : '', i % 6 ? (i * 7) % 23 : '', (1 + (i % 31) / 10).toFixed(1), i % 6 ? (i * 5) % 17 : ''].join(','));
+  const file = path.join(dir, 'survey.csv');
+  await writeFile(file, [[main, second, Y, usual].join(','), ...lines].join('\n'));
+  await ceteris.evaluate(({ dialog }, chosen) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [chosen] }) });
+  }, file);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const next = (name: string) => page.getByRole('button', { name, exact: true }).click({ timeout: 60_000 });
+  const fits = async () => {
+    expect.soft(await sideways()).toEqual([]);
+    expect.soft(await crowded()).toEqual([]);
+  };
+  await next('Next: Clean');
+  await expect(page.locator('.cl-finding')).toHaveCount(3, { timeout: 60_000 });
+  await expect(page.locator('.cl-editor .card-title')).toContainText('10 rows');
+  // The name is heard whole, not in the parts its cut draws.
+  await expect(page.getByRole('button', { name: `${main}: 10 missing values · of 60 rows`, exact: true })).toBeVisible();
+  await atEach('clean-finding', async () => {
+    await fits();
+    await expectTellable('.cl-finding-text', 3);
+  });
+  for (const at of [0, 1]) await page.locator('.cl-finding').nth(at).getByRole('button', { name: 'Drop missing' }).click();
+  await expect(page.locator('.cl-block')).toHaveCount(2);
+  await expect(page.locator('.cl-block').first()).toContainText('drops 10');
+  await atEach('clean-pipeline', async () => {
+    await fits();
+    await expectTellable('.cl-block .cl-row-text', 2);
+  });
+  await page.getByRole('button', { name: 'Add a block' }).click();
+  await page.getByRole('menuitem', { name: /^Rename/ }).click();
+  await page.getByRole('combobox', { name: 'Column to rename' }).click();
+  await page.getByRole('option', { name: second, exact: true }).click();
+  await atEach('clean-rename', async () => {
+    await fits();
+    expect.soft((await read('.cl-settings .select'))[0]).toMatch(/second_job$/);
+  });
+
+  await next('Next: Summary');
+  await next('Next: Estimand');
+  const pick = async (field: string, name: string) => {
+    await page.getByRole('button', { name: new RegExp(`^${field}: `) }).click();
+    await support.pickVariable(page, name);
+  };
+  await pick('Outcome', Y);
+  await pick('Variable of interest', main);
+  for (const name of [second, usual]) {
+    await page.getByRole('combobox', { name: /^Add a term built from/ }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(page.locator('.est-built-list').getByTitle(name, { exact: true }).first()).toBeVisible();
+  }
+  await atEach('estimand', async () => {
+    await fits();
+    await expectTellable('.est-built-list > li', 2);
+    for (const reason of await read('.est-built-list .muted')) expect.soft(reason).toMatch(/^built from the_.*main_job$/);
+    expect.soft((await read('.est-pick'))[1]).toMatch(/main_job/);
+  });
+  await page.getByRole('button', { name: /^Variable of interest: / }).click();
+  await atEach('estimand-menu', () => expectTellable('.est-menu-list [role="menuitem"]', 3));
+});
+
+test('two dummy sets named alike read apart on their chips, and Leave … out cuts a long name', async () => {
+  await openResult(await seed('sets', 'HC1', 526, undefined, SETS));
+  await step('Model').click();
+  await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+  await size(1512, 800);
+  await page.screenshot({ path: path.join(shots, 'long-names-sets-1512.png') });
+  await expectTellable('button.eq-group .nm', 3);
+  for (const set of SETS) await expect(page.locator(`button.eq-group[title="${set.name}"]`)).toHaveCount(1);
+  await atEach('sets', async () => {
+    expect.soft(await read('.eq > .eq-item > .chip .nm'), 'short names stay whole').toEqual(expect.arrayContaining(['lwage', 'educ', 'controls']));
+  });
+
+  await page.getByRole('button', { name: /^female\. Enter adds it/ }).press('Enter');
+  await page.getByRole('button', { name: /^married\. Enter adds it/ }).press('Enter');
+  await page.getByRole('button', { name: 'Estimate', exact: true }).click();
+  const leave = page.getByRole('button', { name: /^Leave .* out$/ });
+  await expect(leave.first()).toBeVisible({ timeout: 60_000 });
+  await atEach('leave-out', async () => {
+    await expectTellable('.card-note-name', await leave.count());
+    expect.soft(Math.max(...(await leave.evaluateAll((all: { offsetWidth: number }[]) => all.map((el) => el.offsetWidth))))).toBeLessThan(400);
+  });
+});

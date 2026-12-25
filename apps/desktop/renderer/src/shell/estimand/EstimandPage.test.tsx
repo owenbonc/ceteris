@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
+import { EngineError } from '@ceteris/engine-bridge';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -212,7 +213,7 @@ describe('the Estimand page', () => {
     expect(screen.queryByText(/selects the sample on y/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Outcome: choose a variable' }));
     await user.click(await screen.findByRole('menuitem', { name: /^log_educ/ }));
-    expect(await screen.findByText('log_educ leaves out the rows where educ is zero or less: as the outcome, that selects the sample on y.')).toBeTruthy();
+    expect((await screen.findByText(/selects the sample on y/)).textContent).toBe('log_educ leaves out the rows where educ is zero or less: as the outcome, that selects the sample on y.');
   });
 
   test('Build a term makes a term that becomes the variable of interest', async () => {
@@ -259,7 +260,7 @@ describe('other terms built from the variable of interest', () => {
   const section = () => screen.getByRole('region', { name: /^Are there other terms built from/ });
   /** Each row as its name and its reason. */
   const rows = async () =>
-    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll('span')].map((part) => part.textContent).join(': '));
+    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll(':scope > span')].map((part) => part.textContent).join(': '));
 
   test('asks with the variable’s name, lists what is known with its reason, and no row can be removed', async () => {
     engine({ female: ['marrfem'] });
@@ -271,6 +272,7 @@ describe('other terms built from the variable of interest', () => {
     await waitFor(async () => {
       expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);
     });
+    expect([...section().querySelectorAll('li > .small')].map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['exper', 'female'], [], ['female']]);
     expect(within(within(section()).getByRole('list')).queryAllByRole('button')).toHaveLength(0);
     expect(within(section()).queryByText('expersq')).toBeNull();
   });
@@ -332,6 +334,32 @@ describe('other terms built from the variable of interest', () => {
     expect(await within(section()).findByText(/Couldn’t check the data, so only recorded recipes are listed: The engine stopped\./)).toBeTruthy();
     expect(await rows()).toEqual(['singfem: built from female']);
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  test.each(['applyPipeline', 'builtFromFocus'])('when the engine gave no answer to %s, Try again asks again in place, and keyboard focus stays in the section (section 8)', async (unanswered) => {
+    store.answer((type) => {
+      if (type === unanswered) throw new EngineError({ kind: 'stopped', message: 'No answer.' });
+      return { meta: wage1.meta, pipelineHash: 'd'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+    });
+    const user = page(ready({ column: 'female' }));
+    const again = await within(section()).findByRole('button', { name: 'Try again' });
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const { request } = store.engine;
+    store.engine.request.mockImplementationOnce(async (...asked) => {
+      await promise;
+      return request(...asked);
+    });
+    engine({ female: ['marrfem'] });
+    again.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(section());
+    // Gone as it is pressed, before the answer comes.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    resolve(undefined);
+    await waitFor(async () => { expect(await rows()).toHaveLength(2); });
+    expect(screen.queryByText(/Couldn’t check the data/)).toBeNull();
+    expect(document.activeElement).toBe(section());
   });
 
   test('a row found only by nesting carries a tick: unticked it is released and stays listed, ticked back it hides again, and No others holds', async () => {
@@ -393,8 +421,34 @@ describe('other terms built from the variable of interest', () => {
     explanations.level = 'detailed';
     engine();
     page(ready({ column: 'female' }));
-    expect(screen.getByText(/^Expected sign of/).querySelector('bdi')?.textContent).toBe('female');
+    expect(screen.getByTitle('Expected sign of female').querySelector('bdi')?.textContent).toBe('female');
     expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
+  });
+
+  test('keeps a reading picked while the unit is still being saved, and the sign picked once that save lands', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    // The store's queue: each save waits for the one before it, and lands when the test lets it.
+    const land: (() => void)[] = [];
+    const saveNow = store.actions.editEstimand.getMockImplementation();
+    let last: Promise<unknown> = Promise.resolve();
+    const held = (...args: Parameters<typeof store.actions.editEstimand>) => {
+      const turn = new Promise<void>((resolve) => land.push(resolve));
+      const saved = Promise.all([last, turn]).then(() => saveNow?.(...args));
+      last = saved;
+      return saved;
+    };
+    for (let i = 0; i < 3; i += 1) store.actions.editEstimand.mockImplementationOnce(held);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person');
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    expect(land).toHaveLength(2);
+    land[0]?.();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    for (const go of land) go();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.expected?.sign).toBe('+'); });
+    expect(store.project().threads[0]?.estimand).toMatchObject({ unit: 'person', reading: 'causal' });
   });
 
   test('locking and unlocking ask nothing again', async () => {

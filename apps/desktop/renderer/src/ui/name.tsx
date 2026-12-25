@@ -8,14 +8,26 @@ export type Words = (string | { name: string })[];
 
 export const plain = (words: Words): string => words.map((w) => (typeof w === 'string' ? w : w.name)).join('');
 
-export function Name({ children }: { children: string }) {
-  return <bdi>{children}</bdi>;
+/** among: the names it could be read as, where the place may be too narrow for it, so it is cut with its whole text in a tooltip. */
+export function Name({ children, among }: { children: string; among?: readonly string[] }) {
+  if (!among) return <bdi>{children}</bdi>;
+  return (
+    <span className="name-in-words" title={children}>
+      <Cut name={children} among={among} />
+    </span>
+  );
 }
 
-export function Said({ words }: { words: Words }) {
-  return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
+/** Words on one line in a narrow place, their names cut before what is said of them. The element around it carries the whole text as its tooltip. */
+export function Line({ words, among }: { words: Words; among: readonly string[] }) {
+  // Names keep no readable part beside more than one other, or beside long words, so the line ends in an ellipsis.
+  const names = words.filter((w) => typeof w !== 'string').length;
+  const list = names > 2 || (names === 2 && words.filter((w) => typeof w === 'string').join('').length > LONG);
+  return <span className={cx('line', list && 'line-list')}>{words.map((w, i) => (typeof w === 'string' ? <span key={i}>{w}</span> : <Cut key={i} name={w.name} among={among} />))}</span>;
 }
 
+/** More letters than this around two names leave them no room on a narrow line. */
+const LONG = 24;
 /** Names that begin with the same letters, this many, could be cut to the same text. */
 const HEAD = 8;
 /** The widest part of a name kept whole beside its cut, in narrow letters. */
@@ -23,15 +35,21 @@ const KEPT = 12;
 
 const graphemes = new Intl.Segmenter();
 const letters = (text: string) => [...graphemes.segment(text)].map((g) => g.segment);
-const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(letter);
+const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\p{Regional_Indicator}\uFF01-\uFF60MW]/u.test(letter);
 const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isWide(letter) ? 2 : 1), 0);
+
+const RTL = String.raw`\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Nkoo}`;
+const rightToLeft = new RegExp(`(?=\\p{L})[${RTL}]`, 'u');
+const leftToRight = new RegExp(`(?=\\p{L})[^${RTL}]`, 'u');
 
 /**
  * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole
  * words no other name has in its place, stays. Nothing is kept where no other name begins like it, so it ends in an
- * ellipsis. Null when only a long part tells the name from the others, so it can't be cut.
+ * ellipsis. Null when it can't be cut: only a long part tells it from the others, or it mixes writing directions.
  */
 export function cutOf(name: string, among: readonly string[]): { head: string; kept: string; rest: string } | null {
+  // Each part of a cut is ordered on its own, so the words of a name in both directions would change places.
+  if (rightToLeft.test(name) && leftToRight.test(name)) return null;
   const others = among.filter((other) => other !== name);
   const start = name.slice(0, HEAD);
   if (!others.some((other) => other.startsWith(start))) return { head: name, kept: '', rest: '' };
@@ -67,7 +85,8 @@ export function shortened(name: string, among: readonly string[], most: number):
 export function Cut({ name, among, className }: { name: string; among: readonly string[]; className?: string }) {
   const cut = useMemo(() => cutOf(name, among), [name, among.join('\n')]);
   return (
-    <bdi className={cx('cut', !cut && 'cut-wraps', className)}>
+    // Its parts are flex items, which the accessible name would put spaces between.
+    <bdi className={cx('cut', !cut && 'cut-wraps', className)} aria-label={cut?.kept ? name : undefined}>
       {cut ? (
         <>
           <span className="cut-head">{cut.head}</span>

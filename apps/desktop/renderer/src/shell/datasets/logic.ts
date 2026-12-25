@@ -7,10 +7,10 @@ import { datasetLabel } from '../tree';
 
 const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
 
-/** The types Data offers a column: the number kinds only for a column loaded as numbers (5.1). */
-export function typeOptions(loadedKind: ColumnKind): ColumnKind[] {
+/** The types Data offers a column: the number kinds only for one that holds numbers, as loaded or after Clean (5.1). */
+export function typeOptions(...held: ColumnKind[]): ColumnKind[] {
   const other: ColumnKind[] = ['categorical', 'text', 'date'];
-  return NUMBER_KINDS.includes(loadedKind) ? [...NUMBER_KINDS, ...other] : other;
+  return held.some(isNumberKind) ? [...NUMBER_KINDS, ...other] : other;
 }
 
 export const isNumberKind = (kind: ColumnKind) => NUMBER_KINDS.includes(kind);
@@ -167,9 +167,10 @@ export function blockWords(block: CleanBlock): Words {
   }
 }
 
-/** A value as typed: a number when the column holds numbers and it reads as one, else the text itself. */
+/** A value as typed: a number when the column holds numbers and it reads as one, else the text itself, as is a whole number too long for a number here. */
 export function parseCell(text: string, numbers: boolean): Cell {
   // A minus sign (U+2212), as this app writes one and a paste brings it, reads as the hyphen-minus a number takes.
   const plain = text.trim().replace(/^\u2212/, '-');
+  if (numbers && /^-?\d+$/.test(plain) && !Number.isSafeInteger(Number(plain))) return plain;
   return numbers && plain !== '' && Number.isFinite(Number(plain)) ? Number(plain) : text;
 }

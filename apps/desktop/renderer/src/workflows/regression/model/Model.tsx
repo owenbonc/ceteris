@@ -200,7 +200,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     let live = true;
     actions.runView(run.id).then((next) => {
       if (live) setView(next);
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };

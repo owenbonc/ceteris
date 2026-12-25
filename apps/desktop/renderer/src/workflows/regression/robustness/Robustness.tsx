@@ -3,7 +3,7 @@
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
 import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
@@ -16,7 +16,7 @@ import { Cut } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { formats, listed, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -39,26 +39,33 @@ type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | un
 type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
 const filling = new Map<string, Promise<void>>();
-/** The rows the engine refused, by locked run, with its reason: kept while the project is open, so none is retried unasked. */
+/** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
 const refused = new Map<string, { spec: ModelSpec; reason: string }[]>();
+/** Counts the projects closed, so rows still being filled in then go no further. */
+let closes = 0;
 onProjectClosed(() => {
+  closes++;
   refused.clear();
 });
 
 /**
- * Estimates and promotes each row in turn; one the engine refuses is kept with its reason and left out, with no run
- * and no look. The same rows asked for again while they are being filled in (a remount) wait on the same work.
+ * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. The same
+ * rows asked for again while they are being filled in (a remount) wait on the same work.
  */
 function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
-  const key = JSON.stringify([threadId, lockedId, rows]);
+  const opened = closes;
+  const key = JSON.stringify([opened, threadId, lockedId, rows]);
   const running =
     filling.get(key) ??
     (async () => {
       for (const { spec, standard } of rows) {
-        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined).catch((error: unknown) => {
+        try {
+          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        } catch (error) {
+          if (opened !== closes) return;
           refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason: plainMessage(error) }]);
-        });
-        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined).catch(actions.fail);
+        }
       }
     })().finally(() => filling.delete(key));
   filling.set(key, running);
@@ -85,14 +92,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
   const rowRuns = rowIds.flatMap((id) => runs.filter((r) => r.id === id));
 
-  const read = (ids: string[]) =>
-    Promise.all(ids.map((id) => actions.runView(id))).then((read) => {
-      setViews((current) => {
-        const next = { ...current };
-        for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
-        return next;
-      });
-    }, actions.fail);
   const adding = (work: Promise<unknown>) => {
     setPending((n) => n + 1);
     return work.finally(() => {
@@ -102,7 +101,20 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    void read([locked.id, ...rowIds]);
+    let live = true;
+    // An answer is kept though a row was added since, so the rows show as they are filled in.
+    Promise.all([locked.id, ...rowIds].map((id) => actions.runView(id))).then((read) => {
+      setViews((current) => {
+        const next = { ...current };
+        for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
+        return next;
+      });
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
+    return () => {
+      live = false;
+    };
   }, [looked]);
 
   // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
@@ -131,8 +143,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
   const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
-
-  const reasons = <NoSeReasons rows={[main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] }))} />;
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
@@ -223,7 +233,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             )}
             <div className="rob-scroll">
               <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
-              {reasons}
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -244,10 +253,12 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             )}
             {refusals.map(({ spec, reason, label }) => (
               <p key={label} className="rob-refused small muted">
-                Couldn’t estimate {label}: {reason}{' '}
+                Couldn’t add {label}: {reason}{' '}
                 <Button
                   variant="quiet"
                   aria-label={`Retry ${label}`}
+                  // The filling under way was asked for before the refusal, so it wouldn't try the row again.
+                  disabled={pending > 0}
                   onClick={() => {
                     refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
                     setRetries((n) => n + 1);
@@ -306,7 +317,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
           </p>
         )}
         <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
-        {reasons}
       </ExpandView>
     </>
   );
@@ -314,10 +324,14 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
 /**
  * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
- * type, and HC3's SE and p in their own columns wherever rule 10 puts them.
+ * type, and HC3's SE and p in their own columns wherever rule 10 puts them. Why the data can't give an SE is under it.
  */
 function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; precision?: Precision }) {
   const f = formats(precision);
+  const { reasons, whyOf } = noSeReasons(
+    useId(),
+    [main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] })),
+  );
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));
   // The main estimate's line is drawn even when its own interval can't be given.
@@ -343,13 +357,13 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
         </th>
         <Td>{seOf(row.run.spec)}</Td>
         <Td num>{coef && f.value(coef.estimate)}</Td>
-        <Td num>{coef && seCell(seIn(coef), f.value)}</Td>
+        <Td num aria-describedby={whyOf(coef ? seIn(coef) : undefined)}>{coef && seCell(seIn(coef), f.value)}</Td>
         <Td num>{own && f.p(own.p)}</Td>
         <Td num>{own && f.value(own.ci[0])}</Td>
         <Td num>{own && f.value(own.ci[1])}</Td>
         {hc3 && (
           <>
-            <Td num>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
+            <Td num aria-describedby={whyOf(coef?.hc3 && seIn(coef.hc3))}>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
             <Td num>{small && f.p(small.p)}</Td>
           </>
         )}
@@ -368,67 +382,70 @@ function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: 
     );
   };
   return (
-    <Table className="rob-table">
-      <thead>
-        <tr>
-          <Th scope="col">What differs</Th>
-          <Th scope="col">SE type</Th>
-          <Th scope="col" num>
-            Estimate
-          </Th>
-          <Th scope="col" num>
-            SE
-          </Th>
-          <Th scope="col" num>
-            p
-          </Th>
-          <Th scope="col" colSpan={2} num>
-            [95% conf. interval]
-          </Th>
-          {hc3 && (
-            <>
-              <Th scope="col" num>
-                HC3 SE
-              </Th>
-              <Th scope="col" num>
-                HC3 p
-              </Th>
-            </>
-          )}
-          <Th scope="col" num>
-            n
-          </Th>
-          <Th scope="col">Holds</Th>
-          <Th scope="col" className="rob-plot">
-            Estimate and 95% interval
-            {intervals.length > 0 && (
-              <span className="rob-ticks tn">
-                <span>{f.value(domain[0])}</span>
-                <span>{f.value(domain[1])}</span>
-              </span>
-            )}
-          </Th>
-        </tr>
-      </thead>
-      <tbody>
-        {line(main, undefined)}
-        {rows.map((row, i) => line(row, holds?.[i]))}
-        {adding && (
-          <tr aria-label="Adding a row">
-            <td colSpan={columns}>
-              <Skeleton width="60%" height={14} />
-            </td>
-          </tr>
-        )}
-        {rows.length === 0 && !adding && (
+    <>
+      <Table className="rob-table">
+        <thead>
           <tr>
-            <td colSpan={columns} className="rob-empty small muted">
-              No alternatives yet. Add row adds a run from History.
-            </td>
+            <Th scope="col">What differs</Th>
+            <Th scope="col">SE type</Th>
+            <Th scope="col" num>
+              Estimate
+            </Th>
+            <Th scope="col" num>
+              SE
+            </Th>
+            <Th scope="col" num>
+              p
+            </Th>
+            <Th scope="col" colSpan={2} num>
+              [95% conf. interval]
+            </Th>
+            {hc3 && (
+              <>
+                <Th scope="col" num>
+                  HC3 SE
+                </Th>
+                <Th scope="col" num>
+                  HC3 p
+                </Th>
+              </>
+            )}
+            <Th scope="col" num>
+              n
+            </Th>
+            <Th scope="col">Holds</Th>
+            <Th scope="col" className="rob-plot">
+              Estimate and 95% interval
+              {intervals.length > 0 && (
+                <span className="rob-ticks tn">
+                  <span>{f.value(domain[0])}</span>
+                  <span>{f.value(domain[1])}</span>
+                </span>
+              )}
+            </Th>
           </tr>
-        )}
-      </tbody>
-    </Table>
+        </thead>
+        <tbody>
+          {line(main, undefined)}
+          {rows.map((row, i) => line(row, holds?.[i]))}
+          {adding && (
+            <tr aria-label="Adding a row">
+              <td colSpan={columns}>
+                <Skeleton width="60%" height={14} />
+              </td>
+            </tr>
+          )}
+          {rows.length === 0 && !adding && (
+            <tr>
+              <td colSpan={columns} className="rob-empty small muted">
+                No alternatives yet. Add row adds a run from History.
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </Table>
+      {reasons}
+    </>
   );
 }
 

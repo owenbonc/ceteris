@@ -38,6 +38,8 @@ def xlsx(rows: list[list]) -> bytes:
             return ""
         if isinstance(value, str):
             return f'<c r="{ref(row, col)}" t="inlineStr"><is><t>{value}</t></is></c>'
+        if isinstance(value, bool):
+            return f'<c r="{ref(row, col)}" t="b"><v>{int(value)}</v></c>'
         if isinstance(value, date):
             return f'<c r="{ref(row, col)}" s="1"><v>{(value - date(1899, 12, 30)).days}</v></c>'
         return f'<c r="{ref(row, col)}"><v>{value}</v></c>'
@@ -126,10 +128,102 @@ def test_a_csv_saved_in_a_windows_code_page_still_reads():
 
 
 @pytest.mark.parametrize(
+    "text",
+    [
+        "wage,educ\n3.5,12\n4,13\n",
+        "wage;educ\n3.5;12\n4;13\n",
+        "wage\teduc\n3.5\t12\n4\t13\n",
+        "\n\nwage;educ\r\n3.5;12\r\n4;13\r\n",
+        "wage,educ\n3.5,12,\n4,13,\n",
+        "wage;educ\n3.5;12;\n4;13;\n",
+        "wage,educ\n3.5,12,\n4,13\n",
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-16-be-bom"])
+def test_each_value_is_read_under_its_own_column_whatever_separates_them(text, encoding):
+    data = b"\xfe\xff" + text.encode("utf-16-be") if encoding == "utf-16-be-bom" else text.encode(encoding)
+    frame = io.read_file(data, "csv").frame
+    assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
+    assert frame.index.tolist() == [0, 1]
+
+
+def test_a_comma_file_keeps_its_commas_whatever_else_its_names_and_values_hold():
+    text = '"wage (gross; hourly; EUR)",note\n3.5,a;b\n4,"c\nd;e"\n'
+    frame = io.read_file(text.encode(), "csv").frame
+    assert frame.to_dict("list") == {"wage (gross; hourly; EUR)": [3.5, 4.0], "note": ["a;b", "c\nd;e"]}
+
+
+def test_a_semicolon_file_s_decimal_commas_stay_text_rather_than_split_into_columns():
+    frame = io.read_file(b"wage;educ\n1,5;12\n3,5;13\n", "csv").frame
+    assert frame.to_dict("list") == {"wage": ["1,5", "3,5"], "educ": [12, 13]}
+
+
+@pytest.mark.parametrize("text", ["wage,educ\n1,3.5,12\n2,4,13\n", "wage,educ\na,1,3.5,12\nb,2,4,13\n"])
+def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
+    with pytest.raises(EngineError) as raised:
+        io.read_file(text.encode(), "csv")
+    assert raised.value.kind == "unreadable-file"
+    assert str(raised.value) == (
+        "The CSV file's rows hold more values than its first line has names, so nothing shows which column has no "
+        "name. Give every column a name and load it again."
+    )
+
+
+def test_a_semicolon_file_whose_names_and_numbers_hold_commas_keeps_its_columns():
+    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n", "csv").frame
+    assert frame.to_dict("list") == {"Income, EUR": ["1,5"], "Age, years": ["2,5"]}
+
+
+def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_file():
+    frame = io.read_file(b"wage,note;x\n3.5,a;b;c\n", "csv").frame
+    assert frame.to_dict("list") == {"wage": [3.5], "note;x": ["a;b;c"]}
+
+
+def test_a_cell_too_long_for_the_separator_check_still_loads():
+    frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
+    assert frame["note"].str.len().tolist() == [200_000]
+
+
+@pytest.mark.parametrize("second", ["2020-07-31T10:00:00+02:00", "2020-07-31T10:00:00"])
+def test_times_from_different_zones_load_as_dates(second):
+    table = io.read_file(f"at\n2020-01-31T10:00:00+01:00\n{second}\n".encode(), "csv")
+    assert [c["kind"] for c in io.column_meta(table)] == ["date"]
+
+
+def test_a_long_csv_s_mixed_column_is_text_on_every_row():
+    # pandas reads a long file in pieces unless told not to, and gives each piece a type of its own.
+    rows = 300_000
+    text = "income,id\n" + "".join(f"00{i % 7},{i}\n" for i in range(rows)) + f"NA,{rows}\n"
+    income = io.read_file(text.encode(), "csv").frame["income"]
+    assert set(income.map(type)) == {str}
+    assert income.nunique() == 8
+
+
+def test_an_excel_column_of_numbers_and_text_is_text_as_the_same_csv_is():
+    column = [5, "NA", 7.5, "6", -99, True, date(2020, 1, 5), None]
+    frame = io.read_file(xlsx([["income", "id"], *([value, i] for i, value in enumerate(column))]), "xlsx").frame
+    assert frame["income"].tolist()[:-1] == ["5", "NA", "7.5", "6", "-99", "TRUE", "2020-01-05"]
+    assert frame["income"].isna().tolist() == [False] * 7 + [True]
+
+
+def test_a_whole_number_past_2_to_the_53_reaches_the_app_with_every_digit():
+    # The app's own numbers are doubles, which hold no odd whole number past 2**53.
+    ids = [9007199254740993, -9007199254740993, 9007199254740991, 7]
+    frame = io.read_file(("id\n" + "".join(f"{i}\n" for i in ids)).encode(), "csv").frame
+    assert [row[0] for row in io.rows(frame, 0, 4)["values"]] == [
+        "9007199254740993",
+        "-9007199254740993",
+        9007199254740991,
+        7,
+    ]
+    longer = io.read_file(b"id\n123456789012345678901234567890\n5\n", "csv").frame
+    assert [row[0] for row in io.rows(longer, 0, 2)["values"]] == ["123456789012345678901234567890", "5"]
+
+
+@pytest.mark.parametrize(
     ("data", "fmt", "label"),
     [
         (b'wage,educ\n"3.1,Ana Secret\n', "csv", "a CSV file"),
-        (b"wage\n3.1\nAna Secret,4,5\n", "csv", "a CSV file"),
         (b"not a workbook", "xlsx", "an Excel workbook"),
         (b"not a workbook", "xls", "an .xls workbook"),
         (b"not stata", "dta", "a Stata .dta file"),
@@ -646,6 +740,41 @@ def test_a_page_of_rows_keeps_each_rows_place_in_the_original_file():
     assert page == {
         "total": 3,
         "positions": [2, 3],
-        "values": [[4.0, "c", "2020-03-01T00:00:00"], ["inf", "d", "2020-04-01T00:00:00"]],
+        "values": [[4.0, "c", "2020-03-01"], ["inf", "d", "2020-04-01"]],
     }
     assert io.rows(data, offset=1, limit=1)["values"] == [[None, None, None]]
+
+
+def test_the_grid_shows_a_date_without_a_time_as_the_date_and_keeps_a_time_it_has():
+    source = pd.DataFrame({"day": pd.to_datetime(["2020-01-05T00:00:00", "2020-01-05T09:30:00"])})
+    timed = [["2020-01-05"], ["2020-01-05T09:30:00"]]
+    for data, fmt, values in [
+        (xlsx([["day"], [date(2020, 1, 5)]]), "xlsx", timed[:1]),
+        (dta(source, {}, convert_dates={"day": "tc"}), "dta", timed),
+    ]:
+        assert io.rows(io.read_file(data, fmt).frame, 0, 2)["values"] == values
+
+
+@pytest.mark.parametrize(
+    ("data", "row", "values"),
+    [
+        (b"wage,educ\n3.1,12\n4,13\n5,Ana Secret,14\n6,1,2,3\n", "4", 3),
+        (b"wage\n3.1\nAna Secret,4,5\n", "3", 3),
+        # Blank lines and line breaks inside quotes count as a spreadsheet counts them.
+        (b"\n\nwage,educ\n3.1,12\n4,13,14\n", "5", 3),
+        (b'wage,note\n\n3.1,"two\nlines"\n4,a,b\n', "4", 3),
+        ("wage;note\n3,1;a\n4;b;c\n".encode("utf-16"), "3", 3),
+        (b"wage,educ\n" + b"1,2\n" * 1500 + b"1,2,3\n", "1,502", 3),
+        # A comma left at the end of the first rows is a value more than the names.
+        (b"wage,educ\n1,2,\n3,4,\n5,6,,7\n", "4", 4),
+    ],
+)
+def test_a_later_row_longer_than_the_column_names_is_refused_naming_the_row(data, row, values):
+    error = ask("loadDataset", {"name": "wages.csv", "format": "csv"}, data)["error"]
+    assert "Ana Secret" not in error.pop("fault")
+    assert error == {
+        "kind": "unreadable-file",
+        "message": f"Row {row} of wages.csv splits into {values} values, more than any row above it, so nothing shows "
+        "which column each belongs to. Look there for an extra separator, or one inside a value that has no quotes "
+        "around it, and load the file again. Rows count as in a spreadsheet, the column names included.",
+    }
