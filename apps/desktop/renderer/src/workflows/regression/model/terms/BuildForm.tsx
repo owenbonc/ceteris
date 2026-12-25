@@ -18,6 +18,7 @@ import {
   blankDraft,
   draftOf,
   dummiesRecipe,
+  dummyNames,
   existingVariable,
   groupKey,
   groupText,
@@ -29,7 +30,6 @@ import {
   rescaleNote,
   rescaleShort,
   singleRecipe,
-  suggestDummyName,
   suggestName,
   takenNames,
   variablesOf,
@@ -413,7 +413,8 @@ function DummiesForm({
 
   const ready = groups.state === 'ready' ? groups.groups : [];
   const base = draft.base && ready.some((g) => groupKey(g.values) === groupKey(draft.base ?? [])) ? draft.base : (ready[0]?.values ?? null);
-  const nameOf = (values: Cell[]) => draft.names[groupKey(values)] ?? suggestDummyName(draft.inputs, values);
+  const names = dummyNames(draft.inputs, ready.map((g) => g.values), draft.names, taken);
+  const nameOf = (values: Cell[]) => names[groupKey(values)] ?? '';
   const dummies = ready.filter((g) => base && groupKey(g.values) !== groupKey(base));
   const problems = new Map(
     dummies.map((g) => {
@@ -425,7 +426,7 @@ function DummiesForm({
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
-    dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names: draft.names, newId, note });
+    dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
 
   return (
     <>

@@ -2,7 +2,7 @@
 // question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
-import type { Dataset, LogEntry } from '@ceteris/contracts';
+import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
@@ -56,16 +56,18 @@ export function Context({ data }: { data: ReportData }) {
 const nameIn = (dataset: Dataset | undefined, ref: Parameters<typeof variableName>[0] | null) =>
   (ref && dataset && variableName(ref, dataset.clean, dataset.terms)) ?? (ref && 'column' in ref ? ref.column : null) ?? 'not chosen';
 
+const questionOf = (thread: Thread | undefined) => thread?.estimand.text || 'No question yet';
+
 function Question({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { project, log } = data;
   const { thread } = estimand;
   const { estimand: e } = thread;
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const question = (id: string) => project.threads.find((t) => t.id === id)?.estimand.text ?? id;
+  const question = (id: string) => questionOf(project.threads.find((t) => t.id === id));
   return (
     <section className="rep-sec">
       <h3>Estimand</h3>
-      <p>{e.text}</p>
+      <p>{questionOf(thread)}</p>
       <p className="small muted">
         Asked on {dataset?.meta.name ?? 'no dataset yet'} · outcome {nameIn(dataset, e.outcome)} · variable of interest {nameIn(dataset, e.focus)}
         {e.unit && ` · unit ${e.unit}`}
@@ -401,7 +403,7 @@ export function ReportBody({ data, precision }: { data: ReportData; precision: P
       <Context data={data} />
       {data.estimands.map((estimand) => (
         <article key={estimand.thread.id} className="rep-estimand">
-          <h2>{estimand.thread.estimand.text}</h2>
+          <h2>{questionOf(estimand.thread)}</h2>
           <EstimandReport data={data} estimand={estimand} precision={precision} />
         </article>
       ))}

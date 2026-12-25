@@ -250,6 +250,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const setModel = (next: string[]) => {
     latestTerms.current = next;
     setTerms(next);
+    setFailure(null);
     changed(next, se);
   };
 
@@ -287,6 +288,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
+    const asked = latestTerms.current;
     try {
       const spec = specOf(regressors, choice);
       const result = await actions.estimate(thread.id, spec, run?.id);
@@ -304,8 +306,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       return true;
     } catch (error) {
       top.current = null;
-      if (error instanceof EngineError) setFailure(error.failure);
-      else actions.fail(error);
+      if (!(error instanceof EngineError)) actions.fail(error);
+      else if (asked.length === latestTerms.current.length && asked.every((t) => latestTerms.current.includes(t))) setFailure(error.failure);
       return false;
     } finally {
       setBusy(false);
@@ -668,8 +670,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           )}
           {terms.some((t) => dataset.terms.some((r) => r.kind === 'power' && r.name === t)) && (
             <Teach title="Squares">
-              With a square, the effect of a variable changes as it grows, so one coefficient no longer tells the whole story. The helper under the table
-              reads the effect at the mean and where it turns.
+              With a square, the effect of a variable changes as it grows, so one coefficient no longer tells the whole story.
+              {helperRequests({ outcome, regressors: terms }, dataset.terms, columnRecipes(dataset.meta.columns, dataset.clean), focus).some((r) => r.kind === 'quadratic') &&
+                ' The helper under the table reads the effect at the mean and where it turns.'}
             </Teach>
           )}
           {(logged.has(outcome) || terms.some((t) => logged.has(t))) && (

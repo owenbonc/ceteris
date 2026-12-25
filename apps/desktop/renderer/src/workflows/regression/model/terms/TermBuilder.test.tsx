@@ -205,6 +205,21 @@ describe('the term builder', () => {
     });
   });
 
+  test('a dummy’s suggested name is free of the names in use', async () => {
+    const project = store.project();
+    const taken: TermRecipe = { id: 't', name: 'female1_married0', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+    store.seed({ ...project, datasets: [{ ...wage1, terms: [taken] }] });
+    const user = userEvent.setup();
+    await open();
+    await user.click(screen.getByRole('tab', { name: 'Dummies' }));
+    const dummies = panel('Dummies');
+    await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'female' }));
+    await user.click(within(dummies).getByRole('button', { name: 'Add a column' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'married' }));
+    expect(await within(dummies).findByRole('textbox', { name: 'Name of the dummy for female = 1, married = 0' })).toHaveProperty('value', 'female1_married0_2');
+  });
+
   test('a saved dummy set opened for editing has nothing to save until something changes', async () => {
     const marital: TermRecipe = {
       id: 'marital',

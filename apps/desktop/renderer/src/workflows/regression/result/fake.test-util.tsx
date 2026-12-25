@@ -9,6 +9,7 @@ export const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
   { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
+  { name: 'educ3', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 3 } } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
