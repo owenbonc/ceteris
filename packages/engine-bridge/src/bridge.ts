@@ -308,6 +308,6 @@ function keyed({ run, key, smallSample }: RunContext) {
 }
 
 // Failures of the engine itself, which show whatever is hidden: every other kind refuses the question asked, and says why.
-const faults: ReadonlySet<EngineFailure['kind']> = new Set(['internal', 'cancelled', 'missing-dataset', 'missing-pipeline']);
+const faults: ReadonlySet<EngineFailure['kind']> = new Set(['internal', 'cancelled', 'stopped', 'missing-dataset', 'missing-pipeline']);
 const isRefusal = (error: unknown): error is EngineError => error instanceof EngineError && !faults.has(error.failure.kind);
 const refusedAs = (error: unknown, kind: 'no-test' | 'bad-request'): error is EngineError => error instanceof EngineError && error.failure.kind === kind;

@@ -1085,6 +1085,13 @@ describe('the project file', () => {
     expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 
+  it('passes the user’s Stop on to the engine', () => {
+    const { bridge, engine } = setup();
+    const cancel = vi.spyOn(engine, 'cancel');
+    bridge.cancel();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it('starts nothing again for a caller that waited on a fit the user stopped, and fits when asked again', async () => {
     const stopped: EngineFailure = { kind: 'cancelled', message: 'You stopped this.' };
     const { bridge, engine } = setup();
@@ -1106,7 +1113,7 @@ describe('the project file', () => {
     const { bridge, engine, records, looks } = setup({ refuse: () => failure });
     const project = makeProject([makeRun('A')]);
     const before = await bridge.estimate(project, 'A');
-    for (const kind of ['cancelled', 'internal'] as const) {
+    for (const kind of ['cancelled', 'stopped', 'internal'] as const) {
       failure = { kind, message: 'No answer.' };
       await expect(bridge.test(project, 'A', joint(['educ', 'exper']))).rejects.toMatchObject({ failure });
     }
@@ -1267,6 +1274,7 @@ describe('a helper the engine refuses', () => {
 
   it.each([
     { kind: 'internal', message: 'The engine stopped.' },
+    { kind: 'stopped', message: 'The engine stopped.' },
     { kind: 'cancelled', message: 'The engine stopped.' },
     { kind: 'missing-dataset', message: 'The engine stopped.' },
     { kind: 'missing-pipeline', message: 'The engine stopped.' },

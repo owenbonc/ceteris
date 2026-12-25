@@ -121,7 +121,7 @@ describe('EngineClient', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault: 'ValueError', message: 'no root near 61.25' } }));
     expect(await outcomes([engine.request('healthCheck', { key })])).toEqual([
-      { kind: 'internal', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.' },
+      { kind: 'stopped', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.' },
     ]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
   });
@@ -137,12 +137,47 @@ describe('EngineClient', () => {
     expect(workers.flatMap((w) => w.sent)).toEqual([]);
   });
 
+  it('names what broke by the message’s own fields, never by a column, which in a CSV without a header row is a value', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    logged.mockClear();
+    const spec = { outcome: 'lwage', regressors: ['educ'], se: 'HC1' as const };
+    const estimate = { key, spec, smallSample: false, focus: 'educ', recipes: {} };
+    const answers: Record<string, unknown>[] = [
+      { rowsLost: { 'Ana Secret': -1 }, mde: { value: 1, se: 'x', unit: 'level', at: { 'Ana Secret': 'much' } } },
+      { 'Ana Secret': 1 },
+    ];
+    for (const answer of answers) {
+      const { engine } = client((request) => ok(request, answer));
+      await expect(engine.request('estimate', estimate)).rejects.toThrow('couldn’t read');
+    }
+    const { engine } = client(null);
+    const inputs = [1] as unknown as [string];
+    await expect(engine.request('estimate', { ...estimate, recipes: { 'Ana Secret': { kind: 'log', inputs, params: {} } } })).rejects.toThrow('couldn’t put');
+    const detail = JSON.stringify(logged.mock.calls);
+    expect(detail).not.toContain('Ana Secret');
+    expect(detail).toContain('rowsLost.*');
+    expect(detail).toContain('mde.at.*');
+    expect(detail).toContain('recipes.*.inputs.0');
+    expect(detail).toContain('unrecognized_keys');
+  });
+
+  it('keeps why a file can’t be read for the console, and tells the user the engine’s words', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    logged.mockClear();
+    const message = 'wages.csv can\'t be read as a CSV file.';
+    const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'unreadable-file', message, fault: 'ParserError\n  File "io.py", line 50' } }));
+    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', bytes: new Uint8Array([1]) });
+    expect(await outcomes([refused])).toEqual([{ kind: 'unreadable-file', message }]);
+    expect(logged.mock.calls).toHaveLength(1);
+    expect(logged.mock.lastCall?.join(' ')).toContain('ParserError\n  File "io.py", line 50');
+  });
+
   it('fails every request in plain words when a message is no answer at all, and starts afresh', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client(null);
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
     workers[0]?.reply({ id: '1', ok: -61.25 });
-    const unread = { kind: 'internal', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
+    const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
     expect(await outcomes(pending)).toEqual([unread, unread]);
     expect(JSON.stringify(logged.mock.calls)).toContain('ok');
     expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
@@ -169,7 +204,7 @@ describe('EngineClient', () => {
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
     workers[0]?.onerror?.({ message: 'Uncaught RuntimeError: memory access out of bounds' } as ErrorEvent);
     expect(workers[0]?.terminated).toBe(true);
-    const stopped = { kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' };
+    const stopped = { kind: 'stopped', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' };
     expect(await outcomes(pending)).toEqual([stopped, stopped]);
     expect(workers).toHaveLength(1);
     void engine.request('init', {});

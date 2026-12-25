@@ -11,6 +11,7 @@ import {
   type Result,
 } from '@ceteris/contracts/engine';
 import type { z } from 'zod';
+import { broke } from './broke';
 
 /** The part of a Worker the client uses, so tests can run the engine in-process. */
 export type WorkerLike = {
@@ -28,8 +29,11 @@ export type Restore = {
   pipeline(key: FrameKey): Promise<{ clean: CleanBlock[]; terms: TermRecipe[] }>;
 };
 
-/** cancelled: the user stopped it. internal: a fault of the engine's or the app's. Every other kind is the engine's own answer. */
-export type EngineFailure = Exclude<EngineErrorBody, { kind: 'internal' }> | { kind: 'internal' | 'cancelled'; message: string };
+/**
+ * cancelled: the user stopped it. stopped: the engine ended before it answered. internal: a fault of the engine's or the
+ * app's, which asking again repeats. Every other kind is the engine's own answer.
+ */
+export type EngineFailure = Exclude<EngineErrorBody, { kind: 'internal' }> | { kind: 'internal' | 'cancelled' | 'stopped'; message: string };
 
 export class EngineError extends Error {
   readonly failure: EngineFailure;
@@ -40,12 +44,14 @@ export class EngineError extends Error {
   }
 }
 
+/** Whether a request ended with no answer at all, so asking again can give one (section 8). */
+export const wentUnanswered = (error: unknown): boolean => error instanceof EngineError && (error.failure.kind === 'cancelled' || error.failure.kind === 'stopped');
+
 /** A fault of the app's: the user gets plain words, and the console the detail, which holds no value (rule 5). */
-function faulted(what: string, detail: string, message: string): EngineError {
+function faulted(what: string, detail: string, message: string, kind: 'internal' | 'stopped' = 'internal'): EngineError {
   console.error(what, detail);
-  return new EngineError({ kind: 'internal', message: `${message} The fault is in the app, not in your data, and your work is kept.` });
+  return new EngineError({ kind, message: `${message} The fault is in the app, not in your data, and your work is kept.` });
 }
-const broken = (what: string, { issues }: z.ZodError, message: string) => faulted(`${what} broke its contract:`, JSON.stringify(issues), message);
 const UNREAD = 'Ceteris couldn’t read the engine’s answer, so it shows none.';
 
 /** How long the engine may answer nothing before the user is offered Stop: no request ends by a clock (section 8). */
@@ -117,18 +123,23 @@ export class EngineClient {
     const id = String(++this.#next);
     const schema = schemas[type].result;
     const asked = schemas[type].payload.safeParse(payload);
-    if (!asked.success) return Promise.reject(broken(`A ${type} request`, asked.error, 'Ceteris couldn’t put this to the engine, so there is no answer.'));
+    if (!asked.success) return Promise.reject(faulted(`A ${type} request broke its contract:`, broke(schemas[type].payload, asked.error), 'Ceteris couldn’t put this to the engine, so there is no answer.'));
     const message = { id, type, payload: asked.data };
     return new Promise<Result<T>>((resolve, reject) => {
       const settle = (response: ResponseEnvelope) => {
         if (!response.ok) {
           const { error } = response;
-          reject(error.kind === 'internal' ? faulted(`The engine failed on a ${type} request:`, error.fault, 'The engine couldn’t finish this, so there is no answer.') : new EngineError(error));
+          if (error.kind === 'internal') {
+            reject(faulted(`The engine failed on a ${type} request:`, error.fault, 'The engine couldn’t finish this, so there is no answer.'));
+          } else if (error.kind === 'unreadable-file') {
+            if (error.fault !== undefined) console.error('The engine couldn’t read a file:', error.fault);
+            reject(new EngineError({ kind: error.kind, message: error.message }));
+          } else reject(new EngineError(error));
           return;
         }
         const result = schema.safeParse(response.result);
         if (result.success) resolve(result.data);
-        else reject(broken(`The engine's ${type} answer`, result.error, UNREAD));
+        else reject(faulted(`The engine's ${type} answer broke its contract:`, broke(schema, result.error), UNREAD));
       };
       this.#pending.set(id, { settle, reject });
       if (this.#pending.size === 1) this.#restartWait();
@@ -144,7 +155,7 @@ export class EngineClient {
     };
     // The browser has already put what went wrong in the console.
     worker.onerror = () => {
-      this.#stop(new EngineError({ kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' }));
+      this.#stop(new EngineError({ kind: 'stopped', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' }));
     };
     this.#worker = worker;
     return worker;
@@ -153,7 +164,7 @@ export class EngineClient {
   #receive(data: unknown): void {
     const response = responseEnvelope.safeParse(typeof data === 'string' ? parseJson(data) : null);
     if (!response.success) {
-      this.#stop(broken("The engine's message", response.error, UNREAD));
+      this.#stop(faulted("The engine's message broke its contract:", broke(responseEnvelope, response.error), UNREAD, 'stopped'));
       return;
     }
     const pending = this.#pending.get(response.data.id);
