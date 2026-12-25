@@ -744,6 +744,11 @@ def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
 
 
+def test_a_control_built_from_a_column_gone_from_the_data_stays(mroz):
+    recorded = [{"name": "age", "inputs": ["born"]}]
+    assert allowed(mroz, iv_spec(["educ", "age"], ["motheduc"]), recorded=recorded)["n"] == 428
+
+
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
     """A region around a number for each school, and CEOSAL2's college, which 5 CEOs lack: no salary they share."""
     frame = schools().assign(place=lambda rows: (rows.place * 37) % 101)
