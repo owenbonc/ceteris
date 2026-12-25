@@ -1,6 +1,7 @@
 // Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
-import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, Dataset, HelperRequest, ModelSpec, Project, Run, RunView, TermRecipe } from '@ceteris/contracts';
+import { columnRecipes, frameOf } from '@ceteris/project';
 
 /** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
@@ -36,6 +37,12 @@ function builtOn(name: string, regressors: string[], recipes: TermRecipe[], load
   return regressors.filter((term) => term !== name && moves(term, []));
 }
 
+/** Whether other terms of a run move with its variable of interest, so its reading is of another size than its coefficient (5.7). */
+export function readBeyondCoefficient(project: Project, dataset: Dataset, run: Run, focus: string): boolean {
+  const { clean, terms } = frameOf(project, dataset, run);
+  return builtOn(focus, run.spec.regressors, terms, columnRecipes(dataset.meta.columns, clean)).length > 0;
+}
+
 /** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */
 function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
   const [only, ...more] = builtOn(name, regressors, recipes, loaded);
@@ -43,7 +50,8 @@ function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loa
   const recipe = recipeIn(only, recipes, loaded);
   if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only : null;
   if (recipe?.kind !== 'interaction' || !recipe.inputs.includes(name)) return null;
-  return recipe.inputs.some((other) => other !== name && regressors.includes(other)) ? only : null;
+  // A power's or a product's own mean isn't the one the means of what it is made of give, which the averages are read at.
+  return recipe.inputs.some((other) => other !== name && regressors.includes(other) && factorsOf(other, recipes, loaded).length === 1) ? only : null;
 }
 
 /**
@@ -71,7 +79,7 @@ export function helperRequests(
     if (recipe?.kind === 'interaction' && other !== undefined) {
       const [first, second] = name === gap?.term ? [gap.of, gap.at] : other === focus ? [other, input] : [input, other];
       if (reads(first, name)) requests.push({ kind: 'interaction', term: first, by: second, interaction: name });
-      else if (reads(second, name)) requests.push({ kind: 'interaction', term: second, by: first, interaction: name });
+      else if (inModel.has(second) && reads(second, name)) requests.push({ kind: 'interaction', term: second, by: first, interaction: name });
     }
   }
   // One more of a term means nothing while another moves with it, or for a square or a product that isn't of interest.

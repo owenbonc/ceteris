@@ -337,7 +337,7 @@ def opened(
     return a + b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
 
 
-def _built(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> dict[str, ColumnRecipe | TermRecipe]:
+def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> dict[str, ColumnRecipe | TermRecipe]:
     """The recipes built in Model and the loaded columns' (5.1), by frame name; a set of dummies has no one name."""
     return columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
 
@@ -390,7 +390,7 @@ def mde_form(
 ) -> tuple[str, list[Held]]:
     """The minimum detectable effect's unit, and what every term built from focus adds to focus's effect, read from the
     recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
-    built = _built(recipes, columns)
+    built = built_by_name(recipes, columns)
     logged = [name in built and built[name]["kind"] == "log" for name in (spec["outcome"], focus)]
     return _UNITS[(logged[0], logged[1])], built_from(focus, spec["regressors"], built)
 
@@ -398,19 +398,21 @@ def mde_form(
 def interaction_by(
     spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
 ) -> str | None:
-    """The other variable, in the model too, where one product with it is all that is built from focus: the effect is
-    read at that variable's values (5.7). None when focus's effect is read at the averages alone."""
-    built = _built(recipes, columns)
+    """The other variable, in the model too, where one product with it is all that moves with focus: the effect is read
+    at that variable's values (5.7). None when focus's effect is read at the averages alone, as beside a product with a
+    power or a product, whose mean isn't the one that what it is made of gives."""
+    built = built_by_name(recipes, columns)
     terms = {h.term for h in built_from(focus, spec["regressors"], built)}
-    recipe = built[terms.pop()] if len(terms) == 1 else None
+    recipe = built.get(terms.pop()) if len(terms) == 1 else None
     if recipe is None or recipe["kind"] != "interaction" or focus not in recipe["inputs"]:
         return None
-    return next((name for name in recipe["inputs"] if name != focus and name in spec["regressors"]), None)
+    by = next((name for name in recipe["inputs"] if name != focus and name in spec["regressors"]), None)
+    return by if by is not None and sum(opened(by, built)[1].values()) == 1 else None
 
 
 def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> tuple[str, str] | None:
     """The two variables focus is the product of, by its recipe built in Model or a loaded column's; else None."""
-    recipe = _built(recipes, columns).get(focus)
+    recipe = built_by_name(recipes, columns).get(focus)
     return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None
 
 
@@ -453,17 +455,26 @@ def at_means(terms: list[str], rows: pd.DataFrame, focus: str, held: list[Held])
     return np.array(list(weights.values())), means
 
 
+def divided_by_zero(focus: str, means: dict[str, float], held: list[Held]) -> str | None:
+    """Why focus has no effect at the means: it divides by one that is 0, as a log's does."""
+    name = next((v for h in held for v, k in h.powers.items() if k < 0 and means[v] == 0), None)
+    if name is None:
+        return None
+    return f"The mean of {name} is 0, and {focus}'s effect at the averages divides by it, so there is no such effect."
+
+
 def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
     """The SE of focus's effect at the means (at_means) times t(0.975) + t(0.80) at that SE's degrees of freedom, for 80
     percent power at 5 percent, in unit (5.5): it reads the SEs alone, never a coefficient. terms: fit's, in order; se:
     that SE; at: each held variable's mean, when any is held; percentTooLarge: the percentage is beyond what a float
     holds, so the effect is in log points of the outcome. Only unavailable, saying why, when the data can't give that
-    SE."""
+    SE or there is no effect at the means."""
     weights, means = at_means(terms, rows, focus, held)
+    if why := divided_by_zero(focus, means, held):
+        return {"unavailable": why}
     _, (se,), _, (given,) = combined(fit, weights[None, :])
     if not given:
         return {"unavailable": no_se(fit.se)}
-    # The standard approximation to the noncentral t's own answer.
     detectable = (stats.t.isf(0.025, fit.df) + stats.t.isf(0.2, fit.df)) * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:

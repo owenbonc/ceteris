@@ -1008,7 +1008,9 @@ describe('Report', () => {
     const first = await ready();
     const asked = project().threads[0]?.estimand;
     if (!asked) throw new Error('No estimand.');
-    await store.actions.lock(first, await run(first, ['educ', 'educsq']), []);
+    const main = await run(first, ['educ', 'educsq']);
+    await store.actions.lock(first, main, []);
+    await store.actions.promote(first, main, await run(first, ['educ', 'educsq'], main, 'HC0'));
     for (const regressors of [['educ', 'educsq'], ['educ', 'exper']]) {
       await store.actions.newEstimand('Does schooling raise wages again?', hash);
       const threadId = project().threads.at(-1)?.id ?? '';
@@ -1019,6 +1021,8 @@ describe('Report', () => {
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found negative');
     const row = screen.getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['−0.046', '0.040', '−1.14', '0.256', '−0.124', '0.033']);
+    // The rows are judged by the coefficient, so their count says so.
+    expect(screen.getByText(/^The coefficient alone holds in 1 of 1 alternative:/)).toBeTruthy();
     // Only the model without the square has a significant reading.
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance');
     // The table that copies is still the model's own.
@@ -1039,9 +1043,20 @@ describe('Report', () => {
   test('a reading the engine refuses costs the report that reading alone: the rest prints, with why in its place', async () => {
     square = { kind: 'bad-request', message: 'The answer holds a number too large, too close to zero or undefined to state.' };
     const threadId = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
     await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    for (const [text, regressors] of [['Again?', ['educ', 'educsq']], ['And again?', ['educ', 'exper']], ['Once more?', ['educ']]] as const) {
+      await store.actions.newEstimand(text, hash);
+      const again = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(again, { ...asked, text });
+      await store.actions.lock(again, await run(again, [...regressors], undefined, 'HC0'), []);
+    }
     await report(threadId);
     expect(screen.getByText('Couldn’t give a reading of educ: The answer holds a number too large, too close to zero or undefined to state.')).toBeTruthy();
+    // The coefficient, educ's effect at 0, stands in for it nowhere.
+    expect(screen.queryByText(/^Expected/)).toBeNull();
+    expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 2 of 2 significant; about 0.1 expected by chance');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
   });
 

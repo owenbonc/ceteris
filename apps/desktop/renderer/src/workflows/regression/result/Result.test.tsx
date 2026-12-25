@@ -139,6 +139,43 @@ describe('Result', () => {
     expect([...(row?.children ?? [])].slice(0, 5).map((cell) => cell.textContent)).toEqual(['educ’s effect at the averages', '−0.247', '0.196', '−1.26', '0.211']);
   });
 
+  test('5.7: read at 0 and at 1, each effect has its own row, and borderline names only the one it is of', async () => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} }]);
+    const column = (estimate: number, p: number) => ({ se: 0.02, t: estimate / 0.02, p, ci: [estimate - 0.04, estimate + 0.04] });
+    const effect = (at: number, estimate: number, ps: [number, number], conclusion: object) => ({ at, estimate, ...column(estimate, ps[0]), hc3: column(estimate, ps[1]), conclusion });
+    state.helps = ({ term }) =>
+      term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [effect(0, 0.0912, [0.0001, 0.0002], { significant: true, borderline: false }), effect(1, 0.0401, [0.0461, 0.0533], { significant: false, borderline: true })] }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'female', 'educ_female'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+0.091 lwage per one more educ at female = 0, +0.040 at female = 1 · p < 0.001 (HC3) at female = 0, borderline at female = 1');
+    });
+    const rows = within(screen.getByRole('group', { name: 'Estimate on educ' })).getAllByRole('rowheader');
+    expect(rows.map((row) => row.textContent)).toEqual(['educ’s effect at female = 0', 'educ’s effect at female = 1']);
+    expect(document.querySelector('.result-warn')?.textContent).toContain('Borderline at female = 1: HC1 and HC3 disagree');
+    expect(page()).toContain('The data reject that educ has no effect at female = 0');
+    expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
+  });
+
+  test('5.7: an extra gap read at the averages is one in the reading and in the readings table', async () => {
+    Object.assign(state, { gap: { term: 'educ', of: 'tenure', at: 'female' }, averages: { exper: 17.02 } });
+    const threadId = await ready(kit);
+    const square = { id: 's', name: 'educ_exper', kind: 'interaction' as const, inputs: ['educ', 'exper'] as [string, string], params: {} };
+    await kit.store.actions.changeTerms(hash, () => [square, { ...square, id: 't', name: 'educ_exper_2', inputs: ['educ_exper', 'exper'] }]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper', 'educ_exper', 'educ_exper_2'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('The gap between tenure = 1 and tenure = 0 is 0.247 lwage lower at female = 1 than at female = 0, at the average exper (17.020), other things equal');
+    });
+    expect(page()).toContain('Gap between tenure = 1 and tenure = 0, at female = 1 against female = 0, at the average exper (17.020)');
+  });
+
   test('a right-to-left name in the reading is isolated, so the numbers around it keep their order', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);

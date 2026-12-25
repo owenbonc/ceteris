@@ -13,6 +13,7 @@ from scipy import stats
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form
 from ceteris_engine.regression.refine import helper
+from ceteris_engine.regression.wald import raised
 from ceteris_engine.terms import build_terms
 
 SES = ["classical", "HC1", "HC3", "cluster"]
@@ -252,7 +253,9 @@ def test_the_effect_at_the_averages_takes_every_power_product_and_multiple_the_v
     ] == pytest.approx(1 + mz - 1.4 * mw, abs=0.2)
 
 
-def test_the_effect_at_the_averages_counts_a_log_of_the_variable_and_the_variable_beside_its_log(wooldridge_data):
+def test_the_effect_at_the_averages_counts_a_log_of_the_variable_and_the_variable_beside_its_log(
+    wooldridge_data, script
+):
     recipes = [
         log("lx", "sales"),
         log("lsq", "salessq"),
@@ -283,7 +286,9 @@ def test_the_effect_at_the_averages_counts_a_log_of_the_variable_and_the_variabl
         per = 0.01 if focus == "lx" else 1
         assert result["form"] == ("level-log" if focus == "lx" else "level")
         weighed = {name: per * weight for name, weight in ({focus: 1} | weights).items()}
-        matches(result["effect"], native(frame, "salary", regressors, "HC1"), weighed)
+        printed = scripted(script, frame, model(regressors, "salary"), focus, built)[0][0]
+        for found in (result["effect"], printed):
+            matches(found, native(frame, "salary", regressors, "HC1"), weighed)
         assert {name: result["at"].get(name) for name in at} == pytest.approx(at, rel=1e-12)
 
 
@@ -366,7 +371,60 @@ def test_an_exact_percentages_se_is_the_exact_one_wherever_a_double_holds_it(eff
 def test_the_readings_a_script_prints_are_told_from_the_model_alone(wage1):
     """An interaction the app reads at 0 and at 1 names its other variable; every other reading is at the averages."""
     recipes = [EDUCSQ, recipe("fe", "interaction", ["female", "educ"]), recipe("fe2", "rescale", ["fe"], factor=2)]
+    recipes += [recipe("ex", "interaction", ["female", "educsq"]), recipe("k", "rescale", ["exper"], factor=0.1)]
+    recipes += [recipe("fk", "interaction", ["female", "k"]), recipe("me", "interaction", ["married", "educ"])]
+    recipes += [recipe("fm", "interaction", ["female", "married"]), recipe("fme", "interaction", ["female", "me"])]
+    recipes += [log("leduc", "educ")]
     known = {"recipes": recipes, "columns": {}}
     assert interaction_by(model(["educ", "female", "fe"], "wage"), "educ", **known) == "female"
-    for regressors in (["educ", "female", "fe", "educsq"], ["educ", "fe"], ["educ", "female", "fe2"], ["educ"]):
-        assert interaction_by(model(regressors, "wage"), "educ", **known) is None
+    assert interaction_by(model(["female", "k", "fk"], "wage"), "female", **known) == "k"
+    for focus, regressors in (
+        ("educ", ["educ", "female", "fe", "educsq"]),
+        ("educ", ["educ", "fe"]),
+        ("educ", ["educ", "female", "fe2"]),
+        ("educ", ["educ"]),
+        # The product is of female and educ squared, whose mean isn't that of educ, squared.
+        ("female", ["female", "educ", "educsq", "ex"]),
+        ("fm", ["fm", "female", "married", "fme"]),
+        ("leduc", ["leduc", "educ"]),
+    ):
+        assert interaction_by(model(regressors, "wage"), focus, **known) is None
+
+
+def test_columns_said_to_be_built_from_each_others_log_end_the_search():
+    columns = {
+        "a": {"kind": "log", "inputs": ["b"], "params": {}},
+        "b": {"kind": "rescale", "inputs": ["a"], "params": {"factor": 2}},
+    }
+    assert mde_form(model(["x", "a"], "y"), "x", recipes=[], columns=columns)[1] == []
+
+
+def test_an_effect_that_divides_by_a_mean_of_zero_is_undefined():
+    assert np.isnan(raised([1], {"x": 0.0, "z": 2.0}, {"z": 1, "x": -1}))
+
+
+def test_an_effect_that_divides_by_a_mean_of_zero_is_left_out_with_why_and_the_model_still_estimates(script):
+    """x's mean is 0, and one more x moves log(x * z) by 1 / x."""
+    x = np.tile([1.0, 2, 3, -1, -2, -3], 20)
+    rng = np.random.default_rng(1)
+    z = np.sign(x) * rng.uniform(1, 3, 120)
+    frame = pd.DataFrame({"x": x, "z": z, "lxz": np.log(x * z), "y": rng.normal(size=120)})
+    built, spec = [recipe("xz", "interaction", ["x", "z"]), log("lxz", "xz")], model(["x", "lxz"], "y")
+    why = "The mean of x is 0, and x's effect at the averages divides by it, so there is no such effect."
+    result = estimate(frame, spec, focus="x", small_sample=False, recipes=built, columns={})
+    assert result["mde"] == {"unavailable": why} and result["coefs"][1]["se"] > 0
+    with pytest.raises(EngineError, match=why):
+        read(frame, spec, {"kind": "average", "term": "x"}, built)
+    assert scripted(script, frame, spec, "x", built) == ([], {"unavailable": why})
+
+
+def test_an_effect_whose_hc3_se_alone_cant_be_given_draws_no_conclusion_in_the_app_or_the_script(script):
+    """40 rows in pairs about a line and one so far out on it that its leverage is 1 within rounding: HC1 has an SE."""
+    rng = np.random.default_rng(3)
+    x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
+    x, errors = np.append(x, 6e4), np.append(errors, 0)
+    frame = pd.DataFrame({"x": x, "y": 30 * x + errors})
+    spec = model(["x"], "y")
+    app = read(frame, spec, {"kind": "logs", "term": "x"}, [log("y", "level")], small_sample=True)["effect"]
+    for found in (app, scripted(script, frame, spec, "x", [], small_sample=True)[0][0]):
+        assert found["p"] < 0.05 and set(found["hc3"]) == {"unavailable"} and "conclusion" not in found

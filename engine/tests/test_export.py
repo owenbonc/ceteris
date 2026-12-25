@@ -627,6 +627,9 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
         {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}},
         {"id": "f", "name": "educ_female", "kind": "interaction", "inputs": ["educ", "female"], "params": {}},
         {"id": "t", "name": "educ_tenure", "kind": "interaction", "inputs": ["educ", "tenure"], "params": {}},
+        {"id": "u", "name": "tenuresq", "kind": "power", "inputs": ["tenure"], "params": {"power": 2}},
+        {"id": "v", "name": "educ_tenuresq", "kind": "interaction", "inputs": ["educ", "tenuresq"], "params": {}},
+        {"id": "l", "name": "lexper", "kind": "log", "inputs": ["exper"], "params": {"dropNonPositive": False}},
     ]
     square = {"kind": "quadratic", "term": "educ", "square": "educsq"}
     dummy = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "educ_female", "at": [0, 1]}
@@ -635,6 +638,7 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
         (["educsq"], square),
         (["educ_female"], dummy),
         (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
+        (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
         ([], None),
     ):
         for outcome in ("wage", "lwage"):
@@ -643,8 +647,12 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
             key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
             payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
             asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+    # A log beside its level: what moves with it is a column of the data, built from nothing.
+    spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "se": "HC1"}
+    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
     check(f)
     _, rerun = f.rerun()
+    assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
     for run_id, app in asked.items():
         effects = app.get("effects", [app.get("marginal", app.get("effect"))])
         assert len(rerun[run_id]["effects"]) == len(effects)

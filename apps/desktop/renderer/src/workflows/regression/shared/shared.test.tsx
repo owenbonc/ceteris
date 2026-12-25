@@ -552,6 +552,12 @@ describe('Helpers', () => {
     expect(isolated()).toEqual(['عمر', 'عمر', 'عمر']);
   });
 
+  test('an extra gap read at the averages is named as one', () => {
+    const view: HelperItem['view'] = { state: 'shown', kind: 'average', form: 'level', at: { educ: 12.56 }, effect: { estimate: 0.3, ...told } };
+    shownHelpers([{ request: { kind: 'average', term: 'fm' }, view }], { gap: { term: 'fm', of: 'married', at: 'female' } });
+    expect(rowsOf(document.body)[1]?.[0]).toBe('Gap between married = 1 and married = 0, at female = 1 against female = 0, at the average educ (12.560)');
+  });
+
   test('two readings show inline as rows of the results table’s columns, the exact change its own row', () => {
     shownHelpers([logs('exper')]);
     expect(rowsOf(document.body)).toEqual([

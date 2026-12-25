@@ -13,9 +13,11 @@ from .estimate import (
     Conclusion,
     Fit,
     at_means,
+    built_by_name,
     built_from,
     columns_of,
     conclusion,
+    divided_by_zero,
     extra_gap,
     fit,
     interval,
@@ -351,7 +353,7 @@ def helper(
         raise EngineError("bad-request", f"The model has no term called {listed(absent)}.")
     term = request["term"]
     known = {"recipes": recipes, "columns": columns}
-    built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
+    built = built_by_name(recipes, columns)
 
     def says(name: str, kind: str, inputs: set[str]) -> bool:
         recipe = built.get(name)
@@ -382,6 +384,8 @@ def helper(
                 "bad-request", f"No other term in the model is built from {term}, so its coefficient is its effect."
             )
         weights, means = at_means(list(exog.columns), frame.loc[exog.index], term, held)
+        if why := divided_by_zero(term, means, held):
+            raise EngineError("bad-request", why)
         effect = reading(dict(zip(exog.columns, weights.tolist(), strict=True)))
         return {"kind": "average", "form": shape, "at": means, "effect": effect}
 

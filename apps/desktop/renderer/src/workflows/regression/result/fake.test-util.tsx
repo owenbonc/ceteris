@@ -85,6 +85,10 @@ export const state = {
   logs: (): void => undefined,
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
   helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
+  /** The engine's answer to a helper, in place of the fake's own. */
+  helps: (_helper: HelperRequest): object | undefined => undefined,
+  /** The variable of interest as the engine finds it to be an extra gap. */
+  gap: undefined as { term: string; of: string; at: string } | undefined,
   /** The means the effect at the averages is read at. */
   averages: { educ: 12.56 } as Record<string, number>,
   /** Whether the exact percentage change is beyond what a number holds. */
@@ -167,6 +171,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
+        ...(state.gap && { gap: state.gap }),
         r2: 0.6543,
         adjR2: 0.6432,
         f: {
@@ -194,7 +199,9 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         conclusion: { significant: true, borderline: false },
       };
     }
-    case 'helper':
+    case 'helper': {
+      const own = state.helps(payload.helper as HelperRequest);
+      if (own) return own;
       if ((payload.helper as HelperRequest).kind === 'average')
         return {
           kind: 'average',
@@ -208,6 +215,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], conclusion: { significant: true, borderline: false } },
         ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
+    }
     case 'diagnose': {
       if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
       const rows = Array.from({ length: state.n }, (_, i) => i);
@@ -314,6 +322,8 @@ export async function setUp(): Promise<Kit> {
     looking: Promise.resolve(),
     logs: () => undefined,
     helping: () => Promise.resolve(),
+    helps: () => undefined,
+    gap: undefined,
     averages: { educ: 12.56 },
     percentTooLarge: false,
     refuses: () => false,

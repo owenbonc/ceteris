@@ -306,15 +306,26 @@ def at_means(run, focus, held):
     return weights, means
 
 
+def divided_by_zero(focus, means, held):
+    """Why the variable of interest has no effect at the means: it divides by one that is 0, as a log's does."""
+    name = next((v for _, _, powers in held for v, k in powers.items() if k < 0 and means[v] == 0), None)
+    if name is None:
+        return None
+    return f"The mean of {name} is 0, and {focus}'s effect at the averages divides by it, so there is no such effect."
+
+
 def effects(run, focus, unit, held, by=None):
     """The variable of interest's effect as the result's reading gives it when terms built from it are in the model,
     with its own SE, t, p, interval and conclusion, in the outcome's units, per 1 percent when unit says so: at 0 and
-    at 1 of the other variable of its one interaction (by) when that is 0/1, else at the means."""
+    at 1 of the other variable of its one interaction (by) when that is 0/1, else at the means. None where
+    there is no effect at the means."""
     if by is not None and set(run.x[by].unique()) == {0, 1}:
         rows = [(run.x.columns == focus) + value * (run.x.columns == held[0][0]) for value in (0, 1)]
         ats = [{by: 0}, {by: 1}]
     else:
         weights, means = at_means(run, focus, held)
+        if divided_by_zero(focus, means, held):
+            return []
         rows, ats = [weights.to_numpy()], [means]
     rows = np.array(rows, dtype=float) * (0.01 if unit == "perPercent" else 1)
     estimates, *_ = combined(run.model, rows)
@@ -333,8 +344,10 @@ def mde(run, focus, unit, held):
     """The SE, under the SEs the conclusion follows, of the variable of interest's effect at the means, times t(0.975) +
     t(0.80) at that SE's degrees of freedom: by the standard approximation, the effect the model has an 80 percent
     chance to detect at 5 percent. It is in the units of the result's reading: log points of the outcome when its
-    percentage is too large for a number. Only why, when the data can't give that SE."""
+    percentage is too large for a number. Only why, when the data can't give that SE or there is no such effect."""
     weights, means = at_means(run, focus, held)
+    if why := divided_by_zero(focus, means, held):
+        return {"unavailable": why}
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), _, (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
@@ -543,7 +556,9 @@ def show(name, focus, record):
                 print(under["unavailable"])
             elif under:
                 print(f"    SE ({se}) {under['se']:.4g}, t = {under['t']:.4g}, p = {under['p']:.4g}")
-    if "unavailable" not in result["mde"]:
+    if "unavailable" in result["mde"]:
+        print(f"Smallest detectable effect of {focus}: {result['mde']['unavailable']}")
+    else:
         size, unit = result["mde"]["value"], result["mde"]["unit"]
         said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": " per 1 percent"}
         print(f"Smallest detectable effect of {focus}: {size:.4g}{said[unit]}")

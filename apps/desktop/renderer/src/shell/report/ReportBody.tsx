@@ -12,7 +12,7 @@ import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { rowInputs, stillAsked } from '../../workflows/regression/robustness/alternatives';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
@@ -184,7 +184,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const refused = inputs
     ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
     : [];
-  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
+  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged, dataset && readBeyondCoefficient(data.project, dataset, locked.run, main.term)) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (coef: ShownCoef | undefined) => {

@@ -27,6 +27,7 @@ test.each<[string, string, string[], TermRecipe[]]>([
   ['a rescaled square', 'x', ['x', 'x2k'], [square('x'), rescale('x2')]],
   ['the square of its product', 'x', ['x', 'x_z2'], [product('x', 'z'), square('x_z')]],
   ['the product of its square, itself left out', 'x', ['x', 'z', 'x2_z'], [square('x'), product('x2', 'z')]],
+  ['its product with a square', 'x', ['x', 'z', 'z2', 'x_z2'], [square('z'), product('x', 'z2')]],
   ['its log', 'x', ['x', 'lx'], [log('x')]],
   ['the log of its square', 'x', ['x', 'lx2'], [square('x'), log('x2')]],
   ['a product of its log', 'x', ['x', 'lx_z', 'z'], [log('x'), product('lx', 'z')]],
@@ -41,6 +42,11 @@ test.each<[string, string, string[], TermRecipe[]]>([
   const loaded = { ly: { kind: 'log' as const, inputs: ['y'] as [string], params: {} } };
   const gap = focus === 'f_m' ? { term: 'f_m', of: 'm', at: 'f' } : undefined;
   expect(helperRequests({ outcome: 'ly', regressors }, recipes, loaded, focus, gap).filter((r) => r.term === focus)).toEqual([{ kind: 'average', term: focus }]);
+});
+
+test('a product’s other variable that isn’t in the model has no reading to ask the engine for', () => {
+  expect(helperRequests({ outcome: 'y', regressors: ['x', 'x_z'] }, [product('x', 'z')], {}, 'x')).toEqual([{ kind: 'average', term: 'x' }]);
+  expect(helperRequests({ outcome: 'y', regressors: ['w', 'x', 'x_z'] }, [product('x', 'z')], {}, 'w')).toEqual([]);
 });
 
 test('a control is never read at the averages, and one with several terms of its own has no reading', () => {

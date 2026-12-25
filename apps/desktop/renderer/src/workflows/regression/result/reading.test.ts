@@ -38,7 +38,6 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
 describe('the reading on Result (5.7, rule 10)', () => {
   test('reads the engine’s conclusion, beside the model’s own p without the HC3 column', () => {
     expect(conclusionOf(coef(0.03, 0.04, significant))).toEqual({
-      sign: 1,
       significant: true,
       borderline: false,
       p: 0.04,
@@ -48,7 +47,6 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('under the small-sample rule it shows HC3’s p, and borderline is the engine’s', () => {
     expect(conclusionOf(coef(0.031, 0.04243, { significant: false, borderline: true }, 0.0585))).toEqual({
-      sign: 1,
       significant: false,
       borderline: true,
       p: 0.0585,
@@ -61,11 +59,11 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const small = 'One row decides this one alone.';
     const kept = { state: 'shown' as const, term: 'educ', estimate: -0.03, classicalSe: 0.0072 };
     const column = { se: 0.0081, t: 9, p: 0.0001, ci: [-0.05, -0.01] as [number, number] };
-    expect(conclusionOf({ ...kept, unavailable: own })).toEqual({ sign: -1, followsHc3: false, unavailable: own });
-    expect(conclusionOf({ ...kept, unavailable: own, hc3: column })).toEqual({ sign: -1, followsHc3: true, unavailable: own });
-    expect(conclusionOf({ ...kept, ...column, ownSignificant: true, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
+    expect(conclusionOf({ ...kept, unavailable: own })).toEqual({ followsHc3: false, unavailable: own });
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: column })).toEqual({ followsHc3: true, unavailable: own });
+    expect(conclusionOf({ ...kept, ...column, ownSignificant: true, hc3: { unavailable: small } })).toEqual({ followsHc3: true, unavailable: small });
     // Neither column given: the conclusion would follow HC3, so its reason is the one that counts (rule 10).
-    expect(conclusionOf({ ...kept, unavailable: own, hc3: { unavailable: small } })).toEqual({ sign: -1, followsHc3: true, unavailable: small });
+    expect(conclusionOf({ ...kept, unavailable: own, hc3: { unavailable: small } })).toEqual({ followsHc3: true, unavailable: small });
   });
 
   test('leads with the size from the helper about the variable of interest, in plain units', () => {
@@ -224,6 +222,12 @@ describe('the reading on Result (5.7, rule 10)', () => {
       expect(conclusionOf(found[1]?.effect ?? own)).toMatchObject({ unavailable: 'No SE here.' });
     });
 
+    test('a row is per 1% only where its figure is: with the variable of interest alone logged, not for an elasticity', () => {
+      const of = (form: 'level-log' | 'log-log') => reads(square, { ...quadratic({ estimate: 0.01, ...told }), form } as HelperView)[0]?.label;
+      expect(of('level-log')).toBe('educ’s effect per 1% at educ = 12.560 (its mean)');
+      expect(of('log-log')).toBe('educ’s effect at educ = 12.560 (its mean)');
+    });
+
     test('a withheld helper, one of another variable and a plain log reading leave the coefficient’s own row', () => {
       expect(reads(square, { state: 'withheld', kind: 'quadratic', terms: ['educ'] })).toEqual([{ effect: own, where: '', label: 'educ' }]);
       expect(reads({ ...square, term: 'exper' }, quadratic({ estimate: 1, ...told }))[0]?.effect).toBe(own);
@@ -294,6 +298,9 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const square = { state: 'shown', kind: 'quadratic', at: 1, turningPoint: { estimate: 5, ...ci }, sharePast: 0.5 } as const;
     expect(tooLarge(squared, { ...square, form: 'log-level', marginal: { ...one, percentTooLarge: true } })).toBe(true);
     expect(tooLarge(squared, { ...square, form: 'level', marginal: one })).toBe(false);
+    const average = { state: 'shown', kind: 'average', form: 'log-level', at: { z: 1 } } as const;
+    expect(tooLarge({ kind: 'average', term: 'rate' }, { ...average, effect: { ...one, percentTooLarge: true } })).toBe(true);
+    expect(tooLarge({ kind: 'average', term: 'rate' }, { ...average, effect: one })).toBe(false);
     expect(tooLarge({ kind: 'logs', term: 'z' }, { state: 'shown', kind: 'logs', form: 'log-level', effect: one, percentTooLarge: true })).toBe(false);
   });
 
