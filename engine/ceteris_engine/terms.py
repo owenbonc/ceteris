@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .clean import column, held, numbers
+from .clean import column, meant, numbers
 from .contracts import TermRecipe
 
 type Built = tuple[dict[str, pd.Series], list[str]]
@@ -81,7 +81,7 @@ def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     def matches(values: tuple) -> pd.Series:
         hit = pd.Series(True, index=frame.index)
         for x, value in zip(inputs, values, strict=True):
-            hit &= x == held(x, value)
+            hit &= x == meant(x, value)
         return hit
 
     known = pd.concat(inputs, axis=1).notna().all(axis=1)

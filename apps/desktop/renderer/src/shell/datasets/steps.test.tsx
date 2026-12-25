@@ -238,6 +238,7 @@ describe('Data', () => {
     [[12345678.9, 1234567890.12, 524288.12], ['12345678.9', '1234567890.12', '524288.12']],
     [[99999999.5, 0.1234567891, 4194304.1], ['99999999.5', '0.1234567891', '4194304.1']],
     [[3.0999999046325684, 3.0999999, 1.1314021], ['3.1', '3.1', '1.1314021']],
+    [[1234567.5, 0.1000000001, 3.0000001], ['1234567.5', '0.1000000001', '3.0000001']],
   ])('the rows grid shows %j as the file holds them, and one stored in single precision as it was written', async (row, texts) => {
     said.row = row;
     open([]);
@@ -248,16 +249,19 @@ describe('Data', () => {
     });
   });
 
-  test('a text column Clean leaves as numbers is offered the number types, with the one it has shown', async () => {
+  test('a text column Clean renames and leaves as numbers is offered the number types, whatever type it has', async () => {
     said.text = ['wage'];
     said.cleaned = ['wage'];
-    open([{ id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['wage'], values: ['NA'] } }]);
+    open([
+      { id: 'r1', enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } },
+      { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['pay'], values: ['NA'] } },
+    ]);
     const wage = store.session?.project.datasets[0]?.meta.columns[0];
-    if (wage) wage.kind = 'numeric';
+    if (wage) wage.kind = 'categorical';
     const user = userEvent.setup();
     show(<Data dataset={hash} />);
     const type = await screen.findByRole('combobox', { name: 'Type of wage' });
-    expect(type.textContent).toContain('numeric');
+    expect(type.textContent).toContain('categorical');
     await user.click(type);
     expect(await screen.findByRole('option', { name: 'binary' })).toBeTruthy();
   });

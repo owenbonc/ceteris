@@ -528,7 +528,12 @@ def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(t
         )
     ]
     thread = f.thread(data, {"column": "union"}, small_sample=False)
-    f.run(thread, "union", {"outcome": "wage", "regressors": ["union", "self", "ratio"], "se": "HC1"}, clean=clean)
+    model = {"outcome": "wage", "regressors": ["union", "self", "ratio"], "se": "HC1"}
+    f.run(thread, "union", model, clean=clean)
+    member = {"dummies": [{"id": "m", "name": "member", "values": ["TRUE"]}], "base": ["FALSE"]}
+    terms = [{"id": "u", "name": "member", "kind": "dummies", "inputs": ["union"], "params": member}]
+    thread = f.thread(data, {"term": "u", "dummy": "m"}, small_sample=False)
+    f.run(thread, "member", model | {"regressors": ["member", "self"]}, clean=clean, terms=terms)
     check(f)
 
 

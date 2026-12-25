@@ -70,7 +70,7 @@ def _filter(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, 
     elif not numeric and op not in ("==", "!="):
         message = (
             f"The filter puts {values.name} in order, but it holds text, where 10 comes before 9. Mark what isn't a "
-            "number in it as missing first, or compare with = or ≠."
+            "number or a date in it as missing first, or compare with = or ≠."
         )
         raise EngineError("bad-request", message)
     # A missing value meets no condition, so the filter keeps only rows known to meet it.
@@ -113,7 +113,7 @@ def comparable(values: pd.Series, value: Any) -> tuple[pd.Series, Any]:
     NaT for a value that isn't one."""
     dates = dates_of(values)
     if dates is None:
-        return values, held(values, value)
+        return values, meant(values, value)
     return dates, iso_dates(value) if isinstance(value, str) else pd.NaT
 
 
@@ -130,6 +130,17 @@ def held(values: pd.Series, value: Any) -> Any:
         if value in ("inf", "-inf"):
             return float(value)
     return value
+
+
+def meant(values: pd.Series, value: Any) -> Any:
+    """A filter's or a dummy group's value as the column holds it, and as a number when it was picked from text that
+    Clean has since left as numbers."""
+    value = held(values, value)
+    if not isinstance(value, str) or not pd.api.types.is_numeric_dtype(values):
+        return value
+    if value in BOOLS and values.dropna().isin([0, 1]).all():
+        return BOOLS[value]
+    return value if pd.isna(pd.to_numeric(value, errors="coerce")) else float(value)
 
 
 def _drop_duplicates(frame: pd.DataFrame, _: dict[str, Any]) -> tuple[pd.DataFrame, int]:

@@ -24,7 +24,7 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, numbers_if_all, without
+from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .regression.estimate import mde_form, product_of
@@ -56,9 +56,8 @@ from .regression.wald import (
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, wald_f, adds]
 _RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
-# How a file is read and Clean compares its values.
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
-_READING += [comparable, held, without, numbers_if_all]
+_READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -154,7 +153,7 @@ def dummy(frame, columns, values):
     """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
     hit = pd.Series(True, index=frame.index)
     for name, value in zip(columns, values, strict=True):
-        hit &= frame[name] == held(frame[name], value)
+        hit &= frame[name] == meant(frame[name], value)
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 

@@ -600,6 +600,27 @@ describe('Clean', () => {
     await store.actions.changeClean(file, (clean) => clean.map((b) => (b.id === 'm1' ? { ...b, enabled: false } : b)));
     expect(kind()).toBe('categorical');
   });
+
+  it.each([
+    [{ kind: 'binary' as const }, 'binary'],
+    [{ kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } }, 'numeric'],
+  ])('types a text column the frame shows as %j as %s, taking no recipe from it (5.1)', async (shown, typed) => {
+    await ready();
+    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['educ'], values: ['NA'] } };
+    engine.typesColumns((clean) => columns.map((c) => ({ name: c.name, ...(c.name !== 'educ' ? { kind: 'numeric' as const } : clean.length ? shown : { kind: 'categorical' as const }) })));
+    await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });
+    await store.actions.changeClean(file, () => [mark]);
+    expect(session().project.datasets[0]?.meta.columns.find((c) => c.name === 'educ')?.kind).toBe(typed);
+  });
+
+  it('a pipeline the engine refuses can still be replaced by one it takes (5.2)', async () => {
+    await ready();
+    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['educ'], values: ['NA'] } };
+    await store.actions.changeClean(file, () => [mark]);
+    engine.intercept((type, payload) => type === 'applyPipeline' && (payload.clean as CleanBlock[]).length > 0, () => Promise.reject(new EngineError({ kind: 'bad-request', message: 'No.' })));
+    await store.actions.changeClean(file, () => []);
+    expect(session().project.datasets[0]?.clean).toEqual([]);
+  });
 });
 
 describe('built variables', () => {

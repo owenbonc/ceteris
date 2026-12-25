@@ -87,8 +87,9 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file") -> Table:
 def read_csv(data: bytes) -> pd.DataFrame:
     def read(encoding: str) -> pd.DataFrame:
         # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
-        # low_memory would type a long file's column piece by piece, leaving one value as both 5 and "5"; index_col
-        # would read values under the next column's name where rows are longer than the header.
+        # low_memory would type a long file's column piece by piece, reading a zero-padded id as a number in one piece
+        # and text in another; index_col would read values under the next column's name where rows are longer than the
+        # header.
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
             return pd.read_csv(
@@ -112,8 +113,9 @@ def read_csv(data: bytes) -> pd.DataFrame:
 
 
 def separator_of(data: bytes, encoding: str) -> str:
-    """The comma, semicolon or tab that splits the first two lines alike, else that splits both, else the comma."""
-    splits = {separator: widths(data, encoding, separator) for separator in ",;\t"}
+    """The tab, semicolon or comma that splits the first two lines alike, else that splits both, else the comma. Commas
+    come last because names and decimal numbers hold them too."""
+    splits = {separator: widths(data, encoding, separator) for separator in "\t;,"}
     alike = [separator for separator, (header, row) in splits.items() if header == row > 1]
     both = [separator for separator, (header, row) in splits.items() if header > 1 and row > 1]
     return [*alike, *both, ","][0]
@@ -457,7 +459,7 @@ def _kind(column: pd.Series) -> ColumnKind:
         return "binary" if len(values) and values.isin([0, 1]).all() else "numeric"
     distinct = values.unique()
     sample = pd.Series(distinct[:100]).astype(str)
-    if len(distinct) and pd.to_datetime(sample, format="ISO8601", errors="coerce").notna().all():
+    if len(distinct) and iso_dates(sample).notna().all():
         return "date"
     return "categorical" if len(distinct) <= max(_FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
 

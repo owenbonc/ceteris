@@ -169,10 +169,31 @@ def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
     )
 
 
+def test_a_semicolon_file_whose_names_and_numbers_hold_commas_keeps_its_columns():
+    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n", "csv").frame
+    assert frame.to_dict("list") == {"Income, EUR": ["1,5"], "Age, years": ["2,5"]}
+
+
+def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_file():
+    frame = io.read_file(b"wage,note;x\n3.5,a;b;c\n", "csv").frame
+    assert frame.to_dict("list") == {"wage": [3.5], "note;x": ["a;b;c"]}
+
+
+def test_a_cell_too_long_for_the_separator_check_still_loads():
+    frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
+    assert frame["note"].str.len().tolist() == [200_000]
+
+
+@pytest.mark.parametrize("second", ["2020-07-31T10:00:00+02:00", "2020-07-31T10:00:00"])
+def test_times_from_different_zones_load_as_dates(second):
+    table = io.read_file(f"at\n2020-01-31T10:00:00+01:00\n{second}\n".encode(), "csv")
+    assert [c["kind"] for c in io.column_meta(table)] == ["date"]
+
+
 def test_a_long_csv_s_mixed_column_is_text_on_every_row():
     # pandas reads a long file in pieces unless told not to, and gives each piece a type of its own.
     rows = 300_000
-    text = "income,id\n" + "".join(f"{i % 7},{i}\n" for i in range(rows)) + f"NA,{rows}\n"
+    text = "income,id\n" + "".join(f"00{i % 7},{i}\n" for i in range(rows)) + f"NA,{rows}\n"
     income = io.read_file(text.encode(), "csv").frame["income"]
     assert set(income.map(type)) == {str}
     assert income.nunique() == 8
