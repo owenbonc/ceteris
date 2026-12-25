@@ -3,6 +3,7 @@ estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no t
 
 import base64
 import json
+import os
 import platform
 import re
 import subprocess
@@ -606,6 +607,21 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
     assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
     done = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
     assert "both is the extra gap: married = 1 against married = 0, at female = 1 against female = 0" in done.stdout
+
+
+def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
+    """Python writes to a file or a pipe on Windows in the system's own encoding, which has no letters for this name."""
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"y": [1.0, 2.5, 2.0, 4.5, 4.0, 6.5], "عمر": [1, 2, 3, 4, 5, 6]})
+    data = f.dataset("ages.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "عمر"}, small_sample=False)
+    f.run(thread, "عمر", {"outcome": "y", "regressors": ["عمر"], "se": "HC1"})
+    f.rerun()
+    done = subprocess.run(
+        [sys.executable, "analysis.py"], cwd=tmp_path, capture_output=True, env=os.environ | {"PYTHONIOENCODING": "cp1252"}
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    assert "\\u0639\\u0645\\u0631" in done.stdout.decode("cp1252")
 
 
 def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):
