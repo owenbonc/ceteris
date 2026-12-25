@@ -3,13 +3,13 @@
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
 import type { HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
-import { useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeMark, seCell, seIn } from './noSe';
+import { NoSeMark, describedBy, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -62,6 +62,7 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 type Reading = { key: string; name: ReactNode; x: WithCi | NoSe; percent?: boolean; at?: ReactNode };
 
 export function Helpers({ helpers, seType, binary, level, precision = 'display', onAt }: HelpersProps) {
+  const id = useId();
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
@@ -170,7 +171,8 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
   if (readings.length === 0) return null;
   const hc3Of = (x: Reading['x']) => ('estimate' in x ? x.hc3 : undefined);
   const hc3 = seType !== 'HC3' && readings.some((r) => hc3Of(r.x));
-  const reasons = new Set(readings.flatMap(({ x }) => [x, hc3Of(x) ?? []].flat()).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])));
+  const reasons = [...new Set(readings.flatMap(({ x }) => [x, hc3Of(x) ?? []].flat()).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])))];
+  const whyOf = describedBy(id, reasons);
   const table = (
     <>
       <Table className="readings">
@@ -203,13 +205,17 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
                 {r.name}
                 {r.at}
               </th>
-              <Td num>{'estimate' in r.x ? n(r.x.estimate) : <NoSeMark />}</Td>
-              <Td num>{'estimate' in r.x && seCell(seIn(r.x), n)}</Td>
+              <Td num aria-describedby={'estimate' in r.x ? undefined : whyOf(r.x)}>
+                {'estimate' in r.x ? n(r.x.estimate) : <NoSeMark />}
+              </Td>
+              <Td num aria-describedby={'estimate' in r.x ? whyOf(seIn(r.x)) : undefined}>
+                {'estimate' in r.x && seCell(seIn(r.x), n)}
+              </Td>
               <Td num>{!('unavailable' in r.x) && n(r.x.ci[0])}</Td>
               <Td num>{!('unavailable' in r.x) && n(r.x.ci[1])}</Td>
               {hc3 &&
                 (small && 'unavailable' in small ? (
-                  <Td colSpan={2} num>
+                  <Td colSpan={2} num aria-describedby={whyOf(small)}>
                     <NoSeMark />
                   </Td>
                 ) : (
@@ -223,8 +229,8 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
           })}
         </tbody>
       </Table>
-      {[...reasons].map((why) => (
-        <p key={why} className="small muted">
+      {reasons.map((why, i) => (
+        <p key={why} id={`${id}-${String(i)}`} className="small muted">
           {why}
         </p>
       ))}

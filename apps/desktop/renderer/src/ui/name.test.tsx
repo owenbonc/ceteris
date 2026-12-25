@@ -40,6 +40,18 @@ describe('a cut name keeps the part that tells it from the names beside it', () 
     expect(new Set(all.map((name) => least(name, all))).size).toBe(all.length);
   });
 
+  test('a name mixing writing directions is never cut, and one that only holds digits beside its script is', () => {
+    expect(cutOf('أجر_hourly_wage', ['أجر_hourly_wage', 'f'])).toBeNull();
+    expect(cutOf('hourly_wage_أجر', ['f'])).toBeNull();
+    expect(cutOf('دخل_الأسرة_1990', ['دخل_الأسرة_1991'])).toEqual({ head: 'دخل_الأسرة_', kept: '1990', rest: '' });
+  });
+
+  test('an ending of very wide letters counts them double, so it fits where it is kept', () => {
+    expect(cutOf('INCOME_OF_MWWWMWWM', ['INCOME_OF_WWWWMWWW'])).toEqual({ head: 'INCOME_OF_MW', kept: 'WWMWWM', rest: '' });
+    expect(cutOf('survey_question_１９９０１９９０', ['survey_question_１９９０１９９１'])?.kept).toBe('９０１９９０');
+    expect(cutOf('survey_answer_😀😀😀😀😀😀😀😀', ['survey_answer_😀😀😀😀😀😀😀🎉'])?.kept).toBe('😀'.repeat(6));
+  });
+
   test('a cut never splits a letter from its accent', () => {
     const names = ['proportionofcafesinthecafe\u0301s', 'proportionofcafesinthecafe\u0302s'];
     for (const name of names) expect(cutOf(name, names)?.kept).toMatch(/^\P{M}/u);

@@ -34,9 +34,10 @@ let n = 0;
 const newId = () => `b${String(++n)}`;
 
 describe('Data', () => {
-  it('offers the number kinds only for a column loaded as numbers', () => {
+  it('offers the number kinds only for a column that holds numbers, as loaded or after Clean', () => {
     expect(typeOptions('binary')).toEqual(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
     expect(typeOptions('text')).toEqual(['categorical', 'text', 'date']);
+    expect(typeOptions('text', 'numeric')).toEqual(typeOptions('numeric'));
   });
 
   it('reports overlap both ways, and that rows could not be compared', () => {
@@ -136,6 +137,10 @@ describe('Clean', () => {
     expect(parseCell('01', false)).toBe('01');
     expect(parseCell('None', true)).toBe('None');
     expect(parseCell('', true)).toBe('');
+    expect(parseCell('9007199254740991', true)).toBe(9007199254740991);
+    expect(parseCell('9007199254740993', true)).toBe('9007199254740993');
+    expect(parseCell('−9007199254740993', true)).toBe('-9007199254740993');
+    expect(parseCell('1e300', true)).toBe(1e300);
   });
 });
 

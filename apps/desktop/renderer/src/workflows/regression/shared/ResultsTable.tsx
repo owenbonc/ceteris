@@ -11,7 +11,7 @@ import { Cut } from '../../../ui/name';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { oncePerSe, seName } from './hypothesis';
-import { NoSeReasons, seCell, seIn, termLabel } from './noSe';
+import { noSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -187,6 +187,9 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
   const waitsId = useId();
+  const sesOf = (coef: CoefView) => [seIn(coef), ...(small ? [coef.hc3 && seIn(coef.hc3)] : []), ...(showClassical ? [coef.classicalSe] : [])];
+  // Alone under its reading, the row's reason is the reading's own.
+  const { reasons, whyOf } = noSeReasons(useId(), only ? [] : run.coefs.map((c) => ({ name: termLabel(c.term), ses: sesOf(c) })));
   const names = run.coefs.map((c) => termLabel(c.term));
   const heads: { head: string; span?: number }[] = [
     { head: 'Estimate' },
@@ -211,12 +214,10 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
       </span>
     );
     const num = (x: number | undefined, format: (x: number) => string) => (x === undefined ? '' : <Num x={x} format={format} />);
-    const se = (x: Parameters<typeof seCell>[0]) => seCell(x, (n) => num(n, f.value));
+    const ses = sesOf(coef);
     const cells: ReactNode[] = [
       coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
-      se(seIn(coef)),
-      ...(small ? [coef.hc3 && se(seIn(coef.hc3))] : []),
-      ...(showClassical ? [se(coef.classicalSe)] : []),
+      ...ses.map((x) => x !== undefined && seCell(x, (n) => num(n, f.value))),
       ...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]),
       num(ci?.[0], f.value),
       num(ci?.[1], f.value),
@@ -227,7 +228,8 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
           {isFocus ? <FocusName name={termLabel(coef.term)} among={names} /> : <Cut name={termLabel(coef.term)} among={names} />}
         </th>
         {cells.map((cell, i) => (
-          <Td key={i} num>
+          // The SE columns follow the estimate's.
+          <Td key={i} num aria-describedby={whyOf(ses[i - 1])}>
             {cell}
           </Td>
         ))}
@@ -256,12 +258,9 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
         </thead>
         <tbody>{only ? focusCoef && row(focusCoef) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}</tbody>
       </Table>
+      {reasons}
     </>
   );
-}
-
-function CoefReasons({ run, classical }: { run: RunView; classical: boolean }) {
-  return <NoSeReasons rows={run.coefs.map((c) => ({ name: termLabel(c.term), ses: [seIn(c), c.hc3 && seIn(c.hc3), classical ? c.classicalSe : undefined] }))} />;
 }
 
 function OneRun({ run, focus: [focus = null], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
@@ -270,7 +269,6 @@ function OneRun({ run, focus: [focus = null], classical = false, precision, cont
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
         <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
-        <CoefReasons run={run} classical={classical} />
       </div>
       <div className="res-foot small">
         <Fit run={run} precision={precision} />

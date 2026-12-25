@@ -38,7 +38,7 @@
   padding: 10px 10px 10px 0;
   border-bottom: 1px solid var(--line-soft);
 }
-.rob-table td {
+.rob-table.tbl td {
   vertical-align: middle;
   padding-block: 10px;
 }
@@ -103,6 +103,12 @@
 }
 .rob-empty {
   padding: var(--space-4) 0;
+}
+.rob-refused {
+  flex: none;
+  padding: var(--space-2) 18px;
+  border-top: 1px solid var(--line-soft);
+  overflow-wrap: anywhere;
 }
 .rob-foot {
   flex: none;

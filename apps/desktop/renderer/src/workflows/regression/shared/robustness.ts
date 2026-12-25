@@ -8,6 +8,15 @@ export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 /** A model's variable of interest with the SE type it was estimated under. */
 export type Judged = { coef: ShownCoef; se: ModelSpec['se'] };
 
+/**
+ * HC3's column where the main result's or a row's verdict rests on it, not on the p of its own column, or why the data
+ * can't give it there. undefined under another SE type than the main result's, beside no HC3, or with no own SE and so no verdict.
+ */
+export function judgingHc3({ coef, se }: Judged, mainSe: ModelSpec['se']): ShownCoef['hc3'] {
+  if (se !== mainSe || se === 'HC3' || !coef.hc3) return undefined;
+  return 'conclusion' in coef || 'unavailable' in coef.hc3 ? coef.hc3 : undefined;
+}
+
 /** holds: each row's answer, null where the data can't give its significance; absent when they can't give the main result's. */
 export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean | null)[] };
 

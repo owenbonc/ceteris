@@ -139,6 +139,7 @@
   padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   max-width: 320px;
+  overflow-wrap: anywhere;
   transform-origin: var(--transform-origin);
   transition:
     opacity var(--dur-press) var(--ease-out),
@@ -328,7 +329,9 @@
 }
 
 /* ---------- a step: its scrolling body, then the decision bar pinned below it ---------- */
+/* Positioned, so what is hidden for a screen reader scrolls with the step instead of stretching the window past it. */
 .step-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -788,6 +791,33 @@ dl.rule dd {
   display: inline-block;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* in a sentence it leaves room on its line for the mark after it */
+.name-in-words > .cut {
+  max-width: calc(100% - 1em);
+}
+/* words on one line: a name gives up its letters first, and long words still leave it some room */
+.line {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre;
+}
+.line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line:has(.cut) > span {
+  flex: none;
+  max-width: 60%;
+}
+.line.line-list {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line-list > .cut {
+  max-width: 70%;
 }
 .tbl .num {
   text-align: right;

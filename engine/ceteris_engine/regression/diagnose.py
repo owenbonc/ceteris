@@ -85,7 +85,7 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    exog, refused = with_powers(s.classical._replace(se=se, groups=s.groups))
+    exog, refused = with_powers(s.classical._replace(se=se, groups=s.groups), s.endog.to_numpy())
     if refused:
         raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
@@ -112,7 +112,9 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
-        regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
+        regressors, refused = (
+            white_regressors(s.classical, s.endog.to_numpy()) if kind == "white" else (s.classical.x, None)
+        )
         if refused:
             raise EngineError("no-test", refused)
         (statistic, refused), df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1

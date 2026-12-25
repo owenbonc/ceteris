@@ -275,12 +275,16 @@
 .peek-cols .duo {
   grid-template-columns: minmax(0, 1fr);
 }
-/* 5.6: MLR.5's tables and reasons scroll as one, so the plot stays put. */
+/* 5.6: MLR.5's tables and reasons, and MLR.2's rows, questions and verdict, scroll as one, so the plot or diagram stays put. */
 .check-tables {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
   overflow: auto;
+}
+/* The panel would clip a ring drawn outside it. */
+.check-tables:focus-visible {
+  outline-offset: -2px;
 }
 /* MLR.5: tests beside the standard errors, whose table gives way and scrolls, no further than a short table's
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
@@ -383,10 +387,14 @@
   min-height: 0;
   flex: 0 1 auto;
 }
-.check-x-body > .check-said {
+/* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
+:is(.peek-main, .check-x-body) > .check-said {
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: calc-size(max-content, min(size, 4lh));
   overflow: auto;
+}
+.check-said:focus-visible {
+  outline-offset: -2px;
 }
 .check-x-notes {
   max-height: 9lh;

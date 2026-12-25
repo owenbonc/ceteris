@@ -80,6 +80,8 @@ export const state = {
   influential: [7, 9] as number[] | null,
   /** Holds each look's append to the log until it settles, as a slow disk would. */
   looking: Promise.resolve() as Promise<unknown>,
+  /** Throws to fail a look's append to the log, as a full disk would. */
+  logs: (): void => undefined,
   /** Whether the exact percentage change is beyond what a number holds. */
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
@@ -242,7 +244,10 @@ function fakeMain() {
       if (channel === 'project:write') state.written = (parsed as { project: Project }).project;
       if (channel === 'project:appendLog') {
         const { entries } = channels['project:appendLog'].input.parse(input);
-        if (entries.some((e) => e.type === 'look')) await state.looking;
+        if (entries.some((e) => e.type === 'look')) {
+          await state.looking;
+          state.logs();
+        }
         state.log.push(...entries);
       }
       return channels[channel].output.parse(answer(channel));
@@ -294,6 +299,7 @@ export async function setUp(): Promise<Kit> {
     asked: [],
     influential: [7, 9],
     looking: Promise.resolve(),
+    logs: () => undefined,
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),

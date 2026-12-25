@@ -113,7 +113,11 @@
   }
 }
 .eq-group {
-  gap: 6px;
+  gap: 0.33em;
+}
+.eq-group > .icon {
+  width: 0.83em;
+  height: 0.83em;
 }
 .eq-panel {
   display: flex;

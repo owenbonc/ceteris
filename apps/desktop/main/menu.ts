@@ -31,6 +31,8 @@ export function setExports(now: ChannelInput<'menu:exports'>): void {
 
 // A command given before the renderer has subscribed would be dropped, so it waits here for menuListening.
 let listening = false;
+// Whether the page in place is the one that will listen: false while a reload has begun and the old page is still there.
+let placed = true;
 const held: MenuCommand[] = [];
 
 /** Gives the renderer a command: a menu pick, or a file the operating system asked to open; held until it listens. */
@@ -39,8 +41,12 @@ export function command(window: BrowserWindow | null, given: MenuCommand): void 
   else held.push(given);
 }
 
-/** The renderer's word that it has subscribed to app:menu: the commands given before then reach it now, in order. */
+/**
+ * The renderer's word that it has subscribed to app:menu: the commands given before then reach it now, in order. The
+ * word of a page being replaced can come late, and is ignored: what it was sent would go with it.
+ */
 export function menuListening(window: BrowserWindow | null): void {
+  if (!placed) return;
   listening = true;
   for (const given of held.splice(0)) window?.webContents.send('ceteris:app:menu', given);
 }
@@ -48,10 +54,13 @@ export function menuListening(window: BrowserWindow | null): void {
 /** A reloaded or crashed page has no subscriber, so commands wait again until the new page calls menuListening. */
 export function holdMenuWhileReloading(contents: WebContents): void {
   const hold = () => {
-    listening = false;
+    listening = placed = false;
   };
   contents.on('did-start-loading', hold);
   contents.on('render-process-gone', hold);
+  contents.on('did-navigate', () => {
+    placed = true;
+  });
 }
 
 /** layout: the sidebar's as stored, which the View menu's ticked sort and its move follow; main rebuilds it on each change. */

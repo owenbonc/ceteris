@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { Button } from './buttons';
+import { Button, IconButton, Tip, TipProvider } from './buttons';
 import { EmptyState, Panel } from './card';
 import { Hint, useHintDone } from './explain';
 import { ChoiceGroup, Select, TextField } from './fields';
+import { Name } from './name';
+import { ExpandView, SidePeek } from './overlays';
 import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
 import { Table, Td, Th } from './table';
 
@@ -26,7 +28,20 @@ function Outcome() {
   return <Select label="Outcome" value={value} onChange={setValue} options={variables} />;
 }
 
+test('a cut name is heard whole, though it is drawn in parts', () => {
+  render(<button><Name among={['hours_main', 'hours_main_sq']}>hours_main</Name>: 10 missing</button>);
+  const name = screen.getByText('main').parentElement;
+  expect([name?.children.length, name?.getAttribute('aria-label')]).toEqual([2, 'hours_main']);
+});
+
 describe('Select', () => {
+  test('shows what to choose until something is, then the choice with its whole text in a tooltip', () => {
+    const { rerender } = render(<Select label="Outcome" value={null} placeholder="Choose a variable" onChange={vi.fn()} options={variables} />);
+    expect(screen.getByRole('combobox').textContent).toBe('Choose a variable');
+    rerender(<Select label="Outcome" value="educ" placeholder="Choose a variable" onChange={vi.fn()} options={variables} />);
+    expect([screen.getByRole('combobox').textContent, screen.getByRole('combobox').title]).toEqual(['educ', 'educ']);
+  });
+
   test('shows the choice, opens from the keyboard, and takes another by typing its first letters', async () => {
     const user = userEvent.setup();
     render(<Outcome />);
@@ -141,6 +156,47 @@ describe('EmptyState', () => {
     expect(screen.getByText('No blocks yet')).toBeTruthy();
     screen.getByRole('button', { name: 'Add a block' }).click();
     expect(add).toHaveBeenCalledOnce();
+  });
+});
+
+describe('Escape', () => {
+  // The centred view over the side peek, as a card of Check expanded: each opened with focus on a button that has a tooltip.
+  function Peek() {
+    const [open, setOpen] = useState(true);
+    const [wide, setWide] = useState(false);
+    return (
+      <TipProvider>
+        <SidePeek open={open} onOpenChange={setOpen} title="MLR.5" actions={<IconButton icon="expand" label="Expand" onClick={() => { setWide(true); }} />}>
+          <Tip label="A longer word">
+            <Button>Short</Button>
+          </Tip>
+        </SidePeek>
+        <ExpandView open={wide} onOpenChange={setWide} title="MLR.5, expanded">
+          A table
+        </ExpandView>
+      </TipProvider>
+    );
+  }
+  const tip = (label: string) => waitFor(() => { expect([...document.querySelectorAll('.tip')].map((t) => t.textContent)).toContain(label); });
+
+  test.each(['Expand', 'Short'])('closes the panel in one press while the tooltip of its %s button shows', async (name) => {
+    render(<Peek />);
+    act(() => { screen.getByRole('button', { name }).focus(); });
+    await tip(name === 'Short' ? 'A longer word' : name);
+    await userEvent.setup().keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'MLR.5' })).toBeNull(); });
+  });
+
+  test('closes only the view on top, whatever tooltip shows there', async () => {
+    const user = userEvent.setup();
+    render(<Peek />);
+    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    const top = await screen.findByRole('dialog', { name: 'MLR.5, expanded' });
+    act(() => { within(top).getByRole('button', { name: 'Close' }).focus(); });
+    await tip('Close');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'MLR.5, expanded' })).toBeNull(); });
+    expect(screen.getByRole('dialog', { name: 'MLR.5' })).toBeTruthy();
   });
 });
 
