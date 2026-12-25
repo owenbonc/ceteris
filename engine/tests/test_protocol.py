@@ -259,10 +259,11 @@ def test_an_unexpected_failure_keeps_the_id_and_says_what_failed_and_where_but_n
     assert "61.25" not in fault
 
 
-def test_an_answer_that_cant_be_written_says_what_failed_and_where_but_never_the_errors_text(monkeypatch):
+@pytest.mark.parametrize("error", [ValueError, MemoryError])
+def test_an_answer_that_cant_be_written_says_what_failed_and_where_but_never_the_errors_text(monkeypatch, error):
     def unwritable(_):
         number = 61.25
-        raise ValueError(f"Out of range float values are not JSON compliant: {number}")
+        raise error(f"Out of range float values are not JSON compliant: {number}")
 
     monkeypatch.setitem(protocol._HANDLERS, "init", lambda _: {("a", "tuple"): "key"})
     by_type = ask("init", {}, id_="r8")
@@ -273,7 +274,7 @@ def test_an_answer_that_cant_be_written_says_what_failed_and_where_but_never_the
     written = protocol._dumps
     monkeypatch.setattr(protocol, "_dumps", lambda value: unwritable(value) if value["ok"] else written(value))
     fault = ask("init", {})["error"].get("fault", "")
-    assert fault.startswith("ValueError") and "in respond" in fault and "61.25" not in fault
+    assert fault.startswith(error.__name__) and "in respond" in fault and "61.25" not in fault
 
 
 def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_values_out(data_modules, wage1):

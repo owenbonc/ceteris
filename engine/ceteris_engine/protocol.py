@@ -78,7 +78,7 @@ def respond(text: str, data: Any = None) -> str:
     response = handle(request)
     try:
         return _dumps(response)
-    except (TypeError, ValueError) as error:
+    except Exception as error:
         return _dumps(_fault(response["id"], error))
 
 

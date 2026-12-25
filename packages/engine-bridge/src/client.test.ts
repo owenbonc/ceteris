@@ -117,6 +117,15 @@ describe('EngineClient', () => {
     expect(workers.map((w) => w.terminated)).toEqual([false]);
   });
 
+  it('takes no words of the engine’s own about a fault: an answer that carries some breaks its contract, and neither the user nor the console gets them', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault: 'ValueError', message: 'no root near 61.25' } }));
+    expect(await outcomes([engine.request('healthCheck', { key })])).toEqual([
+      { kind: 'internal', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.' },
+    ]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
+  });
+
   it('refuses a malformed payload before it reaches the engine, in plain words', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client((request) => ok(request, health));
