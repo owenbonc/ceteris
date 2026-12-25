@@ -37,8 +37,8 @@ _PRODUCT_INPUTS = 60
 _QUICK_ROWS = 16
 # Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
 _SINGLE = 2.0**-22
-# The largest whole number up to which a double, the app's only kind of number, holds every one.
-EXACT = 2**53
+# JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
+EXACT = 2**53 - 1
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
@@ -517,7 +517,7 @@ def rows(frame: pd.DataFrame, offset: int, limit: int, positions: list[int] | No
 
 def cell(value: Any) -> str | int | float | None:
     """A data value as JSON carries it: missing as None, true and false as 1 and 0, and as text an infinity, a date
-    or a whole number a double can't hold to the last digit."""
+    or a whole number past EXACT."""
     if pd.isna(value):
         return None
     if isinstance(value, np.generic):

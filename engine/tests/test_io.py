@@ -186,12 +186,12 @@ def test_an_excel_column_of_numbers_and_text_is_text_as_the_same_csv_is():
 
 def test_a_whole_number_past_2_to_the_53_reaches_the_app_with_every_digit():
     # The app's own numbers are doubles, which hold no odd whole number past 2**53.
-    ids = [9007199254740993, -9007199254740993, 9007199254740992, 7]
+    ids = [9007199254740993, -9007199254740993, 9007199254740991, 7]
     frame = io.read_file(("id\n" + "".join(f"{i}\n" for i in ids)).encode(), "csv").frame
     assert [row[0] for row in io.rows(frame, 0, 4)["values"]] == [
         "9007199254740993",
         "-9007199254740993",
-        9007199254740992,
+        9007199254740991,
         7,
     ]
     longer = io.read_file(b"id\n123456789012345678901234567890\n5\n", "csv").frame
