@@ -194,6 +194,15 @@ describe('Robustness', () => {
     expect(screen.getByText('Holds in 2 of 4 alternatives:')).toBeTruthy();
   });
 
+  test('beside a term built from the variable of interest the count says it is by the coefficient alone (5.8)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'educsq'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showRobustness(threadId);
+    expect(await screen.findByText(/^The coefficient alone holds in \d of \d alternatives:$/)).toBeTruthy();
+  });
+
   test('the plot is headed in words, with its axis’ minimum and maximum as tick labels at its ends', async () => {
     state.n = 187;
     await filled((await locked()).threadId, 4);

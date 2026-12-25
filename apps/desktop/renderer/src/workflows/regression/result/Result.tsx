@@ -24,27 +24,29 @@ import {
   TestBuilder,
   TestList,
   atDummyValues,
+  conclusionOf,
   formats,
   helperRequests,
   isRestrictionTest,
   levelOf,
-  pText,
-  readWhereZero,
+  readsOf,
   rescaleHint,
   seName,
   termsOf,
   testsUnderWideTable,
   useHidden,
   useRunTests,
+  whereOf,
   type Ask,
   type HelperItem,
   type Precision,
+  type Read,
   type ShownCoef,
   type TestOf,
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
-import { conclusionOf, foundSign, percentTooLarge, signWord, sizeOf } from './reading';
+import { foundSign, percentTooLarge, signWord, significanceOf, sizeOf } from './reading';
 
 export function Result({ threadId }: { threadId: string }) {
   const session = useSession();
@@ -104,7 +106,6 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const read = shown && sizes?.visibility === shown.visibility ? sizes : null;
   const helpers = read?.helpers ?? [];
   const direction = thread.estimand.expected?.sign;
-  const zero = readWhereZero(focus, locked.spec.regressors, recipes, loaded);
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
 
   useEffect(() => {
@@ -166,11 +167,11 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     read?.failed === null && (
       <Reading
         run={shown}
-        coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, zero })}
+        reads={readsOf(coef, helpers, focus, binary)}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), dummies: binary, gap: shown.gap })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
-        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...zero]}
+        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...helpers.flatMap(({ view: of }) => (of.state === 'shown' && of.kind === 'average' ? Object.keys(of.at) : []))]}
         se={locked.spec.se}
         expected={direction}
         precision={precision}
@@ -245,7 +246,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -402,7 +403,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
@@ -435,10 +436,10 @@ function ShortNames({ text, names }: { text: string; names: string[] }) {
   );
 }
 
-/** The one-line reading, then its row of the results table, then what rule 10 did and the expected sign against the found one. */
+/** The one-line reading, then the rows it is read from, then what rule 10 did and the expected sign against the found one. */
 function Reading({
   run,
-  coef,
+  reads,
   size,
   rescale,
   focus,
@@ -448,7 +449,8 @@ function Reading({
   precision,
 }: {
   run: RunView;
-  coef: ShownCoef;
+  /** The effects the size gives, whose own verdicts these are (5.7). */
+  reads: Read[];
   size: string;
   /** The size's percentage is too large for a number, so the reading names the fix (5.7). */
   rescale: boolean;
@@ -459,53 +461,58 @@ function Reading({
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
 }) {
-  const f = formats(precision);
-  const verdict = conclusionOf(coef);
-  const p = (x: number) => `p ${pText(f.p(x))}`;
-  const hc3 = verdict.followsHc3 ? ' (HC3)' : '';
-  // Without a conclusion the result is neither significant nor not (section 8).
-  const significance =
-    'unavailable' in verdict
-      ? 'the data can’t test it'
-      : verdict.borderline
-        ? 'borderline'
-        : verdict.significant
-          ? `${p(verdict.p)}${hc3}`
-          : `not significant at 5% (${p(verdict.p)}${hc3})`;
-  const line = `${size} · ${significance}${rescale ? `. ${rescaleHint(focus)}` : ''}`;
+  const verdicts = reads.map((read) => ({ read, verdict: conclusionOf(read.effect) }));
+  const reasons = [...new Set(verdicts.flatMap(({ verdict }) => ('unavailable' in verdict ? [verdict.unavailable] : [])))];
+  const isBorderline = ({ effect }: Read) => {
+    const verdict = conclusionOf(effect);
+    return 'borderline' in verdict && verdict.borderline;
+  };
+  const line = `${size} · ${significanceOf(reads, formats(precision).p)}${rescale ? `. ${rescaleHint(focus)}` : ''}`;
+  const say = (text: string) => <Sentence text={text} names={names} />;
   return (
     <div className="result-read">
-      <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : <Sentence text={line} names={names} />}</p>
-      {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
+      <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : say(line)}</p>
+      {reasons.map((why) => (
+        <p key={why} className="small muted">
+          {why}
+        </p>
+      ))}
       <div className="result-row small" role="group" aria-label={`Estimate on ${focus}`}>
-        <CoefTable run={run} focus={focus} only precision={precision} />
+        <CoefTable run={run} focus={focus} only={reads} precision={precision} />
       </div>
       <p className="result-flags small">
-        {'borderline' in verdict && verdict.borderline && (
+        {reads.some(isBorderline) && (
           <span className="result-flag result-warn">
-            <Icon name="alert" small /> Borderline: {seName(se)} and HC3 disagree <InfoLink entry="se" />
+            <Icon name="alert" small /> Borderline{say(whereOf(reads, isBorderline))}: {seName(se)} and HC3 disagree <InfoLink entry="se" />
           </span>
         )}
-        {verdict.followsHc3 && (
+        {verdicts.some(({ verdict }) => verdict.followsHc3) && (
           <span className="result-flag">
             HC3 · under 250 rows <InfoLink entry="se" />
           </span>
         )}
         {expected && (
           <span className="result-flag muted">
-            Expected {signWord(expected)}, found {foundSign(coef.estimate)} <InfoLink entry="question" />
+            Expected {signWord(expected)}, found {say(foundSign(reads))} <InfoLink entry="question" />
           </span>
         )}
       </p>
-      <Teach>
-        {'unavailable' in verdict
-          ? 'The data give the size of this effect, but not the standard error its test needs, so nothing here says whether it differs from zero.'
-          : verdict.borderline
-            ? `${seName(se)} and HC3 disagree at the 5 percent level, so the result is borderline: the conclusion follows HC3, the more cautious one, as decided before you looked.`
-            : verdict.significant
-              ? `The data reject that ${focus} has no effect at the 5 percent level; the interval gives the range of effects the data are consistent with.`
-              : `The data can’t tell this effect from zero at the 5 percent level; the interval shows how large it could still be.`}
-      </Teach>
+      {verdicts.map(({ read, verdict }) => {
+        const where = read.where && ` ${read.where}`;
+        return (
+          <Teach key={read.label}>
+            {say(
+              'unavailable' in verdict
+                ? `The data give the size of this effect${where}, but not the standard error its test needs, so nothing here says whether it differs from zero.`
+                : verdict.borderline
+                  ? `${seName(se)} and HC3 disagree at the 5 percent level${where && ` on the effect${where}`}, so the result is borderline: the conclusion follows HC3, the more cautious one, as decided before you looked.`
+                  : verdict.significant
+                    ? `The data reject that ${focus} has no effect${where} at the 5 percent level; the interval gives the range of effects the data are consistent with.`
+                    : `The data can’t tell this effect${where} from zero at the 5 percent level; the interval shows how large it could still be.`,
+            )}
+          </Teach>
+        );
+      })}
     </div>
   );
 }

@@ -291,9 +291,10 @@ def interval(estimates: np.ndarray, ses: np.ndarray, df: int) -> np.ndarray:
     return np.column_stack([estimates - half, estimates + half])
 
 
-def _columns(fit: Ols) -> list[dict]:
-    """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, t, given = combined(fit, np.eye(fit.x.shape[1]))
+def columns_of(fit: Ols, weights: np.ndarray) -> list[dict]:
+    """The SE, t, p and confidence interval of each row of weights @ coefficients under fit's SEs, or why the data can't
+    give them."""
+    estimates, ses, t, given = combined(fit, weights)
     rows = zip(given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
     return [
         {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit.se)}
@@ -308,11 +309,12 @@ _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elas
 
 
 class Held(NamedTuple):
-    """A term whose coefficient joins the focus's marginal effect with weight prod(factors) * prod(mean(v) ** k)."""
+    """A term whose coefficient joins the focus's effect with weight prod(factors) * prod(mean(v) ** k): more than one
+    adds up where a term does so in several ways."""
 
     term: str
     factors: list[float]  # apart, because their product can leave a double's range where the weight doesn't
-    powers: dict[str, int]
+    powers: dict[str, int]  # under 0 where the effect divides by the mean, as a log's does
 
 
 def opened(
@@ -335,25 +337,82 @@ def opened(
     return a + b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
 
 
+def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> dict[str, ColumnRecipe | TermRecipe]:
+    """The recipes built in Model and the loaded columns' (5.1), by frame name; a set of dummies has no one name."""
+    return columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
+
+
+def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> list[Held]:
+    """The derivative in focus of every other regressor built from it (5.5), by the product rule: one Held for each
+    part of a term that moves with focus. Those are focus itself with all that it is made of, a log of either, a log of
+    that, and for a focus that is a log its level, since one more of the log moves the level by itself."""
+
+    def is_log(name: str) -> bool:
+        return name in built and built[name]["kind"] == "log"
+
+    def over(powers: dict[str, int], divisor: dict[str, int]) -> dict[str, int]:
+        return {v: k for v in powers | divisor if (k := powers.get(v, 0) - divisor.get(v, 0))}
+
+    logged = is_log(focus)
+    scale, makings = opened(built[focus]["inputs"][0] if logged else focus, built)
+
+    def holds(powers: dict[str, int]) -> int:
+        """How many times over a product holds what focus, or its level, is made of."""
+        return min(powers.get(v, 0) // k for v, k in makings.items())
+
+    def moves(powers: dict[str, int], within: tuple[str, ...] = ()) -> list[tuple[int, dict[str, int]]]:
+        """The derivative in focus of a product's log, as the sum of times / divisor over what is found."""
+        found = [(powers[focus], {focus: 1})] if focus in powers else []
+        if focus not in makings and (whole := holds(powers)):
+            found.append((whole, {} if logged else {focus: 1}))
+        for v, k in powers.items():
+            if v != focus and v not in within and is_log(v):
+                inside = moves(opened(built[v]["inputs"][0], built, focus)[1], (*within, v))
+                found += [(k * times, {v: 1} | divisor) for times, divisor in inside]
+        return found
+
+    held = []
+    for term in regressors:
+        if term == focus:
+            continue
+        factors, powers = opened(term, built, focus)
+        if not logged and (whole := holds(powers)):
+            # What focus is made of, put back together: the term is read at focus's own mean and in its units.
+            made = {v: k * whole for v, k in makings.items()}
+            powers = over(powers, made | {focus: made.get(focus, 0) - whole})
+            factors += [1 / factor for factor in scale for _ in range(whole)]
+        held += [Held(term, [times, *factors], over(powers, divisor)) for times, divisor in moves(powers)]
+    return held
+
+
 def mde_form(
     spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
 ) -> tuple[str, list[Held]]:
-    """The minimum detectable effect's unit, and each term built from focus with its weight in focus's derivative,
-    read from the recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
-    built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
-    logged = {name for name, recipe in built.items() if recipe["kind"] == "log"}
-    held = []
-    for term in spec["regressors"]:
-        factors, powers = opened(term, built, focus)
-        k = powers.pop(focus, 0)
-        if term != focus and k:
-            held.append(Held(term, [k, *factors], {focus: k - 1} | powers if k > 1 else powers))
-    return _UNITS[(spec["outcome"] in logged, focus in logged)], held
+    """The minimum detectable effect's unit, and what every term built from focus adds to focus's effect, read from the
+    recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
+    built = built_by_name(recipes, columns)
+    logged = [name in built and built[name]["kind"] == "log" for name in (spec["outcome"], focus)]
+    return _UNITS[(logged[0], logged[1])], built_from(focus, spec["regressors"], built)
+
+
+def interaction_by(
+    spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
+) -> str | None:
+    """The other variable, in the model too, where one product with it is all that moves with focus: the effect is read
+    at that variable's values (5.7). None when focus's effect is read at the averages alone, as beside a product with a
+    power or a product, whose mean isn't the one that what it is made of gives."""
+    built = built_by_name(recipes, columns)
+    terms = {h.term for h in built_from(focus, spec["regressors"], built)}
+    recipe = built.get(terms.pop()) if len(terms) == 1 else None
+    if recipe is None or recipe["kind"] != "interaction" or focus not in recipe["inputs"]:
+        return None
+    by = next((name for name in recipe["inputs"] if name != focus and name in spec["regressors"]), None)
+    return by if by is not None and sum(opened(by, built)[1].values()) == 1 else None
 
 
 def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> tuple[str, str] | None:
     """The two variables focus is the product of, by its recipe built in Model or a loaded column's; else None."""
-    recipe = (columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}).get(focus)
+    recipe = built_by_name(recipes, columns).get(focus)
     return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None
 
 
@@ -373,26 +432,50 @@ def extra_gap(
     return {"term": focus, "of": product[1], "at": product[0]}
 
 
-def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
-    """2.8 times the SE of focus's marginal effect at the means over the estimation sample's rows of the held
-    variables (the coefficient itself when nothing is held), in unit (5.5): it reads the SEs alone, never a
-    coefficient. terms: fit's, in order; se: that SE; at: each held variable's mean, when any is held;
-    percentTooLarge: the percentage is beyond what a float holds, so the effect is in log points of the outcome. Only
-    unavailable, saying why, when the data can't give that SE."""
+def at_means(terms: list[str], rows: pd.DataFrame, focus: str, held: list[Held]) -> tuple[np.ndarray, dict[str, float]]:
+    """The weights on the terms' coefficients, in order, that give focus's effect with every variable held at its mean
+    over rows, the estimation sample's, and those means by variable: focus's coefficient alone when nothing is held."""
+    means = {}
     for h in held:
         absent = [v for v in h.powers if v not in rows.columns]
         if absent:
             raise EngineError(
                 "bad-request", f"The recipe of {h.term} names {listed(absent)}, which the data has no variable called."
             )
-    means = {v: float(rows[v].mean()) for h in held for v in h.powers}
+        for v in h.powers:
+            if not pd.api.types.is_numeric_dtype(rows[v]) or not rows[v].count():
+                raise EngineError(
+                    "bad-request",
+                    f"{v} has no numbers in the rows the model uses, so it has no mean to read {focus}'s effect at.",
+                )
+            means[v] = float(rows[v].mean())
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
         weights[h.term] += raised(h.factors, means, h.powers)
-    _, (se,), _, (given,) = combined(fit, np.array([list(weights.values())]))
+    return np.array(list(weights.values())), means
+
+
+def divided_by_zero(focus: str, means: dict[str, float], held: list[Held]) -> str | None:
+    """Why focus has no effect at the means: it divides by one that is 0, as a log's does."""
+    name = next((v for h in held for v, k in h.powers.items() if k < 0 and means[v] == 0), None)
+    if name is None:
+        return None
+    return f"The mean of {name} is 0, and {focus}'s effect at the averages divides by it, so there is no such effect."
+
+
+def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, held: list[Held]) -> dict:
+    """The SE of focus's effect at the means (at_means) times t(0.975) + t(0.80) at that SE's degrees of freedom, for 80
+    percent power at 5 percent, in unit (5.5): it reads the SEs alone, never a coefficient. terms: fit's, in order; se:
+    that SE; at: each held variable's mean, when any is held; percentTooLarge: the percentage is beyond what a float
+    holds, so the effect is in log points of the outcome. Only unavailable, saying why, when the data can't give that
+    SE or there is no effect at the means."""
+    weights, means = at_means(terms, rows, focus, held)
+    if why := divided_by_zero(focus, means, held):
+        return {"unavailable": why}
+    _, (se,), _, (given,) = combined(fit, weights[None, :])
     if not given:
         return {"unavailable": no_se(fit.se)}
-    detectable = 2.8 * se
+    detectable = (stats.t.isf(0.025, fit.df) + stats.t.isf(0.2, fit.df)) * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:
         unit = "level"
@@ -434,11 +517,11 @@ def estimate(
         raise EngineError("bad-request", f"The variable of interest, {focus}, isn't in the model.")
     f = fit(frame, spec, small_sample=small_sample)
     terms = list(f.sample.exog.columns)
-    slopes = np.eye(len(terms))[1:]
-    estimates, *_ = combined(f.model, np.eye(len(terms)))
-    classical, hc3 = _columns(f.classical), _columns(f.hc3) if f.hc3 is not None else None
+    each = np.eye(len(terms))
+    estimates, *_ = combined(f.model, each)
+    classical, hc3 = columns_of(f.classical, each), columns_of(f.hc3, each) if f.hc3 is not None else None
     coefs = []
-    for i, (term, column) in enumerate(zip(terms, _columns(f.model), strict=True)):
+    for i, (term, column) in enumerate(zip(terms, columns_of(f.model, each), strict=True)):
         beside = classical[i].get("se", classical[i])
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
@@ -459,7 +542,7 @@ def estimate(
         **({"gap": gap} if gap else {}),
         "r2": f.model.r2,
         "adjR2": f.model.adjusted_r2,
-        "f": _overall_f(f, spec["se"], slopes),
+        "f": _overall_f(f, spec["se"], each[1:]),
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
         "mde": mde(

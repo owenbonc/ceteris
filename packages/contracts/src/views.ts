@@ -1,7 +1,7 @@
 // What the UI receives of a run (rule 5): the types have no field for a hidden number until the bridge's reveal(runId).
-import type { Coef, EstimateResult, HelperResult, NoSe, TestResult } from './engine';
+import type { Coef, Effect, EstimateResult, HelperResult, NoSe, TestResult } from './engine';
 
-export type { NoSe };
+export type { Effect, NoSe };
 
 /**
  * hidden: the focus and every term built from it show only their standard errors; fit and their tests are withheld.
