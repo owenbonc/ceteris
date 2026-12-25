@@ -196,7 +196,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
         }

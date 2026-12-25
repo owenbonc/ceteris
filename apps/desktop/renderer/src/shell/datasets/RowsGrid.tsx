@@ -1,10 +1,11 @@
 // A frame's rows as a grid that scrolls inside its card. Only the rows in view are drawn and only their pages are asked
 // of the engine (5.1).
 import type { Cell, FrameKey } from '@ceteris/contracts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { engine } from '../../state';
 import { Skeleton } from '../../ui/card';
 import { formatCount } from '../../ui/format';
+import { Cut } from '../../ui/name';
 import { failureOf, useAskedAgain, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 
@@ -80,6 +81,17 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     setAsks((n) => n + 1);
   });
 
+  // Kept while the rows scroll: each name is cut against every other.
+  const heads = useMemo(
+    () =>
+      columns.map((name) => (
+        <th key={name} scope="col" className="num" title={name} aria-label={name}>
+          <Cut name={name} among={columns} />
+        </th>
+      )),
+    [columns],
+  );
+
   const rows: { index: number; position: number | null; values: (Cell | null)[] | null }[] = [];
   for (let index = first; index < last; index++) {
     const page = pages.get(Math.floor(index / PAGE));
@@ -100,11 +112,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
         <thead>
           <tr aria-rowindex={1}>
             <th scope="col">Row</th>
-            {columns.map((name) => (
-              <th key={name} scope="col" className="num nm" title={name}>
-                {name}
-              </th>
-            ))}
+            {heads}
           </tr>
         </thead>
         <tbody>

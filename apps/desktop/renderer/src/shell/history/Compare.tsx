@@ -207,7 +207,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
         }

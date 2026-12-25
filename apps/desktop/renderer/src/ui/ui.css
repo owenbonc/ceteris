@@ -428,6 +428,26 @@
   color: var(--ink-2);
 }
 
+/* Under 1000px the notes beside a step would leave its tables too little room, so they go under it (section 10). */
+@container work (max-width: 999px) {
+  :has(> .margin) {
+    flex-direction: column;
+  }
+  .margin {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    align-content: start;
+    width: auto;
+    max-height: 30%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: var(--space-3) var(--space-5);
+  }
+  .margin-head {
+    grid-column: 1 / -1;
+  }
+}
+
 /* ---------- the Explanations coin: two faces, flipping on its vertical axis; a transition, so a second press turns it back ---------- */
 .coin {
   width: 32px;
