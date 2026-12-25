@@ -120,7 +120,8 @@ const coef = (term: string, i: number): Coef => {
     p: n(),
     ci: [n(), n()],
     hc3: { se: 0.03 * (i + 1), t: n(), p: n(), ci: [n(), n()] },
-    conclusion: { significant: true, borderline: false, ownSignificant: true },
+    ownSignificant: true,
+    conclusion: { significant: true, borderline: false },
   };
 };
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
@@ -141,8 +142,8 @@ const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest
  * every one releasable and leaves out those released.
  */
 type NoF = Extract<EstimateResult['f'], { unavailable: string }>;
-/** Why the fake refuses a test, or null when it answers it. */
-type Refuse = (payload: Payload<'runTest'>) => EngineFailure | null;
+/** Why the fake refuses a test or a helper, or null when it answers it. */
+type Refuse = (payload: Payload<'runTest'> | Payload<'helper'>) => EngineFailure | null;
 function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse = () => null) {
   const calls: RequestType[] = [];
   const focuses: string[] = [];
@@ -196,6 +197,8 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     },
     helper: (payload) => {
       helperRecipes.push(payload.recipes);
+      const refusal = refuse(payload);
+      if (refusal) throw new EngineError(refusal);
       if (payload.helper.kind === 'gap') return { kind: 'gap', of: 'female', at: 'educ', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] } };
       if (payload.helper.kind === 'logs') return { kind: 'logs', form: 'log-level', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] }, percentTooLarge: true };
       if (payload.helper.kind === 'interaction') {
@@ -1186,6 +1189,39 @@ describe('the project file', () => {
     expect(records.map(([runId]) => runId)).toEqual(['A']);
   });
 
+  it('starts nothing again for a caller that waited on a fit the user stopped, and fits when asked again', async () => {
+    const stopped: EngineFailure = { kind: 'cancelled', message: 'You stopped this.' };
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    const answer = engine.request.bind(engine);
+    const { promise, reject } = Promise.withResolvers<never>();
+    const asked = vi.spyOn(engine, 'request').mockImplementationOnce(() => promise);
+    const waiting = [bridge.estimate(project, 'A'), bridge.estimate(project, 'A'), bridge.test(project, 'A', joint(['exper']))];
+    const settled = Promise.allSettled(waiting);
+    reject(new EngineError(stopped));
+    expect((await settled).map((s) => s.status === 'rejected' && (s.reason as EngineError).failure)).toEqual([stopped, stopped, stopped]);
+    expect(asked).toHaveBeenCalledTimes(1);
+    asked.mockImplementation(answer);
+    expect(await bridge.estimate(project, 'A')).toMatchObject({ visibility: 'hidden' });
+  });
+
+  it('keeps a held run hidden and its hidden test unrecorded when the engine stops or is stopped, and answers it withheld when asked again', async () => {
+    let failure: EngineFailure | null = null;
+    const { bridge, engine, records, looks } = setup({ refuse: () => failure });
+    const project = makeProject([makeRun('A')]);
+    const before = await bridge.estimate(project, 'A');
+    for (const kind of ['cancelled', 'internal'] as const) {
+      failure = { kind, message: 'No answer.' };
+      await expect(bridge.test(project, 'A', joint(['educ', 'exper']))).rejects.toMatchObject({ failure });
+    }
+    expect(await bridge.estimate(project, 'A')).toEqual(before);
+    expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(1);
+    expect(records).toHaveLength(1);
+    expect(looks).toEqual([]);
+    failure = null;
+    expect(await bridge.test(project, 'A', joint(['educ', 'exper']))).toEqual({ state: 'withheld', test: 'joint', terms: ['educ', 'exper'] });
+  });
+
   it('retries a run whose record failed, and holds it only once recorded', async () => {
     let fail = true;
     const { bridge, engine, records } = setup({ record: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
@@ -1299,9 +1335,59 @@ describe('a test the engine refuses', () => {
     await expect(setup({ refuse: () => nothing }).bridge.test(project, 'A', { kind: 'hausman' })).rejects.toMatchObject({ failure: nothing });
   });
 
+  it('says nothing of why while hidden whatever kind of refusal it is, and lists no such test as run', async () => {
+    const { bridge } = setup({ refuse: () => ({ kind: 'collinear', message: why, terms: ['educ', 'educsq'] }) });
+    const view = await bridge.test(makeProject([makeRun('A')]), 'A', joint(['educ', 'educsq']));
+    expect(view).toStrictEqual({ state: 'withheld', test: 'joint', terms: ['educ', 'educsq'] });
+    expect(bridge.refused(view)).toBe(true);
+  });
+
   it('tells the user at once why a test on shown terms was refused', async () => {
     const { bridge, records } = setup({ refuse: () => badRequest });
     await expect(bridge.test(makeProject([makeRun('A')]), 'A', controls)).rejects.toThrow(why);
     expect(records.flatMap(([, { tests }]) => tests)).toEqual([]);
+  });
+});
+
+describe('a helper the engine refuses', () => {
+  const why = 'There is no turning point, because the coefficient on educsq is 0.';
+  const square = { kind: 'quadratic', term: 'educ', square: 'educsq' } as const;
+  const withheld = { state: 'withheld', kind: 'quadratic', terms: ['educ', 'educsq'] };
+
+  it.each(['bad-request', 'no-test'] as const)('reads as withheld while rule 5 hides its terms, with no look and nothing recorded (%s); the reason shows after the look', async (kind) => {
+    const { bridge, looks, records } = setup({ refuse: () => ({ kind, message: why }) });
+    const project = makeProject([makeRun('A')]);
+    await expect(bridge.helper(project, 'A', square)).resolves.toStrictEqual(withheld);
+    expect(await setup().bridge.helper(project, 'A', square)).toStrictEqual(withheld);
+    expect(looks).toEqual([]);
+    expect(JSON.stringify(records)).not.toContain(why);
+    await bridge.reveal('A');
+    await expect(bridge.helper(project, 'A', square)).rejects.toThrow(why);
+  });
+
+  it('reads as withheld on a model whose estimate alone shows, after a change of SE type (rule 10)', async () => {
+    const { bridge } = setup({ refuse: () => ({ kind: 'bad-request', message: why }) });
+    const project = makeProject([makeRun('A'), makeRun('B', { spec: { se: 'HC3' } })]);
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    await expect(bridge.helper(project, 'B', square)).resolves.toStrictEqual(withheld);
+  });
+
+  it('says why at once when its terms show', async () => {
+    const { bridge } = setup({ refuse: () => ({ kind: 'bad-request', message: why }) });
+    await expect(bridge.helper(makeProject([makeRun('A')]), 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).rejects.toThrow(why);
+  });
+
+  it.each([
+    { kind: 'internal', message: 'The engine stopped.' },
+    { kind: 'cancelled', message: 'The engine stopped.' },
+    { kind: 'missing-dataset', message: 'The engine stopped.' },
+    { kind: 'missing-pipeline', message: 'The engine stopped.' },
+  ] as const)('rule 5 hides no failure of the engine itself ($kind): a hidden helper and a hidden test still fail', async (failure) => {
+    const { bridge } = setup({ refuse: () => failure });
+    const smaller = makeRun('S', { spec: { regressors: [...builtFromEduc.filter((t) => t !== 'educsq100'), ...others] } });
+    const project = makeProject([makeRun('A'), smaller]);
+    await expect(bridge.helper(project, 'A', square)).rejects.toThrow('The engine stopped.');
+    await expect(bridge.test(project, 'A', nested(smaller))).rejects.toThrow('The engine stopped.');
   });
 });

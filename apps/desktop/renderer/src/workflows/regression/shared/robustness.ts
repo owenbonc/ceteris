@@ -8,23 +8,29 @@ export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 /** A model's variable of interest with the SE type it was estimated under. */
 export type Judged = { coef: ShownCoef; se: ModelSpec['se'] };
 
-export type RobustnessSummary = { lead: string; rest: string; holds: boolean[] };
+/** holds: each row's answer, null where the data can't give its significance; absent when they can't give the main result's. */
+export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean | null)[] };
 
 /**
  * The summary of the main result's variable of interest against each row's, or null with no rows yet. A row under
- * another SE type is there to show what that type says, so its own p judges it, never HC3's (rule 10's one exception).
+ * another SE type is there to show what that type says, so its own p judges it, never HC3's, given or not (rule 10's one
+ * exception).
  */
 export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSummary | null {
   if (rows.length === 0) return null;
+  if (!('conclusion' in main.coef)) return { lead: 'The main result can’t be tested,', rest: 'so there is no count of the alternatives it holds in' };
   const { significant } = main.coef.conclusion;
-  const holds = rows.map(
-    ({ coef, se }) =>
-      Math.sign(coef.estimate) === Math.sign(main.coef.estimate) && (se === main.se ? coef.conclusion.significant : coef.conclusion.ownSignificant) === significant,
-  );
+  const holds = rows.map(({ coef, se }) => {
+    const own = 'ownSignificant' in coef ? coef.ownSignificant : null;
+    const concluded = 'conclusion' in coef ? coef.conclusion.significant : null;
+    const verdict = se === main.se ? concluded : own;
+    return verdict === null ? null : Math.sign(coef.estimate) === Math.sign(main.coef.estimate) && verdict === significant;
+  });
   const held = holds.filter(Boolean).length;
+  const untested = holds.filter((h) => h === null).length;
   return {
     lead: `Holds in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
-    rest: `same sign, ${significant ? '' : 'not '}significant at 5%`,
+    rest: `${main.coef.estimate === 0 ? 'zero too' : 'same sign'}, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
     holds,
   };
 }

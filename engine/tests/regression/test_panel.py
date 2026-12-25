@@ -65,7 +65,8 @@ def check_table(result: dict, params: pd.Series, covariance: pd.DataFrame, df: i
         half = stats.t.ppf(0.975, df) * se
         close(coef["ci"], [b - half, b + half])
         significant = coef["p"] < 0.05
-        assert coef["conclusion"] == {"significant": significant, "borderline": False, "ownSignificant": significant}
+        assert coef["conclusion"] == {"significant": significant, "borderline": False}
+        assert coef["ownSignificant"] == significant
     slopes = [name for name in params.index if name != "Intercept" and name != "const"]
     b, v = params[slopes].to_numpy(), covariance.loc[slopes, slopes].to_numpy()
     f = b @ np.linalg.solve(v, b) / len(slopes)
@@ -795,8 +796,13 @@ def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
     spec = panel_spec(kind, ["union", "year", "yearsq", *EVENTS])
     ols = spec | {"estimator": {"kind": "ols"}}
     f = pooled.fit(frame, ols, small_sample=False) if kind == "ols" else panel._fitted(frame, spec)
+    names = [*([] if kind == "fe" else ["const"]), *spec["regressors"]]
+    x, y = pd.DataFrame(f.model.x, columns=names), f.model.fitted + f.model.residuals
+    native = sm.OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": f.model.groups})
+    # The constant the unit effects hold counts in fixed effects' correction.
+    scale = native.df_resid / (native.df_resid - 1) if kind == "fe" else 1
     for terms in (EVENTS, ["year", "yearsq"], spec["regressors"]):
-        b, v = f.model.params[terms].to_numpy(), f.model.cov_params().loc[terms, terms].to_numpy()
+        b, v = native.params[terms].to_numpy(), native.cov_params().loc[terms, terms].to_numpy() * scale
         expected = b @ np.linalg.solve(v, b) / len(terms)
         close(answered(kind, frame, spec, {"kind": "joint", "terms": terms})["statistic"], expected)
     result = pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec)

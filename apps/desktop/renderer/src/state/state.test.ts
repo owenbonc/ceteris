@@ -54,7 +54,7 @@ function fakeEngine() {
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
-        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], conclusion: { significant: true, borderline: payload.smallSample === true, ownSignificant: true }, ...hc3 }));
+        const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ownSignificant: true, conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
         const own = spec.estimator.kind === 'ols' ? { adjR2: 1000 } : { panel: { units: 25, rowsPerUnit: [7, 8, 9] as [number, number, number], singletons: 1 } };
         return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, ...own, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
@@ -318,6 +318,7 @@ function fakeMain() {
 let engine: ReturnType<typeof fakeEngine>;
 let main: ReturnType<typeof fakeMain>;
 let restore: Restore;
+let onWait: (waiting: boolean) => void;
 let store: typeof import('./index');
 
 // The hooks read the store as a screen would, outside React.
@@ -336,7 +337,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
   return {
     ...bridge,
     createBridge: (options: Parameters<typeof bridge.createBridge>[0]) => {
-      restore = options.restore;
+      ({ restore, onWait } = options);
       return new bridge.Bridge({ ...options, engine: engine.engine, now: () => lookNow });
     },
   };
@@ -378,6 +379,79 @@ async function ready() {
 const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
+
+describe('an engine that gives no answer', () => {
+  const isInit = (type: string) => type === 'init';
+  const failing = (kind: 'internal' | 'cancelled') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
+  const answering = () => {
+    engine.intercept(() => false, () => Promise.resolve());
+  };
+
+  it('that couldn’t start says so until the next thing that needs it starts it again, and a save then works', async () => {
+    engine.intercept(isInit, failing('internal'));
+    store.engine.start();
+    await vi.waitFor(() => {
+      expect(store.useEngineStatus()).toEqual({ state: 'failed' });
+    });
+    answering();
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    await vi.waitFor(() => {
+      expect(store.useEngineStatus()).toMatchObject({ state: 'ready', versions: { pandas: '3.0.2' } });
+    });
+    await store.actions.saveProject(false);
+    expect(main.sent('project:save')).toMatchObject([{ versions: { pandas: '3.0.2' } }]);
+    expect(engine.of('init')).toHaveLength(1);
+  });
+
+  it('because the user stopped it while it started goes on starting, rather than reading as failed', async () => {
+    let stops = 1;
+    engine.intercept((type) => isInit(type) && stops-- > 0, failing('cancelled'));
+    const seen: string[] = [];
+    store.engine.start();
+    await vi.waitFor(() => {
+      seen.push(store.useEngineStatus().state);
+      expect(seen.at(-1)).toBe('ready');
+    });
+    expect(seen).not.toContain('failed');
+  });
+
+  it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    for (const kind of ['cancelled', 'internal'] as const) {
+      let ends = 1;
+      engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
+      await store.actions.saveProject(false);
+      expect(main.sent('project:save').at(-1)?.analysis).not.toContain('No answer.');
+    }
+    let asked = 0;
+    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
+    await store.actions.saveProject(false);
+    expect(asked).toBe(2);
+    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+  });
+
+  it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const sent: unknown[] = [];
+    engine.intercept((type) => type === 'compareRows', async () => {
+      sent.push(await restore.dataset(file).catch((error: unknown) => error));
+    });
+    await store.actions.addDataset(wage1);
+    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } };
+    expect(sent).toEqual([again, again]);
+    expect(session().project.datasets).toHaveLength(2);
+    expect(await restore.dataset(file)).toEqual(again);
+  });
+
+  it('is waited on while the client says so', () => {
+    store.engine.start();
+    expect(store.useEngineWaiting()).toBe(false);
+    onWait(true);
+    expect(store.useEngineWaiting()).toBe(true);
+    onWait(false);
+    expect(store.useEngineWaiting()).toBe(false);
+  });
+});
 
 describe('starting a project', () => {
   it('lands a dataset and a question on the Data step, the question started as the first estimand (4.1)', async () => {

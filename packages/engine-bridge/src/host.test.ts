@@ -9,7 +9,7 @@ import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { askPanel, automaticRows, rowsLeftOut } from '../../../apps/desktop/renderer/src/workflows/regression/robustness/alternatives';
 import { Bridge } from './bridge';
-import { EngineClient, type Restore, type WorkerLike } from './client';
+import { EngineClient, type EngineError, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
 import { largeFile } from './large-file.test-util';
 
@@ -44,7 +44,7 @@ beforeAll(async () => {
   bootMs = performance.now() - started;
 });
 
-const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
+const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
 
 /** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
@@ -270,7 +270,7 @@ describe('the engine in Pyodide', () => {
       const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
       expect(states).toMatchObject({ exper: 'hidden', expersq: 'hidden', tenure: 'shown', tenursq: 'shown', experbin: 'shown' });
       const expersq = view.coefs.find((c) => c.term === 'expersq');
-      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(expersq).not.toHaveProperty(field);
+      for (const field of ['estimate', 't', 'p', 'ci', 'ownSignificant', 'conclusion']) expect(expersq).not.toHaveProperty(field);
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['expersq'] })).state).toBe('withheld');
       expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('withheld');
@@ -428,7 +428,7 @@ describe('the engine in Pyodide', () => {
       const { project, bridge, view, states } = await estimated(csv, 'educ', 'lwage', ['educ', 'nonwhite', 'educ_nonwhite', 'exper']);
       expect(states).toEqual({ const: 'shown', educ: 'hidden', nonwhite: 'shown', educ_nonwhite: 'hidden', exper: 'shown' });
       const coef = view.coefs.find((c) => c.term === 'educ_nonwhite');
-      for (const field of ['estimate', 't', 'p', 'ci', 'conclusion']) expect(coef).not.toHaveProperty(field);
+      for (const field of ['estimate', 't', 'p', 'ci', 'ownSignificant', 'conclusion']) expect(coef).not.toHaveProperty(field);
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('withheld');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['nonwhite'] })).state).toBe('shown');
@@ -597,6 +597,7 @@ describe('the engine in Pyodide', () => {
       focus: 'rate',
       recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
     });
+    if ('unavailable' in result.mde) throw new Error(result.mde.unavailable);
     expect(result.mde.unit).toBe('level');
     expect(Number.isFinite(Math.expm1(result.mde.value))).toBe(false);
     expect(result.mde.value).toBeCloseTo(2.8 * result.mde.se, 6);
@@ -625,8 +626,8 @@ describe('the engine in Pyodide', () => {
     for (const kind of ['fe', 're'] as const) {
       const result = await engineClient.request('estimate', { ...model(kind), focus: 'union', recipes: {} });
       const union = result.coefs.find((c) => c.term === 'union');
-      if (!('stat' in result.f)) throw new Error('expected an overall F');
-      same([union?.estimate, union?.se, union?.classicalSe, union?.p, result.f.stat, result.r2, result.panel?.unitShare], native[kind]);
+      if (!('stat' in result.f) || !union || !('se' in union) || typeof union.classicalSe !== 'number') throw new Error('expected every SE and an overall F');
+      same([union.estimate, union.se, union.classicalSe, union.p, result.f.stat, result.r2, result.panel?.unitShare], native[kind]);
       expect(result.panel).toMatchObject({ units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 });
       const diagnosed = await engineClient.request('diagnose', { key, spec: model(kind).spec });
       expect(diagnosed.residuals).toHaveLength(4360);
@@ -678,7 +679,7 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('runTest', { key, ...nothing })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
     await expect(engineClient.request('panelShape', { key, panel: { unit: 'nr', time: 'lwage' } })).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'lwage' } });
     const reset = { spec: { outcome: 'lwage', regressors: ['exper'], estimator: { kind: 'ols' as const }, ...byUnit }, smallSample: false, test: { kind: 'reset' as const } };
-    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('too few of the clusters') as string } });
+    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('only with more than 2 clusters') as string } });
   });
 
   it('starts WAGEPAN’s fixed effects run hidden after a look at pooled OLS on the same equation, until its own reveal (rule 5, P2-3)', async () => {
@@ -739,6 +740,44 @@ describe('the engine in Pyodide', () => {
     expect(summary.columns.map((c) => c.unitConstant)).toEqual([true, false]);
   });
 
+  it('gives Check’s studentized residuals exactly in 200,000 rows beside three huge ones', async () => {
+    const engineClient = client(noRestore);
+    let state = 1;
+    const rows = Array.from({ length: 200_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      return { huge: i < 3 ? 1 : 0, y: (i < 3 ? 4.5e10 : 0) + (state % 1001) - 500 };
+    });
+    const bytes = new TextEncoder().encode(['y,huge', ...rows.map(({ y, huge }) => `${String(y)},${String(huge)}`)].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['huge'], estimator: { kind: 'ols' as const }, se: 'classical' as const };
+    const { studentized = [] } = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+
+    // The fit on one dummy is its two groups' means, and their sums are whole numbers a double holds.
+    const groups = [rows.slice(3), rows.slice(0, 3)].map((group) => ({ size: group.length, mean: group.reduce((sum, { y }) => sum + y, 0) / group.length }));
+    const misses = rows.map(({ y, huge }) => ({ residual: y - (groups[huge]?.mean ?? NaN), spare: 1 - 1 / (groups[huge]?.size ?? NaN) }));
+    const ssr = misses.reduce((sum, { residual }) => sum + residual ** 2, 0);
+    const worst = misses.reduce((most, { residual, spare }, i) => {
+      const exact = residual / Math.sqrt((spare * (ssr - residual ** 2 / spare)) / (rows.length - 3));
+      return Math.max(most, Math.abs((studentized[i] ?? NaN) - exact));
+    }, 0);
+    expect(worst).toBeLessThan(1e-6);
+  });
+
+  it('gives Check everything but the studentized residual of a row without which the model fits exactly, with the reason', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 12 }, (_, x) => `${String(2 + 3 * x + (x === 7 ? 5 : 0))},${String(x)}`);
+    const meta = await engineClient.request('loadDataset', { name: 'typo.csv', format: 'csv', bytes: new TextEncoder().encode(['y,x', ...lines].join('\n')) });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['x'], estimator: { kind: 'ols' as const }, se: 'classical' as const };
+    const result = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+    expect(result.studentized?.map((value) => value === null)).toEqual(lines.map((_, x) => x === 7));
+    expect(result.noStudentized).toContain('Without row 8 the model fits every other row exactly, within rounding');
+    expect(result.vif).toEqual([{ term: 'x', value: 1, seFactor: 1 }]);
+    expect(result.influential?.rows).toContain(7);
+    expect(result.cooks?.every(Number.isFinite)).toBe(true);
+  });
+
   it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
@@ -757,6 +796,120 @@ describe('the engine in Pyodide', () => {
     const classical = await engineClient.request('estimate', { ...asked('classical'), focus: 'west', recipes: {} });
     expect(classical.f).toMatchObject({ df: [3, 196], hc3: { kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC3 SEs') as unknown } });
     await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
+  it('estimates a 0/1 outcome that is 0 for everyone in the base region and the south as a difference of exactly 0, the south’s robust and clustered SEs left out with the reason', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 > 1 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')},${String(i % 40)}`);
+    const bytes = new TextEncoder().encode(['member,south,east,west,firm', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'regions.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const asked = (se: 'classical' | 'HC1' | 'cluster') => ({
+      key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash },
+      spec: { outcome: 'member', regressors: ['south', 'east', 'west'], estimator: { kind: 'ols' as const }, ...(se === 'cluster' ? { se, clusterBy: 'firm' } : { se }) },
+      smallSample: true,
+    });
+    const why = (name: string) => ({ unavailable: expect.stringContaining(`There is no ${name} SE, because the outcome doesn't vary`) as unknown });
+    const south = async (se: 'classical' | 'HC1' | 'cluster') => {
+      const { coefs, mde } = await engineClient.request('estimate', { ...asked(se), focus: 'south', recipes: {} });
+      expect(coefs.find((c) => c.term === 'east')).toHaveProperty('conclusion');
+      const coef = coefs.find((c) => c.term === 'south');
+      expect(coef).toMatchObject({ estimate: 0, classicalSe: expect.any(Number) as unknown });
+      expect(coef).not.toHaveProperty('conclusion');
+      return { coef, mde };
+    };
+    expect(await south('HC1')).toMatchObject({ coef: { ...why('HC1'), hc3: why('HC3') }, mde: why('HC3') });
+    expect(await south('classical')).toMatchObject({ coef: { se: expect.any(Number) as unknown, hc3: why('HC3') }, mde: why('HC3') });
+    expect(await south('cluster')).toMatchObject({ coef: why('clustered'), mde: why('clustered') });
+    const logs = await engineClient.request('helper', {
+      ...asked('HC1'),
+      helper: { kind: 'logs', term: 'south' },
+      recipes: { member: { kind: 'log', inputs: ['joined'], params: {} } },
+    });
+    expect(logs).toMatchObject({ effect: { ...why('HC1'), hc3: why('HC3') }, exact: { ...why('HC1'), hc3: why('HC3') } });
+    const zero = { kind: 'linear' as const, combination: [{ term: 'south', weight: 1 }], value: 0 };
+    await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero })).rejects.toThrow('There is no HC1 SE');
+  });
+
+  it('says nothing before the look of a square whose coefficient is 0, then gives its marginal effect and why there is no turning point (rule 5, 5.5)', async () => {
+    const engineClient = client(noRestore);
+    const at = '2026-12-13T00:00:00.000Z';
+    // 40 rows at each x, with 25, 50 and 75 percent ones: a straight line of slope 0.25.
+    const lines = Array.from({ length: 120 }, (_, i) => `${String(Math.floor(i / 3) < 10 * ((i % 3) + 1) ? 1 : 0)},${String(i % 3)}`);
+    const meta = await engineClient.request('loadDataset', { name: 'shares.csv', format: 'csv', bytes: new TextEncoder().encode(['y,x', ...lines].join('\n')) });
+    const terms: TermRecipe[] = [{ id: 'r1', name: 'xsq', kind: 'power', inputs: ['x'], params: { power: 2 } }];
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms });
+    let project = createProject({ id: 'p', name: 'Shares', track: 'data-first', now: at });
+    project = addDataset(project, { dataset: { meta, clean: [], terms, overlap: [], recipeHistory: [], panel: null }, now: at }).project;
+    project = newEstimand(project, { threadId: 't', text: 'Does x raise y?', dataset: meta.hash, now: at }).project;
+    project = editEstimand(project, { threadId: 't', estimand: { text: 'Does x raise y?', outcome: { column: 'y' }, focus: { column: 'x' }, unit: 'person', reading: 'causal', expected: null }, now: at }).project;
+    const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'y', regressors: ['x', 'xsq'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+    project = recordRun(project, { run, clean: [], terms, n: 120, now: at }).project;
+    const appendLook = vi.fn(() => Promise.resolve());
+    const bridge = new Bridge({ engine: engineClient, appendLook, record: () => Promise.resolve() });
+    const square = { kind: 'quadratic', term: 'x', square: 'xsq' } as const;
+    expect(await bridge.helper(project, 'A', square)).toStrictEqual({ state: 'withheld', kind: 'quadratic', terms: ['x', 'xsq'] });
+    expect(appendLook).not.toHaveBeenCalled();
+    await bridge.reveal('A');
+    expect(await bridge.helper(project, 'A', square)).toEqual({
+      state: 'shown',
+      kind: 'quadratic',
+      form: 'level',
+      at: 1,
+      marginal: { estimate: expect.closeTo(0.25, 10) as unknown, se: expect.any(Number) as unknown, ci: expect.any(Array) as unknown, hc3: expect.any(Object) as unknown },
+      turningPoint: { unavailable: 'There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every value of x.' },
+    });
+  });
+
+  it('gives 10,000 rows beside three huge ones the exact F and t, and refuses the F of a copy too near to tell', async () => {
+    const engineClient = client(noRestore);
+    /** Rows 1 to 3 are 1.5e10 above the rest. copy is times the dummy that marks them, plus 1 in the first 1,000 rows. */
+    const asked = async (times: number) => {
+      let state = 1;
+      const lines = Array.from({ length: 10_000 }, (_, i) => {
+        state = (state * 48271) % 2147483647;
+        const huge = i < 3 ? 1 : 0;
+        return `${String(1.5e10 * huge + (state % 1001) - 500)},${String(huge)},${String(times * huge + (i < 1000 ? 1 : 0))}`;
+      });
+      const bytes = new TextEncoder().encode(['y,huge,copy', ...lines].join('\n'));
+      const meta = await engineClient.request('loadDataset', { name: 'huge.csv', format: 'csv', bytes });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      const spec = { outcome: 'y', regressors: ['huge', 'copy'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
+      return { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    };
+    const near = await asked(8);
+    const { coefs } = await engineClient.request('estimate', { ...near, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...near, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. A fit that isn't
+    // refined is up to 5e-6 off in Pyodide, and right natively.
+    const copy = coefs.find((c) => c.term === 'copy');
+    expect(Math.abs((copy && 't' in copy ? copy.t : NaN) + 1.1117553374961286)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['copy'])) - 1.2359999304511309)).toBeLessThan(1e-6);
+    expect(Math.abs((await joint(['huge', 'copy'])) / 6030575527010254 - 1)).toBeLessThan(1e-6);
+
+    await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] } })).rejects.toThrow('vary too little for HC1 SEs');
+  });
+
+  it('gives 10,000 rows whose first eight vary a thousand times more the exact t and F of two near copies', async () => {
+    const engineClient = client(noRestore);
+    let state = 19;
+    const lines = Array.from({ length: 10_000 }, (_, i) => {
+      state = (state * 48271) % 2147483647;
+      const loud = i < 8 ? 1 : 0;
+      return `${String(((state % 1001) - 500) * (loud ? 1000 : 1))},${String(loud)},${String(loud + (i >= 8 && i < 28 ? 2 ** -21 : 0))}`;
+    });
+    const bytes = new TextEncoder().encode(['y,loud,copy', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'loud.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['loud', 'copy'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
+    const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'copy', recipes: {} });
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms } })).statistic;
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these.
+    const copy = coefs.find((c) => c.term === 'copy');
+    expect(Math.abs((copy && 't' in copy ? copy.t : NaN) - 0.4304132530009049)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['copy'])) - 0.18525556835882095)).toBeLessThan(1e-5);
+    expect(Math.abs((await joint(['loud', 'copy'])) - 0.27916965814763967)).toBeLessThan(1e-5);
   });
 
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
@@ -810,6 +963,55 @@ describe('the engine in Pyodide', () => {
       expect(records.at(-1)?.tests).toEqual([{ request: reset, result: { test: 'reset', unavailable: reason } }]);
       expect(await bridge.test(small, 'A', reset)).toEqual({ state: 'shown', test: 'reset', unavailable: reason, terms: [] });
     });
+  });
+
+  it('ends a hidden test in its own words when the engine hits a fault, is stopped or crashes, and never in Python’s, which can hold its number (rule 5, section 8)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let end: (worker: WorkerLike, answer: () => void) => void = () => undefined;
+    class EndingWorker extends InProcessWorker {
+      override postMessage(message: unknown): void {
+        const answer = () => { super.postMessage(message); };
+        if (requestEnvelope.parse(message).type === 'runTest') end(this, answer);
+        else answer();
+      }
+    }
+    const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new EndingWorker(engine) });
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const project = await ceoProject(engineClient, meta);
+    const looks = vi.fn(() => Promise.resolve());
+    const bridge = new Bridge({ engine: engineClient, appendLook: looks, record: () => Promise.resolve() });
+    await bridge.estimate(project, 'A');
+    const failure = () => bridge.test(project, 'A', { kind: 'joint', terms: ['sales', 'roe'] }).then(
+      (view) => view,
+      (error: unknown) => (error as EngineError).failure,
+    );
+
+    py.runPython(`
+from ceteris_engine.regression import refine
+answered = refine.restriction_test
+def broken(*args, **kwargs):
+    raise ValueError(f"no root near {answered(*args, **kwargs)}")
+refine.restriction_test = broken
+`);
+    try {
+      end = (_, answer) => { answer(); };
+      expect(await failure()).toEqual({ kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' });
+    } finally {
+      py.runPython('refine.restriction_test = answered');
+    }
+    const detail = JSON.stringify(logged.mock.calls);
+    expect(detail).toContain('ValueError');
+    expect(detail).toContain('in broken');
+    expect(detail).not.toMatch(/no root near|statistic|\d\.\d{3}/);
+
+    end = () => { engineClient.cancel(); };
+    expect(await failure()).toMatchObject({ kind: 'cancelled', message: expect.stringContaining('You stopped this before the engine answered.') as unknown });
+    end = (worker) => { worker.onerror?.({} as ErrorEvent); };
+    expect(await failure()).toMatchObject({ kind: 'internal', message: expect.stringContaining('The engine stopped before it could answer.') as unknown });
+    expect(looks).not.toHaveBeenCalled();
+
+    end = (_, answer) => { answer(); };
+    expect(await failure()).toEqual({ state: 'withheld', test: 'joint', terms: ['sales', 'roe'] });
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {

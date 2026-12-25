@@ -1,15 +1,21 @@
 // @vitest-environment jsdom
-import { act, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { actions } from '../state';
+import { actions, engine } from '../state';
 import { App } from './App';
 
 vi.mock('./Settings', () => ({
   SettingsScreen: () => {
     throw new Error('The page broke.');
   },
+}));
+
+const bridge = vi.hoisted(() => ({ onWait: (_: boolean): void => undefined, cancel: vi.fn(), request: vi.fn((_: string): Promise<unknown> => new Promise(() => undefined)) }));
+vi.mock('@ceteris/engine-bridge', async (original) => ({
+  ...(await original<typeof import('@ceteris/engine-bridge')>()),
+  createBridge: (options: { onWait: (waiting: boolean) => void }) => Object.assign(bridge, { onWait: options.onWait }),
 }));
 
 test('a step that throws keeps the sidebar and the File menu, and going to another screen shows it', async () => {
@@ -47,6 +53,28 @@ test('both sections show before anything exists: the Groups heading open with no
   expect(side.getByRole('button', { name: 'Groups' }).getAttribute('aria-expanded')).toBe('true');
   expect(side.getByRole('button', { name: 'New group' })).toBeTruthy();
   expect(side.queryAllByRole('button', { name: /project menu|group menu/ })).toEqual([]);
+});
+
+test('a long wait for the engine shows a notice with Stop, over the step and over a dataset being read, until it answers', async () => {
+  cleanup();
+  render(<App />);
+  engine.start();
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
+  act(() => { bridge.onWait(true); });
+  expect(screen.getByText(/hasn’t answered for 10 seconds/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+  expect(bridge.cancel).toHaveBeenCalledOnce();
+
+  let loading: Promise<void> | undefined;
+  await act(async () => {
+    loading = actions.start({ question: '', dataset: { file: { name: 'slow.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });
+    await Promise.resolve();
+  });
+  void loading;
+  // The one Stop is on the cover that hides the step, where the user is looking.
+  expect(screen.getByRole('button', { name: 'Stop' }).closest('.ds-loading')).toBeTruthy();
+  act(() => { bridge.onWait(false); });
+  expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
 });
 
 test('no label anywhere says Open project, Open file or Open saved work: the control is Import project (4.1)', async () => {

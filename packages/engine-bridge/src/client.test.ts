@@ -1,5 +1,5 @@
 import type { RequestEnvelope } from '@ceteris/contracts/engine';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineClient, EngineError, type Restore, type WorkerLike } from './client';
 
 const hash = (c: string) => c.repeat(64);
@@ -41,19 +41,34 @@ const restoreNothing: Restore = {
 
 function client(answer: Answer | null, restore = restoreNothing) {
   const workers: FakeWorker[] = [];
+  const waits: boolean[] = [];
   const engine = new EngineClient({
     restore,
+    onWait: (waiting) => waits.push(waiting),
     spawn: () => {
       const worker = new FakeWorker(answer);
       workers.push(worker);
       return worker;
     },
   });
-  return { engine, workers };
+  return { engine, workers, waits };
 }
 
 const ok = (request: RequestEnvelope, result: unknown) => ({ id: request.id, ok: true, result });
 const fail = (request: RequestEnvelope, kind: string) => ({ id: request.id, ok: false, error: { kind, message: `${kind} happened` } });
+
+/** How each request has ended by now: its failure, or 'waiting', so one left unanswered fails an assertion rather than a timeout. */
+async function outcomes(requests: Promise<unknown>[]): Promise<unknown[]> {
+  const ended: unknown[] = requests.map(() => 'waiting');
+  requests.forEach((request, i) => {
+    request.then(
+      (result) => { ended[i] = result; },
+      (error: unknown) => { ended[i] = (error as EngineError).failure; },
+    );
+  });
+  await new Promise((resolve) => { setImmediate(resolve); });
+  return ended;
+}
 
 describe('EngineClient', () => {
   it('matches each response to its request by id, whatever order they come back in', async () => {
@@ -75,35 +90,182 @@ describe('EngineClient', () => {
     expect((error as EngineError).failure).toEqual({ kind: 'collinear', message: 'educ and educ2 move together.', terms: ['educ', 'educ2'] });
   });
 
-  it('rejects a result that breaks its contract instead of passing it on', async () => {
-    const { engine } = client((request) => ok(request, { ...health, duplicates: -1 }));
-    await expect(engine.request('healthCheck', { key, panel: null })).rejects.toMatchObject({ failure: { kind: 'internal' } });
+  it('tells the user in plain words that an answer broke its contract, and the console what broke, never a value', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { engine } = client((request) => ok(request, { ...health, duplicates: -61.25, constant: 'wage' }));
+    const error: unknown = await engine.request('healthCheck', { key, panel: null }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(EngineError);
+    expect((error as EngineError).failure).toEqual({
+      kind: 'internal',
+      message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.',
+    });
+    const detail = JSON.stringify(logged.mock.calls);
+    expect(detail).toContain('healthCheck');
+    expect(detail).toContain('duplicates');
+    expect(detail).not.toContain('61.25');
   });
 
-  it('refuses a malformed payload before it reaches the engine', async () => {
+  it('tells the user in plain words that the engine hit a fault of its own, and only the console which', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fault = 'ZeroDivisionError\n  File "refine.py", line 88, in restriction_test\n';
+    const { engine, workers } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault } }));
+    expect(await outcomes([engine.request('healthCheck', { key, panel: null })])).toEqual([
+      { kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
+    ]);
+    expect(logged.mock.lastCall?.join(' ')).toContain('healthCheck');
+    expect(logged.mock.lastCall?.join(' ')).toContain(fault);
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
+  });
+
+  it('takes no words of the engine’s own about a fault: an answer that carries some breaks its contract, and neither the user nor the console gets them', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault: 'ValueError', message: 'no root near 61.25' } }));
+    expect(await outcomes([engine.request('healthCheck', { key, panel: null })])).toEqual([
+      { kind: 'internal', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.' },
+    ]);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
+  });
+
+  it('refuses a malformed payload before it reaches the engine, in plain words', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client((request) => ok(request, health));
-    await expect(engine.request('healthCheck', { key: { ...key, dataset: 'wage1' }, panel: null })).rejects.toThrow();
+    await expect(engine.request('healthCheck', { key: { ...key, dataset: '61.25' }, panel: null })).rejects.toMatchObject({
+      failure: { kind: 'internal', message: 'Ceteris couldn’t put this to the engine, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
+    });
+    expect(JSON.stringify(logged.mock.calls)).toContain('dataset');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
     expect(workers.flatMap((w) => w.sent)).toEqual([]);
   });
 
-  it('cancels by restarting the worker: pending requests fail as cancelled and the next one gets a new worker', async () => {
+  it('fails every request in plain words when a message is no answer at all, and starts afresh', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client(null);
-    const pending = engine.request('healthCheck', { key, panel: null });
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
+    workers[0]?.reply({ id: '1', ok: -61.25 });
+    const unread = { kind: 'internal', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
+    expect(await outcomes(pending)).toEqual([unread, unread]);
+    expect(JSON.stringify(logged.mock.calls)).toContain('ok');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
+    expect(workers).toHaveLength(1);
+    void engine.request('init', {});
+    expect(workers).toHaveLength(2);
+  });
+
+  it('stops by restarting the worker at once: every waiting request fails as stopped, and the next goes to the new worker', async () => {
+    const { engine, workers } = client(null);
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
     engine.cancel();
-    await expect(pending).rejects.toMatchObject({ failure: { kind: 'cancelled' } });
-    expect(workers[0]?.terminated).toBe(true);
+    const stopped = { kind: 'cancelled', message: 'You stopped this before the engine answered. To run it again, ask again, or leave this step and come back: your work is kept.' };
+    expect(await outcomes(pending)).toEqual([stopped, stopped]);
+    expect(workers.map((w) => w.terminated)).toEqual([true, false]);
+    expect(workers[1]?.sent).toEqual([]);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
     expect(workers[1]?.sent.map((r) => r.type)).toEqual(['init']);
   });
 
-  it('fails pending requests when the worker dies, and starts a new one for the next', async () => {
+  it('fails every waiting request in plain words when the worker dies, and starts a new one for the next', async () => {
     const { engine, workers } = client(null);
-    const pending = engine.request('healthCheck', { key, panel: null });
-    workers[0]?.onerror?.({ message: 'out of memory' } as ErrorEvent);
-    await expect(pending).rejects.toMatchObject({ failure: { kind: 'internal', message: 'The engine stopped: out of memory' } });
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
+    workers[0]?.onerror?.({ message: 'Uncaught RuntimeError: memory access out of bounds' } as ErrorEvent);
+    expect(workers[0]?.terminated).toBe(true);
+    const stopped = { kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' };
+    expect(await outcomes(pending)).toEqual([stopped, stopped]);
+    expect(workers).toHaveLength(1);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
+  });
+
+  it('keeps its worker when a Stop comes just after the answer, with nothing waiting', async () => {
+    const { engine, workers } = client((request) => ok(request, health));
+    await engine.request('healthCheck', { key, panel: null });
+    engine.cancel();
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
+  });
+
+  it('leaves the new worker alone when the old one’s last messages arrive after it', async () => {
+    const { engine, workers } = client(null);
+    const lost = engine.request('init', {});
+    engine.cancel();
+    await expect(lost).rejects.toMatchObject({ failure: { kind: 'cancelled' } });
+    const pending = engine.request('healthCheck', { key, panel: null });
+    workers[0]?.onerror?.({ message: 'a second failure' } as ErrorEvent);
+    workers[0]?.reply('half a message');
+    const [request] = workers[1]?.held ?? [];
+    if (!request) throw new Error('the request should be sent');
+    workers[1]?.reply(ok(request, health));
+    await expect(pending).resolves.toEqual(health);
+    expect(workers).toHaveLength(2);
+  });
+
+  describe('while a request waits', () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it('says so after 10 seconds without an answer and never ends it itself; the answer takes the word back', async () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      const pending = engine.request('healthCheck', { key, panel: null });
+      vi.advanceTimersByTime(9_999);
+      expect(waits).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(waits).toEqual([true]);
+      vi.advanceTimersByTime(3_600_000);
+      expect(waits).toEqual([true]);
+      expect(workers[0]?.terminated).toBe(false);
+      const [request] = workers[0]?.held ?? [];
+      if (!request) throw new Error('the request should be sent');
+      workers[0]?.reply(ok(request, health));
+      expect(await pending).toEqual(health);
+      expect(waits).toEqual([true, false]);
+      vi.advanceTimersByTime(60_000);
+      expect(waits).toEqual([true, false]);
+    });
+
+    it('says nothing after an answer that came sooner', () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      void engine.request('healthCheck', { key, panel: null });
+      vi.advanceTimersByTime(5_000);
+      const [request] = workers[0]?.held ?? [];
+      if (!request) throw new Error('the request should be sent');
+      workers[0]?.reply(ok(request, health));
+      vi.advanceTimersByTime(60_000);
+      expect(waits).toEqual([]);
+    });
+
+    it('counts from the last answer, not from a request that joins the wait', () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      void engine.request('init', {});
+      vi.advanceTimersByTime(6_000);
+      void engine.request('healthCheck', { key, panel: null });
+      vi.advanceTimersByTime(4_000);
+      expect(waits).toEqual([true]);
+      const [first] = workers[0]?.held ?? [];
+      if (!first) throw new Error('the request should be sent');
+      workers[0]?.reply(ok(first, { versions, loadMs: 2900 }));
+      expect(waits).toEqual([true, false]);
+      vi.advanceTimersByTime(10_000);
+      expect(waits).toEqual([true, false, true]);
+    });
+
+    it('takes the word back when the user stops it or the worker dies', async () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      const stopped = engine.request('init', {});
+      vi.advanceTimersByTime(10_000);
+      engine.cancel();
+      await expect(stopped).rejects.toThrow();
+      expect(waits).toEqual([true, false]);
+      const died = engine.request('init', {});
+      vi.advanceTimersByTime(10_000);
+      workers[1]?.onerror?.({} as ErrorEvent);
+      await expect(died).rejects.toThrow();
+      vi.advanceTimersByTime(60_000);
+      expect(waits).toEqual([true, false, true, false]);
+    });
   });
 
   it('re-sends a lost dataset and then its pipeline from the project, and retries', async () => {

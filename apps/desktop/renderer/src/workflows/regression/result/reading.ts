@@ -1,8 +1,9 @@
 // The one-line reading of the result on the variable of interest (5.7), from what a revealed view carries: the size
-// comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion.
-import type { Estimand, HelperRequest, HelperView, RunView } from '@ceteris/contracts';
+// comes from the engine's helper for it, or its estimate; the significance is the engine's conclusion, or why the data
+// can't give one.
+import type { Estimand, HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
+import { atText, decidingP, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -10,16 +11,23 @@ type About = { request: HelperRequest; view: ShownHelper };
 type Combination = { estimate: number; exact?: { estimate: number } };
 type InteractionEffect = Combination & { at: number };
 
-export type Conclusion = ShownCoef['conclusion'] & {
-  sign: number;
-  /** The p the conclusion follows: HC3's when the run carries the small-sample column, else the model's own. */
-  p: number;
-  followsHc3: boolean;
-};
+type Concluded = Extract<ShownCoef, { conclusion: unknown }>;
+export type Conclusion = { sign: number; followsHc3: boolean } & (
+  | (Concluded['conclusion'] & {
+      /** The p the conclusion follows: HC3's when the run carries the small-sample column, else the model's own. */
+      p: number;
+    })
+  | NoSe
+);
 
 /** Rule 10: a run carries the HC3 column exactly when its conclusion follows HC3 (never a clustered one). */
 export function conclusionOf(coef: ShownCoef): Conclusion {
-  return { sign: Math.sign(coef.estimate), ...coef.conclusion, p: coef.hc3?.p ?? coef.p, followsHc3: coef.hc3 !== undefined };
+  const { hc3 } = coef;
+  const base = { sign: Math.sign(coef.estimate), followsHc3: hc3 !== undefined };
+  if ('conclusion' in coef) return { ...base, ...coef.conclusion, p: decidingP(coef) };
+  if (!('unavailable' in coef)) return { ...base, unavailable: coef.hc3.unavailable };
+  // Neither column may be given: the reason is that of the one the conclusion would follow.
+  return { ...base, unavailable: hc3 && 'unavailable' in hc3 ? hc3.unavailable : coef.unavailable };
 }
 
 const signed = (x: number, format = formatValue) => (x > 0 ? `+${format(x)}` : format(x));
@@ -31,7 +39,7 @@ const SIGN_WORDS: Record<Sign, string> = {
   '?': 'unsure',
 };
 export const signWord = (sign: Sign) => SIGN_WORDS[sign];
-export const foundSign = (estimate: number) => (estimate > 0 ? '+' : estimate < 0 ? '−' : '0');
+export const foundSign = (estimate: number) => (estimate > 0 ? '+' : estimate < 0 ? '−' : 'zero');
 
 export type Size = {
   coef: ShownCoef;
@@ -82,7 +90,8 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binar
   const one = perStep(focus, binary);
   const held = binary ? `${one}, other things equal` : one;
   if (gap) {
-    const extra = (estimate: number) => `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'} at ${gap.at} = 1 than at ${gap.at} = 0`;
+    const extra = (estimate: number) =>
+      `${estimate === 0 ? 'no different' : `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'}`} at ${gap.at} = 1 than at ${gap.at} = 0`;
     const sizes =
       helper?.view.kind === 'interaction' && helper.request.kind === 'interaction'
         ? atEach(helper.view.effects, helper.request, (e) => extra(e.estimate))

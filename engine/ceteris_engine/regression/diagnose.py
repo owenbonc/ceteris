@@ -4,25 +4,15 @@ from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
+from scipy import stats
+from scipy.linalg import solve_triangular
 from statsmodels.graphics.gofplots import ProbPlot
-from statsmodels.stats.diagnostic import het_breuschpagan
-from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
-from .estimate import (
-    Conclusion,
-    Sample,
-    collinear_error,
-    conclusion,
-    follows_hc3,
-    inference_df,
-    ols,
-    sample,
-    wald,
-)
-from .wald import with_powers
+from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
+from .wald import REFIT, corrected, lm_statistic, missed, ols, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -95,16 +85,17 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
 
 
 def _reset(s: Sample, se: str, hc3: bool) -> dict:
-    exog, refused = with_powers(s.endog.to_numpy(), s.exog.to_numpy())
+    exog, refused = with_powers(s.classical._replace(se=se, groups=s.groups))
     if refused:
         raise EngineError("no-test", refused)
     powers = np.eye(2, exog.shape[1], k=exog.shape[1] - 2)
-    model = ols(s.endog, exog, se, s.groups)
+    classical = ols(s.endog.to_numpy(), exog, "classical", None)
+    model = classical._replace(se=se, groups=s.groups)
     return {
         **wald(model, powers, test="reset"),
-        "df": [2, inference_df(model)],
-        "classical": wald(ols(s.endog, exog, "classical", None), powers, test="reset"),
-        **({"hc3": wald(ols(s.endog, exog, "HC3", None), powers, test="reset")} if hc3 else {}),
+        "df": [2, model.df],
+        "classical": wald(classical, powers, test="reset"),
+        **({"hc3": wald(classical._replace(se="HC3"), powers, test="reset")} if hc3 else {}),
     }
 
 
@@ -112,21 +103,22 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     """RESET (powers 2 and 3 of the fitted values, F form, under spec's SE type with the classical F beside it and
     HC3 when follows_hc3), Breusch-Pagan and White's special form (LM, n times the auxiliary R-squared) or
     Jarque-Bera, with a plain-English reading that accounts for sample size and the SEs the conclusion follows. Raises
-    EngineError("no-test") when the data can't give RESET, saying why."""
+    EngineError("no-test") when the data can't give RESET, Breusch-Pagan or White's test, saying why."""
     s = sample(frame, spec)
     hc3 = follows_hc3(spec["se"], small_sample)
-    fit = ols(s.endog, s.exog, "classical", None)
-    fitted, resid = fit.fittedvalues, fit.resid
     if kind == "reset":
         result = _reset(s, spec["se"], hc3)
     elif kind == "jarqueBera":
-        statistic, p, _, _ = jarque_bera(resid)
+        statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
-        # White's special form is Breusch-Pagan's auxiliary regression on the fitted values and their square.
-        regressors = s.exog if kind == "breuschPagan" else np.column_stack([np.ones(len(fitted)), fitted, fitted**2])
-        statistic, p, _, _ = het_breuschpagan(resid, regressors)
-        result = {"statistic": float(statistic), "df": [regressors.shape[1] - 1], "p": float(p)}
+        regressors, refused = white_regressors(s.classical) if kind == "white" else (s.classical.x, None)
+        if refused:
+            raise EngineError("no-test", refused)
+        (statistic, refused), df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        if refused:
+            raise EngineError("no-test", refused)
+        result = {"statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
     verdict = conclusion(result["p"], result.get("hc3"), spec["se"])
     return {
         "test": kind,
@@ -145,40 +137,131 @@ def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
     ]
 
 
+def _vifs(x: np.ndarray) -> np.ndarray:
+    """How many times larger the regressors' correlation makes each slope's variance. x: the constant first."""
+    triangle, *_ = standardized(x)
+    inverse = solve_triangular(triangle, np.eye(len(triangle)))
+    return ((triangle[1:] ** 2).sum(axis=0) * (inverse**2).sum(axis=1))[1:]
+
+
+class _Without(NamedTuple):
+    """What a fit to every row but one says of that row."""
+
+    gap: float
+    spare: float
+    ssr: float
+    rounding: float
+    level_rounding: float
+
+
+def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
+    others = np.delete(y, row)
+    fit = ols(others, np.delete(x, row, axis=0), "classical", None)
+    own = solve_triangular(fit.triangle, x[row], trans="T")
+    own += solve_triangular(fit.triangle, missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    # Cook's distance divides by what the row's leverage leaves of 1, so it can be large while this is next to nothing.
+    scaled = (y[row] - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
+    # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
+    # basis by up to 1e4 times what it does with every row.
+    fit, turn = corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
+    own = solve_triangular(turn, own, trans="T")
+    return _Without(
+        gap=y[row] - fit.level - own @ fit.effects,
+        spare=1 / (1 + own @ own),
+        ssr=fit.residuals @ fit.residuals,
+        rounding=np.finfo(float).eps * fit.length,
+        level_rounding=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(others)),
+    )
+
+
+class _Influence(NamedTuple):
+    studentized_with_row: np.ndarray
+    studentized_without_row: list[float | None]
+    no_studentized: str | None  # why some rows have none
+    cooks: np.ndarray
+
+
+def _influence(s: Sample) -> _Influence:
+    """A row has no studentized residual estimated without it when the model fits every other row exactly, within
+    rounding, or rounding leaves that unsure (section 8)."""
+    fit, y = s.classical, s.endog.to_numpy()
+    n, k = fit.x.shape
+    residuals, spare = fit.residuals, 1 - fit.leverage
+    ssr = residuals @ residuals
+    gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
+    ssr_without_row = ssr - gaps * residuals
+    exact, unsure = [], []
+    # With one degree of freedom every row leaves an exact fit, and only its leverage says whether to fit again.
+    near = spare if fit.df == 1 else np.minimum(ssr_without_row / ssr, spare)
+    for i in np.flatnonzero(near < REFIT):
+        without = _without(fit.x, y, i)
+        gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
+        length = np.sqrt(without.ssr)
+        # Up to 1e6 times the fit's rounding plus 1e5 times the level's, the studentized residual can be over 1e-5 off.
+        if length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
+            exact.append(i)
+        elif length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
+            unsure.append(i)
+    if fit.df == 1:
+        none = np.ones(n, dtype=bool)
+        why = [
+            f"The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, and "
+            "there is no such standard deviation."
+        ]
+    else:
+        none = np.isin(np.arange(n), exact + unsure)
+        endings = (
+            " the model fits every other row exactly, within rounding, so there is no such standard deviation.",
+            ", rounding leaves it unsure how far the model is from fitting every other row exactly, so that standard "
+            "deviation would be a guess.",
+        )
+        why = [
+            f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(s.exog.index[rows].tolist())}{ending}"
+            for rows, ending in zip((exact, unsure), endings, strict=True)
+            if rows
+        ]
+    scaled = gaps * np.sqrt(spare)
+    with_row = scaled / np.sqrt(ssr / fit.df)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        without_row = scaled / np.sqrt(ssr_without_row / (fit.df - 1))
+    return _Influence(
+        with_row,
+        [None if gone else value for gone, value in zip(none, without_row.tolist(), strict=True)],
+        " ".join(
+            ["A studentized residual is the row's residual in standard deviations estimated without that row.", *why]
+        )
+        if why
+        else None,
+        with_row**2 * (1 - spare) / spare / k,
+    )
+
+
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Residuals against fitted values with their skewness and kurtosis, Q-Q points of the studentized residuals,
     VIF per term with its square root (how many times wider the SE is), the most correlated pairs of regressors,
     leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
-    Cook's distance is above 4/n (5.6)."""
+    Cook's distance is above 4/n (5.6). noStudentized: why some rows' studentized residual is None."""
     s = sample(frame, spec)
-    fit = ols(s.endog, s.exog, "classical", None)
-    influence = fit.get_influence()
-    qq = ProbPlot(influence.resid_studentized_internal)
-    exog = s.exog.to_numpy()
+    influence, fit = _influence(s), s.classical
+    qq = ProbPlot(influence.studentized_with_row)
     rows = s.exog.index.tolist()
-    cooks = influence.cooks_distance[0]
+    cooks = influence.cooks
     cutoff = 4 / len(cooks)
-    _, _, skewness, kurtosis = jarque_bera(fit.resid)
+    _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    vifs = {term: float(variance_inflation_factor(exog, i)) for i, term in enumerate(s.exog.columns) if term != "const"}
-    infinite = [term for term, vif in vifs.items() if not np.isfinite(vif)]
-    if infinite:
-        # Collinear within rounding though sample's exact check passed; a lone one is named with its nearest partner.
-        if len(infinite) == 1:
-            nearest = max((term for term in terms if term not in infinite), key=vifs.__getitem__)
-            infinite = sorted([*infinite, nearest], key=terms.index)
-        raise collinear_error([infinite])
+    vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
-        "fitted": fit.fittedvalues.tolist(),
-        "residuals": fit.resid.tolist(),
-        "leverage": influence.hat_matrix_diag.tolist(),
+        "fitted": fit.fitted.tolist(),
+        "residuals": fit.residuals.tolist(),
+        "leverage": fit.leverage.tolist(),
         "cooks": cooks.tolist(),
-        "studentized": influence.resid_studentized_external.tolist(),
+        "studentized": influence.studentized_without_row,
         "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
         "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
         "pairs": closest_pairs(s.exog[terms].corr()),
+        **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

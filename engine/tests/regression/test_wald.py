@@ -1,6 +1,6 @@
 """When a Wald F can be computed: the engine's rule and the exported script's, judged against exact rational arithmetic
-on seeded designs (exact.py), of OLS, fixed effects and random effects. TOLERANCE and the envelope state the rule's
-promise."""
+on seeded designs (exact.py), of OLS, fixed effects and random effects. TOLERANCE and the envelopes say what holds on
+those designs, run natively: they are measured, not proved."""
 
 from collections.abc import Callable
 from typing import NamedTuple
@@ -8,18 +8,37 @@ from typing import NamedTuple
 import numpy as np
 import pandas as pd
 import pytest
-from exact import SE_TYPES, Design, Exact, designs, transformed
+from exact import (
+    SE_TYPES,
+    Design,
+    Exact,
+    designs,
+    far_designs,
+    few_cluster_designs,
+    leaning_designs,
+    panel_designs,
+    still_designs,
+)
 
 from ceteris_engine import EngineError
-from ceteris_engine.export import export_python
-from ceteris_engine.regression.estimate import Sample, estimate, ols, wald
-from ceteris_engine.regression.panel import _results
+from ceteris_engine.regression.estimate import estimate, ols, sample, wald
+from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, panel_ols, wald_f
 
-# Every F given is this close to the exact one: relative, or absolute for an F below 1.
-TOLERANCE = 1e-5
+# Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
+# vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
+TOLERANCE, NOISY_TOLERANCE = 1e-5, 2e-3
 # The F is given whenever the exact one exists and the condition number of the regressors (centered and scaled) times
-# the ratio of the outcome's SD to the smallest residual SD is below this.
+# the ratio of the outcome's SD to the smallest residual SD is below this, on up to a million rows, unless the scores of
+# a few clusters nearly cancel.
 ENVELOPE = 1e7
+# With those too, it is given whenever Exact.f_difficulty is below this: that counts that an SE then stands for a
+# residual SD far below the rows' own.
+FULL_ENVELOPE = 8e8
+# And with few clusters it is left out from here.
+REFUSED_FROM = 2e9
+# HC2 and HC3 divide by 1 less a row's leverage, and rounding grows with that. Inside ENVELOPE one of theirs that exists
+# may be left out once Leaning.leans passes this.
+LEANING_ENVELOPE = 9e9
 # Random effects under clustered SEs promise less: this bound, and only while every row keeps this share of its unit's
 # average. Beside a group whose outcome never changes, their SEs shrink with the square of that share.
 CLUSTERED_RE_ENVELOPE, CLUSTERED_RE_KEEP = 1e5, 0.01
@@ -32,7 +51,6 @@ class Judged(NamedTuple):
     exact: float | None
     difficulty: float  # what the envelope bounds
     spare: float  # 1 less the largest leverage: at 0, HC2 and HC3 divide zero by zero
-    left: int  # the error variance's degrees of freedom
 
     @property
     def few(self) -> bool:
@@ -53,37 +71,20 @@ class Judged(NamedTuple):
 type Answer = float | str  # the F, or the reason there is none
 
 
-def _condition(design: Design) -> float:
-    """Of what the model fits, its columns net of the constant and scaled."""
-    x = design.x - design.x.mean(axis=0)
-    if design.keep is not None:
-        x, constant = transformed(x, design.groups, design.keep), design.keep
-        if constant.any():
-            x = x - np.outer(constant, constant @ x / (constant @ constant))
-    return np.linalg.cond(x / np.linalg.norm(x, axis=0))
-
-
 @pytest.fixture(scope="module")
 def judged() -> list[Judged]:
     cases = []
-    for design in designs(EACH):
+    for design in [*designs(EACH), *panel_designs(EACH)]:
         exact = Exact(design)
-        difficulty = _condition(design) * design.spread
         spare = min(int(v) / exact.det for v in exact.spare)
         types = SE_TYPES if design.keep is None else ["classical", "cluster"]
-        cases += [Judged(design, se, exact.f(se), difficulty, spare, exact.left) for se in types]
+        cases += [Judged(design, se, exact.f(se), design.difficulty, spare) for se in types]
     return cases
 
 
 def engine_f(case: Judged) -> Answer:
-    d = case.design
     try:
-        if d.keep is None:
-            results, restrictions = ols(d.y, _exog(d), case.se, d.groups), d.restrictions
-        else:
-            y, x, restrictions = _panel_data(d)
-            results = _results(Sample(y, x, d.groups, {}), d.keep, case.se, left=case.left, df=d.groups.max())
-        return wald(results, restrictions, d.values)["statistic"]
+        return wald(*_fitted(case, {"ols": ols, "panel_ols": panel_ols}), case.design.values)["statistic"]
     except EngineError as refused:
         assert refused.kind == "no-test"
         return refused.message
@@ -91,25 +92,18 @@ def engine_f(case: Judged) -> Answer:
         return np.nan  # a rule that breaks on infinite scores gave an undefined F
 
 
-def _panel_data(design: Design) -> tuple[pd.Series, pd.DataFrame, np.ndarray]:
-    """The outcome, the regressors and the restrictions on them, without the constant fixed effects doesn't have."""
-    x = pd.DataFrame(_exog(design), columns=["const", *map(str, range(design.x.shape[1]))])
-    if design.keep.any():
-        return pd.Series(design.y), x, design.restrictions
-    return pd.Series(design.y), x.drop(columns="const"), design.restrictions[:, 1:]
+def _fitted(case: Judged, given: dict) -> tuple[Ols, np.ndarray]:
+    """The model as given's functions fit it, and the restrictions, without the constant fixed effects doesn't have."""
+    d = case.design
+    if d.keep is None:
+        return given["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions
+    own = slice(None) if d.keep.any() else slice(1, None)
+    fit = given["panel_ols"](d.y, _exog(d)[:, own], d.groups, d.keep)
+    return fit._replace(se=case.se), d.restrictions[:, own]
 
 
 def _exog(design: Design) -> np.ndarray:
     return np.column_stack([np.ones(len(design.y)), design.x])
-
-
-@pytest.fixture(scope="module")
-def script() -> dict:
-    """The names an exported script defines before its first run."""
-    empty = {"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
-    names = {"__file__": __file__, "__name__": "analysis"}
-    exec(compile(export_python(empty), "analysis.py", "exec"), names)
-    return names
 
 
 @pytest.fixture(scope="module", params=["engine", "script"])
@@ -119,14 +113,8 @@ def f_of(request) -> Callable[[Judged], Answer]:
     script = request.getfixturevalue("script")
 
     def script_f(case: Judged) -> Answer:
-        d = case.design
         try:
-            if d.keep is None:
-                results, restrictions = script["ols"](d.y, _exog(d), case.se, d.groups), d.restrictions
-            else:
-                y, x, restrictions = _panel_data(d)
-                results = script["panel_ols"](y, x, d.groups, d.keep, case.se, case.left, d.groups.max())
-            result = script["wald_or_why"](results, restrictions, d.values)
+            result = script["wald_or_why"](*_fitted(case, script), case.design.values)
         except np.linalg.LinAlgError:
             return np.nan
         return result["unavailable"] if "unavailable" in result else result["statistic"]
@@ -176,8 +164,185 @@ def test_clusters_are_too_few_exactly_when_the_tested_effects_are_as_many(answer
     assert not _named([(case, few) for case, few in said if few != case.few])
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_with_few_clusters_every_f_is_the_exact_one_and_given_inside_the_full_envelope_and_not_far_past_it(
+    script, name
+):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    wrong, refused = [], 0
+    for design in few_cluster_designs(500):
+        exact = Exact(design)
+        fit = given["ols"](design.y, _exog(design), "cluster", design.groups)
+        f, exact_f = given["wald_f"](fit, design.restrictions, design.values), exact.f("cluster")
+        difficulty = exact.f_difficulty("cluster", design)
+        refused += f is None
+        off = f is not None and abs(f - exact_f) > TOLERANCE * max(exact_f, 1)
+        if off or (difficulty < FULL_ENVELOPE if f is None else difficulty > REFUSED_FROM):
+            wrong.append((f, exact_f, difficulty, design.difficulty))
+    assert 20 < refused < 480
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_sound_f_of_a_million_rows_is_given_up_to_the_envelope(script, name):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    rng = np.random.default_rng(1)
+    a, b, y = rng.normal(size=(3, 1_000_000))
+    x = np.column_stack([np.ones(len(y)), a, a + 2.1 / ENVELOPE * b])
+    for se in ("classical", "HC1", "HC3", "cluster"):
+        fit = given["ols"](y, x, se, np.arange(len(y)) // 10)
+        assert 0.9 * ENVELOPE < fit.condition < ENVELOPE
+        assert given["wald_f"](fit, np.eye(3)[1:]) is not None, se
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_no_f_of_a_near_copy_is_off_however_many_the_rows(script, name):
+    """A copy that is off by a whole number over 2**35 is one exactly, so its F is that of the whole number."""
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        a, apart = rng.integers(-8, 9, (2, 200_000)).astype(float)
+        y = a + rng.normal(size=len(a))
+        near, exact = (
+            given["wald_f"](given["ols"](y, np.column_stack([np.ones(len(a)), a, b]), "classical", None), np.eye(3)[2:])
+            for b in (a + apart / 2**35, apart)
+        )
+        assert near is None or abs(near - exact) <= TOLERANCE * max(exact, 1)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("seed", [1, 27, 61, 78])
+def test_past_the_envelope_an_f_of_a_few_noisy_rows_beside_a_near_copy_is_still_close(script, name, seed):
+    """The worst seeds of 80, fitted from a frame as the app does: how the regressors lie in memory moves the
+    rounding."""
+    rng, rows = np.random.default_rng([14, 10_000, seed]), 10_000
+    shuffled = rng.integers(2)
+    m, q = int(rng.choice([3, 4, 8, 16])), int(rng.choice([8, 20, 40, 200, 2000]))
+    sd, i = np.round(10.0 ** rng.uniform(3, 8)), np.arange(rows)
+    noisy, near = i < m, (i >= m) & (i < m + q)
+    y = rng.integers(-500, 501, rows) * np.where(noisy, sd, 1)
+    difficulty = 10.0 ** rng.uniform(5.7, 9.2)
+    gap = y.std() / rng.integers(-500, 501, 99).std() * np.sqrt(m / q) / difficulty
+    gap = max(1, round(min(1, gap) * 2**40)) / 2**40
+    x = np.column_stack([noisy, noisy + gap * near, (i >= m + q) & (i < m + 3 * q)]) * 1.0
+    if shuffled:
+        order = rng.permutation(rows)
+        x, y = x[order], y[order]
+    frame, regressors = pd.DataFrame(x, columns=["noisy", "copy", "calm"]).assign(y=y), ["noisy", "copy", "calm"]
+    if name == "script":
+        fit, f_of = script["fit"](frame, "y", regressors, "HC1").model, script["wald_f"]
+    else:
+        f_of = wald_f
+        fit = sample(frame, {"outcome": "y", "regressors": regressors, "se": "HC1"}).classical._replace(se="HC1")
+    past = 0
+    for restrictions in (np.eye(4)[1:], *np.eye(4)[1:, None]):
+        design = Design("noisy", y, x, i, restrictions, np.zeros(len(restrictions)), 1.0)
+        exact = Exact(design)
+        f, exact_f, difficulty = f_of(fit, restrictions), exact.f("HC1"), exact.f_difficulty("HC1", design)
+        past += f is not None and difficulty > ENVELOPE
+        assert difficulty > FULL_ENVELOPE if f is None else abs(f - exact_f) <= NOISY_TOLERANCE * max(exact_f, 1)
+    assert past
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_model_of_over_a_thousand_coefficients_fits_whatever_its_number_of_rows(script, name):
+    rng = np.random.default_rng(1)
+    x = np.column_stack([np.ones(3073), rng.normal(size=(3073, 1099))])
+    fit = (script if name == "script" else {"ols": ols})["ols"](rng.normal(size=3073), x, "classical", None)
+    assert np.abs(fit.basis.T @ fit.basis - np.eye(1100)).max() < 1e-12
+    assert np.abs(fit.basis @ fit.triangle - x).max() < 1e-12
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("rows", [10_000, 100_000])
+def test_the_basis_holds_the_regressors_to_a_doubles_precision_whatever_the_number_of_rows(script, name, rows):
+    """Dummies in order, where the QR of all rows at once, or of 1,024, or of the blocks' triangles, loses digits."""
+    group = np.minimum(np.arange(rows) // 38, 3)
+    x = np.column_stack([np.ones(rows), group == 1, (group == 1) + (group == 2) / 2**26, group == 3])
+    basis, triangle, _, means = (script if name == "script" else {"orthonormal": orthonormal})["orthonormal"](x)
+    centered = x - means
+    lost = np.linalg.norm(centered - basis @ triangle, axis=0) / np.linalg.norm(centered, axis=0)
+    assert lost.max() < 4e-15
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("se", ["classical", "HC1"])
+@pytest.mark.parametrize(("rows", "in_order"), [(20_000, True), (200_000, True), (200_000, False)])
+def test_rounding_never_grows_with_the_rows_of_a_raw_year_and_its_powers(script, name, se, rows, in_order):
+    """Rows over the six years from 1980, in order or not: their square and cube are nearly collinear, and the same
+    model on the centered year is not."""
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
+    year = 1980.0 + np.arange(rows) % 6
+    year = np.sort(year) if in_order else year
+    y = np.random.default_rng(13).normal(size=len(year))
+
+    def f(year: np.ndarray) -> float:
+        fit = given["ols"](y, np.column_stack([year**power for power in range(4)]), se, None)
+        return given["wald_f"](fit, np.eye(4)[3:])
+
+    assert f(year) == pytest.approx(f(year - 1982.5), rel=1e-6)
+
+
 def test_no_f_is_ever_infinite_or_undefined(answers):
     assert not _named([(case, f) for case, f in answers if not isinstance(f, str) and not np.isfinite(f)])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_slope_whose_robust_se_is_exactly_zero_has_no_se_t_or_f_beside_a_row_of_leverage_near_1(script, name):
+    given, seen = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}, []
+    for design in still_designs(200):
+        exact = Exact(design)
+        spare = min(int(v) / exact.det for v in exact.spare)
+        for se in ("HC0", "HC1", "HC2", "HC3"):
+            assert exact.f(se) is None
+            fit = given["ols"](design.y, _exog(design), se, None)
+            _, _, (told, *_) = given["combined"](fit, design.restrictions)
+            seen.append((spare, se, given["wald_f"](fit, design.restrictions), told))
+    assert sum(1e-8 < spare < 1e-6 for spare, _, _, _ in seen) > len(seen) / 2
+    assert not [case for case in seen if case[2] is not None or case[3]]
+
+
+class Leaning(NamedTuple):
+    design: Design
+    se: str
+    f: float
+    ses: np.ndarray
+    leans: float  # the condition number plus root n, times root n and the design's spread, over 1 less the leverage
+
+
+@pytest.fixture(scope="module")
+def leaning() -> list[Leaning]:
+    cases = []
+    for design in [*leaning_designs(150), *far_designs(300)]:
+        exact = Exact(design)
+        spare = min(int(v) / exact.det for v in exact.spare)
+        if design.difficulty >= ENVELOPE or spare < 2e-8:
+            continue
+        for se in SE_TYPES if design.family == "leaning" else ("HC2", "HC3"):
+            root = len(design.y) ** 0.5
+            leans = (design.condition + root) * root * design.spread / spare if se in ("HC2", "HC3") else 0
+            cases.append(Leaning(design, se, exact.f(se), np.sqrt(exact.variances(se).astype(float)), leans))
+    return cases
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_beside_a_row_of_leverage_near_1_every_f_and_its_ses_are_the_exact_ones_and_given_in_their_envelope(
+    leaning, script, name
+):
+    given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "combined": combined}
+    wrong, seen = [], {"given": 0, "refused": 0}
+    for design, se, exact_f, exact_ses, leans in leaning:
+        fit = given["ols"](design.y, _exog(design), se, design.groups)
+        f = given["wald_f"](fit, design.restrictions, design.values)
+        _, ses, sound = given["combined"](fit, design.restrictions)
+        off = np.abs(ses / exact_ses - 1).max()
+        seen["refused" if f is None else "given"] += leans > LEANING_ENVELOPE
+        if leans < LEANING_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1) or off > TOLERANCE:
+            wrong.append((design.family, len(design.y), se, f, exact_f, off, leans))
+        if leans < LEANING_ENVELOPE and not sound.all():
+            wrong.append((design.family, len(design.y), se, "no SE", ses, exact_ses, leans))
+    assert not wrong, (len(wrong), wrong[:3])
+    assert min(seen.values()) > 50, seen
 
 
 @pytest.mark.parametrize("se", SE_TYPES)
@@ -229,15 +394,22 @@ def test_two_groups_of_one_outcome_each_give_no_f_beside_groups_whose_sds_differ
             wald(ols(y, x, se, None), np.eye(4)[1:])
 
 
+DUMMIES = "the outcome is the same for everyone in two of the groups dummies mark, or "
+FAR = ", or one row lies so far from the others that rounding leaves too little of an {} F to trust"
+CODE = ", or one row holds a typo or a missing-value code such as 999999"
+
+
 @pytest.mark.parametrize(
-    ("se", "name", "example"),
+    ("se", "name", "far", "example", "code"),
     [
-        ("classical", "classical", ""),
-        ("cluster", "clustered", "the outcome is the same for everyone in two of the groups dummies mark, or "),
-        ("HC3", "HC3", "the outcome is the same for everyone in two of the groups dummies mark, or "),
+        ("classical", "classical", "", "", ""),
+        ("cluster", "clustered", "", DUMMIES, ""),
+        ("HC1", "HC1", "", DUMMIES, ""),
+        ("HC2", "HC2", FAR.format("HC2"), DUMMIES, CODE),
+        ("HC3", "HC3", FAR.format("HC3"), DUMMIES, CODE),
     ],
 )
-def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name, example):
+def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name, far, example, code):
     rng = np.random.default_rng(1)
     a = rng.normal(size=60)
     # Under every SE type an F of near copies this close is rounding.
@@ -246,9 +418,37 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
         wald(ols(a + rng.normal(size=60), x, se, np.arange(60) // 3), np.eye(3)[1:])
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
-        f"The outcome or these terms vary too little for {name} SEs to test them, as when {example}one term is almost "
-        "an exact combination of others."
+        f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}one term is "
+        f"almost an exact combination of others{code}."
     )
+
+
+def _no_f_of_every_slope(name: str, script: dict, fit: Ols) -> list[str]:
+    """Why there is no joint F of every slope, and no overall one."""
+    slopes = np.eye(fit.x.shape[1])[1:]
+    given = script if name == "script" else {"wald": wald, "no_f": no_f}
+    with pytest.raises((EngineError, script["NoTest"])) as raised:
+        given["wald"](fit, slopes)
+    return [str(raised.value), given["no_f"]("overall", fit.se)]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_missing_hc3_f_names_a_row_too_far_out_and_groups_that_never_vary(wooldridge_data, script, name):
+    columns = ["cototinc", "lines", "cosign", "price", "typur"]
+    loans = wooldridge_data("loanapp")[columns].dropna().to_numpy(dtype=float)
+    assert np.sort(loans[:, 1])[-2:] == pytest.approx([55, 999_999.4], abs=0.1)
+    group = np.repeat(np.arange(4), 50)
+    dummies = (group[:, None] == [1, 2, 3]) * 1.0
+    outcome = np.select([group == 0, group == 1], [15.1, 18.3], np.random.default_rng(6).normal(size=200))
+    far, still = (
+        (script if name == "script" else {"ols": ols})["ols"](y, np.column_stack([np.ones(len(y)), x]), "HC3", None)
+        for y, x in ((loans[:, 0], loans[:, 1:]), (outcome, dummies))
+    )
+    assert far.condition < 1.1 and far.leverage.max() > 1 - 1e-6 and still.leverage.max() < 0.05
+    for why in _no_f_of_every_slope(name, script, far):
+        assert FAR.format("HC3") in why and CODE in why
+    for why in _no_f_of_every_slope(name, script, still):
+        assert DUMMIES in why
 
 
 def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_beside_a_group_that_never_changes(f_of):
@@ -260,7 +460,7 @@ def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_
         y = np.where(units % 3 < 2, rng.normal(size=36), 0)
         design = Design("fixed group", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0, np.full(36, keep))
         exact = Exact(design)
-        f = f_of(Judged(design, "cluster", exact.f("cluster"), 1.0, 1.0, exact.left))
+        f = f_of(Judged(design, "cluster", exact.f("cluster"), 1.0, 1.0))
         if isinstance(f, str):
             assert f.startswith("The outcome or these terms vary too little for clustered SEs to test them")
             left_out += 1
@@ -282,5 +482,5 @@ def test_a_panel_f_is_the_exact_one_beside_levels_1e12_times_the_changes(f_of, s
     keep = share / np.sqrt(np.bincount(units))[units]
     design = Design("levels", y, 1e12 + x, units, np.eye(3)[1:], np.zeros(2), 1.0, keep)
     exact = Exact(design)
-    f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0, exact.left))
+    f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0))
     assert f == pytest.approx(exact.f(se), rel=TOLERANCE)

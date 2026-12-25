@@ -34,6 +34,7 @@ import {
   listed,
   seName,
   termsOf,
+  testsUnderWideTable,
   useHidden,
   useRunTests,
   type Ask,
@@ -521,6 +522,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           footer={
             <Helpers
               helpers={helpers}
+              seType={shown.seType}
               binary={binary}
               level={levelName}
               onAt={(request, next) => {
@@ -634,6 +636,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           </DndContext>
           {estimated && (
             <div
+              ref={testsUnderWideTable}
               className={entering ? 'model-results model-enter' : 'model-results'}
               onAnimationEnd={() => {
                 setEntering(false);
@@ -687,7 +690,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
                 : runNow.se === 'classical'
                   ? 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
-              {runNow.se !== 'cluster' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+              {runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
               <InfoLink entry="se" />
             </Teach>
           )}
@@ -782,7 +785,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (

@@ -256,9 +256,12 @@ def test_a_result_holding_a_non_finite_number_is_refused_naming_its_term_in_word
     }
 
 
-def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, monkeypatch):
+def test_an_unexpected_failure_keeps_the_id_and_says_what_failed_and_where_but_never_the_errors_text(
+    data_modules, monkeypatch
+):
     def broken(*_, **__):
-        raise ZeroDivisionError("division by zero")
+        coefficient = 61.25
+        raise ZeroDivisionError(f"can't divide by {coefficient}")
 
     monkeypatch.setattr(estimate, "estimate", broken)
     dataset = load()
@@ -267,14 +270,29 @@ def test_an_unexpected_failure_keeps_the_id_and_explains_itself(data_modules, mo
     response = ask(
         "estimate", {"key": key, "spec": SPEC, "focus": "educ", "smallSample": False, "recipes": {}}, id_="r7"
     )
-    assert response == {
-        "id": "r7",
-        "ok": False,
-        "error": {
-            "kind": "internal",
-            "message": "The engine hit an unexpected error (ZeroDivisionError: division by zero).",
-        },
-    }
+    fault = response["error"].pop("fault", "")
+    assert response == {"id": "r7", "ok": False, "error": {"kind": "internal"}}
+    assert fault.startswith("ZeroDivisionError")
+    assert "in _estimate" in fault and "in broken" in fault
+    assert "61.25" not in fault
+
+
+@pytest.mark.parametrize("error", [ValueError, MemoryError])
+def test_an_answer_that_cant_be_written_says_what_failed_and_where_but_never_the_errors_text(monkeypatch, error):
+    def unwritable(_):
+        number = 61.25
+        raise error(f"Out of range float values are not JSON compliant: {number}")
+
+    monkeypatch.setitem(protocol._HANDLERS, "init", lambda _: {("a", "tuple"): "key"})
+    by_type = ask("init", {}, id_="r8")
+    fault = by_type["error"].pop("fault", "")
+    assert by_type == {"id": "r8", "ok": False, "error": {"kind": "internal"}}
+    assert fault.startswith("TypeError") and "in respond" in fault and "keys must be" not in fault
+
+    written = protocol._dumps
+    monkeypatch.setattr(protocol, "_dumps", lambda value: unwritable(value) if value["ok"] else written(value))
+    fault = ask("init", {})["error"].get("fault", "")
+    assert fault.startswith(error.__name__) and "in respond" in fault and "61.25" not in fault
 
 
 def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_values_out(data_modules, wage1):

@@ -261,10 +261,11 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
     const beside = [f.classical, f.hc3].flatMap((t) => (t && 'statistic' in t ? [t] : []));
     const coefs = result.coefs.filter((c) => hiddenTerms.has(c.term));
     expect(coefs.map((c) => c.term)).toContain('educ');
+    const columns = coefs.flatMap((c) => [c, ...(c.hc3 ? [c.hc3] : [])]).flatMap((c) => ('unavailable' in c ? [] : [c]));
     const numbers = [
-      ...coefs.flatMap((c) => [c.estimate, ...c.ci, ...(c.hc3 ? c.hc3.ci : [])].flatMap(value)),
-      ...coefs.flatMap((c) => [c.t, ...(c.hc3 ? [c.hc3.t] : [])].flatMap(stat)),
-      ...coefs.flatMap((c) => [c.p, ...(c.hc3 ? [c.hc3.p] : [])].flatMap(p)),
+      ...[...coefs.map((c) => c.estimate), ...columns.flatMap((c) => c.ci)].flatMap(value),
+      ...columns.map((c) => c.t).flatMap(stat),
+      ...columns.map((c) => c.p).flatMap(p),
       ...[result.r2, result.adjR2].filter((x) => x !== undefined).flatMap(shownAs(formatR2)),
       ...[f.stat, ...beside.map((t) => t.statistic)].flatMap(stat),
       ...[f.p, ...beside.map((t) => t.p)].flatMap(p),

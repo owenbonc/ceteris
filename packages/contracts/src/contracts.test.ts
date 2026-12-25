@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { diagnoseResult, estimateResult, requests, responseEnvelope, runResults, testResult } from './engine';
+import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
 import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
@@ -311,7 +311,7 @@ describe('engine messages', () => {
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).
-  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], conclusion: { significant: true, borderline: false, ownSignificant: true } };
+  const educ = { term: 'educ', estimate: 0.07891, se: 0.00741, classicalSe: 0.00669, t: 10.65, p: 1e-24, ci: [0.0643, 0.0935], ownSignificant: true, conclusion: { significant: true, borderline: false } };
   const result = {
     estimator: 'ols',
     n: 526,
@@ -417,6 +417,64 @@ describe('engine messages', () => {
 
   it('rejects a coefficient without the conclusion the engine decides (rule 10)', () => {
     expect(estimateResult.safeParse({ ...result, coefs: [{ ...educ, conclusion: undefined }] }).success).toBe(false);
+  });
+
+  it('takes a coefficient whose SEs the data can’t give, column by column: its own p’s verdict exactly with the model’s column, a conclusion only when HC3’s is given too', () => {
+    const none = { unavailable: 'The outcome doesn’t vary in the rows that decide it.' };
+    const { se, t, p, ci, ownSignificant, conclusion: decided, ...kept } = educ;
+    const column = { se, t, p, ci };
+    const own = { ...column, ownSignificant };
+    const takes = (coef: unknown) => estimateResult.safeParse({ ...result, coefs: [coef] }).success;
+    expect(takes({ ...kept, ...none })).toBe(true);
+    expect(takes({ ...kept, ...none, classicalSe: none, hc3: none })).toBe(true);
+    expect(takes({ ...kept, ...none, hc3: column })).toBe(true);
+    expect(takes({ ...kept, ...own, hc3: none })).toBe(true);
+    expect(takes({ ...educ, hc3: column })).toBe(true);
+    expect(takes({ ...kept, ...column, hc3: none })).toBe(false);
+    expect(takes({ ...kept, ...column, conclusion: decided })).toBe(false);
+    expect(takes({ ...kept, ...column, conclusion: { ...decided, ownSignificant } })).toBe(false);
+    expect(takes({ ...kept, ...none, conclusion: decided })).toBe(false);
+    expect(takes({ ...kept, ...own, hc3: none, conclusion: decided })).toBe(false);
+    expect(takes({ ...educ, ...none })).toBe(false);
+    for (const number of [{ se }, { t }, { p }, { ci }, { ownSignificant }]) expect(takes({ ...kept, ...none, ...number })).toBe(false);
+    expect(takes({ ...kept, unavailable: '' })).toBe(false);
+    expect(takes({ ...kept })).toBe(false);
+  });
+
+  it('takes why there is no minimum detectable effect in its place, never both', () => {
+    const none = { unavailable: 'The data can’t give the SE of educ.' };
+    expect(estimateResult.safeParse({ ...result, mde: none }).success).toBe(true);
+    expect(estimateResult.safeParse({ ...result, mde: { ...result.mde, ...none } }).success).toBe(false);
+  });
+
+  it('takes a helper’s reading with its estimate alone when its SE can’t be given', () => {
+    const none = { unavailable: 'The data can’t give this SE.' };
+    const errors = { se: 0.004, ci: [0.01, 0.03] };
+    const takes = (effect: unknown) => helperResult.safeParse({ kind: 'logs', form: 'log-level', effect }).success;
+    expect(takes({ estimate: 0.02, ...errors })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, hc3: errors })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, hc3: none })).toBe(true);
+    expect(takes({ estimate: 0.02, ...none })).toBe(true);
+    expect(takes({ estimate: 0.02, ...none, hc3: none })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, ...none })).toBe(false);
+    expect(takes({ estimate: 0.02 })).toBe(false);
+    expect(takes({ ...none })).toBe(false);
+    const effects = [{ at: 12, estimate: 0.02, ...none, exact: { estimate: 2.1, ...none } }];
+    expect(helperResult.safeParse({ kind: 'interaction', form: 'log-level', effects }).success).toBe(true);
+  });
+
+  it('takes a quadratic’s turning point with the share of rows past it, or why there is none, and its marginal effect either way', () => {
+    const reading = { estimate: 0.02, se: 0.004, ci: [0.01, 0.03] };
+    const none = { unavailable: 'The coefficient on expersq is 0.' };
+    const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal: reading, ...rest }).success;
+    expect(takes({ turningPoint: reading, sharePast: 0.4 })).toBe(true);
+    expect(takes({ turningPoint: { estimate: 24.4, ...none }, sharePast: 0.4 })).toBe(true);
+    expect(takes({ turningPoint: none })).toBe(true);
+    expect(takes({ turningPoint: reading })).toBe(false);
+    expect(takes({ turningPoint: none, sharePast: 0.4 })).toBe(false);
+    expect(takes({ turningPoint: { unavailable: '' } })).toBe(false);
+    expect(takes({ sharePast: 0.4 })).toBe(false);
+    expect(takes({ turningPoint: none, marginal: undefined })).toBe(false);
   });
 
   it('rejects a test without the conclusion the engine decides (rule 10)', () => {

@@ -2,13 +2,14 @@
 // effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { HelperRequest, HelperView } from '@ceteris/contracts';
+import type { HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
 import { useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { Table, Td, Th } from '../../../ui/table';
+import { NoSeMark, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -19,6 +20,8 @@ export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interactio
 
 export type HelpersProps = {
   helpers: HelperItem[];
+  /** The run's SE type: beside an HC3 model its interval is HC3's already, and shows once (rule 10). */
+  seType: RunView['seType'];
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
   binary: ReadonlySet<string>;
   /** A term before its log (exper for lexper), which a 1 percent change is of; the term itself when it isn't a log. */
@@ -29,12 +32,7 @@ export type HelpersProps = {
   onAt?: (request: AtRequest, next: AtRequest) => void;
 };
 
-type WithCi = {
-  estimate: number;
-  se: number;
-  ci: [number, number];
-  hc3?: { se: number; ci: [number, number] };
-};
+type WithCi = Extract<HelperView, { state: 'shown'; kind: 'logs' }>['effect'];
 
 // More readings than this wait behind a closed disclosure, so the table keeps its rows.
 const INLINE = 2;
@@ -60,10 +58,10 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
   return { kind: 'interaction', term: request.term, by: request.by, interaction: request.interaction, ...(at !== undefined && { at: [at] }) };
 }
 
-/** A reading's row: its words, the figure with its SE and intervals, and a field to read it elsewhere. */
-type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
+/** A reading's row: its words, the figure with its SE and intervals or why there is none, and a field to read it elsewhere. */
+type Reading = { key: string; name: ReactNode; x: WithCi | NoSe; percent?: boolean; at?: ReactNode };
 
-export function Helpers({ helpers, binary, level, precision = 'display', onAt }: HelpersProps) {
+export function Helpers({ helpers, seType, binary, level, precision = 'display', onAt }: HelpersProps) {
   const f = formats(precision);
   const readings: Reading[] = [];
   const teach: { key: string; text: ReactNode }[] = [];
@@ -81,7 +79,8 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
           key: `${key}:turn`,
           name: (
             <>
-              Turning point of {request.term} <span className="muted">· {formatPercent(view.sharePast)} of rows past it</span>
+              Turning point of {request.term}
+              {'sharePast' in view && <span className="muted"> · {formatPercent(view.sharePast)} of rows past it</span>}
             </>
           ),
           x: view.turningPoint,
@@ -105,7 +104,7 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
         text: (
           <>
             With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
-            {request.term}. Past the turning point the effect changes sign.
+            {request.term}.{'sharePast' in view && ' Past the turning point the effect changes sign.'}
           </>
         ),
       });
@@ -169,7 +168,9 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
     }
   }
   if (readings.length === 0) return null;
-  const hc3 = readings.some((r) => r.x.hc3);
+  const hc3Of = (x: Reading['x']) => ('estimate' in x ? x.hc3 : undefined);
+  const hc3 = seType !== 'HC3' && readings.some((r) => hc3Of(r.x));
+  const reasons = new Set(readings.flatMap(({ x }) => [x, hc3Of(x) ?? []].flat()).flatMap((x) => ('unavailable' in x ? [x.unavailable] : [])));
   const table = (
     <>
       <Table className="readings">
@@ -195,23 +196,38 @@ export function Helpers({ helpers, binary, level, precision = 'display', onAt }:
         <tbody>
           {readings.map((r) => {
             const n = r.percent ? f.percent : f.value;
+            const small = hc3Of(r.x);
             return (
             <tr key={r.key}>
               <th scope="row">
                 {r.name}
                 {r.at}
               </th>
-              <Td num>{n(r.x.estimate)}</Td>
-              <Td num>{n(r.x.se)}</Td>
-              <Td num>{n(r.x.ci[0])}</Td>
-              <Td num>{n(r.x.ci[1])}</Td>
-              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[0])}</Td>}
-              {hc3 && <Td num>{r.x.hc3 && n(r.x.hc3.ci[1])}</Td>}
+              <Td num>{'estimate' in r.x ? n(r.x.estimate) : <NoSeMark />}</Td>
+              <Td num>{'estimate' in r.x && seCell(seIn(r.x), n)}</Td>
+              <Td num>{!('unavailable' in r.x) && n(r.x.ci[0])}</Td>
+              <Td num>{!('unavailable' in r.x) && n(r.x.ci[1])}</Td>
+              {hc3 &&
+                (small && 'unavailable' in small ? (
+                  <Td colSpan={2} num>
+                    <NoSeMark />
+                  </Td>
+                ) : (
+                  <>
+                    <Td num>{small && n(small.ci[0])}</Td>
+                    <Td num>{small && n(small.ci[1])}</Td>
+                  </>
+                ))}
             </tr>
             );
           })}
         </tbody>
       </Table>
+      {[...reasons].map((why) => (
+        <p key={why} className="small muted">
+          {why}
+        </p>
+      ))}
       {teach.map((t) => (
         <Teach key={t.key}>{t.text}</Teach>
       ))}

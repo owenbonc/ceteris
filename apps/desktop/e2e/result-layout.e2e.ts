@@ -329,7 +329,7 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-test('Result with 14 long-named terms, HC3 and classical SEs: the table beside the tests, nothing cut off at any width; lock times carry their date', async () => {
+test('Result with 14 long-named terms, HC3 and classical SEs: the table beside the tests while its columns fit, nothing cut off at any width; lock times carry their date', async () => {
   test.setTimeout(240_000);
   await size(1512, 945);
   await step('Result').click();
@@ -339,14 +339,21 @@ test('Result with 14 long-named terms, HC3 and classical SEs: the table beside t
   await expect(page.locator('.result-table thead').first()).toContainText('HC3');
   // Locked on December 13, a day that isn't today: the date shows.
   await expect.soft(page.locator('.decision-bar')).toContainText(/Locked 13 Dec 2026, \d\d:08/);
+  // The tests card sits right of the full table.
+  const boxes = async () => ({ table: await page.locator('.result-table').boundingBox(), tests: await page.locator('.spec-card').boundingBox() });
+  const beside = await boxes();
+  expect.soft(beside.tests && beside.table && beside.tests.x >= beside.table.x + beside.table.width).toBe(true);
+  const rows = await rowsShown();
+  expect.soft(rows).toBeGreaterThanOrEqual(7);
+
+  // With the classical columns too the table no longer fits beside the tests: they go under it, no column is cut off
+  // and the table keeps its rows (5.7).
   await page.getByRole('button', { name: 'Show classical SEs for comparison' }).click();
   await expect(page.locator('.result-table thead').first()).toContainText('classical');
-
-  // The tests card sits right of the full table.
-  const table = await page.locator('.result-table').boundingBox();
-  const tests = await page.locator('.spec-card').boundingBox();
-  expect.soft(tests && table && tests.x >= table.x + table.width).toBe(true);
-  expect.soft(await rowsShown()).toBeGreaterThanOrEqual(7);
+  const under = await boxes();
+  expect.soft(under.tests && under.table && under.tests.y >= under.table.y + under.table.height).toBe(true);
+  expect.soft(await page.locator('.result-table .res-scroll').evaluate((scroll: El) => scroll.scrollWidth <= scroll.clientWidth)).toBe(true);
+  expect.soft(await rowsShown()).toBe(rows);
   await check('no-tests');
 
   await page.getByRole('button', { name: /^Is a coefficient different from a value/ }).click();

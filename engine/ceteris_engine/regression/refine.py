@@ -6,11 +6,11 @@ from typing import NamedTuple, TypedDict
 import numpy as np
 import pandas as pd
 from scipy import stats
-from statsmodels.regression.linear_model import RegressionResultsWrapper
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, inference_df, listed, wald
+from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, two_sided, wald
+from .wald import Ols, combined, no_se
 
 
 class Weighted(TypedDict):
@@ -33,7 +33,8 @@ class _LogForm(NamedTuple):
     weight: float
 
 
-type Measure = Callable[[RegressionResultsWrapper], tuple[float, float, list[float]]]
+# A reading under one fit's SEs: {estimate, se, ci}, or {estimate, unavailable} when the data can't give that SE.
+type Measure = Callable[[Ols], dict]
 
 _CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
@@ -90,7 +91,7 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> di
     verdict = conclusion(model["p"], hc3, se)
     return {
         **model,
-        "df": [len(restrictions), inference_df(f.model)],
+        "df": [len(restrictions), f.model.df],
         "reading": _reading(verdict, says, restrictions),
         "conclusion": verdict.verdict(),
         "terms": _terms(restrictions),
@@ -104,12 +105,15 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     matrix, values = _matrix(f, [restriction])
     hypothesis = _written(restriction)
 
-    def t(results: RegressionResultsWrapper, *, one_sided: bool) -> dict:
-        test = results.t_test((matrix, values))
-        result = {"statistic": float(np.squeeze(test.tvalue)), "p": float(test.pvalue)}
+    def t(fit: Ols, *, one_sided: bool) -> dict:
+        (gap,), (se,), (given,) = combined(fit, matrix, values)
+        if not given:
+            raise EngineError("no-test", no_se(fit.se))
+        statistic = gap / se
+        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
-            result["oneSidedP"] = float(tail(result["statistic"], inference_df(results)))
+            result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
     model, hc3 = t(f.model, one_sided=True), t(f.hc3, one_sided=True) if f.hc3 is not None else None
@@ -121,7 +125,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     return {
         "test": "linear",
         **model,
-        "df": [inference_df(f.model)],
+        "df": [f.model.df],
         "reading": _reading(verdict, says, [restriction]),
         "conclusion": verdict.verdict(),
         "terms": _terms([restriction]),
@@ -133,7 +137,8 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
 
 def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
     """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
-    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3."""
+    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3. Raises
+    EngineError("no-test"), saying why, when the data can't give one of these."""
     return test_of(fit(frame, spec, small_sample=small_sample), spec["se"], test)
 
 
@@ -231,31 +236,41 @@ def nested_test_of(
 
 
 def _with_ci(f: Fit, measure: Measure) -> dict:
-    estimate, se, ci = measure(f.model)
-    result = {"estimate": estimate, "se": se, "ci": ci}
+    result = measure(f.model)
     if f.hc3 is not None:
-        _, hc3_se, hc3_ci = measure(f.hc3)
-        result["hc3"] = {"se": hc3_se, "ci": hc3_ci}
+        result["hc3"] = {key: value for key, value in measure(f.hc3).items() if key != "estimate"}
     return result
 
 
-def _combination(weights: dict[str, float]) -> Measure:
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        test = results.t_test(np.array([[weights.get(name, 0.0) for name in results.model.exog_names]]))
-        return float(np.squeeze(test.effect)), float(np.squeeze(test.sd)), np.squeeze(test.conf_int()).tolist()
+def _combination(f: Fit, weights: dict[str, float]) -> Measure:
+    row = np.array([[weights.get(name, 0.0) for name in f.sample.exog.columns]])
+
+    def measure(fit: Ols) -> dict:
+        estimate, se, (given,) = combined(fit, row)
+        reading = {"estimate": float(estimate[0])}
+        if not given:
+            return reading | {"unavailable": no_se(fit.se)}
+        return reading | {"se": float(se[0]), "ci": interval(estimate, se, fit.df)[0].tolist()}
 
     return measure
 
 
-def _exact_percent(weights: dict[str, float]) -> Measure:
+def _exact_percent(f: Fit, weights: dict[str, float]) -> Measure:
     """100(e^c - 1) of the combination c: its SE by the delta method, its CI the transformed ends of c's, which keeps
     their coverage."""
-    combination = _combination(weights)
+    combination = _combination(f, weights)
 
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        c, se, ci = combination(results)
+    def measure(fit: Ols) -> dict:
+        reading = combination(fit)
+        c = reading["estimate"]
         with np.errstate(over="ignore"):
-            return float(100 * np.expm1(c)), float(100 * np.exp(c) * se), (100 * np.expm1(ci)).tolist()
+            exact = reading | {"estimate": float(100 * np.expm1(c))}
+            if "unavailable" in reading:
+                return exact
+            return exact | {
+                "se": float(100 * np.exp(c) * reading["se"]),
+                "ci": (100 * np.expm1(reading["ci"])).tolist(),
+            }
 
     return measure
 
@@ -263,28 +278,36 @@ def _exact_percent(weights: dict[str, float]) -> Measure:
 def _exact(f: Fit, weights: dict[str, float]) -> dict:
     """{"exact": the combination's exact percentage change}, or {"percentTooLarge": True} when a number of it is beyond
     what a float holds: no answer carries an infinite number (section 8)."""
-    exact = _with_ci(f, _exact_percent(weights))
-    numbers = [
-        exact["estimate"],
-        exact["se"],
-        *exact["ci"],
-        *[v for h in [exact.get("hc3")] if h for v in [h["se"], *h["ci"]]],
-    ]
+    exact = _with_ci(f, _exact_percent(f, weights))
+    numbers = [exact["estimate"]]
+    for errors in (exact, exact.get("hc3", {})):
+        if "se" in errors:
+            numbers += [errors["se"], *errors["ci"]]
     return {"exact": exact} if np.isfinite(numbers).all() else {"percentTooLarge": True}
 
 
-def _turning_point(term: str, square: str) -> Measure:
-    """-b1 / (2 b2), its SE by the delta method."""
+def _turning_point(f: Fit, term: str, square: str) -> dict:
+    """{"turningPoint": -b1 / (2 b2), "sharePast": the share of rows past it}, its SE by the delta method: that of the
+    combination its gradient weighs. With a b2 of 0, only why there is none, under turningPoint."""
+    terms = f.sample.exog.columns
+    (b1, b2), _, _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
+    if b2 == 0:
+        why = (
+            f"There is no turning point, because the coefficient on {square} is 0: the effect of {term} is the same at "
+            f"every value of {term}."
+        )
+        return {"turningPoint": {"unavailable": why}}
+    # Taken from 0, so that a b1 of 0 never gives -0.
+    point = float(0 - b1 / (2 * b2))
+    gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
 
-    def measure(results: RegressionResultsWrapper) -> tuple[float, float, list[float]]:
-        b1, b2 = results.params[term], results.params[square]
-        point = -b1 / (2 * b2)
-        gradient = np.array([-1 / (2 * b2), b1 / (2 * b2**2)])
-        se = float(np.sqrt(gradient @ results.cov_params().loc[[term, square], [term, square]].to_numpy() @ gradient))
-        half = stats.t.ppf(0.975, inference_df(results)) * se
-        return float(point), se, [float(point - half), float(point + half)]
+    def measure(fit: Ols) -> dict:
+        reading = gradient(fit) | {"estimate": point}
+        if "unavailable" in reading:
+            return reading
+        return reading | {"ci": interval(point, reading["se"], fit.df)[0].tolist()}
 
-    return measure
+    return {"turningPoint": _with_ci(f, measure), "sharePast": float((f.sample.exog[term] > point).mean())}
 
 
 _LOG_FORMS = {
@@ -305,10 +328,11 @@ def helper(
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), or an interaction's effect at
     values of by (its sample mean unless values are given), each with its SE and confidence interval under spec's SE
-    type; with a logged outcome and term in levels, a square's or an interaction's combination also as its exact
-    percentage change, and with only term logged, per 1 percent of term. An extra gap (extra_gap) is term's coefficient
-    in the outcome's own units, never a percentage, at a value of by too. A term reads by its recipe, built in Model
-    (recipes) or a loaded column's (columns, by frame name, 5.1)."""
+    type, or unavailable, saying why, in their place when the data can't give that SE (section 8), as in the turning
+    point's place when the square's coefficient is 0. With a logged outcome and term in levels, a square's or an
+    interaction's combination also comes as its exact percentage change, and with only term logged, per 1 percent of
+    term. An extra gap (extra_gap) is term's coefficient in the outcome's own units, never a percentage, at a value of
+    by too. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     return reading_of(f, frame, spec, request, recipes=recipes, columns=columns)
 
@@ -344,17 +368,17 @@ def reading_of(
         exact = _exact(f, weights) if form is not None and form.form == "log-level" and not gap else {}
         if form is not None and form.form == "level-log":
             weights = {name: form.weight * weight for name, weight in weights.items()}
-        return {**_with_ci(f, _combination(weights)), **exact}
+        return {**_with_ci(f, _combination(f, weights)), **exact}
 
     if request["kind"] == "gap":
         if gap is None:
             raise EngineError("bad-request", f"{term} isn't the product of two 0/1 variables in the model.")
-        return {"kind": "gap", "of": gap["of"], "at": gap["at"], "effect": _with_ci(f, _combination({term: 1.0}))}
+        return {"kind": "gap", "of": gap["of"], "at": gap["at"], "effect": _with_ci(f, _combination(f, {term: 1.0}))}
 
     if request["kind"] == "logs":
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
-        result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination({term: form.weight}))}
+        result = {"kind": "logs", "form": form.form, "effect": _with_ci(f, _combination(f, {term: form.weight}))}
         return result | (_exact(f, {term: 1.0}) if form.form == "log-level" else {})
     shape = form.form if form is not None else "level"
 
@@ -364,14 +388,12 @@ def reading_of(
         if not said and not np.allclose(exog[square], x**2):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
-        turning = _with_ci(f, _turning_point(term, square))
         return {
             "kind": "quadratic",
             "form": shape,
             "at": at,
             "marginal": reading({term: 1.0, square: 2 * at}),
-            "turningPoint": turning,
-            "sharePast": float((x > turning["estimate"]).mean()),
+            **_turning_point(f, term, square),
         }
 
     by, product = request["by"], request["interaction"]

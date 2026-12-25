@@ -8,8 +8,9 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
+from scipy.linalg import solve_triangular
+from scipy.sparse.csgraph import connected_components
 from statsmodels.graphics.gofplots import ProbPlot
-from statsmodels.regression.linear_model import OLSResults, RegressionResultsWrapper
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
@@ -31,7 +32,6 @@ from ..panel_data import changes_within
 from .diagnose import closest_pairs, diagnostic_reading
 from .estimate import (
     EXACT_FIT,
-    SELF_FIT,
     Fit,
     Sample,
     collinear_error,
@@ -44,8 +44,10 @@ from .estimate import (
     zero_one,
 )
 from .refine import nested_test_of, reading_of, test_of
-from .wald import within_units
+from .wald import Ols, combined, panel_ols, within_units
 
+# A unit whose share of the fit is this close to 1 alone identifies a term, so a clustered SE of it means nothing.
+SELF_FIT = 1 - 1e-8
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
 
@@ -70,6 +72,22 @@ def _averages[T: (pd.Series, pd.DataFrame)](data: T, units: np.ndarray) -> T:
 
 def _sizes(columns: pd.DataFrame) -> np.ndarray:
     return np.linalg.norm(columns.to_numpy(), axis=0)
+
+
+def _collinear_within(exog: pd.DataFrame, sizes: np.ndarray) -> list[list[str]]:
+    """Each independent set of terms in an exact linear relation once transformed: a connected part of the null space of
+    the column-scaled design. A set of one is a column of zeros, which never changes, so the intercept joins it. sizes:
+    the columns' norms before the transform, whose rounding is judged against them."""
+    x = exog.to_numpy()
+    # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
+    _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(sizes == 0, 1, sizes), mode="r"))
+    rank = int((singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps).sum())
+    linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
+    _, labels = connected_components(linked, directed=False)
+    # By any link, since a term's own is its share squared: a period dummy's beside a calendar year is next to nothing.
+    involved = linked.any(axis=1)
+    sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
+    return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
 
 
 def _slopes(exog: pd.DataFrame) -> pd.DataFrame:
@@ -111,7 +129,7 @@ def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
 def _unheld(s: Sample) -> tuple[list[str], list[list[str]]]:
     """What fixed effects can't hold of s's regressors: those that never change within a unit, and each other set the
     unit effects make collinear."""
-    sets = collinear_sets(s.exog - _averages(s.exog, s.groups), _sizes(s.exog))
+    sets = _collinear_within(s.exog - _averages(s.exog, s.groups), _sizes(s.exog))
     # A set of one, which const joins, is a regressor that changes by no more than rounding.
     still = [term for terms in sets if "const" in terms for term in terms if term != "const"]
     return still, [terms for terms in sets if "const" not in terms]
@@ -145,7 +163,7 @@ def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
 
 def _project(endog: pd.Series, columns: pd.DataFrame, sizes: np.ndarray) -> _Projection:
     """OLS's residual sum of squares and the columns' rank, some of which may be collinear: Stata drops those, and
-    the fit is the same whichever it drops. sizes: as collinear_sets takes them."""
+    the fit is the same whichever it drops. sizes: as _collinear_within takes them."""
     x, y = columns.to_numpy() / np.where(sizes == 0, 1, sizes), endog.to_numpy()
     u, singular, _ = np.linalg.svd(x, full_matrices=False)
     u = u[:, singular > max(singular[0], 1) * max(x.shape) * np.finfo(float).eps]
@@ -270,39 +288,21 @@ def _transformed(columns: pd.DataFrame, units: np.ndarray, keep: np.ndarray) -> 
     return pd.DataFrame(within_units(columns.to_numpy(), units, keep), columns.index, columns.columns)
 
 
-def _results(s: Sample, keep: np.ndarray, se: str, *, left: int, df: int) -> RegressionResultsWrapper:
-    """OLS on s transformed as within_units does with keep. Classical SEs take the error variance over left degrees of
-    freedom. Clustered SEs take Stata's small-sample factor, units / (units - 1) * (n - 1) / (n - slopes - 1), which
-    doesn't count the unit effects fixed effects absorbs. t and F tests have df degrees of freedom. data, se, groups,
-    left and keep: as estimate.ols gives them, the data as they are before the transform."""
-    endog, units = _transformed(s.endog.to_frame(), s.groups, keep).iloc[:, 0], s.groups
-    exog = _transformed(s.exog, units, keep)
-    ols = sm.OLS(endog, exog).fit()
-    bread = np.asarray(ols.normalized_cov_params)
-    if se == "classical":
-        covariance = bread * (ols.ssr / left)
-    else:
-        scores = exog.mul(ols.resid, axis=0).groupby(units).sum().to_numpy()
-        n, count = len(endog), len(scores)
-        factor = count / (count - 1) * (n - 1) / (n - _slopes(exog).shape[1] - 1)
-        covariance = factor * (bread @ scores.T @ scores @ bread)
-    inference = {"cov_params_default": covariance, "df_resid": left, "df_resid_inference": df}
-    results = RegressionResultsWrapper(OLSResults(ols.model, ols.params.to_numpy(), bread, use_t=True, **inference))
-    results.data = s.endog.to_numpy(), s.exog.to_numpy()
-    results.se, results.groups, results.left, results.keep = se, units, left, keep
-    return results
+def _results(s: Sample, keep: np.ndarray) -> Ols:
+    """OLS under classical SEs on s transformed as within_units does with keep."""
+    return panel_ols(s.endog.to_numpy(), s.exog.to_numpy(), s.groups, keep)
 
 
 def _lone_units(units: np.ndarray, exog: pd.DataFrame, sizes: np.ndarray) -> Iterator[tuple[int, list[str]]]:
     """Each unit whose rows alone identify some terms of the transformed exog, with the terms: the unit's scores sum
     to zero, so a clustered SE of such a term comes out near zero whatever the data, as leverage 1 does to OLS's
-    robust SEs. sizes: as collinear_sets takes them."""
+    robust SEs. sizes: as _collinear_within takes them."""
     q = np.linalg.qr(exog.to_numpy())[0]
     # A unit's share of the fit bounds its largest eigenvalue, so few units need the full check.
     for unit in np.flatnonzero(np.bincount(units, weights=(q**2).sum(axis=1)) >= SELF_FIT):
         here = units == unit
         if np.linalg.norm(q[here], 2) ** 2 >= SELF_FIT:
-            alone = {term for terms in collinear_sets(exog[~here], sizes) for term in terms} - {"const"}
+            alone = {term for terms in _collinear_within(exog[~here], sizes) for term in terms} - {"const"}
             yield int(unit), [term for term in exog.columns if term in alone] or list(_slopes(exog).columns)
 
 
@@ -321,25 +321,23 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     s = _sample(frame, spec)
     unit = spec["estimator"]["unit"]
     row_variance = _row_variance(s, spec)
-    n, units, slopes = len(s.endog), int(s.groups.max() + 1), len(spec["regressors"])
     if spec["estimator"]["kind"] == "fe":
-        keep = np.zeros(n)
-        left = classical_df = n - units - slopes
+        keep = np.zeros(len(s.endog))
     else:
         unit_variance = _unit_variance(s, row_variance, unit)
         keep = _keep(s.groups, row_variance, unit_variance)
-        left, classical_df = n - slopes - 1, units - 1
     if spec["se"] == "cluster":
         for code, terms in _lone_units(s.groups, _transformed(s.exog, s.groups, keep), _sizes(s.exog)):
             raise _alone(frame, s, code, terms, unit)
-    classical = _results(s, keep, "classical", left=left, df=classical_df)
+    classical = _results(s, keep)
     if spec["estimator"]["kind"] == "fe":
-        effects = (s.endog - s.exog @ classical.params).groupby(s.groups).mean()
+        effects = (s.endog - s.exog @ _coefficients(s, classical)).groupby(s.groups).mean()
         unit_variance = float(effects.var())
-    model = classical
-    if spec["se"] == "cluster":
-        model = _results(s, keep, "cluster", left=left, df=units - 1)
-    return _Model(Fit(s, model, classical, None), row_variance, unit_variance)
+    return _Model(Fit(s, classical._replace(se=spec["se"]), classical, None), row_variance, unit_variance)
+
+
+def _coefficients(s: Sample, fit: Ols) -> pd.Series:
+    return pd.Series(combined(fit, np.eye(s.exog.shape[1]))[0], s.exog.columns)
 
 
 def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
@@ -392,9 +390,9 @@ def estimate(
     f, kind = model.fit, spec["estimator"]["kind"]
     s, counts = f.sample, np.bincount(f.sample.groups)
     if kind == "fe":
-        r2, own = float(f.classical.rsquared), {"absorbed": len(counts)}
+        r2, own = f.classical.r2, {"absorbed": len(counts)}
     else:
-        three = _r_squareds(s, f.model.params)
+        three = _r_squareds(s, _coefficients(s, f.model))
         r2, own = three["overall"], {"r2": three}
     return {
         "estimator": kind,
@@ -428,7 +426,7 @@ def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller
             if kind == "jarqueBera"
             else "This test isn't established for fixed and random effects models.",
         )
-    residuals = _fitted(frame, spec).model.resid
+    residuals = _fitted(frame, spec).model.residuals
     statistic, p, _, _ = jarque_bera(residuals)
     verdict = conclusion(float(p), None, se)
     return {
@@ -482,7 +480,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
         lone = [term for term in compared if f"{term} average" in terms]
         if lone:
             raise _alone(frame, s, code, lone, unit)
-    robust = _results(s._replace(exog=exog), keep, "cluster", left=len(exog) - slopes - 1, df=units - 1)
+    robust = _results(s._replace(exog=exog), keep)._replace(se="cluster")
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
     within = classical | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}
@@ -504,7 +502,7 @@ def _fixed_effects_terms(s: Sample) -> tuple[list[str], list[str]]:
     changing = slopes.loc[:, changes_within(slopes, s.groups)]
     within, sizes = changing - _averages(changing, s.groups), pd.Series(_sizes(changing), changing.columns)
     held, involved = list(changing.columns), set()
-    while held and (sets := collinear_sets(within[held], sizes[held].to_numpy())):
+    while held and (sets := _collinear_within(within[held], sizes[held].to_numpy())):
         involved |= {term for terms in sets for term in terms}
         held = [term for term in held if term not in {terms[-1] for terms in sets}]
     return held, [term for term in held if term not in involved]
@@ -519,13 +517,20 @@ def _same_each_period(columns: pd.DataFrame, periods: pd.Series) -> set[str]:
     return {name for name in columns.columns if not changes[name]}
 
 
+def _estimates(f: Fit, terms: list[str]) -> tuple[np.ndarray, np.ndarray]:
+    """The classical estimates of terms, and their covariance."""
+    fit, rows = f.classical, f.sample.exog.columns.get_indexer(terms)
+    turned = solve_triangular(fit.triangle, np.eye(len(fit.triangle))[rows].T, trans="T")
+    return turned.T @ fit.effects, turned.T @ turned * (fit.residuals @ fit.residuals / fit.left)
+
+
 def _textbook_hausman(fixed: Fit, random: Fit, terms: list[str]) -> dict:
     """d'(V_fe - V_re)^-1 d of the classical estimates, chi-squared, when the difference is positive definite."""
-    d = (fixed.classical.params[terms] - random.classical.params[terms]).to_numpy()
-    variance = fixed.classical.cov_params().loc[terms, terms].to_numpy()
+    (within, variance), (both, smaller) = (_estimates(f, terms) for f in (fixed, random))
+    d = within - both
     # In units of fixed effects' SEs, so no regressor's scale decides what is rounding.
     sizes = np.sqrt(np.diag(variance))
-    difference = (variance - random.classical.cov_params().loc[terms, terms].to_numpy()) / np.outer(sizes, sizes)
+    difference = (variance - smaller) / np.outer(sizes, sizes)
     if np.linalg.eigvalsh(difference)[0] <= POSITIVE:
         return {
             "unavailable": "The textbook statistic can't be computed here: the difference between the two estimators' "
@@ -570,8 +575,8 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    residuals = f.model.resid
-    exog = pd.DataFrame(f.model.model.exog, columns=f.model.model.exog_names)
+    residuals = f.model.residuals
+    exog = pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
     slopes = _slopes(exog)
     if "const" in exog:
         # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
@@ -580,10 +585,10 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     scaled = slopes / _sizes(slopes)
     vifs = (np.linalg.inv(np.linalg.qr(scaled.to_numpy(), mode="r")) ** 2).sum(axis=1)
     _, _, skewness, kurtosis = jarque_bera(residuals)
-    qq = ProbPlot(residuals / np.sqrt(f.classical.scale))
+    qq = ProbPlot(residuals / np.sqrt(residuals @ residuals / f.model.left))
     return {
         "rows": f.sample.exog.index.tolist(),
-        "fitted": f.model.fittedvalues.tolist(),
+        "fitted": f.model.fitted.tolist(),
         "residuals": residuals.tolist(),
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),

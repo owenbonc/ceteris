@@ -21,6 +21,7 @@ from test_io import XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
+from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -30,11 +31,17 @@ TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, the leverage that is 1, the scores that are zero and the columns that are collinear
-# within rounding, the most rounding an F may carry, how close that keeps it, the envelopes it is always given in and
-# the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
-GENERATOR |= {"0.01", "1e5", "1e-8", "1e-6", "1e-5", "1e7", "1e-10", "1e-12"}
+# the conclusion's 5 percent level, the leverage that is 1 within rounding, the rows to a block of its QR, the rounding
+# a fit is settled from, the leverage that counts in it and the rows to a block of its exact product, the most an F may
+# carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows, the envelopes
+# it is always given in, how far above rounding a power adds something and up to where it adds nothing, up to where
+# squared residuals vary by rounding alone, how small a share of them that must be and the level it is refused from, the
+# columns that are collinear or never vary within rounding, the rows to a block of their correlations and the terms they
+# take seconds for, a missing-value code, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
+GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
+GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR)}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -392,6 +399,36 @@ def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_samp
     assert sum(line.startswith("joint: statistic ") for line in lines) == 4 - small_sample
 
 
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, small_sample):
+    """No one is a union member in the base region and the south, so robust and clustered SEs of both are zero."""
+    f = Fixture(tmp_path)
+    region = np.repeat(np.arange(4), 75)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region > 1, np.random.default_rng(3).random(300) < 0.4, False) * 1
+    frame["firm"] = np.arange(300) // 5
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "south"}, small_sample=small_sample)
+    south, west = ({"kind": "linear", "combination": [{"term": t, "weight": 1}], "value": 0} for t in ("south", "west"))
+    model = {"outcome": "member", "regressors": ["south", "east", "west"], "estimator": {"kind": "ols"}}
+    for se in ({"se": "classical"}, {"se": "HC1"}, {"se": "cluster", "clusterBy": "firm"}):
+        f.run(thread, "south", model | se, tests=[south, west])
+    check(f)
+    classical, robust, clustered = printed(f).split("\nRun ")[1:]
+    # A classical model lacks only the HC3 column a small-sample estimand shows.
+    assert ("const, south: There is no HC3 SE, because" in classical) == small_sample
+    assert "const, south: There is no HC1 SE, because the outcome doesn't vary in the rows that decide" in robust
+    assert ("const, south: There is no HC3 SE, because" in robust) == small_sample
+    assert "const, south: There is no clustered SE, because the outcome doesn't vary between the clusters" in clustered
+    for text, runs in ((robust, "HC1"), (clustered, "clustered")):
+        assert f"linear: There is no {runs} SE, because" in text and "linear: statistic " in text
+        assert "nan" not in text.lower().replace("unavailable", "")
+        [row] = [line.split() for line in text.splitlines() if line.startswith("south ")]
+        assert row == ["south", "0"]  # the SE, t and p left empty
+    [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
+    assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
+
+
 def synthetic(rows: int = 230) -> pd.DataFrame:
     rng = np.random.default_rng(7)
     frame = pd.DataFrame(
@@ -627,7 +664,7 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
     for run_id, own in ((main, True), (row, False)):
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
-        assert roe["conclusion"]["significant"] is True and roe["conclusion"]["ownSignificant"] is own
+        assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

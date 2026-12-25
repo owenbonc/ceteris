@@ -2,13 +2,13 @@
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
-import { ResultsTable } from './ResultsTable';
-import { TestList } from './tests';
+import { ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
@@ -31,7 +31,8 @@ const shownCoef = (term: string, estimate: number): Extract<CoefView, { state: '
   t: 5.154,
   p: 0.0001,
   ci: [0.0166, 0.037],
-  conclusion: { significant: true, borderline: false, ownSignificant: true },
+  ownSignificant: true,
+  conclusion: { significant: true, borderline: false },
 });
 
 const revealed = (runId: string, focus: string): RunView => ({
@@ -204,6 +205,14 @@ describe('ResultsTable, one run', () => {
     expect(page()).not.toContain('shows at the lock');
   });
 
+  test.each([
+    ['HC1', ['SE (HC1)', 'SE (classical)']],
+    ['classical', ['SE (classical)']],
+  ] as const)('rule 10: with classical SEs asked for, a %s model shows them once', (seType, heads) => {
+    table({ runs: [{ ...revealed('r1', 'educ'), seType }], focus: ['educ'], classical: true });
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent).filter((head) => head.startsWith('SE'))).toEqual(heads);
+  });
+
   test('with several SE types, F and Prob > F take a column per type; the small-sample interval names HC3', () => {
     const run = revealed('r1', 'educ');
     const small: RunView = {
@@ -218,6 +227,81 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('F\\(2, 522\\)')).toEqual(['65.43', '61.20', '70.10']);
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
     expect(fit()['F(2, 522)']).toBeUndefined();
+  });
+
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: beside a %s model the F block lists no SE type twice', (seType, heads) => {
+    const run = revealed('r1', 'educ');
+    const f = { stat: 65.43, p: 0.00001, df: [2, 522] as [number, number], robust: seType !== 'classical', hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } };
+    table({ runs: [{ ...run, seType, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    expect(within(document.querySelector<HTMLElement>('.res-ftable') ?? document.body).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(heads);
+  });
+});
+
+describe('a standard error the data can’t give (section 8)', () => {
+  const why = 'The outcome doesn’t vary in the rows that decide it.';
+  const mark = 'can’t be given';
+  const none = { unavailable: why };
+  const small = { se: 0.0099, t: 1.5, p: 0.04, ci: [0.01, 0.02] as [number, number] };
+  const noSe = (term: string, change: Partial<Extract<CoefView, { state: 'shown'; unavailable: string }>> = {}): CoefView => ({ state: 'shown', term, estimate: 0.0268, classicalSe: 0.0051, ...none, ...change });
+  const with3 = (coef: CoefView, hc3: typeof small | typeof none = small) => ({ ...coef, hc3 }) as CoefView;
+  const run = (coefs: CoefView[], change: Partial<RunView> = {}): RunView => ({ ...revealed('r1', 'educ'), coefs, ...change });
+  const cellsOf = (term: string) => within(screen.getByRole('row', { name: new RegExp(`^${term} `) })).getAllByRole('cell').map((c) => c.textContent);
+
+  test('the model’s column: the estimate stays, the SE is marked, t, p and the interval are empty, and the reason names its terms once', () => {
+    table({ runs: [run([shownCoef('educ', 0.4321), noSe('d1'), noSe('const')])], focus: ['educ'] });
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '', '', '', '']);
+    expect(cellsOf('educ')).toEqual(['0.432', '0.005', '5.15', '< 0.001', '0.017', '0.037']);
+    expect(screen.getAllByText(`d1 and constant: ${why}`)).toHaveLength(1);
+    // A copy carries the estimate alone at every digit.
+    expect([...screen.getByRole('row', { name: /^d1 / }).querySelectorAll('[data-exact]')].map((el) => el.getAttribute('data-exact'))).toEqual(['0.0268']);
+  });
+
+  test('each column on its own: HC3’s, the model’s beside HC3’s, and the classical one', () => {
+    const hc3None: CoefView = { state: 'shown', term: 'exper', estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ownSignificant: true, hc3: none };
+    const coefs = [with3(shownCoef('educ', 0.4321)), hc3None, with3(noSe('d1')), { ...with3(shownCoef('d2', 0.0268)), classicalSe: none } as CoefView];
+    table({ runs: [run(coefs)], focus: ['educ'], classical: true });
+    // Estimate, SE (HC1), SE (HC3), SE (classical), p (HC1), p (HC3), the HC3 interval.
+    expect(cellsOf('exper')).toEqual(['0.027', '0.005', mark, '0.005', '< 0.001', '', '', '']);
+    expect(cellsOf('d1')).toEqual(['0.027', mark, '0.010', '0.005', '', '0.040', '0.010', '0.020']);
+    expect(cellsOf('d2')).toEqual(['0.027', '0.005', '0.010', mark, '< 0.001', '0.040', '0.010', '0.020']);
+    expect(screen.getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`exper, d1 and d2: ${why}`]);
+    cleanup();
+    // The classical column hidden, its reason goes with it.
+    table({ runs: [run([{ ...shownCoef('educ', 0.4321), classicalSe: none }])], focus: ['educ'] });
+    expect(page()).not.toContain(why);
+  });
+
+  test('before the lock the variable of interest’s SE cell is marked and its reason shows, with nothing else of its result', () => {
+    const coefs: CoefView[] = [{ state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 }, shownCoef('exper', 0.0271)];
+    table({ runs: [{ ...hidden('r1'), coefs }], focus: ['educ'] });
+    expect(cellsOf('educ')).toEqual(['shows at the lock', mark, '', '', '', '']);
+    expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
+    expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
+  });
+
+  test('in Compare a cell says its SE can’t be given, under the estimate or, before the look, alone', () => {
+    const before: CoefView = { state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 };
+    table({ runs: [run([noSe('educ')]), { ...hidden('r2'), coefs: [before] }], focus: ['educ', 'educ'] });
+    expect(within(screen.getByRole('row', { name: /^educ/ })).getAllByRole('cell').map((c) => c.textContent)).toEqual([`0.027(${mark})`, `(${mark})`]);
+  });
+
+  test('worst case: 40 terms with no SE in any column share one very long reason, printed once with the first names and a count', () => {
+    const long = `${'The outcome doesn’t vary in the rows that decide this coefficient, '.repeat(20)}so there is no standard error.`;
+    const all = Array.from({ length: 40 }, (_, i) => noSe(`x${String(i + 1)}`, { unavailable: long, classicalSe: { unavailable: long }, hc3: { unavailable: long } }));
+    table({ runs: [run(all, { mde: { unavailable: long } })], focus: ['x1'], classical: true });
+    expect(screen.getAllByText(new RegExp('so there is no standard error')).map((p) => p.textContent)).toEqual([`x1, x2, x3 and 37 more: ${long}`]);
+    expect(screen.getAllByText(mark)).toHaveLength(120);
+    for (const x of ['x1', 'x40']) expect(cellsOf(x)).toEqual(['0.027', mark, mark, mark, '', '', '', '']);
+    expect(page()).not.toMatch(/undefined|NaN/);
+  });
+
+  test('two reasons print two lines, each with its own terms', () => {
+    const other = 'This term is almost an exact combination of the others.';
+    table({ runs: [run([noSe('d1'), noSe('d2', { unavailable: other }), noSe('d3')])], focus: [null] });
+    expect([...document.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual([`d1 and d3: ${why}`, `d2: ${other}`]);
   });
 });
 
@@ -343,12 +427,35 @@ describe('TestList', () => {
     expect(page()).not.toMatch(/undefined|NaN/);
   });
 
+  test.each([
+    ['classical', ['classical', 'HC3']],
+    ['HC3', ['HC3', 'classical']],
+  ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
+    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
+  });
+
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
+});
+
+describe('TestBuilder', () => {
+  test.each([
+    ['HC1', 'HC1 · classical alongside'],
+    ['classical', 'classical'],
+  ])('rule 10: on a %s model the builder’s caption names classical once', (seLabel, caption) => {
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} seLabel={seLabel} binary={new Set()} onRun={() => Promise.resolve()} onClose={() => undefined} />
+      </TipProvider>,
+    );
+    expect(document.querySelector('.tb-formula')?.lastElementChild?.textContent).toBe(caption);
+  });
 });
 
 describe('Helpers', () => {
@@ -364,7 +471,7 @@ describe('Helpers', () => {
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
       <TipProvider>
-        <Helpers helpers={items} binary={new Set()} level={(term) => term} {...props} />
+        <Helpers helpers={items} seType="HC1" binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
 
@@ -378,12 +485,70 @@ describe('Helpers', () => {
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
   });
 
+  test('rule 10: on an HC3 model the readings give the interval once, with no second HC3 one', () => {
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.5, ci: [1, 3] } } } as HelperItem['view'] }], { seType: 'HC3' });
+    expect(rowsOf(document.body)[0]).toEqual(['Reading', 'Estimate', 'SE', '[95% conf. interval]']);
+  });
+
+  test('on an HC3 model a reading whose SE the data can’t give is marked in its one column, the reason once (rule 10, section 8)', () => {
+    const why = 'There is no HC3 SE.';
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, unavailable: why, hc3: { unavailable: why } }, turningPoint: { estimate: 24.4, ...ci, hc3: { se: 0.5, ci: [1, 3] } }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }], { seType: 'HC3' });
+    expect(rowsOf(document.body).map((r) => r.slice(1))).toEqual([
+      ['Estimate', 'SE', '[95% conf. interval]'],
+      ['24.400', '0.500', '1.000', '3.000'],
+      ['0.012', 'can’t be given', '', ''],
+    ]);
+    expect(screen.getAllByText(why)).toHaveLength(1);
+  });
+
   test('an HC3 interval gets its own two columns, headed with HC3', () => {
     shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.6, ci: [0.8, 3.2] } } } as HelperItem['view'] }]);
     expect(screen.getByRole('columnheader', { name: '[95% conf. interval, HC3]' }).getAttribute('colspan')).toBe('2');
     const [, turn, marginal] = rowsOf(document.body);
     expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', '', '']);
     expect(marginal?.slice(1)).toEqual(['0.012', '0.500', '1.000', '3.000', '0.800', '3.200']);
+  });
+
+  test('a reading whose SE the data can’t give keeps its estimate, each column marked on its own, the reason once (section 8)', () => {
+    const why = 'The data can’t give this combination’s SE.';
+    const none = { unavailable: why };
+    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...none, hc3: small }, turningPoint: { estimate: 24.4, ...ci, hc3: none }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }]);
+    const [, turn, marginal] = rowsOf(document.body);
+    expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', 'can’t be given']);
+    expect(marginal?.slice(1)).toEqual(['0.012', 'can’t be given', '', '', '0.800', '3.200']);
+    expect(screen.getAllByText(why)).toHaveLength(1);
+  });
+
+  test('a reading whose HC3 interval alone can’t be given says why, beside another reading’s own reason (section 8)', () => {
+    const [own, small] = ['There is no HC1 SE.', 'There is no HC3 SE.'];
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, hc3: { unavailable: small } }, turningPoint: { estimate: 24.4, unavailable: own }, sharePast: 0.4 };
+    shownHelpers([{ ...quadratic, view }]);
+    expect([screen.getAllByText(own), screen.getAllByText(small)].map((found) => found.length)).toEqual([1, 1]);
+  });
+
+  test('a square whose coefficient is 0 has why in its turning point’s place, with no share past it, and keeps its marginal effect (5.5)', () => {
+    const why = 'There is no turning point, because the coefficient on expersq is 0: the effect of exper is the same at every value of exper.';
+    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    for (const hc3 of [undefined, small]) {
+      const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, ...(hc3 && { hc3 }) }, turningPoint: { unavailable: why } };
+      const { unmount } = shownHelpers([{ ...quadratic, view }]);
+      const [, turn, marginal] = rowsOf(document.body);
+      expect(turn).toEqual(['Turning point of exper', 'can’t be given', '', '', '', ...(hc3 ? ['', ''] : [])]);
+      expect(marginal).toEqual(['Effect of one more exper at exper = 17.020 (its mean)', '0.012', '0.500', '1.000', '3.000', ...(hc3 ? ['0.800', '3.200'] : [])]);
+      expect(screen.getAllByText(why)).toHaveLength(1);
+      expect(page()).not.toMatch(/Past the turning point|undefined|NaN/);
+      unmount();
+    }
+  });
+
+  test('an extra gap whose standard error the data can’t give keeps its estimate, with the reason under the readings (section 8)', () => {
+    const why = 'The outcome doesn’t vary where female_married is 1.';
+    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, unavailable: why } } }]);
+    expect(rowsOf(document.body)[1]?.slice(1)).toEqual(['−0.301', 'can’t be given', '', '']);
+    expect(screen.getAllByText(why)).toHaveLength(1);
   });
 
   test('more than two readings wait behind a closed disclosure that opens to the list; the expanded view shows them all', async () => {
@@ -537,5 +702,62 @@ describe('Helpers', () => {
       'Turning point of lexper · 10.00% of rows past it',
       'Effect of 1% more exper at lexper = 1',
     ]);
+  });
+});
+
+describe('testsUnderWideTable', () => {
+  test('5.7: the tests go under the table while its columns don’t fit beside them, and back beside once they do, with no resize', async () => {
+    // What each element's change of size sets off.
+    const resized = new Map<Element, () => void>();
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private readonly changed: () => void) {}
+        observe(element: Element) {
+          resized.set(element, this.changed);
+        }
+        disconnect() {}
+      },
+    );
+    const step = document.createElement('div');
+    step.className = 'step-body';
+    step.innerHTML = '<div class="above"></div><div class="row"><div><div class="res-scroll"></div></div><div class="model-side"></div></div>';
+    document.body.append(step);
+    const row = step.querySelector('.row') as HTMLElement;
+    const scroll = row.querySelector('.res-scroll') as HTMLElement;
+    let needs = 900;
+    let beside = 515;
+    Object.defineProperty(scroll, 'scrollWidth', { get: () => needs });
+    Object.defineProperty(scroll, 'clientWidth', { get: () => 800 });
+    Object.defineProperty(row, 'offsetHeight', { get: () => beside });
+    const stop = testsUnderWideTable(row);
+    expect(row.dataset.stacked).toBe('');
+    // Beside the tests the card has the row's height: under them it keeps it (5.7).
+    expect(row.style.getPropertyValue('--beside')).toBe('515px');
+    // Under the table the row's own size says nothing of the room: the window's height and the cards above do.
+    for (const [changed, room] of [[step, 600], [step.querySelector('.above'), 640]] as const) {
+      beside = room;
+      resized.get(changed as Element)?.();
+      expect(row.style.getPropertyValue('--beside')).toBe(`${String(room)}px`);
+    }
+    // A narrow workbench stacks the row by itself, and the table then has the row's width whatever its columns need.
+    row.style.flexDirection = 'column';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBeUndefined();
+    row.style.flexDirection = '';
+    resized.get(row)?.();
+    expect(row.dataset.stacked).toBe('');
+    needs = 800;
+    scroll.append('a column fewer');
+    await waitFor(() => {
+      expect(row.dataset.stacked).toBeUndefined();
+    });
+    stop?.();
+    needs = 900;
+    scroll.append('a column more');
+    await new Promise((done) => setTimeout(done));
+    expect(row.dataset.stacked).toBeUndefined();
+    step.remove();
+    vi.unstubAllGlobals();
   });
 });

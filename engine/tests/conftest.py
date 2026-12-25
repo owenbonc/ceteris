@@ -6,6 +6,7 @@ import pytest
 import wooldridge
 
 from ceteris_engine import protocol
+from ceteris_engine.export import export_python
 
 
 def _read(name: str) -> pd.DataFrame:
@@ -32,3 +33,12 @@ def wage1() -> pd.DataFrame:
 @pytest.fixture
 def wooldridge_data() -> Callable[[str], pd.DataFrame]:
     return _read
+
+
+@pytest.fixture(scope="session")
+def script() -> dict:
+    """The names an exported script defines before its first run."""
+    empty = {"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
+    names = {"__file__": __file__, "__name__": "analysis"}
+    exec(compile(export_python(empty), "analysis.py", "exec"), names)
+    return names
