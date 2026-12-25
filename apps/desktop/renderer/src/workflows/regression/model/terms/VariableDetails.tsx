@@ -177,7 +177,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
       <div className="vcard-head">
         <Chip size="xs">{variable.kind}</Chip>
         <span className="vcard-end">
-          {numbers && <IconButton icon="expand" size="sm" label="Expand" onClick={() => { setExpanded(true); }} />}
+          {numbers && <IconButton icon="expand" size="sm" label={`Expand ${variable.name}`} onClick={() => { setExpanded(true); }} />}
           <IconButton icon="x" size="sm" label="Close" onClick={onClose} />
         </span>
       </div>

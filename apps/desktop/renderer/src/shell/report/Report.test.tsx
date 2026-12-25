@@ -35,6 +35,7 @@ const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, numb
   HC0: { se: 0.0072, p: 0.0222, ci: [0.0322, 0.0422], significant: true },
   HC2: { se: 0.0073, p: 0.0633, ci: [0.0333, 0.0433], significant: false },
 };
+const CLUSTERED = { se: 0.0118, p: 0.0711, ci: [-0.0021, 0.0444] as [number, number], significant: false };
 const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, number] };
 // HC3's p in the model of educ alone, too small for three decimals.
 const ALONE = 0.0000321;
@@ -81,7 +82,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const spec = payload.spec as ModelSpec;
       const k = spec.regressors.length;
       const s = { ...secretsOf(k), ...(zero && { estimate: 0 }) };
-      const own = SE_ROWS[spec.se];
+      const own = spec.se === 'cluster' ? CLUSTERED : SE_ROWS[spec.se];
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
       const coefs = [...spec.regressors, 'const'].map((term) => {
@@ -670,6 +671,21 @@ describe('Report', () => {
       ['HC0', formatP(0.0222), '', 'Holds'],
     ]);
     expect(within(section).getByText('HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.')).toBeTruthy();
+  });
+
+  test('a clustered row names its cluster column and is judged by its own p, not HC3’s (5.8)', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'female' }, main);
+    await store.actions.promote(threadId, main, clustered.id);
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const row = within(section).getByRole('row', { name: /^Run 2: / });
+    // HC3 finds the estimate significant, so its p on this row would hold.
+    expect([...row.querySelectorAll('td')].map((c) => c.textContent)).toEqual(['clustered by female', formatValue(secretsOf(2).estimate), formatValue(CLUSTERED.se), formatP(CLUSTERED.p), ...CLUSTERED.ci.map(formatValue), '', '200', 'Doesn’t hold']);
+    expect(row.querySelector('th')?.textContent).toBe('Run 2: SE: clustered by female');
   });
 
   test('with no SE of its own a row HC3 would judge can’t be tested, so it prints no HC3 p as if one were behind a verdict', async () => {

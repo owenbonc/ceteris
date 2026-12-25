@@ -92,7 +92,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
               />
               <IconButton
                 icon="expand"
-                label="Expand"
+                label="Expand comparison"
                 onClick={() => {
                   setExpanded(true);
                 }}

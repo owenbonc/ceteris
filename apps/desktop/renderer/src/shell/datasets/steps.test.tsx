@@ -965,12 +965,21 @@ describe('Summary', () => {
     expect(screen.getByRole('button', { name: 'Columns to correlate' }).textContent).toContain('6 columns');
   });
 
+  test('every scrolling table, the correlation table’s corner and every expand button has a name that says what it is', async () => {
+    open([], [thread('lwage', 'educ')]);
+    show(<Summary dataset={hash} />);
+    const correlations = await screen.findByRole('group', { name: 'Correlations' });
+    expect((await within(correlations).findAllByRole('columnheader'))[0]?.getAttribute('aria-label')).toBe('Column');
+    expect(within(screen.getByRole('group', { name: 'Summary statistics' })).getByRole('table')).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: /^Expand/ }).map((b) => b.getAttribute('aria-label'))).toEqual(['Expand lwage against educ', 'Expand Summary statistics', 'Expand Distribution of lwage', 'Expand Correlations']);
+  });
+
   test('the distribution expands to every bar’s bounds, rows and share at 8 significant digits', async () => {
     const user = userEvent.setup();
     open([]);
     show(<Summary dataset={hash} />);
     const card = (await screen.findByText('Distribution')).closest('section') ?? document.body;
-    await user.click(await within(card).findByRole('button', { name: 'Expand' }));
+    await user.click(await within(card).findByRole('button', { name: /^Expand Distribution of / }));
     const view = await screen.findByRole('dialog');
     expect(view.textContent).toContain('1.0000000 to 2.0000000');
     expect(view.textContent).toContain('0.66666667');
