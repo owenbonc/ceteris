@@ -532,6 +532,9 @@ def test_an_se_beside_a_first_stage_next_to_nothing_is_the_exact_one_or_left_out
                 if tenths > 9:
                     assert "se" not in slope, (seed, tenths)
                     left_out = [slope["unavailable"], result["mde"]["unavailable"], result["f"]["unavailable"]]
+                    weighed = {"combination": [{"term": "x", "weight": 1}], "value": 1}
+                    spec = iv_spec(["x"], ["z"], se, endogenous="x", outcome="y")
+                    left_out.append(refused(ran, frame, spec, "linear", **weighed).message)
                     assert all("the instruments hardly move the regressor they are for" in why for why in left_out)
                 else:
                     assert slope.get("se", exact[se]) == pytest.approx(exact[se], rel=1e-6, abs=0), (seed, tenths)
@@ -657,24 +660,34 @@ def schools() -> pd.DataFrame:
 
 
 def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not_for_the_endogenous_regressor():
-    """A school's distance and size sit inside a school-level treatment's groups, or a school-level outcome's, which
-    itself sits inside its region's."""
+    """A school's distance and size sit inside a school-level treatment's groups, or a school-level outcome's."""
     frame = schools()
     spec = iv_spec(["treated", "size"], ["distance"], endogenous="treated", outcome="own")
     assert allowed(frame, spec, "treated", {}, [])["n"] == 1200
-    for outcome, name in (("level", "distance"), ("place", "region")):
-        for regressors, instruments in ((["pupil", "treated"], [name]), (["pupil", name], ["own"])):
-            spec = iv_spec(regressors, instruments, endogenous="pupil", outcome=outcome)
-            error = refused(estimated, frame, spec, "pupil", {}, [])
-            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+    for regressors, instruments in ((["pupil", "treated"], ["distance"]), (["pupil", "distance"], ["own"])):
+        spec = iv_spec(regressors, instruments, endogenous="pupil", outcome="level")
+        error = refused(estimated, frame, spec, "pupil", {}, [])
+        assert (error.kind, error.fields) == ("bad-instrument", {"terms": ["distance"]})
 
 
 def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
-    frame = mroz[mroz.hours > 0].assign(band=lambda rows: rows.hours // 500)
-    spec = iv_spec(["educ"], ["motheduc", "band"], outcome="hours")
-    error = refused(estimated, frame, spec, columns={}, recorded=[])
-    assert (error.kind, error.fields) == ("bad-instrument", {"terms": ["band"]})
-    assert "the first stage would show the result that waits for the lock" in error.message
+    """Whatever order its codes are in."""
+    frame = mroz[mroz.hours > 0].assign(band=lambda rows: rows.hours // 500, shuffled=lambda rows: rows.band * 3 % 11)
+    for name in ("band", "shuffled"):
+        for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "hours"}, columns={}, recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+            assert "the first stage would show the result that waits for the lock" in error.message
+
+
+def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
+    """A region around a number for each school, and CEOSAL2's college, which 5 CEOs lack: no salary they share."""
+    frame = schools().assign(place=lambda rows: (rows.place * 37) % 101)
+    spec = iv_spec(["pupil", "region"], ["own"], endogenous="pupil", outcome="place")
+    assert allowed(frame, spec, "pupil", {}, [])["n"] == 1200
+    firms = wooldridge_data("ceosal2")
+    spec = iv_spec(["ceoten", "college", "age"], ["comten"], endogenous="ceoten", outcome="salary")
+    assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
 
 
 def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_it_is_the_same_variable(mroz):
@@ -766,7 +779,10 @@ def test_clusters_are_counted_against_the_equations_slopes_and_not_the_first_sta
             if len(instruments) == 2:
                 check_f(result[part]["f"], params, covariance, instruments, 3)
             else:
-                assert result[part]["f"]["kind"] == "too-few-clusters"
+                assert result[part]["f"] == {
+                    "kind": "too-few-clusters",
+                    "unavailable": "With 4 clusters, clustered SEs can test at most 3 terms together, and these are 4.",
+                }
         assert ("weak" in result["firstStage"]) == (len(instruments) == 2)
     error = refused(estimated, frame, iv_spec(["educ", *CONTROLS], PARENTS, "cluster", by="few"))
     assert error.kind == "bad-request" and "few has 3 here and the model has 3." in error.message
@@ -786,6 +802,9 @@ def test_instruments_that_fit_the_outcome_exactly_are_named_and_not_the_equation
         error = refused(estimated, frame, iv_spec(regressors, ["a", last]))
         assert error.kind == "bad-request"
         assert error.message.startswith(f"{names} fit lwage exactly in these rows, with no residual left")
+    twice = mroz.assign(twice=2 * mroz.educ)
+    message = refused(estimated, twice, iv_spec(["educ"], ["twice"]), recorded=None).message
+    assert message.startswith("twice fits educ exactly in these rows, so 2SLS is OLS here")
 
 
 @pytest.mark.parametrize(

@@ -393,7 +393,7 @@ def wald_or_why(fit, matrix, values=None, test="joint"):
     if f is None:
         few = too_few_clusters(fit, matrix)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, len(matrix) if few else 0)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 

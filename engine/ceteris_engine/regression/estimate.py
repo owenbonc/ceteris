@@ -271,7 +271,7 @@ def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, 
     if f is None:
         few = too_few_clusters(fit, restrictions)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, len(restrictions) if few else 0)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 

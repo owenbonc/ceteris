@@ -39,6 +39,15 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
         built = grown
 
 
+def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
+    """Whether each of name's groups is a range of the outcome that no other reaches into. By chance alone every value
+    of an outcome that seldom repeats can lie in one group, but not in ranges."""
+    if not pd.api.types.is_numeric_dtype(frame[outcome]):
+        return False
+    ranges = frame.groupby(name, observed=True)[outcome].agg(["min", "max"]).dropna().sort_values("min").to_numpy()
+    return bool((ranges[:-1, 1] < ranges[1:, 0]).all())
+
+
 def _bad(name: str, why: str) -> EngineError:
     return EngineError("bad-instrument", why, terms=[name])
 
@@ -98,10 +107,14 @@ def refuse_bad_instruments(
     sources = _ancestors(outcome, inputs)
     holding = _built(shown_by, {outcome, *sources}, inputs, releasable=True)
 
+    def shows_outcome(name: str) -> bool:
+        found = shown_by([name])
+        return outcome in found["built"] and (outcome not in found["releasable"] or _bands(frame, name, outcome))
+
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
             return f"It is the outcome, {_HIDDEN}"
-        if name in holding or outcome in shown_by([name])["built"]:
+        if name in holding or shows_outcome(name):
             return f"{related(name, outcome)}, {_HIDDEN}"
         return None
 

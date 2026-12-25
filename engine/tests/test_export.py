@@ -375,7 +375,8 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     )
     dead = {"outcome": "lwage", "regressors": ["still"], "se": "HC1"}
     dead["estimator"] = {"kind": "2sls", "endogenous": "still", "instruments": ["dead"]}
-    f.run(f.thread(whole, {"column": "still"}, small_sample=False), "still", dead)
+    tested = {"kind": "linear", "combination": [{"term": "still", "weight": 1}], "value": 1}
+    f.run(f.thread(whole, {"column": "still"}, small_sample=False), "still", dead, tests=[tested])
     rows = f.dataset("rows.csv", "csv", wooldridge_data("mroz").iloc[20:24].to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
@@ -387,8 +388,11 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     check(f)
     out = printed(f)
     assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
+    assert "as when one instrument is almost an exact combination of others, or the instruments hardly move" in out
+    assert "First stage: With 4 clusters, clustered SEs can test at most 3 terms together, and these are 4." in out
     assert "const, still: There is no HC1 SE, because " in out
     assert "or the instruments hardly move the regressor they are for." in out
+    assert "linear: There is no HC1 SE, because " in out
     assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them together" in out
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 

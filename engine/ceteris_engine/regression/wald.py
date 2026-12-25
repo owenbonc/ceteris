@@ -692,10 +692,16 @@ def almost_a_copy(fit: Ols, what: str) -> str:
     return f"{what} is almost an exact combination of others{hardly}"
 
 
-def no_f(test: str, fit: Ols, few: bool = False) -> str:
-    """Why a test has no F under this fit's SEs, for the user. few: the clusters are too few for it."""
+def no_f(test: str, fit: Ols, few: int = 0) -> str:
+    """Why a test has no F under this fit's SEs, for the user. few: how many terms it tests, when the clusters are too
+    few for them."""
     se, name = fit.se, "clustered" if fit.se == "cluster" else fit.se
     if few:
+        if fit.df < few:
+            return (
+                f"With {fit.df + 1} clusters, clustered SEs can test at most {fit.df} terms together, and these are "
+                f"{few}."
+            )
         too_few = "vary in too few of the clusters for"
         if test == "reset":
             return f"The square and cube of the fitted values {too_few} {name} SEs to test the two together."
