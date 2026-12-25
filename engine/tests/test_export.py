@@ -435,6 +435,17 @@ def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp
     assert "hausman, textbook: The textbook statistic can't be computed here" in printed(f)
 
 
+def test_a_rerun_textbook_hausman_test_compares_the_two_on_the_same_rows(tmp_path, wooldridge_data):
+    """Fixed effects leaves educ out, but not the rows that miss it."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame = frame.assign(educ=frame.educ.where(frame.nr % 3 != 0))
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    f.run(thread, "union", panel_spec("re", ["educ", *CHANGING]), tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+
+
 @pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
 def test_panel_models_beside_a_calendar_years_powers_rerun(tmp_path, balanced):
     f = Fixture(tmp_path)

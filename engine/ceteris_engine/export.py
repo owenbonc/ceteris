@@ -705,10 +705,10 @@ def hausman(run, time=None):
     same for every unit in a period of time, and any regressor whose averages the model already holds."""
     regressors = [name for name in run.x.columns if name != "const"]
 
-    def classical(estimator, names):
-        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
+    def classical(estimator, names, frame):
+        return panel_fit(frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
 
-    random = classical("re", regressors)
+    random = classical("re", regressors, run.frame)
     x, units = random.x, random.units
     held, involved = independent(regressors, lambda terms: collinear_within(x[terms], units))
     # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
@@ -744,7 +744,9 @@ def hausman(run, time=None):
         turned = solve_triangular(fit.triangle, np.eye(len(fit.triangle))[rows].T, trans="T")
         return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
-    (own_estimates, variance), (random_estimates, smaller) = estimates(classical("fe", held)), estimates(random)
+    # On random effects' rows: some may miss a regressor fixed effects leaves out.
+    fixed = classical("fe", held, run.frame.loc[x.index])
+    (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
     d, scale = own_estimates - random_estimates, np.sqrt(np.diag(variance))
     gap = (variance - smaller) / np.outer(scale, scale)
     if np.linalg.eigvalsh(gap)[0] <= 1e-10:
