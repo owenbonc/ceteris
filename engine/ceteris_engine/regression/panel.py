@@ -10,7 +10,6 @@ import statsmodels.api as sm
 from scipy import stats
 from scipy.linalg import solve_triangular
 from scipy.sparse.csgraph import connected_components
-from statsmodels.graphics.gofplots import ProbPlot
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
@@ -29,7 +28,7 @@ from ..contracts import (
 )
 from ..io import cell
 from ..panel_data import changes_within
-from .diagnose import closest_pairs, diagnostic_reading
+from .diagnose import closest_pairs, diagnostic_reading, residual_plots, vif_table
 from .estimate import (
     COLLINEAR,
     EXACT_FIT,
@@ -595,7 +594,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    residuals = f.model.residuals
     exog = pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
     slopes = _slopes(exog)
     if "const" in exog:
@@ -604,18 +602,8 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         slopes = slopes - np.outer(const, const @ slopes / (const @ const))
     scaled = slopes / np.linalg.norm(slopes, axis=0)
     vifs = (np.linalg.inv(np.linalg.qr(scaled.to_numpy(), mode="r")) ** 2).sum(axis=1)
-    _, _, skewness, kurtosis = jarque_bera(residuals)
-    qq = ProbPlot(residuals / np.sqrt(residuals @ residuals / f.model.left))
     return {
-        "rows": f.sample.exog.index.tolist(),
-        "fitted": f.model.fitted.tolist(),
-        "residuals": residuals.tolist(),
-        "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
-        "skewness": float(skewness),
-        "kurtosis": float(kurtosis),
-        "vif": [
-            {"term": term, "value": float(vif), "seFactor": float(vif**0.5)}
-            for term, vif in zip(slopes.columns, vifs, strict=True)
-        ],
+        **residual_plots(f.sample.exog.index, f.model.fitted, f.model.residuals, f.model.left),
+        "vif": vif_table(list(slopes.columns), vifs),
         "pairs": closest_pairs(scaled.T @ scaled),
     }

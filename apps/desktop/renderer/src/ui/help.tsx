@@ -361,8 +361,8 @@ export function About({ version, engine, update }: { version: string | null; eng
         <dd>An all-in-one tool for econometrics. MIT licence. Copyright (c) 2026 the Ceteris authors.</dd>
         <dt>Sample datasets</dt>
         <dd>
-          From the <span className="tn">wooldridge</span> Python package, MIT licence. WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN and CRIME4
-          are bundled with the app and work offline.
+          From the <span className="tn">wooldridge</span> Python package, MIT licence. WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN,
+          CRIME4, MROZ and CARD are bundled with the app and work offline.
         </dd>
         <dt>Textbook</dt>
         <dd>

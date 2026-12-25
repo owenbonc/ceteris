@@ -21,7 +21,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     const errors = { term: coef.term, ...seOnly(coef), classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: seOnly(coef.hc3) }) };
     return state === 'estimate' ? { state: 'estimate', ...errors, estimate: coef.estimate } : { state: 'hidden', ...errors };
   });
-  const { r2, adjR2, f, panel } = result;
+  const { r2, adjR2, f, panel, firstStage, reducedForm } = result;
   const numbers = { r2, adjR2, ...(panel && { panel: { r2: panel.r2, unitShare: panel.unitShare } }) };
   const fit: FitView = state === 'revealed' ? { state: 'shown', ...numbers, f } : state === 'estimate' ? { state: 'estimate', ...numbers } : { state: 'hidden' };
   return {
@@ -39,6 +39,9 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     coefs,
     fit,
     ...(panel && { panel: { units: panel.units, rowsPerUnit: panel.rowsPerUnit, singletons: panel.singletons, absorbed: panel.absorbed } }),
+    ...(firstStage && { firstStage }),
+    // With one instrument the estimate is the reduced form over the first stage, so even its shown terms wait.
+    ...(state === 'revealed' && reducedForm && { reducedForm }),
   };
 }
 
@@ -50,7 +53,9 @@ export function testTerms(run: Run, test: TestRequest): string[] {
     case 'white':
     case 'jarqueBera':
     case 'hausman':
-      // Rule 5 shows the Hausman test before the look: its statistic has no sign and names no coefficient.
+    case 'overid':
+    case 'endogeneity':
+      // Rule 5 shows the last three before the look: their statistics have no sign and name no coefficient.
       return [];
     case 'joint':
       return test.terms;

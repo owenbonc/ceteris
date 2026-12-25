@@ -46,6 +46,27 @@ describe('the rows the app fills in (5.8)', () => {
   });
 });
 
+describe('the standard rows of a 2SLS model (P2.3, P2-21)', () => {
+  const iv: ModelSpec = { ...main, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } };
+  const of = (spec: ModelSpec, more = {}) => automaticRows({ ...inputs, main: spec, ...more }, [spec]).map((row) => row.spec);
+
+  test('its other SE types, and OLS on the same equation under its own', () => {
+    expect(of(iv)).toEqual([
+      { ...iv, se: 'classical' },
+      { ...main },
+    ]);
+    const clustered: ModelSpec = { ...iv, se: 'cluster', clusterBy: 'school' };
+    expect(of(clustered, { grouping: 'school' })).toEqual([{ ...iv, se: 'classical' }, iv, { ...clustered, estimator: { kind: 'ols' } }]);
+    expect(of(iv, { panel: { unit: 'nr', fixedTerms: { neverChange: [], collinear: [] }, repeats: 0 } })).toEqual([{ ...iv, se: 'classical' }, { ...iv, se: 'cluster', clusterBy: 'nr' }, main]);
+  });
+
+  test('never without the endogenous regressor, though a debatable control goes as under OLS', () => {
+    const control: ModelSpec = { ...iv, estimator: { kind: '2sls', endogenous: 'exper', instruments: ['age'] } };
+    const rows = automaticRows({ ...inputs, main: control, debatable: [['exper'], ['tenure']] }, [control]).filter((row) => !row.standard);
+    expect(rows.map((row) => row.spec)).toEqual([{ ...control, regressors: ['educ', 'educsq', 'exper'] }]);
+  });
+});
+
 describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
   const byUnit = { se: 'cluster', clusterBy: 'nr' } as const;
   const equation = { outcome: 'lwage', regressors: ['union', 'educ', 'black', 'married'] };

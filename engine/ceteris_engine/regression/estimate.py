@@ -59,7 +59,8 @@ def listed_rows(positions: list[int]) -> str:
     return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
 
 
-def _perfect(fit: Ols) -> bool:
+def perfect(fit: Ols) -> bool:
+    """Whether the regressors fit the outcome exactly, within rounding."""
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
@@ -125,7 +126,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     first = ols(y, exog.to_numpy(), "classical", None)
     # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
     # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
-    plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+    plain = perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
     classical = first if plain else settled(first, y)
     exact = classical.exact
     if exact.any():
@@ -138,13 +139,17 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
-    if _perfect(classical):
-        raise EngineError(
-            "bad-request",
-            f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
-            f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
-        )
+    if perfect(classical):
+        raise exact_fit_error(outcome)
     return Sample(endog, exog, groups, lost, classical)
+
+
+def exact_fit_error(outcome: str) -> EngineError:
+    return EngineError(
+        "bad-request",
+        f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
+        f"{outcome} or a rescale of it is among them. Leave out the regressor that restates {outcome}.",
+    )
 
 
 def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str = "MLR.3") -> EngineError:
@@ -272,18 +277,47 @@ def wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, *
     return f
 
 
+def coefficients(f: Fit, se: str) -> list[dict]:
+    """The results table, a row a term, as estimate describes it."""
+    terms = list(f.sample.exog.columns)
+    estimates, _, _ = combined(f.model, np.eye(len(terms)))
+    classical, hc3 = _columns(f.classical), _columns(f.hc3) if f.hc3 is not None else None
+    coefs = []
+    for i, (term, column) in enumerate(zip(terms, _columns(f.model), strict=True)):
+        beside = classical[i].get("se", classical[i])
+        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
+        if hc3 is not None:
+            coef["hc3"] = hc3[i]
+        if "p" in coef:
+            coef["ownSignificant"] = coef["p"] < 0.05
+            if "p" in coef.get("hc3", coef):
+                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), se).verdict()
+        coefs.append(coef)
+    return coefs
+
+
+def terms_f(f: Fit, tested: np.ndarray, test: str = "joint") -> dict:
+    """The Wald F that the coefficients tested's rows pick are all zero, under the model's SEs with the classical one
+    beside it. In place of any the data can't give, why; without the model's own there is no other."""
+    model = _wald(f.model, tested, test=test)
+    if "unavailable" in model:
+        return model
+    return {
+        "stat": model["statistic"],
+        "p": model["p"],
+        "df": [len(tested), f.model.df],
+        "classical": _wald(f.classical, tested, test=test),
+    }
+
+
 def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
-    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it. In place of any the
-    data can't give, why; without the model's own there is no other."""
-    overall = _wald(f.model, slopes, test="overall")
+    """terms_f of every slope, with the HC3 one beside it too."""
+    overall = terms_f(f, slopes, "overall")
     if "unavailable" in overall:
         return overall
     return {
-        "stat": overall["statistic"],
-        "p": overall["p"],
-        "df": [len(slopes), f.model.df],
+        **overall,
         "robust": se != "classical",
-        "classical": _wald(f.classical, slopes, test="overall"),
         **({"hc3": _wald(f.hc3, slopes, test="overall")} if f.hc3 is not None else {}),
     }
 
@@ -473,26 +507,13 @@ def results_table(
         raise EngineError("bad-request", f"The variable of interest, {focus}, isn't in the model.")
     terms = list(f.sample.exog.columns)
     slopes = np.eye(len(terms))[[term != "const" for term in terms]]
-    estimates, _, _ = combined(f.model, np.eye(len(terms)))
-    classical, hc3 = _columns(f.classical), _columns(f.hc3) if f.hc3 is not None else None
-    coefs = []
-    for i, (term, column) in enumerate(zip(terms, _columns(f.model), strict=True)):
-        beside = classical[i].get("se", classical[i])
-        coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
-        if hc3 is not None:
-            coef["hc3"] = hc3[i]
-        if "p" in coef:
-            coef["ownSignificant"] = coef["p"] < 0.05
-            if "p" in coef.get("hc3", coef):
-                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), spec["se"]).verdict()
-        coefs.append(coef)
     gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
     return {
         "n": len(f.sample.endog),
         "df": f.model.df,
         "rowsLost": f.sample.lost,
-        "coefs": coefs,
+        "coefs": coefficients(f, spec["se"]),
         "binary": zero_one(f.sample.exog),
         **({"gap": gap} if gap else {}),
         "f": _overall_f(f, spec["se"], slopes),

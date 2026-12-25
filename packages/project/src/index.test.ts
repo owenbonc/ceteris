@@ -16,6 +16,8 @@ import {
   datasetColumns,
   describeColumn,
   editEstimand,
+  changeTerms,
+  draftOf,
   findRun,
   findRunNow,
   lastLock,
@@ -830,6 +832,85 @@ describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
     // Classical SEs read the unit too.
     const plain = run('F', [], { spec: classical('fe') });
     expect(changedSince(project, data, plain, specNow(project, data, plain))).toEqual({ equation: false, data: true });
+  });
+});
+
+describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
+  const iv = (instruments: string[], change: Partial<ModelSpec> = {}): ModelSpec =>
+    ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, se: 'HC1', ...change }) as ModelSpec;
+  const two = () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(record(story, run('A', [], { spec: spec(['educ', 'exper']) })));
+    return story.apply(record(story, run('B', [], { spec: iv(['tenure', 'female']), parentId: 'A' })));
+  };
+  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+
+  it('makes a run of its own for each set of instruments, whatever their order', () => {
+    const { project } = two();
+    const data = project.datasets[0] as Dataset;
+    const [ols, b] = project.runs as [Run, Run];
+    expect(findRun(project, { ...key, spec: iv(['female', 'tenure']) })).toBe(b);
+    expect(findRunNow(project, data, 't1', iv(['female', 'tenure']))).toBe(b);
+    expect(findRunNow(project, data, 't1', iv(['female']))).toBeUndefined();
+    expect(sameModel(project, b, run('C', [], { spec: iv(['female', 'tenure'], { se: 'classical' }) }))).toBe(true);
+    expect(sameModel(project, b, run('C', [], { spec: iv(['tenure']) }))).toBe(false);
+    expect(sameModel(project, ols, b)).toBe(false);
+    expect(changedSince(project, data, b, iv(['tenure']))).toEqual({ equation: true, data: false });
+    expect(nests(iv(['female', 'tenure'], { regressors: ['educ'] }), iv(['tenure', 'female']))).toBe(true);
+    expect(nests(iv(['tenure'], { regressors: ['educ'] }), iv(['tenure', 'female']))).toBe(false);
+  });
+
+  it('names a run by the instruments it adds and leaves out', () => {
+    const { project } = two();
+    const named = (spec: ModelSpec, parentId = 'B') => runName(project, run('C', [], { spec, parentId }));
+    expect(runName(project, project.runs[1] as Run)).toBe('Estimator: 2SLS; + instruments: tenure, female');
+    expect(named(iv(['tenure', 'female', 'married']))).toBe('+ instrument: married');
+    expect(named(iv(['married', 'female']))).toBe('+ instrument: married; Without instrument: tenure');
+    expect(named(spec(['educ', 'exper']))).toBe('Estimator: OLS');
+    expect(named(iv(['tenure', 'female'], { estimator: { kind: '2sls', endogenous: 'exper', instruments: ['tenure', 'female'] } }))).toBe('Instruments for exper');
+  });
+
+  it('names a run by an instrument whose recipe changed', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const squared = (power: 2 | 3): TermRecipe[] => [{ id: 'r1', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power } }];
+    story.apply(record(story, run('A', [], { spec: iv(['tenursq']) }), 526, [], squared(2)));
+    const cubed = run('B', [], { spec: iv(['tenursq']), parentId: 'A', recipeHash: hash('e') });
+    story.apply(record(story, cubed, 526, [], squared(3)));
+    expect(runName(story.project, cubed)).toBe('Recipe changed: tenursq');
+  });
+
+  it('reads the instruments and the endogenous regressor under today’s names, and counts a Rename of either as a data change', () => {
+    const { project } = two();
+    const data = { ...project.datasets[0], clean: [rename('r1', 'tenure', 'years'), rename('r2', 'educ', 'school')] } as Dataset;
+    const now = iv(['years', 'female'], { regressors: ['school', 'exper'], estimator: { kind: '2sls', endogenous: 'school', instruments: ['years', 'female'] } });
+    const b = project.runs[1] as Run;
+    expect(specNow(project, data, b)).toEqual(now);
+    expect(changedSince(project, data, b, now)).toEqual({ equation: false, data: true });
+  });
+
+  it('counts a changed recipe of an instrument as a data change, and keeps the recipe while a run uses it', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const square: TermRecipe = { id: 'sq', name: 'tenursq', kind: 'power', inputs: ['tenure'], params: { power: 2 } };
+    story.project = changeTerms(story.project, { dataset: hash('a'), terms: [square] });
+    story.apply(addRun(story.project, { run: run('A', [], { spec: iv(['tenursq']) }), clean: [], terms: [square], now: at(4) }));
+    const data = story.project.datasets[0] as Dataset;
+    const cubed = { ...data, terms: [{ ...square, params: { power: 3 } } as TermRecipe] };
+    expect(changedSince(story.project, cubed, story.project.runs[0] as Run, iv(['tenursq']))).toEqual({ equation: false, data: true });
+    expect(() => changeTerms(story.project, { dataset: hash('a'), terms: [] })).toThrow(/uses it/);
+  });
+
+  it('starts the next model with the same instruments, and takes classical, HC1 or clustered SEs', () => {
+    const { project, log } = two();
+    const data = project.datasets[0] as Dataset;
+    const b = project.runs[1] as Run;
+    const { estimator } = b.spec;
+    expect(startingModel(project, log, data, b)).toEqual({ estimator, se: { se: 'HC1' } });
+    expect(specToEstimate(data, draftOf(b.spec), 0)).toEqual({ spec: b.spec });
+    expect(specToEstimate(data, { ...draftOf(b.spec), se: { se: 'HC3' } }, 0)).toEqual({ refused: 'iv-se-type' });
+    const panel = { ...data, panel: { unit: 'married', time: null } };
+    expect(startingModel({ ...project, datasets: [panel] }, log, panel, b).estimator).toBeNull();
+    // Rows that repeat a period stop only the panel estimators.
+    expect(specToEstimate(panel, { ...draftOf(b.spec), se: seStart(panel) }, 9)).toEqual({ spec: { ...b.spec, se: 'cluster', clusterBy: 'married' } });
   });
 });
 

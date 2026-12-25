@@ -46,6 +46,18 @@ describe('Test the difference (5.5)', () => {
     });
     expect(difference(under('fe'), under('fe', 'firm'))).toEqual({ why: 'The runs have different units (nr and firm), so no F test compares them.' });
   });
+
+  test('2SLS runs with other instruments, or for another regressor, say so whatever their terms (P2.3)', () => {
+    const iv = (terms: string[], instruments: string[], endogenous = 'educ') => run(instruments.join(), terms, { estimator: { kind: '2sls', endogenous, instruments } });
+    const base = iv(['educ', 'exper'], ['motheduc']);
+    const why = (other: string) => ({ why: `The runs use different instruments (motheduc for educ; ${other}), so no F test compares them.` });
+    expect(difference(base, iv(['educ', 'exper'], ['motheduc', 'fatheduc']))).toEqual(why('motheduc, fatheduc for educ'));
+    expect(difference(base, iv(['educ', 'exper', 'tenure'], ['fatheduc']))).toEqual(why('fatheduc for educ'));
+    expect(difference(base, iv(['educ', 'exper'], ['motheduc'], 'exper'))).toEqual(why('motheduc for exper'));
+    expect(difference(base, run('ols', ['educ', 'exper']))).toEqual({ why: 'The runs use different estimators (2SLS and OLS), so no F test compares them.' });
+    const [two, turned] = [iv(['educ'], ['motheduc', 'fatheduc']), iv(['educ', 'exper'], ['fatheduc', 'motheduc'])];
+    expect(difference(two, turned)).toEqual({ bigger: turned, smaller: two });
+  });
 });
 
 describe('the variable of interest in a run', () => {
