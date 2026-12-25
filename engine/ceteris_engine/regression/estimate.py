@@ -10,7 +10,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, raised, scaled, settled, wald_f
+from .wald import Ols, combined, many_valued, no_f, no_se, ols, raised, scaled, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -450,7 +450,8 @@ def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, Colu
 
 def zero_one(exog: pd.DataFrame) -> list[str]:
     """The terms whose values in the estimation sample are exactly 0 and 1."""
-    return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
+    x = exog.to_numpy()
+    return exog.columns[~many_valued(x) & (np.ptp(x, axis=0) == 1)].tolist()
 
 
 def extra_gap(
