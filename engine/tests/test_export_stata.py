@@ -636,9 +636,9 @@ def test_excels_true_false_and_error_cells(tmp_path):
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
     _, stata = check(f)
     assert stata.runs[1][0]["n"] == 58
-    # A true cell among numbers is 1, and among text it can't be told from the text.
-    f = Fixture(tmp_path / "among")
+    # A true cell among numbers or text can't be told from the text.
     for name, cell in (("C", "union"), ("D", "side")):
+        f = Fixture(tmp_path / cell)
         some = {f"{name}{i + 2}": ("b", "1") for i in range(0, 60, 3)}
         numbers = [[*row[:3], row[1] if name == "C" else row[3]] for row in rows]
         for i in range(0, 60, 3):
@@ -646,10 +646,10 @@ def test_excels_true_false_and_error_cells(tmp_path):
             numbers[i][2] = 1
         data = f.dataset(f"{cell}.xlsx", "xlsx", special(some, xlsx([["wage", "age", "union", "side"], *numbers])))
         thread = f.thread(data, {"column": "age"}, small_sample=False)
-        f.run(thread, "age", spec)
+        f.run(thread, "age", spec | {"regressors": ["age"]})
         check(f)
-    f.run(thread, "age", spec, clean=[block("dropMissing", columns=["side"])])
-    stops(f, UNSURE)
+        f.run(thread, "age", spec | {"regressors": ["age"]}, clean=[block("dropMissing", columns=[cell])])
+        stops(f, UNSURE)
     rows[5][3] = "#N/A"
     f = Fixture(tmp_path / "text")
     data = f.dataset("cells.xlsx", "xlsx", xlsx([["wage", "age", "union", "side"], *rows]))
@@ -702,7 +702,7 @@ def test_an_excel_column_that_clean_made_numbers_loaded_as_text_whatever_type_it
 
 
 def test_a_step_that_is_off_or_marks_a_number_doesnt_change_how_an_excel_column_loads(tmp_path):
-    cells = [[True, 2, 3, 4][i % 4] for i in range(60)]
+    cells = [i % 3 == 0 for i in range(60)]
     off = block("markMissing", columns=["x"], values=["n/a"]) | {"enabled": False}
     number = block("markMissing", columns=["x"], values=[4, "inf"])
     check(excel_run(tmp_path, cells, AGE | {"regressors": ["age", "x"]}, [off, number], kind="numeric"))
@@ -715,8 +715,9 @@ def test_a_step_that_is_off_or_marks_a_number_doesnt_change_how_an_excel_column_
         ([False, "true"], "true"),
         ([20000000000000000000, 1, 2, 3, 4, 5], "3"),
         ([date(2020, 1, 2), 1, 2, 3], "2020-01-02"),
+        ([date(2020, 1, 2), 1, 2, "03"], "2020-01-02"),
     ],
-    ids=["true cells and text", "a false cell and text", "past 2^64", "a date among numbers"],
+    ids=["true cells and text", "a false cell and text", "past 2^64", "a date among numbers", "and among their text"],
 )
 def test_excel_cells_the_app_reads_as_text_and_stata_as_numbers_stop_a_comparison(tmp_path, cells, marked):
     clean = [block("markMissing", columns=["x"], values=[marked]), block("dropMissing", columns=["x"])]
@@ -730,8 +731,20 @@ def test_one_cell_in_doubt_is_enough_to_stop_a_step_that_uses_its_excel_column(t
     stops(excel_run(tmp_path, [cell, *["a", "b"] * 30], AGE, [block("dropMissing", columns=["x"])]), UNSURE)
 
 
-def test_a_false_cell_among_numbers_is_0_and_a_ten_thousandth_among_text_is_its_text(tmp_path):
-    check(excel_run(tmp_path / "false", [False, *[1, 2, 3] * 20], AGE | {"regressors": ["age", "x"]}, []))
+def test_one_date_cell_among_numbers_and_text_that_reads_as_one_is_enough_to_stop_a_cluster(tmp_path):
+    cells = [date(2020, 1, 5), *[1, 2, "03"] * 20]
+    f = excel_run(tmp_path, cells, AGE | {"se": "cluster", "clusterBy": "x"}, [])
+    stops(f, UNSURE)
+    f.project["runs"][0]["spec"] = AGE
+    Stata(f.folder).run(export_stata(f.project))
+
+
+@pytest.mark.parametrize("cells", [[False, *[1, 2, 3] * 20], [2, *[True, False] * 30]], ids=["false", "a number"])
+def test_one_true_or_false_among_numbers_or_the_other_way_round_stops_a_run_that_uses_the_column(tmp_path, cells):
+    stops(excel_run(tmp_path, cells, AGE | {"regressors": ["age", "x"]}, []), UNSURE)
+
+
+def test_a_ten_thousandth_among_text_is_its_text(tmp_path):
     clean = [block("filter", column="x", op="!=", value="0.0001")]
     _, stata = check(excel_run(tmp_path / "small", [1e-4, *["a", "b"] * 30], AGE, clean))
     assert stata.runs[1][0]["n"] == 60
@@ -759,6 +772,8 @@ CELLS = [
 
 # Long whole numbers beside something else, which an Excel file's load can't be sure to read as the app does.
 UNLIKE = [cells for cells in CELLS if str(cells[0]).endswith("0007") and cells[2] != "3"]
+# And two ways of writing true, which are one value or two.
+UNLIKE.append(["true", "False", "TRUE"])
 
 
 @pytest.mark.parametrize("fmt", ["csv", "xlsx"])

@@ -460,9 +460,15 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
     ]
     if numbers:
         lines += [
-            "* In a column of numbers an error value is missing.",
+            "* In a column of numbers an error value is missing, but true or false among them may be text in Ceteris.",
             f"foreach column in {' '.join(numbers)} {{",
             f"    replace `column' = \"\" if inlist(`column', {_ERRORS})",
+            '    quietly count if inlist(`column\', "TRUE", "FALSE")',
+            "    local truth = r(N)",
+            '    quietly count if `column\' != "" & !inlist(`column\', "TRUE", "FALSE")',
+            "    if r(N) > 0 & `truth' > 0 {",
+            "        char `column'[ceteris_unsure] any",
+            "    }",
             "}",
         ]
     if others:
@@ -476,17 +482,12 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
             "}",
         ]
     lines.append(f"ceteris_booleans {' '.join(names)}")
-    if numbers:
-        lines += [
-            "* True and false among numbers are 1 and 0.",
-            f"foreach column in {' '.join(numbers)} {{",
-            '    replace `column\' = cond(`column\' == "TRUE", "1", "0") if inlist(`column\', "TRUE", "FALSE")',
-            "}",
-        ]
     lines += [
         f"foreach column in {' '.join(names)} {{",
         "    frame change ceteris_typed",
         "    local format : format `column'",
+        "    capture confirm string variable `column'",
+        "    local typed = _rc == 0",
         f"    frame change {frame}",
         f'    if ustrregexm("`format\'", "{_DATE_FORMAT}") {{',
         "        drop `column'",
@@ -494,17 +495,23 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "        format `column' `format'",
         "    }",
         "    else {",
+        "        * A date among other values is a number in the text read and words in the typed one.",
+        "        local dates = 0",
+        "        if `typed' {",
+        f'            quietly count if ustrregexm(`column\', "{_NUMBER_CELL}") & ///',
+        "                missing(real(strtrim(frval(ceteris_typed, `column'))))",
+        "            local dates = r(N)",
+        "        }",
         "        ceteris_numbers `column'",
+        "        if `dates' > 0 {",
+        "            char `column'[ceteris_unsure] any",
+        "        }",
         "        capture confirm string variable `column'",
         '        if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
-        "            * A number among text is written as Ceteris writes it, but a date is a number too.",
+        "            * A number among text is written as Ceteris writes it.",
         "            generate double ceteris_value = real(strtrim(`column')) "
         f'if ustrregexm(`column\', "{_NUMBER_CELL}")',
         "            ceteris_written `column' ceteris_value",
-        "            quietly count if !missing(ceteris_value) & missing(real(strtrim(frval(ceteris_typed, `column'))))",
-        "            if r(N) > 0 {",
-        "                char `column'[ceteris_unsure] any",
-        "            }",
         "            drop ceteris_value",
         "        }",
         "    }",
