@@ -364,6 +364,54 @@ describe('Robustness', () => {
     expect(new Set(looks().map((e) => e.runId)).size).toBe(6);
   });
 
+  /** Add row, then the first run from History. */
+  async function pickEarlier() {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
+  }
+
+  test('a run picked from History whose look can’t be logged once the user has left raises no notice, and is named with Retry when they are back', async () => {
+    const { threadId, main, earlier } = await locked();
+    const step = await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    step.unmount();
+    resolve(undefined);
+    await settle();
+    await settle();
+    expect(fail).not.toHaveBeenCalled();
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([]);
+
+    state.logs = () => undefined;
+    await filled(threadId, 5);
+    expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
+    await rowsIn(6);
+    expect(rowText(/^Without tenure/)).toContain('−0.123');
+    expect(screen.queryByText(/Couldn’t add/)).toBeNull();
+    // Still the user's own row, which the report's label counts.
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.objectContaining({ lockedRunId: main })]);
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
+  });
+
+  test('a run picked from History that fails on the step is named there with Retry, with no notice above the step', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    });
+    expect(rowNames()).toHaveLength(6);
+    expect(fail).not.toHaveBeenCalled();
+  });
+
   /** Closes the project, then opens it again as saved. */
   async function reopen(closing: Promise<void>) {
     await act(() => closing);

@@ -40,7 +40,11 @@ type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { s
 
 const filling = new Map<string, Promise<void>>();
 /** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
-const refused = new Map<string, { spec: ModelSpec; reason: string }[]>();
+const refused = new Map<string, Refusal[]>();
+/** run: the one the user picked from History, which Retry adds; none for a row the app fills in. */
+type Refusal = { spec: ModelSpec; reason: string; run?: Run };
+/** The runs from History still being added, by locked run, so a remount waits on them. */
+const picking = new Map<string, Promise<void>>();
 /** Counts the projects closed, so rows still being filled in then go no further. */
 let closes = 0;
 onProjectClosed(() => {
@@ -72,6 +76,22 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
   return running;
 }
 
+/** Adds the run picked from History; one that fails is kept with its reason, also once the user has left the step. */
+function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
+  const opened = closes;
+  refused.set(lockedId, (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== run.id));
+  const work = Promise.all([
+    picking.get(lockedId),
+    actions.promote(threadId, lockedId, run.id).catch((error: unknown) => {
+      if (opened === closes) refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec: run.spec, run, reason: plainMessage(error) }]);
+    }),
+  ]).then(() => {
+    if (picking.get(lockedId) === work) picking.delete(lockedId);
+  });
+  picking.set(lockedId, work);
+  return work;
+}
+
 /** A debatable control's terms in the run's frame: the variable, or every dummy of a set. */
 function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Dataset['terms']): string[] {
   const name = variableName(ref, clean, recipes);
@@ -98,6 +118,11 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
       setPending((n) => n - 1);
     });
   };
+
+  useEffect(() => {
+    const left = picking.get(locked.id);
+    if (left) void adding(left);
+  }, [locked.id]);
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
@@ -160,7 +185,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
-  const refusals = (refused.get(locked.id) ?? []).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
+  const refusals = (refused.get(locked.id) ?? []).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -198,7 +223,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
-                  attempt(adding(actions.promote(thread.id, locked.id, run.id)));
+                  void adding(pick(thread.id, locked.id, run));
                 }}
               >
                 Run {runs.indexOf(run) + 1}: {rowName(project, run, locked)}
@@ -251,8 +276,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
-            {refusals.map(({ spec, reason, label }) => (
-              <p key={label} className="rob-refused small muted">
+            {refusals.map(({ spec, run, reason, label }) => (
+              <p key={run?.id ?? label} className="rob-refused small muted">
                 Couldn’t add {label}: {reason}{' '}
                 <Button
                   variant="quiet"
@@ -260,6 +285,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   // The filling under way was asked for before the refusal, so it wouldn't try the row again.
                   disabled={pending > 0}
                   onClick={() => {
+                    if (run) {
+                      void adding(pick(thread.id, locked.id, run));
+                      return;
+                    }
                     refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
                     setRetries((n) => n + 1);
                   }}
