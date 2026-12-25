@@ -6,6 +6,7 @@ import csv
 import re
 import zipfile
 from dataclasses import dataclass, field
+from datetime import date
 from io import StringIO
 from pathlib import Path
 
@@ -33,9 +34,10 @@ class Frame:
     chars: dict = field(default_factory=dict)
     types: dict = field(default_factory=dict)
     labels: dict = field(default_factory=dict)
+    formats: dict = field(default_factory=dict)
 
     def copy(self) -> Frame:
-        return Frame(self.data.copy(), dict(self.chars), dict(self.types), dict(self.labels))
+        return Frame(self.data.copy(), dict(self.chars), dict(self.types), dict(self.labels), dict(self.formats))
 
 
 def is_text(value) -> bool:
@@ -132,8 +134,11 @@ class Stata:
             return self.frame.chars.get((found[1], found[2]), "")
         if found := re.fullmatch(r"type (\w+)", function):
             return self.frame.types[found[1]]
+        if found := re.fullmatch(r"format (\w+)", function):
+            return self.frame.formats.get(found[1], "%10.0g")
+        # Each labelled variable's label goes by the variable's own name.
         found = re.fullmatch(r"value label (\w+)", function)
-        return "label" if found[1] in self.frame.labels else ""
+        return found[1] if found[1] in self.frame.labels else ""
 
     def line(self, line: str, local: dict[str, str]) -> None:
         if line.startswith("capture "):
@@ -156,11 +161,12 @@ class Stata:
             return
         command, _, rest = line.partition(" ")
         if command in self.programs:
-            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
+            rest, _, option = rest.partition(", ")
+            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split()), option: option}
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
             return self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
-        if command == "tempname":
+        if command in {"tempname", "tempvar"}:
             local.update({name: f"__{name}" for name in rest.split()})
         elif command == "local":
             name, _, value = rest.partition(" = ")
@@ -266,11 +272,14 @@ class Stata:
 
     def do_generate(self, rest: str) -> None:
         target, condition, _ = self.split(rest)
-        kind, name, value = re.fullmatch(r"(double|long|byte) (\w+) = (.*)", target).groups()
+        kind, name, value = re.fullmatch(r"(?:(double|long|byte) )?(\w+) = (.*)", target).groups()
         assert name not in self.data.columns, f"{name} is already defined"
         value = self.value(value)
         if is_text(value):
-            raise StataError("type mismatch")
+            if kind or condition:
+                raise StataError("type mismatch")
+            self.data[name] = pd.Series(value, dtype=object)
+            return
         self.data[name] = np.where(self.rows(condition), self.series(value), np.nan)
         self.frame.types[name] = kind
 
@@ -290,7 +299,7 @@ class Stata:
         assert set(old) <= set(self.data.columns)
         self.frame.data = self.data.rename(columns=names)
         assert self.data.columns.is_unique, f"a name is taken: {rest}"
-        for kept in ("types", "labels"):
+        for kept in ("types", "labels", "formats"):
             setattr(self.frame, kept, {names.get(k, k): v for k, v in getattr(self.frame, kept).items()})
         self.frame.chars = {(names.get(k, k), c): v for (k, c), v in self.frame.chars.items()}
 
@@ -311,15 +320,23 @@ class Stata:
 
     def do_decode(self, rest: str) -> None:
         name, new = re.fullmatch(r"(\w+), generate\((\w+)\)", rest).groups()
+        if name not in self.frame.labels:
+            raise StataError(f"{name} isn't labelled")
         labels = self.frame.labels[name]
         self.data[new] = pd.Series([labels.get(v, "") for v in self.data[name]], dtype=object)
 
     def do_bysort(self, rest: str) -> None:
-        group, name = re.match(r"(\w+) \((\w+)\): assert \2 == \2\[1\] if \1 != \"\"$", rest).groups()
-        found = self.data[self.data[group] != ""]
-        if (found.groupby(group)[name].nunique() > 1).any():
-            raise StataError("assertion is false")
+        by, made = re.fullmatch(r"(.*): generate (.*)", rest).groups()
+        group, name = re.fullmatch(r"(\w+) \((\w+)\)", by).groups()
         self.frame.data = self.data.sort_values([group, name]).reset_index(drop=True)
+        assert made == f"byte ceteris_same = {name} == {name}[1]"
+        # A missing number equals another, unlike in pandas.
+        values = self.data[name].fillna(np.inf)
+        self.data["ceteris_same"] = (values == values.groupby(self.data[group]).transform("first")).astype(float)
+
+    def do_format(self, rest: str) -> None:
+        name, form = rest.split()
+        self.frame.formats[name] = form
 
     def do_frame(self, rest: str) -> None:
         action, *names = rest.removesuffix(", replace").split()
@@ -353,6 +370,7 @@ class Stata:
             preserve_dtypes=True,
         ) as reader:
             data, labels, names = reader.read(), reader.value_labels(), reader._lbllist
+        formats = dict(zip(data, reader._fmtlist, strict=True))
         types = {name: STORAGE.get(str(data[name].dtype), "str") for name in data}
         attached = {n: labels[label] for n, label in zip(data, names, strict=True) if label in labels}
         if not self.path(rest.removesuffix(", clear")).read_bytes().startswith(b"<stata_dta><header><release>118"):
@@ -360,12 +378,13 @@ class Stata:
             data = data.map(lambda x: as_utf8(x) if isinstance(x, str) else x)
             attached = {n: {v: as_utf8(text) for v, text in label.items()} for n, label in attached.items()}
         data = data.apply(lambda x: x.astype(object if types[x.name] == "str" else float))
-        self.frames[self.current] = Frame(data, types=types, labels=attached)
+        self.frames[self.current] = Frame(data, types=types, labels=attached, formats=formats)
 
     def do_import(self, rest: str) -> None:
         kind, _, _, options = re.match(r"(delimited|excel) using ((`\").*?\"'), (.*)", rest).groups()
         path = self.path(re.match(r"\w+ using (`\".*?\"'), ", rest)[1])
-        self.frames[self.current] = Frame(getattr(self, f"read_{kind}")(path, options))
+        self.frames[self.current] = Frame()
+        self.frame.data = getattr(self, f"read_{kind}")(path, options)
 
     def read_delimited(self, path: Path, options: str) -> pd.DataFrame:
         encoding = re.fullmatch(
@@ -386,12 +405,17 @@ class Stata:
             errors = {ref: error for ref, error in re.findall(r'<c r="(\w+)" t="e"><v>([^<]*)', sheet)}
         columns = {}
         for i, cells in enumerate(zip(*rows, strict=True)):
-            # The manual doesn't say how true, false and error cells come in; the do-file must read them as text too.
+            # The manual doesn't say how true, false and error cells come in; the do-file reads them as text.
             cells = [str(cell).upper() if isinstance(cell, bool) else cell for cell in cells]
             cells = [errors.get(f"{chr(ord('A') + i)}{row}", cell) for row, cell in enumerate(cells, 2)]
-            numbers = all(cell == "" or isinstance(cell, float | int) for cell in cells)
-            if numbers and not shown:
-                column = np.array([np.nan if cell == "" else cell for cell in cells], dtype=float)
+            dates = [isinstance(cell, date) for cell in cells if cell != ""]
+            if dates and all(dates) and not shown:
+                self.frame.formats[chr(ord("A") + i)] = "%td"
+                cells = [cell and (cell - date(1960, 1, 1)).days for cell in cells]
+            cells = [str(cell) if isinstance(cell, date) else cell for cell in cells]
+            # Nor whether text that reads as numbers comes in as numbers when no format is given: here it does.
+            if not shown and not any(np.isnan(real(cell)) for cell in cells if cell != ""):
+                column = np.array([np.nan if cell == "" else float(cell) for cell in cells])
             else:
                 # Without allstring's format, a number among text keeps only the digits a default format shows.
                 form = shown or "%9.0g"
@@ -450,17 +474,27 @@ class Stata:
         return {"n": self.e["N"], "coefs": {name: values for name, *values in columns}}
 
     def do_scalar(self, rest: str) -> None:
+        if rest.startswith("drop "):
+            del self.scalars[rest.removeprefix("drop ")]
+            return
         name, _, value = rest.partition(" = ")
         self.scalars[name] = self.value(value)
 
     def do_matrix(self, rest: str) -> None:
-        name, factor = re.fullmatch(r"(\w+) = e\(V\) \* (\w+)", rest).groups()
-        self.matrices[name] = self.e["V"] * self.scalars[factor]
+        name, matrix, factor = re.fullmatch(r"(\w+) = e\((\w)\)(?: \* (\w+))?", rest).groups()
+        self.matrices[name] = self.e[matrix] * (self.scalars[factor] if factor else 1)
 
     def do_ereturn(self, rest: str) -> None:
         if rest == "display":
             return self.print(ereturn=True, **self.table())
-        self.e = self.e | {"V": self.matrices[re.fullmatch(r"repost V = (\w+)", rest)[1]]}
+        if rest.startswith("local cmd "):
+            return None
+        # A post replaces every result, and leaves only what it is given.
+        b, v, used, n, df = re.fullmatch(r"post (\w+) (\w+), esample\((\w+)\) obs\((\d+)\) dof\((\d+)\)", rest).groups()
+        kept = {name: self.e[name] for name in ("names", "colnames")}
+        sample = self.data.pop(used) == 1
+        self.e = kept | {"b": self.matrices[b], "V": self.matrices[v], "N": float(n), "df_r": float(df)}
+        self.e |= {"sample": sample, "vce": "posted"}
 
     def do_estimates(self, rest: str) -> None:
         action, name = rest.split()
@@ -512,6 +546,13 @@ class Stata:
     def do_lincom(self, rest: str) -> None:
         row = self.weights(rest)
         self.r = {"estimate": row @ self.e["b"], "se": np.sqrt(row @ self.e["V"] @ row), "df": self.e["df_r"]}
+
+
+def real(text: str | float) -> float:
+    try:
+        return float(text) if re.fullmatch(r"[-+.\deE ]+", str(text)) else np.nan
+    except ValueError:
+        return np.nan
 
 
 def as_utf8(text: str) -> str:
@@ -647,6 +688,9 @@ class Expression:
     def fn_ln(self, x):
         return np.log(np.where(np.asarray(x) > 0, x, np.nan))
 
+    def fn_floor(self, x):
+        return np.floor(x)
+
     def fn_abs(self, x):
         return np.abs(x)
 
@@ -668,12 +712,6 @@ class Expression:
         return np.array(["." if np.isnan(v) else formatted(v, form) for v in x], dtype=object)
 
     def fn_real(self, x):
-        def real(text: str) -> float:
-            try:
-                return float(text) if re.fullmatch(r"[-+.\deE ]+", text) else np.nan
-            except ValueError:
-                return np.nan
-
         return self.each(real, x, float)
 
     def fn_strtrim(self, x):
@@ -684,6 +722,9 @@ class Expression:
 
     def fn_ustrregexm(self, x, pattern):
         return self.each(lambda v: float(bool(re.search(pattern, v))), x, float)
+
+    def fn_ustrregexra(self, x, pattern, by):
+        return self.each(lambda v: re.sub(pattern, by, v), x)
 
     def fn_strpos(self, x, inside):
         return float(x.find(inside) + 1)
