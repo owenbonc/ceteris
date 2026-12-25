@@ -373,14 +373,14 @@ def test_a_date_marked_missing_is_matched_in_a_column_stored_as_dates():
 
 
 def test_clean_compares_a_long_whole_number_by_every_digit():
-    ids = "id\n9007199254740992\n9007199254740993\n5\n-9007199254740993\n"
+    ids = "id\n9007199254740992\n9007199254740993\n5\n-9007199254740993\n-9007199254740992\n"
     assert kept(ids, "id", "==", "9007199254740993") == [1]
     assert kept(ids, "id", ">", "9007199254740992") == [1]
     assert kept(ids, "id", "==", "-9007199254740993") == [3]
     # Beside a fraction, which would turn the whole list into doubles.
     mark = block("markMissing", {"columns": ["id"], "values": ["9007199254740993", 0.5]})
     marked, effects = clean.apply_pipeline(io_read(ids), [mark])
-    assert marked["id"].isna().tolist() == [False, True, False, False]
+    assert marked["id"].isna().tolist() == [False, True, False, False, False]
     assert effects[0]["changed"] == 1
 
 
@@ -408,8 +408,9 @@ def test_numbers_left_once_a_text_code_is_marked_are_the_file_s_to_the_last_digi
     assert marked["x"].tolist()[:-1] == [float(v) for v in values]
 
 
-def test_true_and_false_left_once_a_text_code_is_marked_are_one_and_zero():
-    frame = io_read("union\nTRUE\nFALSE\nNA\nTRUE\n")
+@pytest.mark.parametrize(("yes", "no"), [("TRUE", "FALSE"), ("True", "False"), ("true", "false")])
+def test_true_and_false_left_once_a_text_code_is_marked_are_one_and_zero(yes, no):
+    frame = io_read(f"union\n{yes}\n{no}\nNA\n{yes}\n")
     marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["union"], "values": ["NA"]})])
     assert marked["union"].dropna().tolist() == [1, 0, 1]
 
