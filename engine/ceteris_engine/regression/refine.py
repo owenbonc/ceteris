@@ -114,7 +114,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     def t(fit: Ols, *, one_sided: bool) -> dict:
         (gap,), (se,), (given,) = combined(fit, matrix, values)
         if not given:
-            raise EngineError("no-test", no_se(fit.se))
+            raise EngineError("no-test", no_se(fit, matrix[0]))
         statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
@@ -255,7 +255,7 @@ def _combination(f: Fit, weights: dict[str, float]) -> Measure:
         estimate, se, (given,) = combined(fit, row)
         reading = {"estimate": float(estimate[0])}
         if not given:
-            return reading | {"unavailable": no_se(fit.se)}
+            return reading | {"unavailable": no_se(fit, row[0])}
         return reading | {"se": float(se[0]), "ci": interval(estimate, se, fit.df)[0].tolist()}
 
     return measure

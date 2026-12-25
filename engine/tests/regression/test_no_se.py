@@ -97,7 +97,7 @@ def robust(se: str) -> str:
 CLUSTERED = (
     "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, or "
     "varies so much less between them than between others that rounding hides it, as when it never changes in the base "
-    "group, which decides the intercept, or each cluster has its own dummy, or a few rows hold a typo many orders of "
+    "group, which decides the intercept, or a few rows hold a typo many orders of "
     "magnitude out, or because a term is almost an exact combination of others."
 )
 CLASSICAL = "There is no classical SE, because a term is almost an exact combination of others."
@@ -134,13 +134,16 @@ def test_an_hc3_se_lost_to_one_row_far_out_on_the_only_regressor_says_that_a_row
 
 
 def test_a_model_with_a_dummy_for_each_cluster_has_no_clustered_ses_and_says_why():
-    """Each cluster's residuals sum to zero, so every clustered SE is zero though the outcome varies in each."""
+    """Each cluster's residuals sum to zero, so every clustered SE is zero though the outcome varies in each: each
+    dummy's rests on its own cluster and the base one's."""
     unit = np.repeat(np.arange(8), 6)
     names = [f"d{i}" for i in range(1, 8)]
     frame = pd.DataFrame({name: (unit == i) * 1 for i, name in enumerate(names, 1)})
     frame = frame.assign(unit=unit, y=np.random.default_rng(4).normal(size=48))
     coefs = estimated(frame, "cluster", regressors=names)
-    assert {coef.get("unavailable") for coef in coefs.values()} == {CLUSTERED}
+    alone = "There is no clustered SE, because the rows of one cluster alone identify this estimate, as when a dummy "
+    alone += "is 1 for one cluster only. The SE would leave out that cluster's own error and be far too small."
+    assert {coef.get("unavailable") for coef in coefs.values()} == {alone}
 
 
 @pytest.mark.parametrize(("se", "why"), [("classical", CLASSICAL), ("HC1", robust("HC1"))])

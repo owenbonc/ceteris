@@ -300,12 +300,13 @@ def interval(estimates: np.ndarray, ses: np.ndarray, df: int) -> np.ndarray:
 
 def _columns(fit: Ols) -> list[dict]:
     """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    own = np.eye(fit.x.shape[1])
+    estimates, ses, given = combined(fit, own)
     t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
-    rows = zip(given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
+    rows = zip(own, given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
     return [
-        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit.se)}
-        for told, se, t, p, ci in rows
+        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit, row)}
+        for row, told, se, t, p, ci in rows
     ]
 
 
@@ -409,9 +410,10 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
-    _, (se,), (given,) = combined(fit, np.array([list(weights.values())]))
+    row = np.array(list(weights.values()))
+    _, (se,), (given,) = combined(fit, row[None])
     if not given:
-        return {"unavailable": no_se(fit.se)}
+        return {"unavailable": no_se(fit, row)}
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:

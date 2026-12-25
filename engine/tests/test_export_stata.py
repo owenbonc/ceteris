@@ -598,9 +598,10 @@ AMONG_TEXT = [5, "5", -7.25, 1 / 3, 0.1 + 0.2, 123456.789, 1e15, 3e17, 0.0001234
 
 def test_an_excel_files_numbers_among_text_are_the_texts_the_app_makes_of_them(tmp_path):
     rng = np.random.default_rng(2)
-    rows = [["wage", "code", "sales"]]
+    rows = [["wage", "code", "sales", "town"]]
     rows += [
-        [float(rng.normal(10, 2)), AMONG_TEXT[i % 11], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9] for i in range(110)
+        [float(rng.normal(10, 2)), AMONG_TEXT[i % 11], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9, AMONG_TEXT[i // 11]]
+        for i in range(110)
     ]
     f = Fixture(tmp_path)
     data = f.dataset("mixed.xlsx", "xlsx", xlsx(rows))
@@ -614,14 +615,14 @@ def test_an_excel_files_numbers_among_text_are_the_texts_the_app_makes_of_them(t
         "estimator": {"kind": "ols"},
         "regressors": ["five", "third", "long", "sales"],
         "se": "cluster",
-        "clusterBy": "code",
+        "clusterBy": "town",
     }
     thread = f.thread(data, {"term": "d", "dummy": "five"}, small_sample=False)
     f.run(thread, "five", spec, clean=clean, terms=terms)
     script, stata = check(f)
     lines = commands(script)
     assert 'import excel using `"`macval(file)\'"\', cellrange(A2) allstring("%24.16e") clear' in lines
-    assert "rename (A B C) (wage code sales)" in lines
+    assert "rename (A B C D) (wage code sales town)" in lines
     assert stata.data.sales[1] == 100 + 1 / 7 + 1e-9
     app = read_file(xlsx(rows), "xlsx").frame.code
     assert stata.frames["dataset_1"].data.code.tolist() == app.fillna("").tolist()

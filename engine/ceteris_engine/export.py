@@ -28,8 +28,8 @@ from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, listed, mde_form, product_of, standardized
-from .regression.panel import SELF_FIT
 from .regression.wald import (
+    ALONE,
     BLOCK_ROWS,
     CELLS,
     CORRECT,
@@ -40,6 +40,7 @@ from .regression.wald import (
     clear_powers,
     combined,
     corrected,
+    decided_by_one,
     exact_sum,
     exactly_added,
     in_blocks,
@@ -69,6 +70,7 @@ from .regression.wald import (
 )
 
 _CONSTANTS = {
+    "ALONE": ALONE,
     "BLOCK_ROWS": BLOCK_ROWS,
     "CELLS": CELLS,
     "CORRECT": CORRECT,
@@ -76,10 +78,11 @@ _CONSTANTS = {
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
-_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "SELF_FIT": SELF_FIT}
+_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
-_RULE += [sound, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued]
+_RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
+_RULE += [exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
 _RULE += [collinear_sets, listed]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
@@ -250,10 +253,6 @@ def project(y, x, sizes):
     return float(residuals @ residuals), left.shape[1]
 
 
-def transformed(x, units, keep):
-    return pd.DataFrame(within_units(x.to_numpy(), units, keep), x.index, x.columns)
-
-
 def coefficients(x, fit):
     return pd.Series(combined(fit, np.eye(x.shape[1]))[0], x.columns)
 
@@ -381,15 +380,16 @@ def two_sided(t, df):
 
 def columns(fit):
     """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    own = np.eye(fit.x.shape[1])
+    estimates, ses, given = combined(fit, own)
     t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
     half = stats.t.isf(0.05 / 2, fit.df) * ses
-    rows = zip(given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
+    rows = zip(own, given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
     return [
         {"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]}
         if told
-        else {"unavailable": no_se(fit.se)}
-        for told, se, t, p, a, b in rows
+        else {"unavailable": no_se(fit, row)}
+        for row, told, se, t, p, a, b in rows
     ]
 
 
@@ -427,7 +427,7 @@ def mde(run, focus, unit, held):
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
-        return {"unavailable": no_se(under.se)}
+        return {"unavailable": no_se(under, weights.to_numpy())}
     se = float(se)
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
@@ -586,7 +586,7 @@ def linear(run, combination, value, direction=None):
     def t(fit, one_sided):
         (gap,), (se,), (given,) = combined(fit, rows, values)
         if not given:
-            raise NoTest(no_se(fit.se))
+            raise NoTest(no_se(fit, rows[0]))
         statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
@@ -654,26 +654,6 @@ def hausman(run, time=None):
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{run.unit} need more units than that: {run.unit} has {count} here."
         )
-    turned = transformed(centered(both[added]), units, share_kept(random))
-    basis = np.linalg.qr(turned.to_numpy())[0]
-    # A unit whose rows alone identify a term makes its clustered SE near zero whatever the data.
-    for unit in np.flatnonzero(np.bincount(units, weights=(basis**2).sum(axis=1)) >= SELF_FIT):
-        here = units == unit
-        if np.linalg.norm(basis[here], 2) ** 2 < SELF_FIT:
-            continue
-        rest = triangle(turned[~here], lengths(both[added]))
-        alone = [name for name in added[1:] if rank(rest.drop(columns=name)) == rank(rest)] or added
-        lone = [name for name in compared if f"{name} average" in alone]
-        if lone:
-            value = run.frame.loc[x.index[np.argmax(here)], run.unit]
-            if isinstance(value, pd.Timestamp):
-                value = as_text(value)
-            elif isinstance(value, float) and value.is_integer():
-                value = int(value)
-            raise NoTest(
-                f"Only the rows of {run.unit} {value} identify {listed(lone)}, so SEs clustered by {run.unit} mean "
-                "nothing there, as when a dummy is 1 for one unit only. Leave the term out, or use classical SEs."
-            )
     robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster")
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
 

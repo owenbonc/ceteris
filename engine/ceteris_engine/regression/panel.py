@@ -1,7 +1,6 @@
 """Fixed and random effects (P2.2), the tests and plots on their models and the Hausman test. A spec's estimator names
 the unit column; its SEs are classical or clustered by that column."""
 
-from collections.abc import Iterator
 from typing import NamedTuple
 
 import numpy as np
@@ -27,7 +26,6 @@ from ..contracts import (
     TestRequest,
     TestResult,
 )
-from ..io import cell
 from ..panel_data import changes_within
 from .diagnose import closest_pairs, diagnostic_reading
 from .estimate import (
@@ -41,15 +39,14 @@ from .estimate import (
     complete_rows,
     conclusion,
     listed,
+    listed_rows,
     results_table,
     wald,
     zero_one,
 )
 from .refine import nested_test_of, reading_of, test_of
-from .wald import Ols, combined, panel_ols, within_units
+from .wald import ALONE, Ols, combined, panel_ols
 
-# A unit whose share of the fit is this close to 1 alone identifies a term, so a clustered SE of it means nothing.
-SELF_FIT = 1 - 1e-8
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
 
@@ -304,36 +301,38 @@ def _keep(units: np.ndarray, row_variance: float, unit_variance: float) -> np.nd
     return np.sqrt(row_variance / (row_variance + np.bincount(units) * unit_variance))[units]
 
 
-def _transformed(columns: pd.DataFrame, units: np.ndarray, keep: np.ndarray) -> pd.DataFrame:
-    return pd.DataFrame(within_units(columns.to_numpy(), units, keep), columns.index, columns.columns)
-
-
 def _results(s: Sample, keep: np.ndarray) -> Ols:
     """OLS under classical SEs on s transformed as within_units does with keep."""
     return panel_ols(s.endog.to_numpy(), s.exog.to_numpy(), s.groups, keep)
 
 
-def _lone_units(units: np.ndarray, exog: pd.DataFrame, sizes: np.ndarray) -> Iterator[tuple[int, list[str]]]:
-    """Each unit whose rows alone identify some terms of the transformed exog, with the terms: the unit's scores sum
-    to zero, so a clustered SE of such a term comes out near zero whatever the data, as leverage 1 does to OLS's
-    robust SEs. sizes: as _collinear_within takes them."""
-    q = np.linalg.qr(exog.to_numpy())[0]
-    # A unit's share of the fit bounds its largest eigenvalue, so few units need the full check.
-    for unit in np.flatnonzero(np.bincount(units, weights=(q**2).sum(axis=1)) >= SELF_FIT):
-        here = units == unit
-        if np.linalg.norm(q[here], 2) ** 2 >= SELF_FIT:
-            alone = {term for terms in _collinear_within(exog[~here], sizes) for term in terms} - {"const"}
-            yield int(unit), [term for term in exog.columns if term in alone] or list(_slopes(exog).columns)
-
-
-def _alone(frame: pd.DataFrame, s: Sample, code: int, terms: list[str], unit: str) -> EngineError:
-    value = cell(frame.loc[s.exog.index[np.argmax(s.groups == code)], unit])
-    # Missing values elsewhere in the column make its whole numbers floats.
-    value = int(value) if isinstance(value, float) and value.is_integer() else value
-    return EngineError(
+def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
+    """Refuses a term that one row alone identifies, as OLS does (5.5): beside the unit effects under fixed effects."""
+    if fit.estimator == "fe":
+        rows = np.bincount(s.groups)[s.groups]
+        # A unit's own effect fits its only row, which is no fault.
+        exact = (rows > 1) & (fit.leverage + 1 / rows >= ALONE)
+    else:
+        # Only where a unit alone identifies a term can one of its rows.
+        near = (np.bincount(s.groups, fit.leverage) >= ALONE).any()
+        exact = _results(s, np.ones(len(s.endog))).exact if near else np.zeros(len(s.endog), dtype=bool)
+    if not exact.any():
+        return
+    rest = s._replace(exog=s.exog[~exact], groups=s.groups[~exact])
+    if fit.estimator == "fe":
+        still, sets = _unheld(rest)
+        sets = [still, *sets]
+    else:
+        sets = collinear_sets(rest.exog)
+    identified = {term for terms in sets for term in terms}
+    # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
+    terms = [term for term in _slopes(s.exog) if term in identified] or list(_slopes(s.exog))
+    one = exact.sum() == 1
+    raise EngineError(
         "bad-request",
-        f"Only the rows of {unit} {value} identify {listed(terms)}, so SEs clustered by {unit} mean nothing there, as "
-        "when a dummy is 1 for one unit only. Leave the term out, or use classical SEs.",
+        f"Without {listed_rows(s.exog.index[exact].tolist())} the model can't identify {listed(terms)}, so no SE means "
+        f"anything there, as when a dummy is 1 for one row only. Combine the category with another, leave the term "
+        f"out, or filter the {'row' if one else 'rows'} out.",
     )
 
 
@@ -346,10 +345,8 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     else:
         unit_variance = _unit_variance(s, row_variance, unit)
         keep = _keep(s.groups, row_variance, unit_variance)
-    if spec["se"] == "cluster":
-        for code, terms in _lone_units(s.groups, _transformed(_centered(s.exog), s.groups, keep), _sizes(s.exog)):
-            raise _alone(frame, s, code, terms, unit)
     classical = _results(s, keep)
+    _refuse_lone_rows(s, classical)
     if spec["estimator"]["kind"] == "fe":
         effects = (s.endog - s.exog @ _coefficients(s, classical)).groupby(s.groups).mean()
         unit_variance = float(effects.var())
@@ -496,10 +493,6 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"{unit} need more units than that: {unit} has {units} here.",
         )
     keep = _keep(s.groups, model.row_variance, model.unit_variance)
-    for code, terms in _lone_units(s.groups, _transformed(_centered(exog), s.groups, keep), _sizes(exog)):
-        lone = [term for term in compared if f"{term} average" in terms]
-        if lone:
-            raise _alone(frame, s, code, lone, unit)
     robust = _results(s._replace(exog=exog), keep)._replace(se="cluster")
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")

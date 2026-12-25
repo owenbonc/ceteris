@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
+from exact import decided_by_one, framed, sparse_panel
 from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, trended, unbalanced
 from scipy import stats
 
@@ -349,16 +350,102 @@ def test_a_model_the_panel_cannot_estimate_is_refused_in_plain_words(wagepan, ki
     assert says in error.message
 
 
-@pytest.mark.parametrize("kind", ["fe", "re"])
-def test_clustering_refuses_a_term_one_unit_alone_identifies(wagepan, kind):
-    """The unit's own scores sum to zero, so a clustered SE of the term would be near zero and mean nothing."""
+ONE_ALONE = "There is no clustered SE, because the rows of one cluster alone identify this estimate"
+
+
+def answers(kind: str, frame: pd.DataFrame, spec: dict, focus: str) -> dict:
+    """The result of spec's model by pooled OLS, fixed or random effects, its coefficients by term too."""
+    if kind != "ols":
+        return estimated(frame, spec, focus)
+    spec = spec | {"estimator": {"kind": "ols"}}
+    result = pooled.estimate(frame, spec, focus=focus, small_sample=False, recipes=[], columns={})
+    return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_term_one_unit_alone_identifies_keeps_its_estimate_and_leaves_out_its_clustered_se(wagepan, kind):
+    """The unit's own scores sum to zero, so a clustered SE of the term leaves out its error and is far too small."""
     treated = ((wagepan.nr == 45) & (wagepan.year >= 1984)).astype(int)
-    frame = wagepan.assign(treated=treated)
-    for units in (wagepan.nr, wagepan.nr.astype(float), "nr" + wagepan.nr.astype(str)):
-        error = refused(estimated, frame.assign(nr=units), panel_spec(kind, ["treated", "union"]))
-        assert error.kind == "bad-request"
-        assert "45 identify treated, so" in error.message
-    assert estimated(frame, panel_spec(kind, ["treated", "union"], "classical"))["by"]["treated"]["se"] > 0
+    frame, terms = wagepan.assign(treated=treated), ["treated", "union", "expersq"]
+    spec = panel_spec(kind, terms)
+    result = answers(kind, frame, spec, "treated")
+    classical = answers(kind, frame, panel_spec(kind, terms, "classical"), "treated")
+    lone = result["by"]["treated"]
+    assert lone.keys() == {"term", "estimate", "unavailable", "classicalSe"}
+    assert lone["unavailable"].startswith(ONE_ALONE)
+    close(lone["estimate"], classical["by"]["treated"]["estimate"])
+    close(lone["classicalSe"], classical["by"]["treated"]["se"])
+    assert result["mde"] == {"unavailable": lone["unavailable"]}
+    assert result["f"]["kind"] == "too-few-clusters"
+    # The other coefficients have the SEs they'd have without the term but for its hold on that unit.
+    assert all("se" in result["by"][term] for term in ("union", "expersq"))
+    own, other = {"term": "treated", "weight": 1}, {"term": "union", "weight": -1}
+    for combination in ([own], [own, other]):
+        test = {"kind": "linear", "combination": combination, "value": 0}
+        error = refused(answered, kind, frame, spec, test)
+        assert error.kind == "no-test" and error.message.startswith(ONE_ALONE)
+    for tested in (["treated"], ["treated", "union"]):
+        error = refused(answered, kind, frame, spec, {"kind": "joint", "terms": tested})
+        assert error.kind == "no-test" and "vary in too few of the clusters" in error.message
+    assert answered(kind, frame, spec, {"kind": "joint", "terms": ["union", "expersq"]})["statistic"] > 0
+
+
+@pytest.mark.parametrize("kind", ["ols", "re"])
+def test_a_dummy_for_one_unit_only_leaves_out_its_clustered_se(wagepan, kind):
+    frame = wagepan.assign(one=(wagepan.nr == 45).astype(int))
+    by = answers(kind, frame, panel_spec(kind, ["one", "union"]), "union")["by"]
+    assert by["one"]["unavailable"].startswith(ONE_ALONE)
+    assert all("se" in by[term] for term in ("const", "union"))
+    # Beside a dummy for all but two units, one of the two has the intercept to itself.
+    rest = frame.assign(rest=(~wagepan.nr.isin([45, 13])).astype(int))
+    by = answers(kind, rest, panel_spec(kind, ["one", "rest"]), "rest")["by"]
+    assert all(by[term]["unavailable"].startswith(ONE_ALONE) for term in ("const", "one", "rest"))
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_the_ses_one_cluster_cannot_give_are_those_exact_arithmetic_names(kind):
+    """On small panels of sparse whole numbers: without one unit's rows, whether the rest still identify each term."""
+    found = {True: 0, False: 0}
+    for seed in range(150):
+        design = sparse_panel(seed, kind)
+        frame, regressors = framed(design)
+        spec = panel_spec(kind, regressors, outcome="y") | {"clusterBy": "firm"}
+        spec |= {"estimator": {"kind": kind, "unit": "firm"}}
+        try:
+            by = answers(kind, frame, spec, "x0")["by"]
+        except EngineError as error:
+            # A model the panel can't estimate, which exact arithmetic says too, is another test's.
+            assert error.kind in ("bad-request", "collinear", "never-changes"), error
+            continue
+        for term, one in zip(regressors, decided_by_one(design), strict=True):
+            assert by[term].get("unavailable", "").startswith(ONE_ALONE) == one, (seed, term)
+            found[one] += 1
+    assert min(found.values()) > 30, found
+
+
+def row_alone(frame: pd.DataFrame, kind: str) -> pd.DataFrame:
+    return frame.assign(once=((frame.nr == 45) & (frame.year == 1984)).astype(int))
+
+
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_row_that_alone_identifies_a_term_stops_estimation_under_every_se_type(wagepan, kind, se):
+    frame = row_alone(wagepan, kind)
+    row = frame.index[frame.once == 1][0] + 1
+    error = refused(answers, kind, frame, panel_spec(kind, ["once", "union"], se), "union")
+    assert error.kind == "bad-request"
+    assert f"row {row:,}" in error.message and "once" in error.message and "union" not in error.message
+
+
+def test_two_rows_a_unit_leave_fixed_effects_nothing_to_judge_one_units_change_by(wagepan):
+    """Without either row the unit's change is gone, so both are fitted exactly; pooled OLS and random effects have the
+    other units' levels too. A unit of one row, which its own effect always fits, is no such row."""
+    pairs = wagepan[wagepan.year.isin([1980, 1981])]
+    frame = pairs.assign(level=np.where(pairs.nr == 45, pairs.year - 1980, pairs.educ)).iloc[1:]
+    both = frame.index[frame.nr == 45] + 1
+    error = refused(estimated, frame, panel_spec("fe", ["level", "union"], "classical"))
+    assert f"rows {both[0]:,} and {both[1]:,}" in error.message and "identify level," in error.message
+    assert "se" in estimated(frame, panel_spec("re", ["level", "union"]))["by"]["level"]
 
 
 # Random effects
@@ -494,12 +581,11 @@ def test_no_number_of_rows_makes_a_small_change_beside_a_units_high_level_pass_f
     assert high["se"] == pytest.approx(low["se"], rel=1e-6)
 
 
-def test_a_term_one_unit_identifies_is_named_alone_beside_a_calendar_years_powers():
+def test_a_term_one_unit_identifies_is_the_only_one_without_an_se_beside_a_calendar_years_powers():
     frame = trended(balanced=False)
     frame = frame.assign(treated=((frame.nr == 7) & (frame.t > frame.t[frame.nr == 7].min())) * 1)
-    powers = ["year", "year2", "year3", "year4"]
-    error = refused(estimated, frame, panel_spec("re", ["x", "treated", *powers]) | {"outcome": "y"})
-    assert "7 identify treated, so" in error.message
+    by = estimated(frame, panel_spec("re", ["x", "treated", "year", "year2"]) | {"outcome": "y"}, "x")["by"]
+    assert [term for term, coef in by.items() if "unavailable" in coef] == ["treated"]
 
 
 def test_random_effects_r_squareds_are_squared_correlations(few):
@@ -603,7 +689,7 @@ def test_the_hausman_test_is_refused_only_where_one_unit_alone_identifies_a_comp
         treated=((wagepan.nr == 45) & (wagepan.year >= 1984)).astype(int), one=(wagepan.nr == 45).astype(int)
     )
     error = refused(panel.hausman, frame, panel_spec("re", ["treated", "union"], "classical"), time="year")
-    assert "45 identify treated, so" in error.message
+    assert error.kind == "no-test" and "vary in too few of the clusters" in error.message
     assert panel.hausman(frame, panel_spec("re", ["one", "union"], "classical"), time="year")["terms"] == ["union"]
 
 

@@ -61,9 +61,9 @@ class Judged(NamedTuple):
 
     @property
     def few(self) -> bool:
-        """Whether the tested effects only some clusters' rows identify are as many as those clusters, or more."""
+        """Whether one cluster alone identifies a tested effect, or a few as many of them as they are, or more."""
         d = self.design
-        lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any() and len(d.restrictions) > 1
+        lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any()
         return self.se == "cluster" and (d.few or bool(lone))
 
     @property

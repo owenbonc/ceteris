@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import unicodedata
-from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -23,7 +22,7 @@ from test_io import XLS, dta, xlsx
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
-from ceteris_engine.regression.panel import SELF_FIT
+from ceteris_engine.regression.wald import ALONE
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -44,7 +43,7 @@ GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "1
 GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
-GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(SELF_FIT)}
+GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
@@ -377,8 +376,8 @@ def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_o
 
 def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wooldridge_data):
     """The engine's reason for three workers under three coefficients, for six under six slopes, for a dummy that only
-    one worker's rows identify, beside a missing worker or one known by a date too, and for one that the others' rows
-    hardly do; an answer for seven under six slopes, for nine and for a dummy that never changes."""
+    one worker's rows identify and for one that the others' rows hardly do; an answer for seven under six slopes, for
+    nine and for a dummy that never changes."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
     first, treated = frame.nr.unique(), ((frame.nr == 45) & (frame.year >= 1984)) * 1
@@ -388,20 +387,12 @@ def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wool
         f.dataset(f"{count}.csv", "csv", frame[frame.nr.isin(first[:count])].to_csv(index=False).encode())
         for count in (len(first), 3, 6, 7, 9)
     )
-    gap = f.dataset(
-        "gap.csv", "csv", frame.assign(nr=frame.nr.where(frame.nr != first[0])).to_csv(index=False).encode()
-    )
-    book = frame[frame.nr.isin(first[:20])][["nr", "year", "lwage", "treated", "union"]].astype(object)
-    book["nr"] = [date(2020, 1, 1) + timedelta(int(nr)) for nr in book.nr]
-    dates = f.dataset("dates.xlsx", "xlsx", xlsx([list(book.columns), *book.values.tolist()]))
-    alone = "Only the rows of nr {} identify {}, so SEs clustered by nr mean nothing there"
+    few = "These terms vary in too few of the clusters for clustered SEs to test them, as when a dummy is 1 for one"
     cases = [
-        ("fe", three, ["union", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
+        ("fe", three, ["expersq", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
         ("re", six, ["union", "hours", "expersq"], "The Hausman test adds 3 unit averages to the model, which makes 6"),
-        ("re", everyone, ["treated", "union"], alone.format(45, "treated")),
-        ("re", gap, ["treated", "union"], alone.format(45, "treated")),
-        ("re", dates, ["treated", "union"], alone.format("2020-02-15", "treated")),
-        ("re", everyone, ["hardly", "union"], alone.format(45, "hardly and union")),
+        ("re", everyone, ["treated", "union"], few),
+        ("re", everyone, ["hardly", "union"], few),
         ("re", seven, ["union", "hours", "expersq"], "statistic "),
         ("re", nine, ["union", "hours", "expersq"], "statistic "),
         ("re", everyone, ["worker", "union"], "statistic "),
@@ -450,6 +441,34 @@ def test_the_script_says_why_a_clustered_f_the_units_cannot_give_is_missing_too(
     assert sum(line.startswith("There is no overall F under clustered SEs: some regressors") for line in lines) == 6
     assert sum(line.startswith(f"joint: These terms {few} clustered SEs to test them") for line in lines) == 6
     assert sum(line.startswith("joint: statistic ") for line in lines) == 6
+
+
+def test_the_script_says_why_one_cluster_gives_a_term_no_se_and_carries_on(tmp_path, wooldridge_data):
+    """A dummy that is 1 in some of one worker's years: every estimator keeps its estimate, and the reason stands for
+    its SE and for the tests that rest on it."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame = frame.assign(treated=((frame.nr == 45) & (frame.year >= 1984)) * 1)
+    data = f.dataset("treated.csv", "csv", frame.to_csv(index=False).encode())
+    tests = [
+        {"kind": "linear", "combination": [{"term": "treated", "weight": 1}], "value": 0},
+        {"kind": "joint", "terms": ["treated", "union"]},
+        {"kind": "joint", "terms": ["expersq", "union"]},
+    ]
+    for kind in ("ols", "fe", "re"):
+        spec = panel_spec(kind, ["treated", "union", "expersq"])
+        spec["estimator"] = {"kind": "ols"} if kind == "ols" else spec["estimator"]
+        thread = f.thread(data, {"column": "treated"}, small_sample=False)
+        run = f.run(thread, "treated", spec, tests=tests)
+        result = f.expected[run["id"]]["result"]
+        coefs = {coef["term"]: coef for coef in result["coefs"]}
+        assert [term for term, coef in coefs.items() if "unavailable" in coef] == ["treated"]
+    check(f)
+    lines, one = printed(f).splitlines(), "There is no clustered SE, because the rows of one cluster alone identify"
+    assert sum(line.startswith(f"treated: {one}") for line in lines) == 3
+    assert sum(line.startswith(f"linear: {one}") for line in lines) == 3
+    assert sum(line.startswith("joint: These terms vary in too few of the clusters") for line in lines) == 3
+    assert sum(line.startswith("joint: statistic ") for line in lines) == 3
 
 
 def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):
