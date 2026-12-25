@@ -455,6 +455,7 @@ describe('how the file was read (5.1)', () => {
     read({ firstRow: null });
     expect(screen.queryByText('First data row')).toBeNull();
     cleanup();
+    said.reading = READING;
     open([]);
     const [dataset] = store.session?.project.datasets ?? [];
     if (!dataset) throw new Error('No dataset.');

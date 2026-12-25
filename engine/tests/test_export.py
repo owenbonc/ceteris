@@ -666,10 +666,10 @@ def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, mo
     )
 
 
-@pytest.mark.parametrize("values", [[1.5, None], ["1,200", None], [None, None], []])
+@pytest.mark.parametrize("values", [[1e20, None], ["1,200", None], [None, None], []])
 def test_the_script_reads_a_column_as_numbers_exactly_as_the_app_does(script, values):
     style = {"decimal": ".", "thousands": ",", "currency": False, "percent": False}
-    frame = pd.DataFrame({"x": pd.Series(values, dtype=float if values[:1] == [1.5] else "str")})
+    frame = pd.DataFrame({"x": pd.Series(values, dtype=float if values[:1] == [1e20] else "str")})
     blocks = [{"id": "n", "enabled": True, "kind": "readNumber", "params": {"columns": ["x"], **style}}]
     pd.testing.assert_frame_equal(script["read_as_numbers"](frame, ["x"], **style), apply_pipeline(frame, blocks)[0])
 
