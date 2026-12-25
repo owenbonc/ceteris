@@ -138,7 +138,7 @@ def test_summarize_answers_through_the_protocol_on_a_sample():
         return json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload})))["result"]
 
     dataset = ask("loadSample", {"name": "gpa1"})["meta"]["hash"]
-    held = ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})
+    held = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     result = ask(
         "summarize",

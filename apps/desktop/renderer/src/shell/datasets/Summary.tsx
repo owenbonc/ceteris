@@ -30,7 +30,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const place = usePlaceKey();
-  const frame = usePipeline(hash, dataset?.clean ?? [], dataset?.terms ?? []);
+  const frame = usePipeline(dataset?.meta, dataset?.clean ?? [], dataset?.terms ?? []);
   const kinds = dataset && frame.data ? frameKinds(dataset.meta.columns, frame.data.meta.columns, dataset.clean) : null;
   const numbers = kinds?.filter((c) => isNumberKind(c.kind)).map((c) => c.name) ?? [];
   const lead = session ? leadingPair(session.project, hash) : null;

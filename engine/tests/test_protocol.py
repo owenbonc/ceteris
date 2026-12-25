@@ -23,7 +23,9 @@ def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -
 @pytest.fixture
 def data_modules(monkeypatch):
     """Stand-ins for the reading, cleaning and term modules, so the protocol's caching is tested on its own."""
-    monkeypatch.setattr(io, "read_file", lambda data, fmt, name: Table(pd.read_csv(BytesIO(data)), {}))
+    monkeypatch.setattr(
+        io, "read_file", lambda data, fmt, name, row: Table(pd.read_csv(BytesIO(data)), {}, {"firstRow": 2})
+    )
     monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
     monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
     monkeypatch.setattr(terms, "build_terms", lambda frame, recipes: (frame, []))
@@ -34,7 +36,7 @@ def load() -> str:
 
 
 def pipeline(dataset: str, clean_blocks: list | None = None) -> dict:
-    return ask("applyPipeline", {"dataset": dataset, "clean": clean_blocks or [], "terms": []})["result"]
+    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": clean_blocks or [], "terms": []})["result"]
 
 
 def test_init_reports_the_pinned_library_versions():
@@ -69,7 +71,9 @@ def test_a_dataset_is_keyed_by_the_sha256_of_its_bytes(data_modules):
 
 def test_a_sample_comes_back_with_its_file_bytes_whose_hash_keys_it(monkeypatch):
     sample = b"wage,educ\n3.10,11\n\xff\x00\n"
-    monkeypatch.setattr(io, "read_sample", lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {})))
+    monkeypatch.setattr(
+        io, "read_sample", lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {}, {"firstRow": 2}))
+    )
     monkeypatch.setattr(io, "column_meta", lambda table: [])
     result = ask("loadSample", {"name": "wage1"})["result"]
     assert base64.b64decode(result["bytes"]) == sample
@@ -102,7 +106,10 @@ def test_a_request_for_data_the_engine_lost_names_what_to_resend(data_modules):
     protocol._datasets.clear()
     protocol._frames.clear()
     assert ask("healthCheck", {"key": key})["error"]["kind"] == "missing-dataset"
-    assert ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})["error"]["kind"] == "missing-dataset"
+    assert (
+        ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})["error"]["kind"]
+        == "missing-dataset"
+    )
 
 
 def test_the_oldest_built_frame_goes_first_and_comes_back_when_resent(data_modules):
@@ -208,7 +215,7 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
     targets += [(built_from, "built_from")]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
-    response = ask(type_, payload | ({"dataset": dataset} if type_ == "applyPipeline" else {"key": key}))
+    response = ask(type_, payload | ({"dataset": dataset, "firstRow": 2} if type_ == "applyPipeline" else {"key": key}))
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")
 

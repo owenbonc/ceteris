@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, readAs, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -200,7 +200,7 @@ function CheckStep({
         if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
       },
     );
-    engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then(
+    engine.request('applyPipeline', { ...readAs(dataset.meta), clean, terms: recipes }).then(
       (next) => {
         if (live) setCleaned(next.meta.rows);
       },

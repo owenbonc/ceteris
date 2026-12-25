@@ -24,9 +24,34 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, without
+from .clean import _OPS, LONG_WHOLE, comparable, held, meant, numbers_if_all, read_number, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
+from .io import (
+    BOOLS,
+    EXACT,
+    PADDED,
+    PADDED_CELL,
+    PLAIN,
+    SIGNS,
+    TOO_LONG,
+    as_number,
+    as_text,
+    dates_of,
+    excel_cell,
+    filled,
+    iso_dates,
+    named,
+    names_row,
+    numbers_in,
+    opened,
+    padded,
+    read_csv,
+    read_excel,
+    rows_above,
+    separator_of,
+    unify,
+    why_text,
+)
 from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
@@ -80,8 +105,9 @@ _RULE = [scaled, in_blocks, orthonormal, Ols, refined, ols, missed, over, passes
 _RULE += [weighed, stated, raised, directions, scored, sound, combined, typed, centred, solved, wald_f, clear_powers]
 _RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
 _RULE += [explained, lm_statistic, no_f, no_se]
-_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
-_READING += [comparable, held, meant, without, numbers_if_all]
+_READING = [read_csv, separator_of, opened, rows_above, filled, names_row, named, why_text, padded, read_excel]
+_READING += [excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of]
+_READING += [comparable, held, meant, without, numbers_if_all, read_number]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -105,9 +131,9 @@ import platform
 import re
 import sys
 import warnings
+from datetime import date, datetime
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
-from itertools import islice
 from math import frexp, fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,13 +177,13 @@ DATA = Path(__file__).resolve().parent / "data"
 results = {}
 
 
-def load(hash, name, fmt):
-    """A dataset as Ceteris reads it: only empty cells count as missing."""
+def load(hash, name, fmt, first_row):
+    """A dataset as Ceteris reads it, its data starting at first_row: only empty cells count as missing."""
     data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
-        frame = read_csv(data)
+        frame, _ = read_csv(data, first_row)
     elif fmt in ("xlsx", "xls"):
-        frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
+        frame, _ = read_excel(data, first_row)
     else:
         try:
             frame = pd.read_stata(BytesIO(data), convert_categoricals=True)
@@ -178,6 +204,15 @@ def mark_missing(frame, columns, values):
     frame = frame.copy()
     for name in columns:
         frame[name] = without(frame[name], values)
+    return frame
+
+
+def read_as_numbers(frame, columns, **style):
+    """The text columns as numbers, read the way the user said they are written."""
+    frame = frame.copy()
+    for name in columns:
+        if not pd.api.types.is_numeric_dtype(frame[name]):
+            frame[name] = read_number(frame[name], **style)
     return frame
 
 
@@ -226,7 +261,9 @@ def wald_if_any(fit, matrix, values=None):
     """The Wald F that matrix @ coefficients equal values (zeros when None), under fit's SEs, or None when the data
     can't give it."""
     f = wald_f(fit, matrix, values)
-    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
+    if f is None:
+        return None
+    return {"statistic": f, "df": [len(matrix), fit.df], "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
 def wald(fit, matrix, values=None, test="joint"):
@@ -247,7 +284,7 @@ def overall_f(run):
     overall = under(run.model)
     if "unavailable" in overall:
         return overall
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), run.model.df]}
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": overall["df"]}
     f["robust"] = run.se != "classical"
     f["classical"] = under(run.classical)
     if run.hc3 is not None:
@@ -452,7 +489,7 @@ def reset(run):
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
     classical = ols(run.y.to_numpy(), x, "classical", None)
     model = classical._replace(se=run.se, groups=run.groups)
-    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, model.df]}
+    result = {"test": "reset", **wald(model, powers, test="reset")}
     result["classical"] = wald(classical, powers, test="reset")
     if run.hc3 is not None:
         result["hc3"] = wald(classical._replace(se="HC3"), powers, test="reset")
@@ -510,7 +547,7 @@ def matrix(run, restrictions):
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
-    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), run.model.df]}
+    result = {"test": test, **wald(run.model, rows, values)}
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
@@ -535,13 +572,13 @@ def linear(run, combination, value, direction=None):
         _, _, (statistic,), (given,) = combined(fit, rows, values)
         if not given:
             raise NoTest(no_se(fit.se))
-        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
+        result = {"statistic": float(statistic), "df": [fit.df], "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
             result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
-    result = {"test": "linear", **t(run.model, True), "df": [run.model.df], "classical": t(run.classical, False)}
+    result = {"test": "linear", **t(run.model, True), "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
     return result
@@ -629,7 +666,9 @@ def export_python(project: Project) -> str:
             versions=json.dumps(versions, indent=4),
             reading="\n\n".join(
                 [
-                    f"EXACT = {EXACT}\nLONG_WHOLE = {LONG_WHOLE!r}\nBOOLS = {BOOLS}\n",
+                    f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
+                    f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
+                    f"\nTOO_LONG = {TOO_LONG!r}\n",
                     *map(inspect.getsource, _READING),
                 ]
             ).strip(),
@@ -663,7 +702,7 @@ def export_python(project: Project) -> str:
             # A shared project file can be edited by hand, and the script must never read outside its data folder.
             if stored != PurePath(stored).name or "\\" in stored or stored in {".", ".."}:
                 raise EngineError("bad-request", f"A dataset's file name can't be a path: {stored!r}.")
-            source = ", ".join(map(_literal, (meta["hash"], stored, fmt)))
+            source = ", ".join(map(_literal, (meta["hash"], stored, fmt, meta["reading"]["firstRow"])))
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):
             clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
@@ -726,6 +765,11 @@ def _mark_missing(frame: str, params: dict[str, Any]) -> str:
     return f"{frame} = mark_missing({frame}, {_literal(params['columns'])}, {_literal(params['values'])})"
 
 
+def _read_number(frame: str, params: dict[str, Any]) -> str:
+    style = ", ".join(f"{key}={_literal(params[key])}" for key in ("decimal", "thousands", "currency", "percent"))
+    return f"{frame} = read_as_numbers({frame}, {_literal(params['columns'])}, {style})"
+
+
 def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
     return f"{frame} = {frame}[~{frame}.duplicated()]"
 
@@ -738,6 +782,7 @@ _CLEAN = {
     "dropMissing": _drop_missing,
     "filter": _filter,
     "markMissing": _mark_missing,
+    "readNumber": _read_number,
     "dropDuplicates": _drop_duplicates,
     "rename": _rename,
 }

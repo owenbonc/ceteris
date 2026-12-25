@@ -261,7 +261,9 @@ def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) 
     """The Wald F that restrictions @ coefficients equal values (zeros when None), under fit's SEs, or None when the
     data can't give it."""
     f = wald_f(fit, restrictions, values)
-    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
+    if f is None:
+        return None
+    return {"statistic": f, "df": [len(restrictions), fit.df], "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 
 def wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, *, test: str = "joint") -> dict:
@@ -285,7 +287,7 @@ def _overall_f(f: Fit, se: str, slopes: np.ndarray) -> dict:
     return {
         "stat": overall["statistic"],
         "p": overall["p"],
-        "df": [len(slopes), f.model.df],
+        "df": overall["df"],
         "robust": se != "classical",
         "classical": under(f.classical),
         **({"hc3": under(f.hc3)} if f.hc3 is not None else {}),

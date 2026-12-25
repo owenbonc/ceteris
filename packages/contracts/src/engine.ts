@@ -7,6 +7,7 @@ import {
   columnRecipe,
   datasetMeta,
   fileFormat,
+  firstRow,
   frameKey,
   helperRequest,
   modelSpec,
@@ -130,7 +131,7 @@ export const diagnoseResult = z.strictObject({
 export type DiagnoseResult = z.infer<typeof diagnoseResult>;
 
 // The results rule 5 hides. Statistics under the model's SE type; hc3 is the small-sample column (rule 10).
-const statP = z.strictObject({ statistic: z.number(), p: z.number() });
+const statP = z.strictObject({ statistic: z.number(), df: z.array(count), p: z.number() });
 // The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
 // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
 const conclusion = z.strictObject({ significant: z.boolean(), borderline: z.boolean() });
@@ -268,13 +269,15 @@ const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
 export const requests = {
   init: { payload: z.strictObject({}), result: initResult },
-  loadDataset: { payload: z.strictObject({ name, format: fileFormat, bytes: z.instanceof(Uint8Array) }), result: datasetMeta },
+  // firstRow: the first data row the user set, null for the row under the first that isn't empty (5.1).
+  loadDataset: { payload: z.strictObject({ name, format: fileFormat, firstRow, bytes: z.instanceof(Uint8Array) }), result: datasetMeta },
   // bytes: the sample file as bundled, which the project keeps in data/ like any loaded file; its hash is meta.hash.
   loadSample: { payload: z.strictObject({ name: sampleName }), result: z.strictObject({ meta: datasetMeta, bytes: fileBytes }) },
+  // firstRows: how the project reads a and b, since one file can be read from different rows.
   // share: of a's rows found in b on their shared columns; null when those columns can't tell rows apart (5.4).
-  compareRows: { payload: z.strictObject({ a: sha256, b: sha256 }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
+  compareRows: { payload: z.strictObject({ a: sha256, b: sha256, firstRows: z.tuple([firstRow, firstRow]) }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
   applyPipeline: {
-    payload: z.strictObject({ dataset: sha256, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
+    payload: z.strictObject({ dataset: sha256, firstRow, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
     result: pipelineResult,
   },
   healthCheck: { payload: z.strictObject({ key: frameKey }), result: healthReport },

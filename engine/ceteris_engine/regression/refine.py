@@ -116,7 +116,6 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> di
     verdict = conclusion(model["p"], hc3, se)
     return {
         **model,
-        "df": [len(restrictions), f.model.df],
         "reading": _reading(verdict, says, restrictions),
         "conclusion": verdict.verdict(),
         "terms": _terms(restrictions),
@@ -134,7 +133,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
         _, _, (statistic,), (given,) = combined(fit, matrix, values)
         if not given:
             raise EngineError("no-test", no_se(fit.se))
-        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
+        result = {"statistic": float(statistic), "df": [fit.df], "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
             result["oneSidedP"] = float(tail(statistic, fit.df))
@@ -149,7 +148,6 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     return {
         "test": "linear",
         **model,
-        "df": [f.model.df],
         "reading": _reading(verdict, says, [restriction]),
         "conclusion": verdict.verdict(),
         "terms": _terms([restriction]),
