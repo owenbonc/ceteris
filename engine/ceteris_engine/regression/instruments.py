@@ -161,7 +161,7 @@ def refuse_bad_instruments(
         if name in holding or shows_outcome(name):
             return f"{related(name, outcome)}, {_HIDDEN}"
         for source in frame.columns.intersection(list(_ancestors(name, inputs))):
-            if _bands(frame, source, outcome):
+            if shows_outcome(source):
                 return f"{made(name, source)}, which reads as a form of {outcome}, {_HIDDEN}"
         return None
 

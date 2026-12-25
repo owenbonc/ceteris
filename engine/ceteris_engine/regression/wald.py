@@ -839,7 +839,7 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
         example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (
-            f"There is no overall F under {name} SEs: {fit.outcome} or some regressors don't vary enough to test all "
+            f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all "
             f"the slopes together{far}, as when {example}."
         )
     return f"These terms or {fit.outcome} vary too little for {name} SEs to test them{far}, as when {example}."

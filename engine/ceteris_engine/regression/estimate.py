@@ -96,12 +96,12 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
 
 
 def sample(
-    frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None, called: str = "The model"
+    frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None, stage: bool = False
 ) -> Sample:
     """The rows OLS uses, as complete_rows gives them, and its classical fit. Refuses what OLS can't estimate: too few
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
     identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own.
-    called: what the reason of a leverage of 1 calls the regression."""
+    stage: whether it is a first stage, which the reason of a leverage of 1 then names."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     rows, lost = complete_rows(frame, spec)
     endog = rows[outcome].astype(float)
@@ -134,9 +134,10 @@ def sample(
         terms = [term for term in exog.columns[1:] if term in identified] or [farthest(exog.iloc[:, 1:], exact)]
         raise EngineError(
             "bad-request",
-            f"{called} fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
-            "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
-            "row only. Combine the category with another, leave the term out, or filter the row out.",
+            f"The {'first stage' if stage else 'model'} fits {listed_rows(exog.index[exact].tolist())} exactly "
+            f"(leverage 1): {listed(terms)} can't be estimated from the other rows, so robust "
+            "standard errors mean nothing there, as when a dummy is 1 for one row only. Combine the category with "
+            "another, leave the term out, or filter the row out.",
         )
     if perfect(classical):
         raise exact_fit or exact_fit_error(outcome)
@@ -444,11 +445,14 @@ def identifying_units(
     dummies = zero_one(x.loc[:, weights.any(axis=0)])
     if not dummies:
         return None
+    held, weighed = x[dummies], weights[:, x.columns.isin(dummies)]
     tested = [x[name] for name in dummies]
-    base = 1 - sum(tested)
-    # Weighing one category's dummies against each other alone says nothing of the group they leave out.
-    if base.min() >= 0 and not np.allclose(weights[:, x.columns.isin(dummies)].sum(axis=1), 0):
-        tested.append(base)
+    # A category's dummies are never 1 together. Each row here marks one dummy and those never 1 with it.
+    for own in np.unique((held.T @ held).to_numpy() * (1 - np.eye(len(dummies))) == 0, axis=0):
+        base = 1 - held.loc[:, own].sum(axis=1)
+        # Weighing one category's dummies against each other alone says nothing of the group they leave out.
+        if base.min() >= 0 and not np.allclose(weighed[:, own].sum(axis=1), 0):
+            tested.append(base)
     if units is None:
         return min(len(np.unique(groups[term == side])) for term in tested for side in (0, 1))
     return min(len(np.unique(groups[term.groupby(units).transform("nunique") > 1])) for term in tested)

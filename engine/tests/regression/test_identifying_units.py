@@ -111,6 +111,9 @@ def test_a_product_of_dummies_is_a_dummy_and_one_with_a_continuous_term_is_not(k
 def test_a_test_of_all_of_a_categorys_dummies_has_one_count_whichever_group_is_the_base(kind):
     frame = design(a=firms(*range(4)), b=firms(*range(4, 30)), c=firms(*range(30, 60)))
     assert joint(frame, kind, "b", "c") == joint(frame, kind, "a", "c") == joint(frame, kind, "a", "b") == 4
+    # Beside a dummy that crosses the category too, whose own scarcer side is 30 firms.
+    frame["odd"] = frame.firm % 2.0
+    assert joint(frame, kind, "b", "c", "odd") == joint(frame, kind, "odd", "a", "b") == 4
 
 
 @pytest.mark.parametrize("kind", ["ols", "re", "2sls"])
@@ -119,6 +122,12 @@ def test_a_test_that_two_dummies_are_equal_does_not_count_the_group_they_leave_o
     model = spec(kind, ["b", "c"])
     apart = [{"term": "b", "weight": 0.3}, {"term": "c", "weight": -0.3}]
     assert ran(frame, model, kind="linear", combination=apart, value=0)["identifyingUnits"] == 20
+    # A term that is no dummy doesn't change that, and one restriction that rests on the group does.
+    mixed = [*apart, {"term": "w", "weight": 1}]
+    assert ran(frame, model, kind="linear", combination=mixed, value=0)["identifyingUnits"] == 20
+    split = frame.assign(c=firms(*range(24, 42)), d=firms(*range(42, 60)))
+    rows = [{"combination": each, "value": 0} for each in (apart, [{"term": "d", "weight": 1}])]
+    assert ran(split, spec(kind, ["b", "c", "d"]), kind="restrictions", restrictions=rows)["identifyingUnits"] == 4
     both = [{"term": "b", "weight": 1}, {"term": "c", "weight": 1}]
     assert ran(frame, model, kind="linear", combination=both, value=0)["identifyingUnits"] == 4
 

@@ -837,6 +837,26 @@ def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz)
             assert f"{name} is built from inlf, which reads as a form of hours, so the first stage" in error.message
 
 
+def test_a_term_built_from_what_the_data_show_the_outcome_is_built_from_is_refused_as_that_is(mroz):
+    """months comes from yrs by rounding, which no recipe records."""
+    yrs = np.random.default_rng(3).uniform(1, 20, len(mroz)).round(2)
+    frame = mroz.assign(yrs=yrs, months=(12 * yrs).round(), product=yrs * mroz.fatheduc)
+    recipe = {"id": "p", "name": "product", "kind": "interaction", "inputs": ["yrs", "fatheduc"], "params": {}}
+    for name in ("yrs", "product"):
+        for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "months"}, recipes=[recipe], recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+    assert "product is built from yrs, which reads as a form of months" in error.message
+
+
+def test_a_term_built_from_a_column_of_text_is_judged_beside_it(mroz):
+    """No value of the outcome is in two places, and the places take turns too often to band it."""
+    place = pd.Series(np.array(list("abc"))[mroz.hours % 3])
+    frame = mroz.assign(place=place, b=(place == "b") * 1.0)
+    recorded = [{"name": "b", "inputs": ["place"]}]
+    assert allowed(frame, iv_spec(["educ", "b"], ["motheduc"], outcome="hours"), recorded=recorded)["n"] == 753
+
+
 def test_a_control_built_from_a_column_gone_from_the_data_stays(mroz):
     recorded = [{"name": "age", "inputs": ["born"]}]
     assert allowed(mroz, iv_spec(["educ", "age"], ["motheduc"]), recorded=recorded)["n"] == 428
@@ -862,6 +882,28 @@ def test_a_number_that_only_rises_with_the_outcome_or_turns_too_soon_for_chance_
     late = np.abs(np.argsort(np.argsort(y)) - 53.0)
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "late": late})
     assert allowed(frame, iv_spec(["x", "late"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+@pytest.mark.parametrize(
+    ("n", "control", "refuses"),
+    [
+        (12, lambda rank: (rank // 4 == 1) * 1.0, True),
+        (11, lambda rank: (rank // 4 == 1) * 1.0, False),
+        (60, lambda rank: np.abs(rank - 10.0), True),
+        (60, lambda rank: np.abs(rank - 9.0), False),
+        (60, lambda rank: np.abs(rank - 49.0), True),
+        (60, lambda rank: np.abs(rank - 50.0), False),
+    ],
+    ids=["middle of 12", "middle of 11", "turns at 10", "turns at 9", "turns 10 from the end", "turns 9 from the end"],
+)
+def test_a_band_takes_ten_rows_past_its_groups_and_a_turn_ten_values_on_each_side(n, control, refuses):
+    y, z, noise = np.random.default_rng(11).normal(size=(3, n))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "c": control(np.argsort(np.argsort(y)))})
+    spec = iv_spec(["x", "c"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["c"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == n
 
 
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
@@ -906,10 +948,30 @@ def test_a_dummy_for_one_row_is_refused_naming_the_row_whatever_the_data_seem_to
                 assert error.message.startswith(
                     f"The first stage fits row {row + 1} exactly (leverage 1): {name} can't"
                 )
+    # A second such row that a missing value leaves out changes nothing.
+    twin = frame[frame.one == 1].assign(motheduc=np.nan)
+    spec = iv_spec(["educ", "one"], ["motheduc"], outcome="hours")
+    error = refused(estimated, pd.concat([frame, twin], ignore_index=True), spec, recorded=[])
+    assert "exactly (leverage 1): one can't" in error.message
     # But not a copy of an outcome that itself marks one row.
     frame["copy"] = frame.one
     spec = iv_spec(["educ"], ["copy"], outcome="one")
     assert refused(estimated, frame, spec, recorded=[]).fields == {"terms": ["copy"]}
+
+
+@pytest.mark.parametrize("ones", [20, 21])
+def test_a_nesting_counts_from_ten_tosses_of_a_coin(ones):
+    """Ten pairs that each agree on the outcome are ten tosses when half of the 42 rows have it, and fewer otherwise."""
+    rng = np.random.default_rng(5)
+    own = np.append(np.arange(10).repeat(2), np.arange(10, 32))
+    y = np.append(own[:20] % 2, np.arange(22) < ones - 10) * 1.0
+    frame = pd.DataFrame({"y": y, "own": own * 37 % 101 * 1.0, "z": rng.normal(size=42)})
+    frame["x"] = frame.z + rng.normal(size=42)
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    if ones == 21:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["own"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == 42
 
 
 def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_outcome():
@@ -1048,6 +1110,16 @@ def test_a_cluster_of_one_row_where_there_are_as_many_clusters_as_leave_the_f_ba
     f = allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
     assert f["kind"] == "too-few-clusters"
     assert f["unavailable"].endswith("or there are hardly more clusters than terms and one is a single row.")
+
+
+def test_a_clustered_first_stages_reason_names_the_regressor_too():
+    group, rng = np.repeat(np.arange(60), 5), np.random.default_rng(3)
+    region = group % 4
+    frame = pd.DataFrame({"x": np.where(region > 1, rng.normal(12, 2, 300), 12), "y": rng.normal(size=300), "g": group})
+    frame = frame.assign(**{f"r{i}": (region == i) * 1.0 for i in (1, 2, 3)})
+    spec = iv_spec(["x"], ["r1", "r2", "r3"], "cluster", by="g", endogenous="x", outcome="y")
+    first = allowed(frame, spec, "x", {}, None)["firstStage"]
+    assert first["coefs"][0]["unavailable"].startswith("There is no clustered SE, because x doesn't vary between")
 
 
 def test_an_endogeneity_test_one_cluster_decides_says_so(mroz):

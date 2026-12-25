@@ -61,7 +61,7 @@ _INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
 # The start of any text pandas may read as a date with the year first, and the two forms that each sort as dates do.
 # Stata's date() takes no year before 100.
-_LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/ ]|[0-9]{4}([T ]|$))"
+_LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/. ]|[0-9]{4}([T ]|$))"
 _MONTH = "^(?!00)[0-9]{4}-[0-9]{2}$"
 _DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 

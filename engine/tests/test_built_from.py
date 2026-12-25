@@ -1009,6 +1009,8 @@ def test_a_column_of_tiny_numbers_is_no_whole_multiple_of_another(size):
     """Every one of them rounds to 0, as a whole multiple of any column small enough would."""
     frame = pd.DataFrame({"other": rng(3).normal(size=200), "tiny": size * rng(4).normal(size=200)})
     assert built(frame, ["other"]) == []
+    frame.loc[0, "tiny"] = np.nan
+    assert built(frame, ["other"]) == []
     # Rounding left in a column of whole numbers doesn't make them decimals.
     frame["whole"] = np.round(100 * frame.other)
     frame.loc[frame.whole == 0, "whole"] = 1e-17
