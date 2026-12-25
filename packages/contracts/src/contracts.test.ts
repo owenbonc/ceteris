@@ -1,6 +1,7 @@
+import { READING } from './reading.test-util';
 import { describe, expect, it } from 'vitest';
 import { estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { channels, cleanBlock, columnMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -44,6 +45,7 @@ const wage1Project = {
         format: 'sample',
         rows: 526,
         hash: hash('a'),
+        reading: READING,
         columns: [
           { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
           { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
@@ -214,8 +216,8 @@ describe('engine messages', () => {
         recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} }, expersq: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
       }).success,
     ).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', firstRow: 3, bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'], released: ['size'] }).success).toBe(true);
     expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'], releasable: [] }).success).toBe(true);
@@ -223,10 +225,19 @@ describe('engine messages', () => {
     expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'] }).success).toBe(false);
   });
 
+  it('refuses a Read as number whose decimal mark is also its thousands separator', () => {
+    const style = (decimal: string, thousands: string | null) =>
+      cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: ['pay'], decimal, thousands, currency: true, percent: false } }).success;
+    expect([style(',', '.'), style('.', null), style('.', ' ')]).toEqual([true, true, true]);
+    expect([style(',', ','), style('.', '.'), style(' ', null)]).toEqual([false, false, false]);
+    expect(cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: [], decimal: '.', thousands: null, currency: true, percent: false } }).success).toBe(false);
+  });
+
   it('rejects payloads with the wrong shape', () => {
     expect(requests.loadSample.payload.safeParse({ name: 'wage3' }).success).toBe(false);
-    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
-    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', firstRow: null, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'csv', firstRow: 1, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a'), firstRows: [2, null] }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
   });
 
@@ -239,7 +250,7 @@ describe('engine messages', () => {
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {
     const bytes = new Uint8Array([0, 255, 128, 10, 44]);
-    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] };
+    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), reading: READING, columns: [] };
     expect(requests.loadSample.result.parse({ meta, bytes: 'AP+ACiw=' })).toEqual({ meta, bytes });
     expect(requests.loadSample.result.safeParse({ meta, bytes: 'not base64!' }).success).toBe(false);
   });

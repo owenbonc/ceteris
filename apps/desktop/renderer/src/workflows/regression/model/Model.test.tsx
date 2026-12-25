@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type CleanBlock, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -71,7 +72,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         loadMs: 1,
       };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline': {
       if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled)) filtered.add(digest(payload.clean));
       if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled && b.params.column === 'female')) refused.add(digest(payload.clean));
@@ -85,6 +86,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           format: 'csv',
           rows: 526,
           hash,
+          reading: READING,
           columns: [...columns, ...terms],
         },
         pipelineHash: digest(payload.clean),

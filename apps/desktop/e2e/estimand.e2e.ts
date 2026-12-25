@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, type Change } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -167,6 +168,7 @@ const dataset = (name: string, bytes: Uint8Array, overlap: Dataset['overlap']): 
     format: 'csv',
     rows: 5,
     hash: sha(bytes),
+    reading: READING,
     columns: [
       { name: 'wage', kind: 'numeric', description: 'hourly wage' },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
@@ -321,7 +323,7 @@ test('releasing a nested control shows its result before the lock, through the e
     project = change.project;
     entries.push(...change.entries);
   };
-  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
   apply(newEstimand(project, { threadId: 's1', text, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 's1',

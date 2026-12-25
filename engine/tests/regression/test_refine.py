@@ -565,7 +565,7 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
     meta = ask("loadSample", {"name": "wage1"})["meta"]
     logs = {column["name"]: column["recipe"] for column in meta["columns"] if column["kind"] == "log"}
     assert logs == loaded(lwage="wage")
-    built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": [MARITAL]})
+    built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [], "terms": [MARITAL]})
     key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     fit = native(wage, "lwage", EXAMPLE_76, "HC1")
     for term in ["educ", "marrmale", "marrfem", "singfem"]:
@@ -636,7 +636,7 @@ def test_a_loaded_square_reads_by_its_recipe_exactly_as_the_square_built_in_mode
     square = {"id": "sq", "name": "exper_sq", "kind": "power", "inputs": ["exper"], "params": {"power": 2}}
 
     def reading(terms: list[dict], name: str) -> dict:
-        built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": terms})
+        built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [], "terms": terms})
         key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         model = spec("HC1", ["exper", name], "wage")
         request = {"kind": "quadratic", "term": "exper", "square": name}

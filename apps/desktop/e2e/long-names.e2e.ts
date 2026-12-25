@@ -1,5 +1,6 @@
 // Long names on Data, Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
 // alike up to their last word, with a one-letter, two capitalised and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -96,7 +97,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [] }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, reading: READING, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [] }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 't1',

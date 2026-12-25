@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { actions, useEngineStatus, useFailure, useLoadingDataset, useRoute, useSession, type Route, type Session } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
-import { PlaceContext, placeKey } from '../ui/place';
+import { PlaceContext, placeKey, stepScreen } from '../ui/place';
 import { transition } from '../ui/transition';
 import { attempt, FailureBoundary } from '../ui/failure';
 import { exportAs } from './report/exports';
@@ -55,7 +55,7 @@ const screenKey = (route: Route): string => {
     case 'settings':
       return `settings/${route.page}`;
     case 'dataset':
-      return `dataset/${route.dataset}/${route.step}`;
+      return stepScreen(route.dataset, route.step);
     case 'estimand':
       return `estimand/${route.threadId}/${route.step}`;
   }

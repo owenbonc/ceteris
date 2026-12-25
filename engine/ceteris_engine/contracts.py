@@ -27,6 +27,8 @@ type ColumnRecipe = dict[str, Any]
 # {built, releasable}: the frame's other columns built from the focus row by row after the releases, and those only
 # the releasable rule hides (5.1)
 type BuiltFromFocusResult = dict[str, Any]
+# {firstRow, textAbove, renamed, textNumbers, keptText, suggested}: what reading the file decided (5.1), by loaded names
+type Reading = dict[str, Any]
 type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type RowsResult = dict[str, Any]
@@ -53,3 +55,4 @@ class Table(NamedTuple):
     frame: pd.DataFrame
     # Column name to plain-English description, from a .dta file's variable labels or a sample's notes.
     descriptions: dict[str, str]
+    reading: Reading

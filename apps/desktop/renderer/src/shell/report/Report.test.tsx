@@ -2,6 +2,7 @@
 // History, Compare and the Report over the real store and bridge, with the engine's far side faked: rule 5 in each of
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type ModelSpec, type Project, type Thread } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -65,13 +66,13 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: payload.name, format: 'csv', rows: 526, hash: payload.name === 'wage2.csv' ? other : hash, columns: square ? [...columns, educsq] : columns };
+      return { name: payload.name, format: 'csv', rows: 526, hash: payload.name === 'wage2.csv' ? other : hash, reading: READING, columns: square ? [...columns, educsq] : columns };
     case 'compareRows':
       return { share: 0 };
     case 'applyPipeline': {
       const clean = payload.clean as unknown[];
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash: payload.dataset, columns },
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash: payload.dataset, reading: READING, columns },
         pipelineHash: (clean.length > 0 ? 'd' : 'b').repeat(64),
         recipeHash: 'c'.repeat(64),
         effects: [],

@@ -3,6 +3,7 @@ estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no t
 
 import base64
 import contextlib
+import csv
 import io
 import json
 import os
@@ -21,10 +22,12 @@ import pytest
 import scipy
 import statsmodels
 from regression.reference import EXAMPLE_76
-from test_io import XLS, dta, xlsx
+from test_io import READINGS, XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
+from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
+from ceteris_engine.io import read_file
 
 # Text that describes a result rather than measuring it.
 WORDS = {"reading", "hypothesis", "terms"}
@@ -47,6 +50,9 @@ GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "150", "2e-7", "2e-6", "5e5
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
+# The sections the reading rules cite, their code points and digits, the rows read at a time, and the sizes of the whole
+# numbers csv and an integer column take.
+GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -82,8 +88,8 @@ class Fixture:
         }
         self.expected: dict[str, dict] = {}
 
-    def dataset(self, name: str, fmt: str, data: bytes) -> str:
-        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt}, data))
+    def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None) -> str:
+        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt, "firstRow": first_row}, data))
 
     def sample(self, name: str) -> str:
         loaded = ask("loadSample", {"name": name})
@@ -107,7 +113,16 @@ class Fixture:
     def run(self, thread: str, focus: str, spec: dict, *, clean=(), terms=(), tests=(), note=None) -> dict:
         dataset = next(t for t in self.project["threads"] if t["id"] == thread)
         small_sample = dataset["smallSample"]
-        built = ask("applyPipeline", {"dataset": dataset["dataset"], "clean": list(clean), "terms": list(terms)})
+        meta = next(d["meta"] for d in self.project["datasets"] if d["meta"]["hash"] == dataset["dataset"])
+        built = ask(
+            "applyPipeline",
+            {
+                "dataset": dataset["dataset"],
+                "firstRow": meta["reading"]["firstRow"],
+                "clean": list(clean),
+                "terms": list(terms),
+            },
+        )
         self.project["pipelines"][built["pipelineHash"]] = list(clean)
         self.project["recipes"][built["recipeHash"]] = list(terms)
         run = {
@@ -588,6 +603,76 @@ def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(t
     thread = f.thread(data, {"term": "u", "dummy": "m"}, small_sample=False)
     f.run(thread, "member", model | {"regressors": ["member", "self"]}, clean=clean, terms=terms)
     check(f)
+
+
+WORST = [
+    ["code", None, "pay", "long", "pay", "y"],
+    ["Code", "Region", "Pay", "Long", "Share", "Outcome"],
+    *(
+        [
+            f"{i % 7:03d}",
+            "north" if i % 2 else "south",
+            f"-${i},200" if i % 5 else "0",
+            str(2**53 + i),
+            f"{i}%",
+            i * i % 11,
+        ]
+        for i in range(30)
+    ),
+    ["007", "north", "$1,234", None, "45%", 3],
+]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_a_file_whose_reading_takes_every_rule_reruns_as_the_engine_reads_it(tmp_path, fmt):
+    f = Fixture(tmp_path)
+    if fmt == "csv":
+        text = io.StringIO()
+        csv.writer(text).writerows([["" if cell is None else cell for cell in row] for row in WORST])
+        data = text.getvalue().encode()
+    else:
+        data = xlsx(WORST)
+    dataset = f.dataset(f"worst.{fmt}", fmt, data, 3)
+    meta = f.project["datasets"][0]["meta"]
+    assert [c["name"] for c in meta["columns"]] == ["Code", "Region", "Pay", "Long", "Share", "Outcome"]
+    styles = [
+        (["Pay"], ".", ",", True, False),
+        (["Share"], ".", None, False, True),
+        (["Code"], ".", None, False, False),
+    ]
+    clean = [
+        {
+            "id": f"n{i}",
+            "enabled": True,
+            "kind": "readNumber",
+            "params": dict(zip(("columns", "decimal", "thousands", "currency", "percent"), style, strict=True)),
+        }
+        for i, style in enumerate(styles)
+    ]
+    thread = f.thread(dataset, {"column": "Pay"}, small_sample=False)
+    kept = {"id": "k", "enabled": True, "kind": "filter", "params": {"column": "Long", "op": "!=", "value": str(2**53)}}
+    f.run(
+        thread, "Pay", {"outcome": "Outcome", "regressors": ["Pay", "Share", "Code"], "se": "HC1"}, clean=[*clean, kept]
+    )
+    check(f)
+
+
+@pytest.mark.parametrize(("data", "fmt", "first_row"), READINGS)
+def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, monkeypatch, data, fmt, first_row):
+    monkeypatch.setitem(script, "DATA", tmp_path)
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "f").write_bytes(data)
+    pd.testing.assert_frame_equal(
+        script["load"]("h", "f", fmt, first_row), read_file(data, fmt, first_row=first_row).frame
+    )
+
+
+@pytest.mark.parametrize("values", [[1e20, None], ["1,200", None], [None, None], []])
+def test_the_script_reads_a_column_as_numbers_exactly_as_the_app_does(script, values):
+    style = {"decimal": ".", "thousands": ",", "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": pd.Series(values, dtype=float if values[:1] == [1e20] else "str")})
+    blocks = [{"id": "n", "enabled": True, "kind": "readNumber", "params": {"columns": ["x"], **style}}]
+    pd.testing.assert_frame_equal(script["read_as_numbers"](frame, ["x"], **style), apply_pipeline(frame, blocks)[0])
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
