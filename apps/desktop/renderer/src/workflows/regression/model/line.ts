@@ -1,14 +1,16 @@
 // The equation's line (5.5): which terms fold into which group chip, how many groups fit, and moving a term.
 import type { TermRecipe } from '@ceteris/contracts';
+import type { PeriodSet } from './panel';
 
 /** A group chip on the line, standing for its terms: controls, one per dummy set, interactions, or "+N more". */
 export type Group = { id: string; label: string; terms: string[] };
 
 /**
  * The line's terms by kind. pinned: the variable of interest and every term built from it, which never fold. groups:
- * controls (with their powers, logs and rescales), then one per dummy set in order of appearance, then interactions.
+ * controls (with their powers, logs and rescales), then one per dummy set in order of appearance, a panel's period
+ * dummies one of them wherever they came from (P2.2), then interactions.
  */
-export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: ReadonlySet<string>): { pinned: string[]; groups: Group[] } {
+export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: ReadonlySet<string>, periods: PeriodSet | null = null): { pinned: string[]; groups: Group[] } {
   const pinned: string[] = [];
   const controls: string[] = [];
   const interactions: string[] = [];
@@ -18,9 +20,14 @@ export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: Rea
       pinned.push(term);
       continue;
     }
+    const period = periods?.dummies.some((d) => d.name === term);
     const recipe = recipes.find((r) => (r.kind === 'dummies' ? r.params.dummies.some((d) => d.name === term) : r.name === term));
     if (recipe?.kind === 'interaction') interactions.push(term);
-    else if (recipe?.kind === 'dummies') {
+    else if (periods && period) {
+      const set = sets.get('periods') ?? { id: 'periods', label: periods.name, terms: [] };
+      set.terms.push(term);
+      sets.set('periods', set);
+    } else if (recipe?.kind === 'dummies') {
       const set = sets.get(recipe.id) ?? {
         id: `dummies:${recipe.id}`,
         label: recipe.name,

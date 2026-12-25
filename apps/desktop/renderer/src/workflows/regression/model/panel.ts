@@ -1,0 +1,51 @@
+// What Model needs of a dataset declared as a panel (P2.2): its periods, whether the variable of interest can change
+// within a unit, and its period dummies as one set, whether the file holds them, the builder made them, or both.
+import type { Cell, Dataset, TermRecipe } from '@ceteris/contracts';
+import { columnRecipes, panelNow } from '@ceteris/project';
+import { useRequest } from '../../../shell/datasets/requests';
+import { variablesOf } from './terms/recipes';
+
+const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : 1);
+
+/** periods: in order, over the cleaned data, empty until the engine has said or without a time column. */
+export function usePanelFacts(dataset: Dataset, focus: string): { periods: Cell[]; focusNeverChanges: boolean } {
+  const panel = panelNow(dataset);
+  const { hash } = dataset.meta;
+  const frame = useRequest('applyPipeline', panel && { dataset: hash, clean: dataset.clean, terms: dataset.terms }).data;
+  const variable = variablesOf(dataset).find((v) => v.name === focus);
+  const kind = variable?.kind === 'built' ? (variable.dummy ? 'binary' : 'numeric') : (variable?.kind ?? 'numeric');
+  const summary = useRequest(
+    'summarize',
+    panel &&
+      frame && {
+        key: { dataset: hash, pipeline: frame.pipelineHash, recipes: frame.recipeHash },
+        columns: [{ name: focus, kind }, ...(panel.time === null ? [] : [{ name: panel.time, kind: 'categorical' as const }])],
+        correlate: [],
+        scatter: [],
+        unit: panel.unit,
+      },
+  ).data;
+  const [own, time] = summary?.columns ?? [];
+  return { periods: time?.kind === 'categorical' ? time.frequencies.map((f) => f.value).sort(byValue) : [], focusNeverChanges: own?.unitConstant ?? false };
+}
+
+/** The period dummies as one set, in period order: the first period is the base. recipe: the one the builder made, if any. */
+export type PeriodSet = { name: string; recipe: string | null; dummies: { value: Cell; name: string; inFile: boolean }[] };
+
+const same = (a: Cell | undefined, b: Cell | undefined) => a !== undefined && b !== undefined && String(a) === String(b);
+
+/** Null without a time column or while no period has a dummy. A period the file already holds a dummy for keeps the file's. */
+export function periodSet(dataset: Dataset, periods: Cell[]): PeriodSet | null {
+  const time = panelNow(dataset)?.time;
+  if (!time) return null;
+  const inFile = Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, recipe]) =>
+    recipe.kind === 'dummies' && recipe.inputs.length === 1 && recipe.inputs[0] === time ? recipe.params.values.map((value) => ({ value, name, inFile: true })) : [],
+  );
+  const isPeriods = (r: TermRecipe): r is Extract<TermRecipe, { kind: 'dummies' }> => r.kind === 'dummies' && r.inputs.length === 1 && r.inputs[0] === time;
+  const recipe = dataset.terms.findLast(isPeriods);
+  const made = (recipe?.params.dummies ?? []).flatMap(({ name, values }) => values.slice(0, 1).map((value) => ({ value, name, inFile: false })));
+  const all = [...inFile, ...made.filter((d) => !inFile.some((f) => same(f.value, d.value)))];
+  // Until the periods are known, every dummy counts; then the base's own dummy and those of periods Clean dropped are no part.
+  const dummies = periods.length === 0 ? all : periods.slice(1).flatMap((period) => all.find((d) => same(d.value, period)) ?? []);
+  return dummies.length === 0 ? null : { name: recipe?.name ?? time, recipe: recipe?.id ?? null, dummies };
+}

@@ -8,6 +8,7 @@ import { cx } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Cut } from '../../../ui/name';
 import { fold, groupsOf, type Fold, type Group } from './line';
+import type { PeriodSet } from './panel';
 import type { DetailsHandlers } from './Tray';
 
 export type EquationProps = {
@@ -19,6 +20,10 @@ export type EquationProps = {
   /** The variable of interest and every term built from it. */
   focusTerms: ReadonlySet<string>;
   refOf: (name: string) => VariableRef | null;
+  /** The panel's period dummies, which fold as one group (P2.2). */
+  periods: PeriodSet | null;
+  /** The terms the estimator refused, which carry a warning mark, as does a group one is folded into. */
+  refused: ReadonlySet<string>;
   onRemove: (term: string) => void;
   /** Where a dragged variable would land, as a place in terms; null when nothing is dragged over the line. */
   slot: number | null;
@@ -34,6 +39,7 @@ function TermChip({ term, focus, names, props }: { term: string; focus: boolean;
   });
   const drop = useDroppable({ id: `eq:${term}`, data: { term } });
   const ref = props.refOf(term);
+  const refused = props.refused.has(term);
   return (
     <button
       ref={(node) => {
@@ -41,8 +47,8 @@ function TermChip({ term, focus, names, props }: { term: string; focus: boolean;
         drop.setNodeRef(node);
       }}
       type="button"
-      className={cx('chip chip-button term', focus && 'term-focus', drag.isDragging && 'var-lifted')}
-      aria-label={focus ? `${term}, the variable of interest` : `${term}. Delete removes it; Alt and the arrow keys move it`}
+      className={cx('chip chip-button term', focus && 'term-focus', refused && 'term-refused', drag.isDragging && 'var-lifted')}
+      aria-label={`${term}${refused ? ', refused by fixed effects' : ''}${focus ? ', the variable of interest' : '. Delete removes it; Alt and the arrow keys move it'}`}
       title={term}
       onPointerDown={(e) => {
         props.details.press();
@@ -76,6 +82,7 @@ function TermChip({ term, focus, names, props }: { term: string; focus: boolean;
       }}
     >
       <Cut className="nm" name={term} among={names} />
+      {refused && <Icon name="alert" small />}
     </button>
   );
 }
@@ -94,9 +101,10 @@ const Plus = () => (
   </span>
 );
 
-function GroupChip({ group, names, open, onToggle, count }: { group: Group; names: string[]; open: boolean; onToggle: () => void; count?: number }) {
+function GroupChip({ group, names, open, refused, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: boolean; onToggle: () => void; count?: number }) {
   return (
-    <button type="button" className="chip chip-button chip-choice eq-group" data-checked={open || undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
+    <button type="button" className={cx('chip chip-button chip-choice eq-group', refused && 'term-refused')} data-checked={open || undefined} aria-label={refused ? `${group.label}, ${String(group.terms.length)} terms, one refused by fixed effects` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
+      {refused && <Icon name="alert" small />}
       <Cut className="nm" name={group.label} among={names} />
       {count !== undefined && <span className="muted tn">{count}</span>}
       <Icon name={open ? 'chevu' : 'chevd'} small />
@@ -106,7 +114,7 @@ function GroupChip({ group, names, open, onToggle, count }: { group: Group; name
 
 export function Equation(props: EquationProps) {
   const { outcome, terms, recipes, focusTerms } = props;
-  const { pinned, groups } = groupsOf(terms, recipes, focusTerms);
+  const { pinned, groups } = groupsOf(terms, recipes, focusTerms, props.periods);
   const names = [outcome, ...terms];
   const labels = [outcome, ...pinned, ...groups.map((g) => g.label)];
   const flat = terms.filter((t) => !focusTerms.has(t));
@@ -137,7 +145,8 @@ export function Equation(props: EquationProps) {
     return () => {
       observer.disconnect();
     };
-  }, [terms.join('\u0000'), outcome]);
+    // A mark widens the chip it is on.
+  }, [terms.join('\u0000'), outcome, [...props.refused].join('\u0000'), groups.length]);
 
   const shownGroups = layout.kind === 'grouped' ? groups.slice(0, layout.shown) : [];
   const folded = layout.kind === 'grouped' ? groups.slice(layout.shown) : [];
@@ -153,6 +162,7 @@ export function Equation(props: EquationProps) {
     setOpen(open.includes(id) ? open.filter((x) => x !== id) : [...open, id]);
   };
   const openGroups = layout.kind === 'grouped' ? [...shownGroups.filter((g) => open.includes(g.id)), ...(more && open.includes('more') ? folded : [])] : [];
+  const holdsRefused = (group: Group) => group.terms.some((t) => props.refused.has(t));
   const chip = (term: string) => <TermChip key={term} term={term} focus={term === props.focus} names={names} props={props} />;
 
   const head = (
@@ -207,6 +217,7 @@ export function Equation(props: EquationProps) {
                   group={group}
                   names={labels}
                   open={open.includes(group.id)}
+                  refused={holdsRefused(group)}
                   count={group === more ? undefined : group.terms.length}
                   onToggle={() => {
                     toggle(group.id);
@@ -234,6 +245,7 @@ export function Equation(props: EquationProps) {
               <span key={term} className="eq-item">
                 {i > 0 && <Plus />}
                 <span className="chip term">
+                  {props.refused.has(term) && <Icon name="alert" small />}
                   <Cut className="nm" name={term} among={names} />
                 </span>
               </span>
@@ -243,6 +255,7 @@ export function Equation(props: EquationProps) {
             <span key={term} data-m="flat" className="eq-item">
               <Plus />
               <span className="chip term">
+                {props.refused.has(term) && <Icon name="alert" small />}
                 <Cut className="nm" name={term} among={names} />
               </span>
             </span>
@@ -251,6 +264,7 @@ export function Equation(props: EquationProps) {
             <span key={group.id} data-m="group" className="eq-item">
               <Plus />
               <span className="chip eq-group">
+                {holdsRefused(group) && <Icon name="alert" small />}
                 <Cut className="nm" name={group.label} among={labels} />
                 <span className="tn">{group.terms.length}</span>
                 <Icon name="chevd" small />
@@ -260,6 +274,7 @@ export function Equation(props: EquationProps) {
           <span data-m="more" className="eq-item">
             <Plus />
             <span className="chip eq-group">
+              {props.refused.size > 0 && <Icon name="alert" small />}
               <span className="nm">+{String(groups.length)} more</span>
               <Icon name="chevd" small />
             </span>

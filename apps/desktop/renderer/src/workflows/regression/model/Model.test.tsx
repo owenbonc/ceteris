@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
-import { channels, type Channel, type CleanBlock, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type CleanBlock, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 const hash = 'a'.repeat(64);
-const columns = [
+const WAGE1 = [
   { name: 'wage', kind: 'numeric' },
   { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
@@ -19,6 +19,20 @@ const columns = [
   { name: 'leduc', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } },
   { name: 'educ2', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
 ];
+const yearDummy = (name: string, value: number) => ({ name, kind: 'binary', recipe: { kind: 'dummies', inputs: ['year'], params: { values: [value] } } });
+/** WAGEPAN's shape: a unit, a time with its dummies in the file, and regressors that do and don't change within a unit. */
+const PANEL = [
+  { name: 'nr', kind: 'numeric' },
+  { name: 'year', kind: 'numeric' },
+  { name: 'wage', kind: 'numeric' },
+  { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
+  { name: 'educ', kind: 'numeric' },
+  { name: 'exper', kind: 'numeric' },
+  { name: 'union', kind: 'binary' },
+  yearDummy('d81', 1981),
+  yearDummy('d82', 1982),
+];
+let columns: { name: string; kind: string; recipe?: unknown }[] = WAGE1;
 // Numbers rule 5 hides, each chosen so the form it shows in (section 10) can be searched for in the page.
 const SECRET = {
   educ: 0.4321,
@@ -50,6 +64,10 @@ let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
 let zeroOne = ['female'];
 let neverChanges = false;
+// On a panel: the rows repeating a unit and period, the variables that never change within a unit, and what fixed effects can't hold.
+let repeats = 0;
+let constantWithin = ['educ'];
+let unheld: FixedEffectsTerms = { neverChange: [], collinear: [] };
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
 // While set, why the data can't give any test asked for.
@@ -101,6 +119,9 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       if (spec.se === 'cluster' && spec.clusterBy === 'wage') return { failure: FAILS };
       if (refused.has((payload.key as FrameKey).pipeline)) return { failure: REFUSED };
       if (neverChanges) return { failure: NEVER };
+      const kind = spec.estimator.kind;
+      if (kind === 'fe' && unheld.neverChange.some((t) => spec.regressors.includes(t))) return { failure: { kind: 'never-changes', message: 'The first reason only.', terms: unheld.neverChange } };
+      if (kind === 'fe' && unheld.collinear.some((set) => set.terms.every((t) => spec.regressors.includes(t)))) return { failure: { kind: 'collinear', message: 'The first reason only.', terms: unheld.collinear[0]?.terms } };
       const hc3 = (se: number) =>
         payload.smallSample && spec.se !== 'cluster'
           ? {
@@ -151,23 +172,40 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
                 conclusion: { significant: true, borderline: false },
                 ...hc3(0.0052),
               };
-      const coefs = [...spec.regressors, 'const'].map(coef);
+      const coefs = [...spec.regressors, ...(kind === 'fe' ? [] : ['const'])].map(coef);
       const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
       return {
-        estimator: 'ols',
+        estimator: kind,
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
         n: rows,
         df: rows - coefs.length,
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => zeroOne.includes(r)),
         r2: SECRET.r2,
-        adjR2: SECRET.adjR2,
+        ...(kind === 'ols' && { adjR2: SECRET.adjR2 }),
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, rows - coefs.length], robust: true },
         seType: spec.se,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
+    case 'panelShape': {
+      const none = { count: 0, rows: [] };
+      return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods: { count: 3, balanced: repeats === 0, repeats: { count: repeats, rows: repeats > 0 ? [0] : [] }, noTime: none } };
+    }
+    case 'fixedEffectsTerms':
+      return unheld;
+    case 'summarize':
+      return {
+        columns: (payload.columns as { name: string }[]).map(({ name }) =>
+          name === 'year'
+            ? { kind: 'categorical', name, count: 9, missing: 0, frequencies: [1982, 1980, 1981].map((value) => ({ value, count: 3, share: 1 / 3 })), unitConstant: false }
+            : { kind: 'other', name, count: 9, missing: 0, unitConstant: constantWithin.includes(name) },
+        ),
+        correlations: { columns: [], matrix: [] },
+        scatter: [],
+      };
     case 'builtFromFocus':
       return { built: inferred.filter((name) => !(payload.released as string[]).includes(name)), releasable: [] };
     case 'runTest': {
@@ -271,6 +309,10 @@ beforeEach(async () => {
   n = 526;
   focus = 'educ';
   neverChanges = false;
+  columns = WAGE1;
+  repeats = 0;
+  constantWithin = ['educ'];
+  unheld = { neverChange: [], collinear: [] };
   zeroOne = ['female'];
   inferred = [];
   explanations = 'concise';
@@ -1321,5 +1363,190 @@ describe('Model', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
     const menu = await screen.findByRole('menu', { name: 'Cluster by' });
     expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['female', 'wage', 'tenure', 'educ2']);
+  });
+});
+
+describe('Model on a declared panel (P2.2)', () => {
+  /** The estimand on union, on a dataset declared by nr and year. */
+  async function panel(): Promise<string> {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    return threadId;
+  }
+  const chip = () => screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ });
+  const estimateButton = () => screen.queryByRole('button', { name: 'Estimate' });
+  async function choose(name: string) {
+    await userEvent.setup().click(chip());
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${name}`) }));
+  }
+  const runs = () => written?.runs.map(({ spec }) => [spec.estimator.kind, spec.se, spec.se === 'cluster' ? spec.clusterBy : null, spec.regressors.join()]);
+
+  test('a cross-section has no estimator chip; a panel’s reads Choose estimator, and Estimate comes once one is chosen', async () => {
+    const wage1 = show(await ready());
+    expect(screen.queryByRole('button', { name: /estimator/i })).toBeNull();
+    expect(estimateButton()).toBeTruthy();
+    wage1.unmount();
+    show(await panel());
+    expect(chip().textContent).toBe('Choose estimator');
+    expect(estimateButton()).toBeNull();
+    await userEvent.setup().click(chip());
+    const options = await screen.findAllByRole('menuitemradio');
+    expect(options.map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
+    expect(options.map((o) => o.textContent)).toEqual([
+      'Pooled OLSTreats every row as a separate observation. Biased if something fixed about each nr is related to your regressors.',
+      'Fixed effectsCompares each nr with itself over time, so everything about a unit that doesn’t change drops out. Can’t estimate a variable that never changes within a unit.',
+      'Random effectsAlso compares units with each other, so it is more precise. Assumes that what is fixed about each unit is unrelated to your regressors.',
+    ]);
+    fireEvent.click(options[2] as HTMLElement);
+    await waitFor(() => { expect(chip().textContent).toBe('Random effects'); });
+    await estimate();
+    expect(runs()).toEqual([['re', 'cluster', 'nr', 'union']]);
+  });
+
+  test('fixed effects is off, with why, when the variable of interest never changes within the unit', async () => {
+    constantWithin = ['union'];
+    show(await panel());
+    await userEvent.setup().click(chip());
+    const off = await screen.findByRole('menuitemradio', { name: /^Fixed effects/ });
+    await waitFor(() => {
+      expect(off.textContent).toBe('Fixed effectsOff: union, your variable of interest, never changes within nr, so fixed effects can’t estimate it.');
+    });
+    expect(off.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(off);
+    expect(chip().textContent).toBe('Choose estimator');
+  });
+
+  test('in the results a new estimator estimates the same equation at once, hidden, clustered by the unit, and keeps focus', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await choose('Pooled OLS');
+    await estimate();
+    await pickSe('Classical');
+    await waitFor(() => { expect(runs()).toHaveLength(2); });
+    await act(() => store.actions.lock(threadId, written?.runs[1]?.id ?? '', []));
+    await choose('Random effects');
+    await waitFor(() => {
+      expect(runs()).toEqual([['ols', 'cluster', 'nr', 'union'], ['ols', 'classical', null, 'union'], ['re', 'cluster', 'nr', 'union']]);
+    });
+    await waitFor(() => { expect(chip().textContent).toBe('Random effects'); });
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+    await waitFor(() => { expect(document.activeElement).toBe(chip()); });
+    // Both offer only classical SEs and SEs clustered by the unit.
+    await userEvent.setup().click(seChip());
+    expect((await screen.findAllByRole('menuitemradio')).map((o) => o.textContent)).toEqual(['Clustered by nrAllows the errors of one nr to move together', 'ClassicalAssumes the same error variance in every row']);
+    expect(screen.queryByRole('menuitem', { name: 'Cluster by' })).toBeNull();
+  });
+
+  test('while the equation differs from the run shown, a new estimator waits for Estimate, and the line that says so names it', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await add('exper');
+    await choose('Fixed effects');
+    expect(await screen.findByText(/Equation changed since Run 1 \(\+ exper; estimator: fixed effects\)/)).toBeTruthy();
+    expect(chip().textContent).toBe('Pooled OLS');
+    expect(runs()).toHaveLength(1);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(runs()?.[1]).toEqual(['fe', 'cluster', 'nr', 'union,exper']); });
+  });
+
+  test('fixed effects’ table has no constant and ends with the absorbed units; Fit waits for the lock', async () => {
+    const threadId = await panel();
+    const shown = show(threadId);
+    await choose('Fixed effects');
+    await estimate();
+    expect(screen.queryByRole('row', { name: /^constant/ })).toBeNull();
+    const last = within(screen.getByRole('table')).getAllByRole('row').at(-1);
+    expect(last?.textContent).toBe('unit effects (nr)545 absorbed, no constant');
+    expect(screen.queryByRole('group', { name: 'Fit' })).toBeNull();
+    const pairs = (group: string) => [...screen.getByRole('group', { name: group }).querySelectorAll('dl > div')].map((d) => [...d.children].map((c) => c.textContent));
+    expect(pairs('Sample')).toEqual([['Number of obs', '526'], ['Units (nr)', '545'], ['Rows per unit: fewest', '8'], ['average', '8.0'], ['most', '8'], ['Units − 1 (df for t)', '525']]);
+    expect(page()).not.toContain('0.5547');
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    shown.unmount();
+    show(threadId);
+    await screen.findByRole('group', { name: 'Fit' });
+    expect(pairs('Fit')).toEqual([['R-squared (within)', '0.6543'], ['Error variance from units', '0.5547'], ['F(0, 525)', '65.43'], ['Prob > F', '< 0.001']]);
+  });
+
+  describe('a refused estimate', () => {
+    const line_ = () => screen.queryByRole('group', { name: /fixed effects can’t|random effects can’t/ });
+    const buttons = () => within(line_() as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
+    async function refusedOn(...terms: string[]) {
+      show(await panel());
+      for (const name of terms) await add(name);
+      await choose('Fixed effects');
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+      await waitFor(() => { expect(line_()).toBeTruthy(); });
+    }
+
+    test('names every regressor with its reason in one line that takes focus, marks each, and its buttons do what they say', async () => {
+      unheld = { neverChange: ['educ'], collinear: [{ terms: ['exper', 'd81', 'd82'], leaveOut: ['exper'] }] };
+      await refusedOn('educ', 'exper', 'year, 2 dummies');
+      expect(line_()?.querySelector('.card-note-text')?.textContent).toBe(
+        'educ never changes within nr, so fixed effects can’t estimate it. Within nr, exper moves one for one with the period dummies, so fixed effects can’t tell them apart.',
+      );
+      expect(document.activeElement).toBe(line_());
+      expect(buttons().slice(0, 4)).toEqual(['Leave educ out', 'Leave exper out', 'Leave year out', 'Use random effects']);
+      expect(document.querySelectorAll('.eq button.term-refused')).toHaveLength(2);
+      expect(screen.queryByText('The first reason only.')).toBeNull();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Leave educ out' }));
+      expect(line()).toEqual(['union', 'exper', 'd81', 'd82']);
+      expect(line_()?.textContent).not.toContain('educ');
+      expect(document.activeElement).toBe(line_());
+      await user.click(screen.getByRole('button', { name: 'Leave year out' }));
+      expect(line()).toEqual(['union', 'exper']);
+      expect(line_()).toBeNull();
+      expect(document.activeElement).toBe(estimateButton());
+      expect(document.querySelectorAll('.term-refused')).toHaveLength(0);
+      expect(runs()).toEqual([]);
+    });
+
+    test('Use random effects keeps the equation, takes the line away and leaves Estimate to the user', async () => {
+      unheld = { neverChange: ['educ'], collinear: [] };
+      await refusedOn('educ');
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Use random effects' }));
+      expect(line_()).toBeNull();
+      expect(chip().textContent).toBe('Random effects');
+      expect(document.activeElement).toBe(estimateButton());
+      await estimate();
+      expect(runs()).toEqual([['re', 'cluster', 'nr', 'union,educ']]);
+    });
+
+    test('the variable of interest is named but gets no button, and a set with no answer offers each of its terms', async () => {
+      unheld = { neverChange: ['union'], collinear: [{ terms: ['educ', 'exper', 'd81', 'd82'], leaveOut: null }] };
+      await refusedOn('educ', 'exper', 'year, 2 dummies');
+      expect(line_()?.querySelector('.card-note-text')?.textContent).toBe(
+        'union never changes within nr, so fixed effects can’t estimate it. Within nr, educ, exper and the period dummies move together exactly, so fixed effects can’t tell them apart.',
+      );
+      expect(buttons().slice(0, 4)).toEqual(['Leave educ out', 'Leave exper out', 'Leave year out', 'Use random effects']);
+    });
+
+    test('from the results the refused choice waits: the run stays, its line says the estimator, and focus goes to the reason', async () => {
+      unheld = { neverChange: ['educ'], collinear: [] };
+      show(await panel());
+      await add('educ');
+      await choose('Pooled OLS');
+      await estimate();
+      await choose('Fixed effects');
+      await waitFor(() => { expect(document.activeElement).toBe(line_()); });
+      expect(screen.getByText(/Equation changed since Run 1 \(estimator: fixed effects\)/)).toBeTruthy();
+      expect(chip().textContent).toBe('Pooled OLS');
+      expect(estimateButton()).toBeTruthy();
+      expect(runs()).toHaveLength(1);
+    });
+
+    test('rows that repeat a unit and period are counted, with the way to them in Clean', async () => {
+      repeats = 12;
+      await refusedOn();
+      expect(line_()?.textContent).toContain('12 rows repeat an nr and year, so fixed and random effects can’t estimate this.');
+      expect(document.activeElement).toBe(line_());
+      await userEvent.setup().click(screen.getByRole('button', { name: 'See them in Clean' }));
+      expect(written?.reached[hash]).toContain('clean');
+    });
   });
 });
