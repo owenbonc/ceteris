@@ -83,7 +83,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
       const coefs = [...spec.regressors, 'const'].map((term) => {
-        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none };
+        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(payload.smallSample === true && small3 && { hc3: { unavailable: small3 } }) };
         const ownSignificant = term !== 'educ' || (own?.significant ?? true);
         // HC3 leads the conclusion only in a small-sample estimand (rule 10).
         const significant = payload.smallSample === true || ownSignificant;
@@ -663,11 +663,13 @@ describe('Report', () => {
 
   test.each([
     // A row under another SE type is judged by its own p, so why HC3 has none explains nothing on it.
-    ['a row its own SEs judge', { classical: 'no HC3 SE here' }, ['Holds', 'Holds'], []],
-    ['the locked result', { HC1: 'no HC3 SE here' }, ['', ''], ['Main result (locked): no HC3 SE here']],
-  ])('with no HC3 column, the robustness table says why HC3’s SE can’t be given only where it keeps a row from being tested: %s (5.8)', async (_, without, marks, reasons) => {
+    ['a row its own SEs judge', {}, { classical: 'no HC3 SE here' }, ['Holds', 'Holds'], []],
+    ['such a row without its own SE either', { classical: 'no classical SE here' }, { classical: 'no HC3 SE here' }, ['Can’t be tested', 'Holds'], ['Run 2: SE: classical: no classical SE here']],
+    ['the locked result', {}, { HC1: 'no HC3 SE here' }, ['', ''], ['Main result (locked): no HC3 SE here']],
+  ])('with no HC3 column, the robustness table says why HC3’s SE can’t be given only where it keeps a row from being tested: %s (5.8)', async (_, own, hc3, marks, reasons) => {
     small = true;
-    noHc3 = without;
+    noSe = own;
+    noHc3 = hc3;
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
