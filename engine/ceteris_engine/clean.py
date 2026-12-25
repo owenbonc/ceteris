@@ -1,6 +1,7 @@
 """Clean (5.2): the block pipeline and the data health check."""
 
 import operator
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -10,15 +11,17 @@ import pandas as pd
 
 from . import EngineError
 from .contracts import BlockEffect, CleanBlock, HealthReport
-from .io import cell
+from .io import EXACT, cell, dates_of, iso_dates
 
 _MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "missing"}
+LONG_WHOLE = re.compile(r"-?\d{16,40}")
 _MISSING_CODES = [sign * (10**digits - 1) for digits in range(1, 7) for sign in (1, -1)]
 _CODE_MIN_ROWS = 2
 _CODE_TIMES_NEIGHBOURS = 5
 _NEIGHBOURS_EACH_SIDE = 5
 # A finding's rows sent for the card beside the list; its count says how many more there are.
 _ROWS_SHOWN = 100
+BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
 _OPS: dict[str, Callable[[Any, Any], Any]] = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -51,30 +54,93 @@ def _drop_missing(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataF
 
 
 def _filter(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, int]:
-    values, value = column(frame, params["column"]), params["value"]
+    op = params["op"]
+    values, value = comparable(column(frame, params["column"]), params["value"])
     numeric = pd.api.types.is_numeric_dtype(values)
-    if numeric == isinstance(value, str):
+    if pd.api.types.is_datetime64_any_dtype(values):
+        if pd.isna(value):
+            message = (
+                f"The filter compares {values.name}, which holds dates, with {params['value']!r}. Write the date as "
+                "year-month-day, such as 2020-01-31."
+            )
+            raise EngineError("bad-request", message)
+    elif numeric == isinstance(value, str):
         holds = "numbers" if numeric else "text"
         raise EngineError("bad-request", f"The filter compares {values.name}, which holds {holds}, with {value!r}.")
+    elif not numeric and op not in ("==", "!="):
+        message = (
+            f"The filter puts {values.name} in order, but it holds text, where 10 comes before 9. Mark what isn't a "
+            "number or a date in it as missing first, or compare with = or ≠."
+        )
+        raise EngineError("bad-request", message)
     # A missing value meets no condition, so the filter keeps only rows known to meet it.
-    return frame[_OPS[params["op"]](values, value) & values.notna()], 0
+    return frame[_OPS[op](values, value) & values.notna()], 0
 
 
 def _mark_missing(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, int]:
-    marked, changed = {}, 0
+    # Not assign: it can't take a column called self.
+    frame, changed = frame.copy(), 0
     for name in params["columns"]:
         values = column(frame, name)
-        hit = values.isin(params["values"])
-        changed += int(hit.sum())
-        marked[name] = _numbers_if_all(values.mask(hit))
-    return frame.assign(**marked), changed
+        frame[name] = without(values, params["values"])
+        changed += int((frame[name].isna() & values.notna()).sum())
+    return frame, changed
 
 
-def _numbers_if_all(values: pd.Series) -> pd.Series:
+def without(values: pd.Series, codes: list[Any]) -> pd.Series:
+    """The column with the codes missing; one of text left holding only numbers becomes a number column."""
+    # One by one: isin turns a list of whole numbers and fractions into doubles, which merge long whole numbers.
+    hit = pd.Series(False, index=values.index)
+    for code in codes:
+        hit |= values == held(values, code)
+    return numbers_if_all(values.mask(hit))
+
+
+def numbers_if_all(values: pd.Series) -> pd.Series:
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return values
-    parsed = pd.to_numeric(values, errors="coerce")
-    return parsed if parsed.notna().sum() == values.notna().sum() else values
+    present = values.dropna()
+    if present.isin(BOOLS).all():
+        return values.map(BOOLS).astype(float)
+    if pd.to_numeric(present, errors="coerce").isna().any():
+        return values
+    # to_numeric rounds the last digit of one value in ten; Python reads each as the file has it.
+    return present.map(float).reindex(values.index)
+
+
+def comparable(values: pd.Series, value: Any) -> tuple[pd.Series, Any]:
+    """A column and a filter's value as the filter compares them: both as dates when the column holds only dates, with
+    NaT for a value that isn't one."""
+    dates = dates_of(values)
+    if dates is None:
+        return values, meant(values, value)
+    return dates, iso_dates(value) if isinstance(value, str) else pd.NaT
+
+
+def held(values: pd.Series, value: Any) -> Any:
+    """A value from the app as the column holds it: an infinity, a date and a long whole number travel as text."""
+    if not isinstance(value, str):
+        return value
+    if pd.api.types.is_datetime64_any_dtype(values):
+        date = iso_dates(value)
+        return value if pd.isna(date) else date.tz_localize(None)
+    if pd.api.types.is_numeric_dtype(values):
+        if LONG_WHOLE.fullmatch(value) and abs(int(value)) > EXACT:
+            return int(value)
+        if value in ("inf", "-inf"):
+            return float(value)
+    return value
+
+
+def meant(values: pd.Series, value: Any) -> Any:
+    """A filter's or a dummy group's value as the column holds it, and as a number when it was picked from text that
+    Clean has since left as numbers."""
+    value = held(values, value)
+    if not isinstance(value, str) or not pd.api.types.is_numeric_dtype(values):
+        return value
+    if value in BOOLS and values.dropna().isin([0, 1]).all():
+        return BOOLS[value]
+    return value if pd.isna(pd.to_numeric(value, errors="coerce")) else float(value)
 
 
 def _drop_duplicates(frame: pd.DataFrame, _: dict[str, Any]) -> tuple[pd.DataFrame, int]:
@@ -182,6 +248,7 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
     counts = values.value_counts()
     if pd.api.types.is_numeric_dtype(values):
         found = [code for code in _MISSING_CODES if code in counts.index and _stands_out(counts, code)]
+        found += [infinity for infinity in (np.inf, -np.inf) if infinity in counts.index]
     else:
         found = [value for value in counts.index if isinstance(value, str) and value.strip().lower() in _MISSING_TEXT]
     return [
@@ -192,11 +259,12 @@ def _likely_codes(values: pd.Series) -> list[dict[str, Any]]:
 
 
 def _nearest(values: pd.Series, code: Any) -> float | int | None:
-    """The nearest other finite value to a numeric code: how far the code sits from the data; None for text."""
-    if isinstance(code, str):
+    """The nearest other finite value to a numeric code: how far the code sits from the data; None for text or an
+    infinity."""
+    if isinstance(code, str) or np.isinf(code):
         return None
     others = values[np.isfinite(values) & (values != code)]
-    return cell(others.iloc[int((others - code).abs().to_numpy().argmin())]) if len(others) else None
+    return others.iloc[int((others - code).abs().to_numpy().argmin())].item() if len(others) else None
 
 
 def _stands_out(counts: pd.Series, code: int) -> bool:
