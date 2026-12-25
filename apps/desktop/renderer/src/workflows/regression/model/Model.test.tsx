@@ -1936,6 +1936,96 @@ describe('instruments (P2.3)', () => {
     expect(judgments().at(-1)).toMatchObject({ instrument: 'tenure', recorded: null });
   });
 
+  test('a model estimated but not yet looked at is judged by its recipes again, and so is each dummy of a set, one refused refusing all', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.click(screen.getByRole('button', { name: 'Choose estimator' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    await use('educ');
+    verdict = (name) => (name === 'd82' ? { kind: 'collinear', message: 'd82 and exper move together exactly.', terms: ['d82', 'exper'] } : null);
+    await instrument('year, 2 dummies');
+    expect(judgments().map((p) => p.instrument)).toEqual(['d81', 'd82']);
+    expect(judgments()[0]).toMatchObject({ spec: { se: 'cluster', clusterBy: 'nr' } });
+    expect(held()).toEqual([]);
+    expect(screen.getByRole('group', { name: 'd82 and exper move together exactly.' })).toBeTruthy();
+    expect(within(tray()).getByRole('button', { name: /^year, 2 dummies, refused as an instrument/ })).toBeTruthy();
+    verdict = null;
+    await instrument('exper');
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    within(row()).getByRole('button', { name: /^exper/ }).focus();
+    await userEvent.keyboard('{Delete}');
+    await instrument('exper');
+    expect(judgments().at(-1)?.recorded).not.toBeNull();
+  });
+
+  /** Holds the engine's judgments until the gate opens. */
+  const holding = () => {
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'judgeInstrument', until: gate.promise };
+    return async () => {
+      heldRequest = null;
+      await act(async () => { gate.resolve(undefined); await gate.promise; });
+    };
+  };
+  const drop = async (name: string) => {
+    inTray(name).focus();
+    await userEvent.keyboard('{Enter}');
+  };
+
+  test('a refusal stays when a variable dropped before it came lands, and a second Enter on one being judged adds nothing', async () => {
+    show(await ready());
+    await use('educ');
+    const release = holding();
+    for (const name of ['wage', 'tenure', 'tenure']) await drop(name);
+    expect([...row().querySelectorAll('.iv-judging')].map((c) => c.textContent)).toEqual(['wage', 'tenure']);
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure']); });
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+    expect(judgments()).toHaveLength(2);
+    await instrument('female');
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+  });
+
+  test.each(['tenure', 'wage'])('%s, still judged when its row gives way to another regressor’s, neither lands there nor is refused there', async (name) => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    const release = holding();
+    await drop(name);
+    chip('educ').focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+    await use('exper');
+    await release();
+    await waitFor(() => { expect(document.querySelector('.iv-judging')).toBeNull(); });
+    const other = screen.getByRole('group', { name: 'Instruments for exper' });
+    expect(within(other).queryAllByRole('button', { name: /takes it out/ })).toEqual([]);
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+  });
+
+  test('Next: Check waits while one is judged, and one judged after Model is left changes neither its row nor the lock', async () => {
+    const threadId = await ready();
+    const { unmount } = show(threadId);
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    const next = await screen.findByRole('button', { name: /Next: Check/ });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    const release = holding();
+    await drop('female');
+    expect(next.getAttribute('aria-disabled')).toBe('true');
+    unmount();
+    await release();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    show(threadId);
+    expect(held()).toEqual(['tenure']);
+  });
+
   test('one that Estimate refuses is answered in a line that takes focus, with a mark and a button that takes it out', async () => {
     verdict = () => null;
     show(await ready());

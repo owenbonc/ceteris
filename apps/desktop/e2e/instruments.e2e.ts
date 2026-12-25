@@ -125,7 +125,9 @@ test('an instrument that gives the outcome away is refused as it is dropped, by 
 
 test('what the equation gains since is Estimate’s to refuse, in a line that takes focus, and its button takes it out', async () => {
   await page.locator('.eq').first().getByRole('button', { name: /^educ, the variable of interest/ }).focus();
-  await add('wage');
+  // The refusal, and its mark, stand until the model changes.
+  await tray().getByRole('button', { name: 'wage, refused as an instrument. Enter adds it to the equation', exact: true }).focus();
+  await page.keyboard.press('Enter');
   await press('Estimate');
   const refusal = page.getByRole('group', { name: /^wage can't stay in a model with instruments\./ });
   await expect(refusal).toBeFocused({ timeout: 60_000 });
@@ -200,7 +202,7 @@ test('the lock names the open cards, and Result shows the first stage and the re
   await expect(page.locator('.result-spec .chip')).toHaveText(['2SLS', 'HC1', 'Pre-specified']);
   await shoot('4-result');
   await expect(card(/^First stage · F = 49\.53$/).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeVisible();
-  await expect(card(/^Reduced form · F\(2, 422\) = \d+\.\d\d$/)).toBeVisible();
+  await expect(card(/^Reduced form · F\(2, 423\) = 1\.70$/)).toBeVisible();
   await card(/^First stage/).getByText('Partial R-squared').scrollIntoViewIfNeeded();
   await shoot('4-stages');
 });

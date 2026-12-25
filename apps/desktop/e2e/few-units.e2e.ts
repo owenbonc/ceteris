@@ -74,8 +74,10 @@ test('a test of a product that is 1 for four workers says so beside its statisti
   const builder = page.getByRole('dialog', { name: 'New variable' });
   await builder.getByRole('tab', { name: 'Interaction' }).click();
   for (const [label, name] of [['First variable', 'hisp'], ['Second variable', 'min']] as const) {
-    await builder.getByRole('button', { name: `${label}: choose a variable` }).click();
-    await pickVariable(page, name);
+    await builder.getByRole('combobox', { name: label }).click();
+    // The list grows in from its picker and settles first.
+    await page.waitForTimeout(300);
+    await page.getByRole('option', { name: new RegExp(`^${name}( |$)`) }).click();
   }
   await builder.getByRole('button', { name: 'Add to tray' }).click();
   await expect(builder).toHaveCount(0);

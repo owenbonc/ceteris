@@ -107,13 +107,15 @@ function trayItems(dataset: Dataset, outcome: string, periods: PeriodSet | null)
     else items.push({ key: 'column' in v.ref ? `c:${v.ref.column}` : `t:${v.ref.term}`, name: v.name, section, terms: [v.name], ref: v.ref });
   }
   const time = dataset.panel?.time;
+  // One dummy alone goes by its own name, so its details are its own too.
+  const lone = periods?.dummies.length === 1 ? refOf(periods.name, dataset.meta.columns, dataset.clean, dataset.terms) : null;
   if (periods && time)
     items.push({
       key: 'periods',
       name: periods.name,
       section: periods.dummies.every((d) => d.inFile) ? 'binary' : 'built',
       terms: periods.dummies.map((d) => d.name),
-      ref: periods.recipe === null ? { column: time } : { term: periods.recipe },
+      ref: lone ?? (periods.recipe === null ? { column: time } : { term: periods.recipe }),
     });
   return items;
 }
@@ -203,8 +205,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [entering, setEntering] = useState(false);
   // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
   const [toRow, setToRow] = useState(false);
-  // The variables the engine is judging as instruments, by name, each after the one before it has landed.
-  const [judging, setJudging] = useState<string[]>([]);
+  // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
+  const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
+  const drops = useRef(0);
   const judged = useRef(Promise.resolve());
   const here = useRef(true);
   const card = useRef<HTMLElement>(null);
@@ -341,17 +344,17 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setInstruments('none');
       return;
     }
-    setRefused(stillRefused);
+    setRefused((was) => stillRefused(was));
     changed({ ...next, regressors });
   };
-  // A drop's refusal answers that drop alone.
-  const stillRefused = (was: Refused | null) => (was && 'message' in was && was.dropped ? null : was);
+  // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
+  const stillRefused = (was: Refused | null, drop = Infinity) => (was && 'message' in was && was.dropped !== undefined && drop > was.dropped ? null : was);
 
   /** The row as it becomes. A model that gains its first instrument, or loses its last, starts from a new model's SEs. */
-  const setInstruments = (held: InstrumentDraft | 'none') => {
+  const setInstruments = (held: InstrumentDraft | 'none', drop?: number) => {
     latestRow.current = held;
     setRow(held);
-    setRefused(stillRefused);
+    setRefused((was) => stillRefused(was, drop));
     if (held === 'none') setToRow(false);
     const to = nextWith(held);
     if (kindOf(to.estimator) !== kindOf(estimator)) setDraftSe(null);
@@ -393,21 +396,22 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     } catch (error) {
       if (!(error instanceof EngineError)) return null;
       const { failure } = error;
-      if (failure.kind === 'bad-instrument' || failure.kind === 'collinear') return { message: failure.message, terms: item.terms, dropped: true };
+      if (failure.kind === 'bad-instrument' || failure.kind === 'collinear') return { message: failure.message, terms: item.terms, dropped: drops.current };
       // It can be another variable of the model that the engine can't use, so the item isn't marked.
-      if (failure.kind === 'bad-request') return { message: failure.message, terms: [], dropped: true };
+      if (failure.kind === 'bad-request') return { message: failure.message, terms: [], dropped: drops.current };
     }
     return null;
   };
-  const land = (item: TrayItem, why: RefusedInstrument | null) => {
-    if (why && latestRow.current !== 'none') {
+  /** endogenous: whose instruments it was dropped among; a row opened since for another regressor doesn't get it. */
+  const land = (item: TrayItem, endogenous: string, drop: number, why: RefusedInstrument | null) => {
+    const to = rowWith(item);
+    if (to?.endogenous !== endogenous) return;
+    if (why) {
       setRefused(why);
       announce(why.message);
       return;
     }
-    const to = rowWith(item);
-    if (!to) return;
-    setInstruments(to.row);
+    setInstruments(to.row, drop);
     dragged();
     announce(`Added ${item.name} to the instruments for ${to.endogenous}.`);
   };
@@ -415,14 +419,16 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const latest = useRef({ judge, land });
   latest.current = { judge, land };
   const addInstruments = (item: TrayItem) => {
-    if (!rowWith(item) || judging.includes(item.name)) return;
-    setJudging((names) => [...names, item.name]);
+    const to = rowWith(item);
+    if (!to || judging.some((i) => i.key === item.key)) return;
+    const drop = ++drops.current;
+    setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
     announce(`Checking ${item.name}.`);
     judged.current = judged.current.then(async () => {
       const why = await latest.current.judge(item);
       if (!here.current) return;
-      setJudging((names) => names.filter((name) => name !== item.name));
-      latest.current.land(item, why);
+      setJudging((items) => items.filter((i) => i.key !== item.key));
+      latest.current.land(item, to.endogenous, drop, why);
     });
   };
   const removeInstrument = (name: string) => {
@@ -634,7 +640,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       }
       if (to === 'iv-row' && from.startsWith('eq:')) {
         const message = `${from.slice(3)} can’t be an instrument. It is already in the equation.`;
-        setRefused({ message, terms: [from.slice(3)], dropped: true });
+        setRefused({ message, terms: [from.slice(3)], dropped: drops.current });
         announce(message);
         return;
       }
@@ -768,7 +774,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             recipes={dataset.terms}
             periods={dummies}
             refused={marked}
-            judging={judging}
+            judging={judging.filter((i) => i.endogenous === iv.endogenous)}
             open={toRow || (dragging?.startsWith('tray:') ?? false)}
             refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
             onRemove={removeInstrument}
@@ -783,7 +789,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       <Tray
         items={items}
         target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
-        refused={why && 'message' in why && why.dropped ? why.terms : []}
+        refused={why && 'message' in why && why.dropped !== undefined ? why.terms : []}
         search={search}
         onAdd={iv && toRow ? addInstruments : add}
         onBuild={() => {
@@ -1109,7 +1115,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             <Button
               variant="primary"
               trailingIcon="arrowr"
+              aria-disabled={judging.length > 0}
               onClick={() => {
+                if (judging.length > 0) return;
                 attempt(
                   actions.reach({
                     screen: 'estimand',

@@ -15,8 +15,8 @@ import type { PeriodSet } from './panel';
 export type RefusedInstrument = {
   message: string;
   terms: string[];
-  /** Dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks. */
-  dropped?: true;
+  /** Dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks, and the number how many drops there had been. */
+  dropped?: number;
 };
 export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
 
@@ -32,14 +32,14 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
   if (!refused) return null;
   if ('repeats' in refused) return estimator === 'fe' || estimator === 're' ? refused : null;
-  if ('message' in refused) return instruments && (refused.dropped || (instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)))) ? refused : null;
+  if ('message' in refused) return instruments && (refused.dropped !== undefined || (instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)))) ? refused : null;
   if (estimator !== 'fe') return null;
   const left = standing(refused, terms);
   return left.neverChange.length + left.collinear.length > 0 ? left : null;
 }
 
 export function marksOf(refused: Refused | null, focus: string): Set<string> {
-  if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped)) return new Set();
+  if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped !== undefined)) return new Set();
   return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));
 }
 
@@ -107,13 +107,14 @@ export function Refusal({
     );
   }
   if ('message' in refused) {
-    const out = refused.dropped ? [] : refused.terms.filter((t) => t !== focus);
+    const dropped = refused.dropped !== undefined;
+    const out = dropped ? [] : refused.terms.filter((t) => t !== focus);
     return (
       <Shell ref={ref} id={id} sentences={[[refused.message]]}>
         {out.map((term) => (
           <TakeOut key={term} name={term} among={out} verb={instruments.includes(term) ? 'Take' : 'Leave'} onClick={() => { onLeaveOut([term], term); }} />
         ))}
-        {!refused.dropped && !refused.terms.every((t) => instruments.includes(t)) && (
+        {!dropped && !refused.terms.every((t) => instruments.includes(t)) && (
           <Button onClick={onWithoutInstruments}>
             Estimate without instruments
           </Button>

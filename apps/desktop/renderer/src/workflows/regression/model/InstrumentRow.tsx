@@ -9,7 +9,7 @@ import { Icon } from '../../../ui/icons';
 import { Cut, Name } from '../../../ui/name';
 import { groupsOf } from './line';
 import type { PeriodSet } from './panel';
-import type { DetailsHandlers } from './Tray';
+import type { DetailsHandlers, TrayItem } from './Tray';
 
 /** The row as the draft holds it, so a Rename since leaves it on the same variables. */
 export type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
@@ -33,7 +33,7 @@ type Props = Instruments & {
   periods: PeriodSet | null;
   refused: ReadonlySet<string>;
   /** Variables the engine is judging, not yet instruments. */
-  judging: string[];
+  judging: Pick<TrayItem, 'key' | 'name'>[];
   /** Whether Enter in the tray adds here, or a variable is being dragged, so the slot is drawn beside the instruments. */
   open: boolean;
   refOf: (name: string) => VariableRef | null;
@@ -121,11 +121,11 @@ export function InstrumentRow(props: Props) {
           <InstrumentChip name={name} props={props} />
         </span>
       ))}
-      {judging.map((name, i) => (
-        <span key={name} className="eq-item">
+      {judging.map(({ key, name }, i) => (
+        <span key={key} className="eq-item">
           {instruments.length + i > 0 && <Op>+</Op>}
           <span className="chip iv-chip iv-judging" title={`Checking ${name}`} aria-hidden="true">
-            <Cut className="nm" name={name} among={judging} />
+            <Cut className="nm" name={name} among={judging.map((j) => j.name)} />
           </span>
         </span>
       ))}
