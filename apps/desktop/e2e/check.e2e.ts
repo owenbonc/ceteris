@@ -170,7 +170,7 @@ const rowsCut = (tables: Locator) =>
   tables.evaluateAll((boxes: El[]) =>
     boxes.flatMap((box) => {
       const port = box.getBoundingClientRect();
-      const top = box.querySelector('thead')?.getBoundingClientRect().bottom ?? port.top;
+      const top = box.querySelector('thead th')?.getBoundingClientRect().bottom ?? port.top;
       return [...box.querySelectorAll('tbody tr')].filter((tr) => {
         const r = tr.getBoundingClientRect();
         return (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1);

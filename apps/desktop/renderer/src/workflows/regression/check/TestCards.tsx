@@ -481,7 +481,8 @@ function RowScroll({ label, beside, children }: { label: string; beside?: unknow
       let used = head;
       for (const row of box.querySelectorAll('tbody tr')) {
         const height = heightOf(row);
-        if (used + height > box.clientHeight) break;
+        // clientHeight is rounded, the rows are not: at a fractional display scale a table that fits measures up to 1 px over.
+        if (used + height > box.clientHeight + 1) break;
         used += height;
       }
       box.style.scrollPaddingTop = `${String(head)}px`;

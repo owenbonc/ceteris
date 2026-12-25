@@ -630,7 +630,6 @@ function CheckStep({
   );
 }
 
-/** Whether the up and down keys would scroll the element itself. */
 const scrolls = (el: HTMLElement) => el.scrollHeight > el.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY);
 
 /** MLR.4's four reasoning cards as tabs: left and right move between them, as people expect of tabs. */

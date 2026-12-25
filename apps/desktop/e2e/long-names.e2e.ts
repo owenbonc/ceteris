@@ -419,6 +419,16 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
   });
 });
 
+/** Of each table in Check's panel, its rows shown whole and its rows cut. */
+const rowsShown = () =>
+  page.evaluate<number[][]>(`[...document.querySelectorAll('.check-peek .scroll-rows')].map((box) => {
+    const port = box.getBoundingClientRect();
+    const top = box.querySelector('thead th').getBoundingClientRect().bottom;
+    const rows = [...box.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect());
+    const cut = rows.filter((r) => (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1));
+    return [rows.filter((r) => r.top >= top - 1 && r.bottom <= port.bottom + 1).length, cut.length];
+  })`);
+
 test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR.3 keeps both its tables in view without scrolling as a whole', async () => {
   await openResult(await seed('check', 'HC1', 200));
   await step('Check').click();
@@ -426,20 +436,11 @@ test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR
   await expect(card('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   type Box = { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number };
   const over = (selector: string, side: 'Width' | 'Height') => page.locator(selector).evaluateAll((all: Box[], s) => all.map((el) => el[`scroll${s}`] - el[`client${s}`]), side);
-  const rowsShown = () =>
-    page.evaluate<number[][]>(`[...document.querySelectorAll('.check-peek .scroll-rows')].map((box) => {
-      const port = box.getBoundingClientRect();
-      const top = box.querySelector('thead').getBoundingClientRect().bottom;
-      const rows = [...box.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect());
-      const cut = rows.filter((r) => (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1));
-      return [rows.filter((r) => r.top >= top - 1 && r.bottom <= port.bottom + 1).length, cut.length];
-    })`);
   for (const view of ['concise', 'detailed']) {
     if (view === 'detailed') await detailed();
     for (const [name, tables] of [['MLR.5 Homo', 1], ['MLR.3 No perfect', 2]] as const) {
       await card(name).click();
       await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables);
-      // From the smallest up, as a window is enlarged, and back.
       for (const [width, height] of [[1024, 640], [1024, 700], [1280, 800], [1024, 640]] as const) {
         await size(width, height);
         const where = `${name}, ${view}, at ${String(width)} × ${String(height)}`;
@@ -481,7 +482,7 @@ test('several rows the engine refuses never squeeze Robustness’s table', async
   }
 });
 
-test('at 200% zoom every decision button stays in view, cards stack, no field runs out of its card, and Check’s panel squeezes no table out of sight', async () => {
+test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {
   await openResult(await seed('zoom', 'HC1', 200));
   await size(1280, 800);
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
@@ -492,11 +493,10 @@ test('at 200% zoom every decision button stays in view, cards stack, no field ru
     for (const button of await page.locator('.decision-bar button').all()) await expect.soft(button, name).toBeInViewport({ ratio: 1 });
     expect.soft(await page.locator('main').evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
   }
-  for (const [name, tables] of [['MLR.3 No perfect', '.scroll-rows'], ['MLR.5 Homo', '.check-tables']] as const) {
+  for (const [name, tables] of [['MLR.3 No perfect', 2], ['MLR.5 Homo', 1], ['Influential', 1]] as const) {
     await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });
-    const parts = page.locator(`.check-peek ${tables}`);
-    await expect(parts.first()).toBeAttached({ timeout: 60_000 });
-    for (const part of await parts.all()) expect.soft((await part.boundingBox())?.height, name).toBeGreaterThan(40);
+    await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables, { timeout: 60_000 });
+    for (const [whole] of await rowsShown()) expect.soft(whole, name).toBeGreaterThan(0);
     await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
   }

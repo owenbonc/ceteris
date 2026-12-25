@@ -6,10 +6,8 @@ import { Icon, type IconName } from './icons';
 import { useDraft, usePlaceKey, useScrollPlace } from './place';
 import { transition } from './transition';
 
-/** name: what Expand names, where the title holds more than words. */
-type Titled = { title?: string; name?: undefined; onExpand?: OnExpand } | { title: ReactNode; name: string; onExpand?: OnExpand } | { title: ReactNode; name?: undefined; onExpand?: undefined };
-/** Every card that reports numbers opens at full precision in the centre (section 10). */
-type OnExpand = (() => void) | undefined;
+/** Every card that reports numbers opens at full precision in the centre (section 10). name: what Expand names, where the title holds more than words. */
+type Titled = { title?: string; name?: undefined; onExpand?: () => void } | { title: ReactNode; name: string; onExpand?: () => void } | { title: ReactNode; name?: undefined; onExpand?: undefined };
 
 type CardProps = Omit<ComponentProps<'section'>, 'title'> & Titled & {
   /** Controls at the header's right end. */
