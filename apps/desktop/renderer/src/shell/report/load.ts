@@ -5,6 +5,7 @@ import { EngineError } from '@ceteris/engine-bridge';
 import { columnRecipes, frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
 import { actions, engine } from '../../state';
 import { atDummyValues, helperRequests, levelOf, readsOf, type HelperItem, type Read, type ShownCoef, type TestItem } from '../../workflows/regression/shared';
+import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
 import { shapeWords } from '../datasets/logic';
 import { focusName } from '../history/runs';
 
@@ -12,7 +13,8 @@ export type RunData = { run: Run; number: number; view: RunView; tests: TestItem
 /**
  * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1
  * regressors, as the engine found them, which they read as groups; level: a term before its log, which a 1 percent
- * reading is of.
+ * reading is of; panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be
+ * read.
  */
 export type EstimandData = {
   thread: Thread;
@@ -21,6 +23,7 @@ export type EstimandData = {
   refused: { term: string; why: string }[];
   binary: ReadonlySet<string>;
   level: (term: string) => string;
+  panel: { answer?: PanelAnswer; unread?: string };
 };
 /** A dataset's declared panel in its columns' names now; shape: its units, periods and balance in words, or why they can't be read. */
 export type PanelData = Panel & { shape: string };
@@ -46,6 +49,21 @@ async function runData(project: Project, dataset: Dataset, run: Run, number: num
   return { run, number, view, tests: [...tests, ...(await hausmanOf(project, dataset, run))] };
 }
 
+/** The engine's reason for a panel it can't read, which the report prints; any other failure is the report's own. */
+function unreadPanel(error: unknown): string {
+  if (error instanceof EngineError && ['bad-request', 'not-a-time'].includes(error.failure.kind)) return error.message;
+  throw error;
+}
+
+async function panelRows(project: Project, dataset: Dataset, run: Run): Promise<EstimandData['panel']> {
+  const key = { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash };
+  try {
+    return { answer: await askPanel(engine, key, run.spec, panelNow(frameOf(project, dataset, run))) };
+  } catch (error) {
+    return { unread: unreadPanel(error) };
+  }
+}
+
 async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
   const panel = panelNow(dataset);
   if (!panel) return [];
@@ -55,8 +73,7 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
     const shape = await engine.request('panelShape', { key: { dataset: hash, pipeline: pipelineHash, recipes: recipeHash }, panel });
     return [[hash, { ...panel, shape: shapeWords(shape) }]];
   } catch (error) {
-    if (!(error instanceof EngineError) || !['bad-request', 'not-a-time'].includes(error.failure.kind)) throw error;
-    return [[hash, { ...panel, shape: error.message }]];
+    return [[hash, { ...panel, shape: unreadPanel(error) }]];
   }
 }
 
@@ -66,13 +83,13 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   const runs = dataset ? await Promise.all(own.map((run, i) => runData(project, dataset, run, i + 1))) : [];
   const locked = own.find((r) => r.id === thread.lockedRunId);
   const focus = locked && focusName(project, thread, locked);
-  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term };
+  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, panel: {} };
   const view = runs.find((r) => r.run.id === locked.id)?.view;
-  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)) };
+  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)), panel: await panelRows(project, dataset, locked) };
 }
 
 /** A run's interpretation helpers, or those of one variable alone. */
-async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, of?: string): Promise<Omit<EstimandData, 'thread' | 'runs'>> {
+async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, of?: string): Promise<Omit<EstimandData, 'thread' | 'runs' | 'panel'>> {
   const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
   const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
   const binary = new Set(view?.binary);

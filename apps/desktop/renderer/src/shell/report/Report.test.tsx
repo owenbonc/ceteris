@@ -60,6 +60,11 @@ let unreadable: EngineFailure | null = null;
 let noSe: Partial<Record<string, string>> = {};
 // The same for the HC3 column beside each in a small-sample estimand.
 let noHc3: Partial<Record<string, string>> = {};
+// What a 2SLS model's first stage holds in place of its usual answer.
+let first: object = {};
+let reduced: object = {};
+// The regressors that never change within a unit, which fixed effects can't hold.
+let neverChange: string[] = [];
 // While true, educ's estimate is exactly 0 in every model.
 let zero = false;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
@@ -108,8 +113,14 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       });
       const { kind } = spec.estimator;
       if (kind === '2sls') {
-        const on = { coefs: coefs.slice(0, 1), f: { stat: 49.53, p: 0.00001, df: [1, 520], classical: { statistic: 55.4, df: [1, 520], p: 0.00001 } } };
-        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on, partialR2: 0.2, weak: false }, reducedForm: { ...on, f: { ...on.f, stat: 81.81, p: 0.0777 } } };
+        const { instruments, endogenous } = spec.estimator as { instruments: string[]; endogenous: string };
+        // As the engine gives them: the equation's other regressors first, then the instruments.
+        const on = (estimate: number) => ({
+          coefs: ['const', ...spec.regressors.filter((r) => r !== endogenous), ...instruments].map((term, i) => ({ term, estimate: estimate + i / 1000, se: 0.0361, classicalSe: 0.0352, t: 7.42, p: 0.0002, ci: [0.1971, 0.3391], ownSignificant: true, conclusion: { significant: true, borderline: false } })),
+          f: { stat: 49.5312, p: 0.00001, df: [instruments.length, 520], classical: { statistic: 55.4, df: [instruments.length, 520], p: 0.00001 } },
+        });
+        const second = on(0.7171);
+        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.207643, weak: false, ...first }, reducedForm: { ...second, f: { ...second.f, stat: 81.8123, p: 0.0777 }, ...reduced } };
       }
       return {
         estimator: kind,
@@ -131,6 +142,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return { built: [], releasable: [] };
     case 'panelShape':
       return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: 0, rows: [] }, noTime: { count: 0, rows: [] } } };
+    case 'fixedEffectsTerms':
+      return { neverChange, collinear: [] };
     case 'runTest': {
       const clustered = (payload.spec as ModelSpec).se === 'cluster';
       tested.push(payload.test);
@@ -226,6 +239,9 @@ beforeEach(async () => {
   unreadable = null;
   noSe = {};
   noHc3 = {};
+  first = {};
+  reduced = {};
+  neverChange = [];
   zero = false;
   square = null;
   vi.stubGlobal('ceteris', fakeMain());
@@ -907,8 +923,24 @@ describe('Report', () => {
       render(wrap(threadId, <views.Report threadId={threadId} />));
       await screen.findByText('Every model estimated');
       expect(page()).toContain('Not looked at');
-      for (const secret of ['81.81', '0.0777', '65.43']) expect(page()).not.toContain(secret);
+      for (const secret of ['81.81', '0.0777', '65.43', '0.717', '0.719']) expect(page()).not.toContain(secret);
       expect(page()).not.toMatch(/reduced form/i);
+    });
+
+    test('rule 5: under a locked OLS model, the report and its file hold no reduced form of a 2SLS run not looked at', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, ['educ', 'tenure']);
+      await store.actions.estimate(threadId, twoStage(['south']), main);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      const onScreen = page();
+      await exportAs('report', session(), threadId);
+      for (const held of [onScreen, saved.at(-1)?.content ?? '']) {
+        expect(held).toContain('Run 2');
+        expect(held).not.toMatch(/first stage ·|reasoning for the instruments/i);
+        for (const secret of ['81.81', '0.0777', '0.717', '0.719']) expect(held).not.toContain(secret);
+        expect(held).not.toMatch(/reduced form/i);
+      }
     });
 
     test('a 2SLS model names its instruments beside an OLS one, and a report of OLS models alone has no Estimator column', async () => {
@@ -928,51 +960,225 @@ describe('Report', () => {
     });
   });
 
+  const twoStage = (instruments: string[]) => draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, se: 'HC1' });
+
+  describe('a locked 2SLS model’s other two regressions and its instruments (P2-30)', () => {
+    const lockedOn = async (instruments: string[]) => {
+      const threadId = await ready();
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(instruments));
+      await store.actions.lock(threadId, iv.id, []);
+      return threadId;
+    };
+    const section = (heading: RegExp) => screen.getByRole('heading', { name: heading }).closest('section') as HTMLElement;
+    const rowsOf = (table: Element | null | undefined) => [...(table?.querySelectorAll('tr') ?? [])].map((tr) => [...tr.cells].map((c) => c.textContent));
+
+    test('the first stage and the reduced form print whole, the instruments first, between the result and the robustness table', async () => {
+      await report(await lockedOn(['south', 'married']));
+      const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
+      expect(headings.slice(headings.indexOf('Result'), headings.indexOf('Robustness') + 1)).toEqual(['Result', 'First stage · F = 49.53', 'Reduced form · F = 81.81', 'Reasoning for the instruments (2SLS.4)', 'Robustness']);
+      const tables = section(/^First stage/).querySelectorAll('table');
+      expect(rowsOf(tables[0])).toEqual([
+        ['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]'],
+        ['south', '0.270', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['married', '0.271', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['tenure', '0.269', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+        ['constant', '0.268', '0.036', '7.42', '< 0.001', '0.197', '0.339'],
+      ]);
+      expect(rowsOf(tables[1])).toEqual([['SEs', 'Statistic', 'p'], ['HC1', 'F(2, 520) = 49.53', '< 0.001'], ['classical', 'F(2, 520) = 55.40', '< 0.001']]);
+      expect(section(/^First stage/).textContent).toContain('Do the instruments move educ? south, married together');
+      expect(section(/^First stage/).textContent).toContain('Partial R-squared0.2076');
+      expect(section(/^First stage/).textContent).not.toContain('Weak instruments');
+      expect(rowsOf(section(/^Reduced form/).querySelector('table')).map((row) => row.slice(0, 2))).toEqual([['Term', 'Estimate'], ['south', '0.719'], ['married', '0.720'], ['tenure', '0.718'], ['constant', '0.717']]);
+      expect(page()).not.toContain('With one instrument');
+    });
+
+    test('one instrument’s division stands under the reduced form, and the file’s Full precision reaches every number of both', async () => {
+      const threadId = await lockedOn(['south']);
+      await report(threadId);
+      expect(section(/^Reduced form/).textContent).toContain('With one instrument, 2SLS is the reduced form divided by the first stage: 0.719 ÷ 0.270 = 0.222');
+      await exportAs('report', session(), threadId);
+      const file = new DOMParser().parseFromString(saved.at(-1)?.content ?? '', 'text/html');
+      const [display, full] = ['display', 'full'].map((view) => [...file.querySelectorAll(`main.${view} section`)].map((el) => el.textContent));
+      const named = (texts: string[] | undefined, heading: string) => texts?.find((text) => text.startsWith(heading)) ?? '';
+      expect(named(display, 'First stage')).toMatch(/^First stage · F = 49\.53/);
+      for (const exact of ['F = 49.5312', '0.2701', '0.0361', '0.1971', 'F(1, 520) = 49.5312', 'Partial R-squared0.207643']) expect(named(full, 'First stage')).toContain(exact);
+      for (const exact of ['F = 81.8123', '0.7191', '0.0361', '0.1971', '0.7191 ÷ 0.2701 = 0.2222']) expect(named(full, 'Reduced form')).toContain(exact);
+    });
+
+    test('Copy table copies each one’s coefficients, with every digit', async () => {
+      await report(await lockedOn(['south']));
+      await userEvent.setup().click(within(section(/^Reduced form/)).getByRole('button', { name: 'Copy table' }));
+      expect(copied.at(-1)?.text.split('\n')[1]).toBe(['south', '0.7191', '0.0361', '7.42', '0.0002', '0.1971', '0.3391'].join('\t'));
+    });
+
+    test('where the engine gives no F the heading says so and its reason stands in the tests’ place', async () => {
+      first = { f: { kind: 'too-few-clusters', unavailable: 'Too few clusters for this F.' }, weak: undefined };
+      await report(await lockedOn(['south']));
+      const stage = section(/^First stage · F can’t be given$/);
+      expect(within(stage).getByText('Too few clusters for this F.')).toBeTruthy();
+      expect(stage.querySelectorAll('table')).toHaveLength(1);
+      expect(stage.textContent).not.toMatch(/F\(|Weak instruments/);
+    });
+
+    test('a reduced form without an F says so in its heading and gives the reason under its table', async () => {
+      reduced = { f: { kind: 'too-few-clusters', unavailable: 'Too few clusters for this F.' } };
+      await report(await lockedOn(['south']));
+      expect(section(/^Reduced form · F can’t be given$/).textContent).toContain('Too few clusters for this F.');
+    });
+
+    test('the answers follow a Rename made after the lock, and its undoing, under the names the run was estimated with', async () => {
+      const threadId = await lockedOn(['south']);
+      await store.actions.setCard(threadId, () => ({
+        card: 'iv4',
+        status: 'cant-test',
+        answers: { instruments: [{ instrument: { column: 'south' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes' }] },
+      }));
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region' } }]);
+      const rename = await store.actions.estimate(threadId, twoStage(['region']));
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does south affect lwage only through educ? Yes');
+      cleanup();
+      await store.actions.unlock(threadId);
+      await store.actions.lock(threadId, rename.run.id, []);
+      await report(threadId);
+      cleanup();
+      await store.actions.changeClean(hash, () => []);
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does region affect lwage only through educ? Yes');
+    });
+
+    test('a weak first stage opens with 2SLS.3’s warning', async () => {
+      first = { weak: true };
+      await report(await lockedOn(['south']));
+      expect(section(/^First stage/).textContent).toContain('Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s and its standard error can’t be trusted.');
+    });
+
+    test('2SLS.4’s two questions print for each instrument with the reasons as written, never as markup, on screen and in the file', async () => {
+      const threadId = await lockedOn(['south', 'married']);
+      const why = '<img src=x onerror="alert(1)"> & “أمي”  said so';
+      const about = { endogenous: { column: 'educ' }, reasoned: true };
+      await store.actions.setCard(threadId, () => ({
+        card: 'iv4',
+        status: 'cant-test',
+        answers: {
+          instruments: [
+            { ...about, instrument: { column: 'female' }, only: 'yes', onlyWhy: 'No longer an instrument.' },
+            { ...about, instrument: { column: 'married' }, unrelatedWhy: 'Not sure yet.' },
+            { ...about, instrument: { column: 'south' }, only: 'no', onlyWhy: why, unrelated: 'unsure' },
+          ],
+        },
+      }));
+      await report(threadId);
+      const lines = (root: ParentNode) => [...root.querySelectorAll('li p')].map((p) => p.textContent);
+      const expected = [
+        `Does south affect lwage only through educ? No · “${why}”`,
+        'Is south unrelated to what the model leaves out, such as ability? Unsure',
+        'Does married affect lwage only through educ? Not answered',
+        'Is married unrelated to what the model leaves out, such as ability? Not answered · “Not sure yet.”',
+      ];
+      expect(lines(section(/^Reasoning for the instruments/))).toEqual(expected);
+      expect(page()).not.toContain('No longer an instrument.');
+      expect(document.querySelector('img')).toBeNull();
+      await exportAs('report', session(), threadId);
+      const file = new DOMParser().parseFromString(saved.at(-1)?.content ?? '', 'text/html');
+      expect(file.querySelector('img')).toBeNull();
+      expect(lines(file.querySelector('main.display') as Element)).toEqual(expect.arrayContaining(expected));
+    });
+
+    test('right-to-left names are isolated in the questions and in what the first stage asks', async () => {
+      const threadId = await ready();
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(['منطقة', 'married']));
+      await store.actions.lock(threadId, iv.id, []);
+      await report(threadId);
+      const isolated = (el: Element | null) => [...(el?.querySelectorAll('bdi') ?? [])].map((name) => name.textContent);
+      expect(isolated(screen.getByText(/^Does/, { selector: 'li p:has(bdi)' }))).toEqual(['منطقة']);
+      expect(isolated(section(/^First stage/).querySelector('.stage-strength > p'))).toEqual(['educ', 'منطقة', 'married']);
+    });
+
+    test('an OLS model has none of the three', async () => {
+      const threadId = await ready();
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'tenure']), []);
+      await report(threadId);
+      expect(page()).not.toMatch(/first stage|reduced form|instrument/i);
+    });
+  });
+
+  describe('the rows Robustness leaves out (5.8, P2.2)', () => {
+    const lines = () => [...(screen.getByRole('heading', { name: 'Robustness' }).closest('section')?.querySelectorAll('p') ?? [])].map((p) => p.textContent).filter((line) => /^(No .* row:|Couldn’t)/.test(line));
+    const ols = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const } };
+
+    test('each row the app couldn’t add under the reported model is named with its reason, until it is added or its choice goes', async () => {
+      const threadId = await ready();
+      const main = await run(threadId, ['educ', 'exper']);
+      const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
+      await store.actions.lock(threadId, main, []);
+      await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } }));
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
+      await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC2' }, 'You stopped it.');
+      await store.actions.refuseRow(threadId, switched, { ...ols, regressors: [...ols.regressors, 'tenure'], se: 'HC0' }, 'Under another model.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by south: Only 2 clusters.', 'Couldn’t add Without 2 influential points: Too few rows.', 'Couldn’t add SE: HC2: You stopped it.']);
+      expect(screen.getByText('No robustness rows.')).toBeTruthy();
+
+      const { run: reversed } = await act(() => store.actions.estimate(threadId, draftOf({ ...ols, regressors: ['exper', 'educ'], se: 'HC2' })));
+      await act(() => store.actions.promote(threadId, main, reversed.id));
+      await act(() => store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
+      await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
+      await exportAs('report', session(), threadId);
+      expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
+    });
+
+    test('a 2SLS model’s refused row is named, a right-to-left name in it isolated from the reason after it', async () => {
+      const threadId = await ready();
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
+      const { run: iv } = await store.actions.estimate(threadId, twoStage(['married']));
+      await store.actions.lock(threadId, iv.id, []);
+      await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'منطقة' } }));
+      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, 'منطقة has 2 clusters.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: منطقة has 2 clusters.']);
+      expect([...screen.getByText(/^Couldn’t add/).querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة', 'منطقة']);
+    });
+
+    const onPanel = async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const { run: re } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 're', unit: 'south' }, se: 'cluster', clusterBy: 'south' }));
+      await store.actions.lock(threadId, re.id, []);
+      return { threadId, re };
+    };
+
+    test('a row that can’t exist is named with why, in Robustness’s words', async () => {
+      neverChange = ['educ'];
+      const { threadId } = await onPanel();
+      await report(threadId);
+      expect(lines()).toEqual(['No fixed effects row: educ never changes within south, so fixed effects can’t estimate it.']);
+    });
+
+    test('a refused fixed effects row, which leaves out what never changes, is named as Robustness names it', async () => {
+      neverChange = ['tenure'];
+      const { threadId, re } = await onPanel();
+      await store.actions.refuseRow(threadId, re.id, { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'fe', unit: 'south' }, se: 'cluster', clusterBy: 'south' }, 'You stopped it.');
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t add Estimator: fixed effects; Without tenure: You stopped it.']);
+    });
+
+    test('a panel that can’t be read is said in the rows’ place', async () => {
+      const { threadId } = await onPanel();
+      unreadable = { kind: 'bad-request', message: 'female isn’t a time.' };
+      await report(threadId);
+      expect(lines()).toEqual(['Couldn’t read what the panel allows, so the rows under other panel estimators are missing. female isn’t a time.']);
+    });
+  });
+
   test('an estimate of exactly 0 is reported as zero beside the sign expected', async () => {
     zero = true;
     const threadId = await ready();
     await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
     await report(threadId);
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found zero');
-  });
-
-  test('each row the app couldn’t add under the reported model is named with its reason, until it is added or its choice goes (5.8)', async () => {
-    const threadId = await ready();
-    const main = await run(threadId, ['educ', 'exper']);
-    const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
-    await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } }));
-    const base = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const } };
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
-    await store.actions.refuseRow(threadId, main, { ...base, se: 'HC2' }, 'You stopped it.');
-    await store.actions.refuseRow(threadId, switched, { ...base, regressors: [...base.regressors, 'tenure'], se: 'HC0' }, 'Under another model.');
-    await act(async () => { render(wrap(threadId, <views.Report threadId={threadId} />)); await Promise.resolve(); });
-    const lines = () => screen.queryAllByText(/^Couldn’t add/).map((line) => line.textContent);
-    await waitFor(() => {
-      expect(lines()).toEqual(['Couldn’t add SE: clustered by south: Only 2 clusters.', 'Couldn’t add Without 2 influential points: Too few rows.', 'Couldn’t add SE: HC2: You stopped it.']);
-    });
-    expect(screen.getByText('No robustness rows.')).toBeTruthy();
-
-    const added = await store.actions.estimateAlternative(threadId, main, { ...base, se: 'HC2' }, true);
-    await act(() => store.actions.promote(threadId, main, added?.id ?? '', true));
-    await act(() => store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: null } })));
-    await waitFor(() => { expect(lines()).toEqual(['Couldn’t add Without 2 influential points: Too few rows.']); });
-    expect(await exportAs('report', session(), threadId)).toBe('/tmp/report.html');
-    expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
-  });
-
-  test('a right-to-left name in a row the app couldn’t add is isolated from the reason after it', async () => {
-    const threadId = await ready();
-    await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
-    const main = await run(threadId, ['educ', 'exper']);
-    await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'منطقة' } }));
-    await store.actions.refuseRow(threadId, main, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
-    await report(threadId);
-    const line = await screen.findByText(/^Couldn’t add/);
-    expect(line.textContent).toBe('Couldn’t add SE: clustered by منطقة: 2 clusters.');
-    expect([...line.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة']);
   });
 
   test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {

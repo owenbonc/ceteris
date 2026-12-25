@@ -1,8 +1,7 @@
 import type { Dataset, FixedEffectsTerms, ModelSpec, Project, Run, TermRecipe, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { EngineError } from '@ceteris/engine-bridge';
-import { askPanel, automaticRows, leftOutLines, rowsLeftOut } from './alternatives';
-import { rowInputs, stillAsked } from './rowInputs';
+import { askPanel, automaticRows, leftOutLines, rowInputs, rowsLeftOut, stillRefused } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
@@ -63,15 +62,16 @@ describe('the rows the app fills in (5.8)', () => {
     expect(automaticRows({ ...read, influential: [] }, []).filter((row) => !row.standard).map((r) => r.spec.regressors)).toEqual([['educ']]);
   });
 
-  test('a row under another panel estimator, or clustered by the unit, is asked for while the panel is declared, whatever terms the engine let it keep (5.8, P2.2)', () => {
-    const fixed: ModelSpec = { ...main, regressors: ['educ'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' };
+  test('a refused row under another panel estimator, or clustered by the unit, is named while the panel asks for it and it isn’t in the table (5.8, P2.2)', () => {
+    const fixed: ModelSpec = { ...main, regressors: ['educ', 'educsq', 'exper'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' };
     const byUnit: ModelSpec = { ...main, se: 'cluster', clusterBy: 'nr' };
-    const asked = (unit: string | null, of = main) => [fixed, byUnit, { ...main, se: 'HC2' as const }].map((spec) => stillAsked({ ...inputs, main: of, grouping: null, unit }, spec));
-    expect(asked('nr')).toEqual([true, true, true]);
-    expect(asked('firm')).toEqual([false, false, true]);
-    expect(asked(null)).toEqual([false, false, true]);
-    expect(stillAsked({ ...inputs, main: fixed, unit: 'nr' }, byUnit)).toBe(true);
-    expect(stillAsked({ ...inputs, main: { ...main, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } }, unit: null }, main)).toBe(true);
+    const other: ModelSpec = { ...main, se: 'HC2' };
+    const panel = (unit: string) => ({ unit, fixedTerms: { neverChange: ['tenure', 'tenursq'], collinear: [] }, repeats: 0 });
+    const named = (more: object, added: ModelSpec[] = []) => stillRefused({ ...inputs, ...more }, [fixed, byUnit, other].map((spec) => ({ spec })), added).map(({ spec }) => spec);
+    expect(named({ panel: panel('nr') })).toEqual([fixed, byUnit, other]);
+    expect(named({ panel: panel('nr') }, [{ ...fixed, regressors: ['exper', 'educ', 'educsq'] }])).toEqual([byUnit, other]);
+    expect(named({ panel: panel('firm') })).toEqual([other]);
+    expect(named({})).toEqual([other]);
   });
 });
 

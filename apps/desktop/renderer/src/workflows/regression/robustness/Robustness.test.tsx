@@ -346,6 +346,20 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t add/)).toBeNull();
   });
 
+  test('a refused row’s line goes once the same model is added from History', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: HC2/)).toBeTruthy();
+    state.refuses = () => false;
+    await act(async () => {
+      const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2' }));
+      await kit.store.actions.promote(threadId, main, run.id);
+    });
+    await rowsIn(5);
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
   test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
     const { threadId } = await locked();
     let full = true;

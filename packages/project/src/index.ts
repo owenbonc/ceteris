@@ -643,9 +643,9 @@ const variablesOf = ({ outcome, regressors, estimator }: ModelSpec) => [outcome,
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimator, outcome, terms as a set, rows left out and SE type. */
+/** Same outcome, estimator, terms as a set, rows left out and SE type. */
 export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
-  sameEstimator(a, b) && a.outcome === b.outcome && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
+  a.outcome === b.outcome && sameEstimator(a, b) && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
 
 /** Run identity (5.10, P2.5): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {

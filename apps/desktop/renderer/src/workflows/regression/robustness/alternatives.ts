@@ -3,18 +3,20 @@
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
 // those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own
 // choice, without each control marked debatable in the Bad controls card.
-import type { Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape } from '@ceteris/contracts';
+import type { Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { panelOf, sameValue, unitOf } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
+import { debatableControls, groupingColumn } from '../check/answers';
 import { listed } from '../shared/hypothesis';
+import type { ShownCoef } from '../shared/robustness';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
 const SE_TYPES = ['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const;
 const IV_SE_TYPES = ['classical', 'HC1'] as const;
 
-export type Inputs = {
+type Inputs = {
   main: ModelSpec;
   /** HC3's column already sits beside the main model (rule 10). */
   hc3Shown: boolean;
@@ -30,6 +32,37 @@ export type Inputs = {
   /** askPanel's answer. */
   panel?: PanelAnswer;
 };
+
+/** A debatable control's terms in the run's frame: the variable, or every dummy of a set. */
+function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Dataset['terms']): string[] {
+  const name = variableName(ref, clean, recipes);
+  if (name !== null) return [name];
+  const recipe = 'term' in ref ? recipes.find((r) => r.id === ref.term) : undefined;
+  return recipe ? termNames(recipe) : [];
+}
+
+/** What the rows under the locked model are made from; focus: its variable of interest, whose shown coefficient is coef. */
+export function rowInputs(project: Project, thread: Thread, dataset: Dataset, locked: Run, focus: string, coef: ShownCoef | null): Omit<Inputs, 'influential' | 'panel'> {
+  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const built = datasetColumns(dataset, clean);
+  const { kind } = locked.spec.estimator;
+  return {
+    main: locked.spec,
+    hc3Shown: coef?.hc3 !== undefined,
+    grouping: groupingColumn(thread.cards, kind),
+    debatable: debatableControls(thread.cards, kind).map((ref) => controlTerms(ref, clean, recipes)),
+    focusTerms: builtFrom(focus, recipes, built),
+    builtFrom: (term) => builtFrom(term, recipes, built),
+  };
+}
+
+/** Whether the app would still fill the row in: its grouping column may have been cleared since, its control unmarked (5.8). */
+const stillAsked = (inputs: Omit<Inputs, 'influential'>, spec: ModelSpec): boolean =>
+  automaticRows({ ...inputs, influential: spec.excludeRows ?? [] }, []).some((row) => sameValue(row.spec, spec));
+
+/** The refused rows to name: those still asked for that haven't been added since. */
+export const stillRefused = <R extends { spec: ModelSpec }>(inputs: Omit<Inputs, 'influential'>, refusals: R[], added: ModelSpec[]): R[] =>
+  refusals.filter(({ spec }) => stillAsked(inputs, spec) && !added.some((row) => sameSpec(row, spec)));
 
 /**
  * What the estimator rows need of the panel, in the model's frame. fixedTerms: what the equation's fixed effects model
@@ -163,6 +196,9 @@ export function leftOutLines(rows: LeftOutRow[], { unit, time }: Panel): string[
   for (const row of rows) byReason.set(why(row), [...(byReason.get(why(row)) ?? []), ROWS_OF[row.estimator]]);
   return [...byReason].map(([reason, names]) => `No ${names.join(' or ')} row: ${reason}`);
 }
+
+/** What stands in the estimator rows' place while askPanel has no answer, before the reason. */
+export const panelUnread = 'Couldn’t read what the panel allows, so the rows under other panel estimators are missing.';
 
 /**
  * The terms a row without the control leaves out: the control and the terms built from it (tenure takes tenursq). null

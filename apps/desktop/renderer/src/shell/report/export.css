@@ -53,6 +53,12 @@ thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--
 ul.tl { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .tl-item { display: flex; flex-direction: column; gap: 2px; }
 .tl-label { display: none; }
+.stage-strength { margin-top: var(--space-2); font-size: var(--text-sm); }
+.res-pairs { display: flex; gap: var(--space-3); margin: 0; }
+.res-pairs dt { color: var(--ink-2); }
+.res-pairs dd { margin: 0; }
+.rep-list > li { min-width: 0; }
+.rep-why { white-space: pre-wrap; }
 .res-stats { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .tn { font-variant-numeric: tabular-nums; }
 svg { width: 14px; height: 14px; vertical-align: -2px; fill: none; stroke: currentColor; stroke-width: 1.75; }
