@@ -873,15 +873,91 @@ def test_any_number_of_ranges_and_a_number_that_turns_with_the_outcome_are_refus
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
 
 
-def test_a_number_that_only_rises_with_the_outcome_or_turns_too_soon_for_chance_is_no_form_of_it(wooldridge_data):
-    """consump's population and consumption both rise in every one of its 37 years."""
-    series = wooldridge_data("consump")
-    spec = iv_spec(["i3", "pop"], ["inf"], endogenous="i3", outcome="rcons")
-    assert allowed(series, spec, "i3", {}, [])["n"] == 37
+def test_a_number_that_turns_too_soon_for_chance_is_no_form_of_the_outcome():
     y, z, noise = np.random.default_rng(7).normal(size=(3, 60))
     late = np.abs(np.argsort(np.argsort(y)) - 53.0)
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "late": late})
     assert allowed(frame, iv_spec(["x", "late"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_a_number_in_the_outcomes_own_order_or_its_reverse_is_refused_with_no_recipe_recorded(mroz, sign):
+    """A function no recipe makes, the ranks, a function rounded until some values meet, and a term built from one, in
+    a sample where no two wages are the same."""
+    mroz = mroz.dropna(subset=["wage"]).drop_duplicates("wage")
+    made = {"curve": np.arctan(mroz.wage / 7), "rank": mroz.wage.rank(), "rounded": np.sqrt(mroz.wage).round(4)}
+    frame = mroz.assign(**{name: sign * values for name, values in made.items()})
+    frame["product"] = frame.curve * mroz.fatheduc
+    recipe = {"id": "p", "name": "product", "kind": "interaction", "inputs": ["curve", "fatheduc"], "params": {}}
+    for name in (*made, "product"):
+        for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec, recipes=[recipe], recorded=RECORDED)
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+            assert "the first stage would show the result that waits for the lock" in error.message
+        error = refused(judged, frame, iv_spec(["educ"], ["motheduc", name]), name, recipes=[recipe])
+        assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+    # Two rows out of the outcome's order are enough to stay.
+    low, high = frame.wage.idxmin(), frame.wage.idxmax()
+    frame.loc[[low, high], "curve"] = frame.loc[[high, low], "curve"].to_numpy()
+    assert allowed(frame, iv_spec(["educ", "curve"], ["motheduc"]))["n"] == len(frame)
+
+
+def test_two_series_that_grow_every_year_are_refused_beside_each_other(wooldridge_data):
+    """consump's population and consumption, which the data can't tell from one made from the other."""
+    spec = iv_spec(["i3", "pop"], ["inf"], endogenous="i3", outcome="rcons")
+    error = refused(estimated, wooldridge_data("consump"), spec, "i3", {}, [])
+    assert error.fields == {"terms": ["pop"]}
+
+
+def test_the_outcomes_order_is_read_on_the_rows_used_and_on_every_row_that_has_both():
+    y, z, noise = np.random.default_rng(12).normal(size=(3, 40))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "c": np.arctan(y)})
+    spec = iv_spec(["x", "c"], ["z"], endogenous="x", outcome="y")
+    # Out of order in one row alone, which counts only while the model uses it.
+    frame.loc[0, "c"] = 5
+    assert allowed(frame, spec, "x", {}, [])["n"] == 40
+    without = [(frame.assign(z=z).replace({"z": {z[0]: np.nan}}), spec), (frame, spec | {"excludeRows": [0]})]
+    # In order in 40 rows, of which the model uses 6.
+    without.append((frame.assign(c=np.arctan(y), z=frame.z.where(frame.index < 6)), spec))
+    for each, model in without:
+        assert refused(estimated, each, model, "x", {}, []).fields == {"terms": ["c"]}
+
+
+@pytest.mark.parametrize(
+    ("c", "refuses"),
+    [
+        ([1, 2, 4, 8, 16, 32, 64], True),
+        ([1, 2, 4, 8, 16, 32], False),
+        ([64, 32, 16, 8, 4, 2, 1], True),
+        ([1, 1, 2, 4, 8, 16, 32], True),
+        ([1, 1, 1, 2, 4, 8, 16], False),
+        ([1, 1, 2, 2, 4, 4, 8], False),
+        ([1, 1, 2, 2, 4, 4, 8, 8], True),
+        ([1, 1, 1, 1, 1, 2, 2, 4, 4], False),
+    ],
+)
+def test_the_outcomes_order_counts_from_ten_tosses_of_a_coin(c, refuses):
+    """2 x 1!.. / 7! is 1 in 2,520 and 2 / 6! 1 in 360; a pair alike halves 7 rows' to 1 in 1,260, three make it 1 in
+    420, three pairs 1 in 315 and four pairs in 8 rows 1 in 1,260; five and two pairs in 9 rows are 1 in 378."""
+    n = len(c)
+    z, noise = np.random.default_rng(13).normal(size=(2, n))
+    frame = pd.DataFrame({"y": np.arange(n) ** 1.5, "x": z + noise, "z": z, "c": np.array(c, float)}).sample(
+        frac=1, random_state=1, ignore_index=True
+    )
+    spec = iv_spec(["x", "c"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["c"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == n
+
+
+def test_a_number_that_splits_a_value_of_the_outcome_is_not_in_its_order():
+    """Hours in whole tens beside a score that rises with them and tells two people at the same hours apart."""
+    rng = np.random.default_rng(14)
+    hours = np.sort(rng.integers(0, 12, 60)) * 10.0
+    frame = pd.DataFrame({"y": hours, "score": np.arange(60) + rng.uniform(0, 0.5, 60), "z": rng.normal(size=60)})
+    frame["x"] = frame.z + rng.normal(size=60)
+    assert allowed(frame, iv_spec(["x", "score"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
 
 
 @pytest.mark.parametrize(
