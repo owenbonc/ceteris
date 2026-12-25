@@ -927,11 +927,11 @@ describe('Report', () => {
   });
 
   test('a reading the engine refuses costs the report that reading alone: the rest prints, with why in its place', async () => {
-    square = { kind: 'bad-request', message: 'The answer holds a number too large or undefined to state.' };
+    square = { kind: 'bad-request', message: 'The answer holds a number too large, too close to zero or undefined to state.' };
     const threadId = await ready();
     await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
     await report(threadId);
-    expect(screen.getByText('Couldn’t give a reading of educ: The answer holds a number too large or undefined to state.')).toBeTruthy();
+    expect(screen.getByText('Couldn’t give a reading of educ: The answer holds a number too large, too close to zero or undefined to state.')).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
   });
 
