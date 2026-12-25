@@ -86,7 +86,7 @@ export const state = {
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
   helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
   /** The engine's answer to a helper, in place of the fake's own. */
-  helps: (_helper: HelperRequest): object | undefined => undefined,
+  helps: (_helper: HelperRequest, _spec: ModelSpec): object | undefined => undefined,
   /** The variable of interest as the engine finds it to be an extra gap. */
   gap: undefined as { term: string; of: string; at: string } | undefined,
   /** The means the effect at the averages is read at. */
@@ -200,7 +200,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'helper': {
-      const own = state.helps(payload.helper as HelperRequest);
+      const own = state.helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       if (own) return own;
       if ((payload.helper as HelperRequest).kind === 'average')
         return {

@@ -1021,8 +1021,12 @@ describe('Report', () => {
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found negative');
     const row = screen.getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
     expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['−0.046', '0.040', '−1.14', '0.256', '−0.124', '0.033']);
-    // The rows are judged by the coefficient, so their count says so.
-    expect(screen.getByText(/^The coefficient alone holds in 1 of 1 alternative:/)).toBeTruthy();
+    // Robustness gives and judges the same effect, never the coefficient at 0.
+    const robust = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    const line = robust.getByRole('row', { name: /^Run 2: SE: HC0, at educ = 12\.560 \(its mean\)/ });
+    expect(within(line).getAllByRole('cell').map((c) => c.textContent).slice(0, 6)).toEqual(['HC0', '−0.046', '0.040', '0.256', '−0.124', '0.033']);
+    expect(robust.getByRole('row', { name: /^Main result \(locked\), at educ = 12\.560 \(its mean\)/ }).textContent).toContain('−0.046');
+    expect(robust.getByText('Holds in 1 of 1 alternative:').parentElement?.textContent).toContain('same sign, not significant at 5%');
     // Only the model without the square has a significant reading.
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance');
     // The table that copies is still the model's own.
@@ -1045,7 +1049,9 @@ describe('Report', () => {
     const threadId = await ready();
     const asked = project().threads[0]?.estimand;
     if (!asked) throw new Error('No estimand.');
-    await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    const main = await run(threadId, ['educ', 'educsq']);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, ['educ', 'educsq'], main, 'HC0'));
     for (const [text, regressors] of [['Again?', ['educ', 'educsq']], ['And again?', ['educ', 'exper']], ['Once more?', ['educ']]] as const) {
       await store.actions.newEstimand(text, hash);
       const again = project().threads.at(-1)?.id ?? '';
@@ -1056,6 +1062,10 @@ describe('Report', () => {
     expect(screen.getByText('Couldn’t give a reading of educ: The answer holds a number too large, too close to zero or undefined to state.')).toBeTruthy();
     // The coefficient, educ's effect at 0, stands in for it nowhere.
     expect(screen.queryByText(/^Expected/)).toBeNull();
+    const robust = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    expect(robust.getByText('The main result can’t be tested,')).toBeTruthy();
+    expect(within(robust.getByRole('row', { name: /^Main result/ })).getAllByRole('cell')[1]?.textContent).toBe('can’t be given');
+    expect(robust.getByText(/^Main result \(locked\).*: The answer holds a number too large/)).toBeTruthy();
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 2 of 2 significant; about 0.1 expected by chance');
     expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
   });

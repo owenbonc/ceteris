@@ -2,6 +2,7 @@
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
 // the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
 // (rule 2, rule 10), and the summary counts (criterion 14).
+import type { TermRecipe } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -194,13 +195,114 @@ describe('Robustness', () => {
     expect(screen.getByText('Holds in 2 of 4 alternatives:')).toBeTruthy();
   });
 
-  test('beside a term built from the variable of interest the count says it is by the coefficient alone (5.8)', async () => {
+  /** The main model with these terms built from educ, locked, after a run of educ and tenure alone. */
+  async function lockedWith(terms: TermRecipe[], beside: string[] = []) {
     const threadId = await ready(kit);
-    await kit.store.actions.changeTerms(hash, () => [{ id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
-    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'educsq'] });
+    await kit.store.actions.changeTerms(hash, () => terms);
+    await kit.store.actions.estimate(threadId, MAIN);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, ...beside, ...terms.flatMap((t) => ('name' in t ? [t.name] : []))] });
     await kit.store.actions.lock(threadId, run.id, []);
+    return threadId;
+  }
+  const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+  const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
+  const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
+    estimate, se: 0.0111, t: 2, p, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: own, conclusion: { significant: concluded, borderline: own !== concluded },
+  });
+  const quadratic = (at: number, marginal: object) => ({ kind: 'quadratic', form: 'level', at, marginal, turningPoint: { unavailable: 'none' } });
+  const addEarlier = async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /^Run 1/ }));
+  };
+
+  test('beside a square every row is the effect at the mean of its own rows, with its own SE and p, and holds by it, never by the coefficient (5.8)', async () => {
+    // The coefficient holds under HC0 and fails without the influential points; the effect at the mean does the reverse.
+    state.helps = (request, spec) =>
+      request.kind !== 'quadratic' ? undefined
+        : spec.excludeRows ? quadratic(12.54, effect(0.0987, 0.0021))
+        : spec.se === 'HC0' ? quadratic(12.56, effect(0.0912, 0.0612))
+        : quadratic(12.56, effect(0.0912, 0.0011));
+    await filled(await lockedWith([educsq]), 5);
+    const atMean = 'at educ = 12.560 (its mean)';
+    expect(rowNames()).toEqual([`Main result (locked)${atMean}`, `SE: classical${atMean}`, `SE: HC0${atMean}`, `SE: HC2${atMean}`, `SE: HC3${atMean}`, 'Without 2 influential pointsat educ = 12.540 (its mean)']);
+    expect(['Estimate', 'SE', 'p'].map((heading) => cell(/^Main result \(locked\), at educ = 12\.560/, heading))).toEqual(['0.091', '0.011', '0.001']);
+    expect(['Estimate', 'SE', 'p'].map((heading) => cell(/^Without 2/, heading))).toEqual(['0.099', '0.011', '0.002']);
+    expect(rowText(/^SE: HC0/)).toContain('Doesn’t hold');
+    expect(rowText(/^Without 2/)).toMatch(/Holds/);
+    expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+    expect(table().textContent).not.toMatch(/0\.432|0\.222/);
+
+    // An earlier run without the square has one effect, its coefficient's.
+    await addEarlier();
+    await rowsIn(6);
+    expect(cell(/, the same at every value/, 'Estimate')).toBe('0.432');
+    expect(screen.getByText('Holds in 5 of 6 alternatives:')).toBeTruthy();
+  });
+
+  test('at a mean too, a row under another SE type is judged by its own p and the others by HC3’s conclusion (rule 10, 5.8)', async () => {
+    state.n = 187;
+    const hc3 = { se: 0.02, t: 1.9, p: 0.0612, ci: [-0.001, 0.2] };
+    // The main result's own p is under 0.05 and HC3's isn't, so it isn't significant.
+    state.helps = (request, spec) => (request.kind === 'quadratic' ? quadratic(12.56, { ...effect(0.0912, spec.se === 'HC2' ? 0.0712 : 0.0311, spec.se !== 'HC2', false), hc3 }) : undefined);
+    await filled(await lockedWith([educsq]), 4);
+    expect(screen.getByText('Holds in 2 of 4 alternatives:').parentElement?.textContent).toContain('same sign, not significant at 5%');
+    for (const name of [/^SE: classical/, /^SE: HC0/]) expect(rowText(name)).toContain('Doesn’t hold');
+    for (const name of [/^SE: HC2/, /^Without 2/]) expect(rowText(name)).not.toContain('Doesn’t hold');
+    expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.020', '0.061']);
+  });
+
+  test('read at 0 and at 1 a row has a line and a mark for each, and holds when both do (5.8)', async () => {
+    state.helps = (request, spec) =>
+      request.kind === 'interaction' && request.term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, 0.0011) }, { at: 1, ...effect(0.0512, spec.se === 'HC0' ? 0.0312 : 0.0812) }] }
+        : undefined;
+    await filled(await lockedWith([byFemale], ['female']), 11);
+    expect(rowNames().slice(0, 4)).toEqual(['Main result (locked)at female = 0', 'at female = 1', 'SE: classicalat female = 0', 'at female = 1']);
+    const marks = (name: RegExp) => within(within(table()).getByRole('row', { name })).getAllByRole('cell').map((c) => c.textContent).find((text) => /old/.test(text));
+    expect([marks(/^SE: HC0, at female = 0/), marks(/^SE: HC0, at female = 1/)]).toEqual(['Holds', 'Doesn’t hold']);
+    expect(marks(/^Main result \(locked\), at female = 1/)).toBeUndefined();
+    expect(screen.getByText('Holds in 4 of 5 alternatives:').parentElement?.textContent).toBe(
+      'Holds in 4 of 5 alternatives: same sign, significant at 5% at female = 0, not significant at 5% at female = 1',
+    );
+  });
+
+  test('a row whose reading the engine refuses shows no estimate, can’t be tested and says why under the table (5.8)', async () => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const why = 'The mean of educ is 0, so there is no such effect.';
+    state.helps = (request, spec) => {
+      if (request.kind !== 'quadratic') return undefined;
+      if (spec.excludeRows) throw new EngineError({ kind: 'bad-request', message: why });
+      return quadratic(12.56, effect(0.0912, 0.0011));
+    };
+    await filled(await lockedWith([educsq]), 5);
+    expect(cell(/^Without 2/, 'Estimate')).toBe('can’t be given');
+    expect(rowText(/^Without 2/)).toContain('can’t be tested');
+    expect(rowText(/^Without 2/)).not.toContain('0.222');
+    expect(screen.getByText(/: The mean of educ is 0/).textContent).toBe(`Without 2 influential points: ${why}`);
+    expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+  });
+
+  test('until the engine gives a row’s reading no coefficient stands in for it, and a coefficient alone asks for no helper', async () => {
+    const answered = Promise.withResolvers();
+    state.helping = () => answered.promise;
+    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
+    const threadId = await lockedWith([educsq]);
     showRobustness(threadId);
-    expect(await screen.findByText(/^The coefficient alone holds in \d of \d alternatives:$/)).toBeTruthy();
+    await settle();
+    await settle();
+    expect(rowText(/^Main result/)).not.toContain('0.432');
+    expect(cell(/^Main result/, 'Estimate')).toBe('');
+    answered.resolve(undefined);
+    await rowsIn(5);
+    expect(rowText(/^Main result/)).toContain('0.091');
+
+    cleanup();
+    kit = await setUp();
+    ({ Robustness } = await import('./Robustness'));
+    await filled((await locked()).threadId, 5);
+    expect(state.asked.filter((a) => a.type === 'helper')).toEqual([]);
   });
 
   test('the plot is headed in words, with its axis’ minimum and maximum as tick labels at its ends', async () => {

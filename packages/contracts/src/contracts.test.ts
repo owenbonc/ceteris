@@ -324,17 +324,21 @@ describe('engine messages', () => {
     const errors = { se: 0.004, t: 5, p: 0.0001, ci: [0.01, 0.03] };
     const conclusion = { significant: true, borderline: false };
     const takes = (effect: unknown) => helperResult.safeParse({ kind: 'logs', form: 'log-level', effect }).success;
-    expect(takes({ estimate: 0.02, ...errors, conclusion })).toBe(true);
-    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: errors })).toBe(true);
-    expect(takes({ estimate: 0.02, ...errors, hc3: none })).toBe(true);
+    const own = { ...errors, ownSignificant: true };
+    expect(takes({ estimate: 0.02, ...own, conclusion })).toBe(true);
+    expect(takes({ estimate: 0.02, ...own, conclusion, hc3: errors })).toBe(true);
+    expect(takes({ estimate: 0.02, ...own, hc3: none })).toBe(true);
+    // Its own p's verdict comes with that p (5.8).
+    expect(takes({ estimate: 0.02, ...errors, conclusion })).toBe(false);
+    expect(takes({ estimate: 0.02, ...none, ownSignificant: true })).toBe(false);
     // A combination of coefficients has a conclusion exactly when every SE it rests on is given (rule 10).
-    expect(takes({ estimate: 0.02, ...errors })).toBe(false);
-    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: none })).toBe(false);
+    expect(takes({ estimate: 0.02, ...own })).toBe(false);
+    expect(takes({ estimate: 0.02, ...own, conclusion, hc3: none })).toBe(false);
     expect(takes({ estimate: 0.02, ...none, conclusion })).toBe(false);
     expect(takes({ estimate: 0.02, se: 0.004, ci: [0.01, 0.03], conclusion })).toBe(false);
     expect(takes({ estimate: 0.02, ...none })).toBe(true);
     expect(takes({ estimate: 0.02, ...none, hc3: none })).toBe(true);
-    expect(takes({ estimate: 0.02, ...errors, ...none })).toBe(false);
+    expect(takes({ estimate: 0.02, ...own, ...none })).toBe(false);
     expect(takes({ estimate: 0.02 })).toBe(false);
     expect(takes({ ...none })).toBe(false);
     const effects = [{ at: 12, estimate: 0.02, ...none, exact: { estimate: 2.1, ...none } }];
