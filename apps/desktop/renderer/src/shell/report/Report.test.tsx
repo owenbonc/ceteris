@@ -48,13 +48,22 @@ let tested: unknown[] = [];
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
 let refused: EngineFailure | null = null;
+// Why the data can't give educ's SE under an SE type (section 8).
+let noSe: Partial<Record<string, string>> = {};
+// The same for the HC3 column beside each in a small-sample estimand.
+let noHc3: Partial<Record<string, string>> = {};
+// While true, educ's estimate is exactly 0 in every model.
+let zero = false;
+// While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
+let square: { turningPoint: object } | EngineFailure | null = null;
+const educsq = { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } };
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
   switch (type) {
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: payload.name, format: 'csv', rows: 526, hash: payload.name === 'wage2.csv' ? other : hash, columns };
+      return { name: payload.name, format: 'csv', rows: 526, hash: payload.name === 'wage2.csv' ? other : hash, columns: square ? [...columns, educsq] : columns };
     case 'compareRows':
       return { share: 0 };
     case 'applyPipeline': {
@@ -70,9 +79,12 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'estimate': {
       const spec = payload.spec as ModelSpec;
       const k = spec.regressors.length;
-      const s = secretsOf(k);
+      const s = { ...secretsOf(k), ...(zero && { estimate: 0 }) };
       const own = SE_ROWS[spec.se];
+      const none = noSe[spec.se];
+      const small3 = noHc3[spec.se];
       const coefs = [...spec.regressors, 'const'].map((term) => {
+        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none };
         const ownSignificant = term !== 'educ' || (own?.significant ?? true);
         // HC3 leads the conclusion only in a small-sample estimand (rule 10).
         const significant = payload.smallSample === true || ownSignificant;
@@ -80,8 +92,9 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           ...(term === 'educ'
             ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
             : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
-          conclusion: { significant, borderline: significant !== ownSignificant, ownSignificant },
-          ...(payload.smallSample === true && { hc3: HC3 }),
+          ownSignificant,
+          ...(!(term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
+          ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : HC3 }),
         };
       });
       return {
@@ -103,6 +116,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
     case 'runTest':
       tested.push(payload.test);
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+    case 'helper':
+      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, ci: [0.076, 0.105] }, ...square };
     case 'exportPython':
       return { script: '# analysis\n' };
     default:
@@ -160,6 +175,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
           request: async (type: string, payload: Record<string, unknown>) => {
             if (type === 'runTest' && held) await held;
             if (type === 'runTest' && refused) throw new bridge.EngineError(refused);
+            if (type === 'helper' && square && 'message' in square) throw new bridge.EngineError(square);
             return engine(type, payload);
           },
           cancel: () => undefined,
@@ -181,6 +197,10 @@ beforeEach(async () => {
   tested = [];
   held = null;
   refused = null;
+  noSe = {};
+  noHc3 = {};
+  zero = false;
+  square = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -643,6 +663,28 @@ describe('Report', () => {
     expect([mark('classical'), mark('HC0'), mark('HC2')]).toEqual(['Holds', 'Holds', 'Doesn’t hold']);
   });
 
+  test('a row under another SE type is marked by its own p though the data can’t give HC3’s, and the report says why it can’t (5.8, section 8)', async () => {
+    small = true;
+    const why = 'There is no HC3 SE, because one row decides this coefficient alone.';
+    noHc3 = { classical: why, HC2: why };
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    for (const se of ['classical', 'HC2'] as const) await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, se));
+    await report(threadId);
+    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    expect(section.getAllByRole('row').slice(2).map((r) => r.querySelector('td:last-child')?.textContent)).toEqual(['Holds', 'Doesn’t hold']);
+    expect(section.getByText(new RegExp(why)).textContent).toBe(`Run 2: SE: classical and Run 3: SE: HC2: ${why}`);
+  });
+
+  test('an estimate of exactly 0 is reported as zero beside the sign expected', async () => {
+    zero = true;
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
+    await report(threadId);
+    expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found zero');
+  });
+
   test('the robustness table holds the reported model’s rows only, each labelled by what differs from it', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ']);
@@ -686,6 +728,33 @@ describe('Report', () => {
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe(
       'Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance',
     );
+  });
+
+  test('a result the data can’t test is in neither number of the chance line, and doesn’t hold in the robustness table (section 8)', async () => {
+    const why = 'The outcome doesn’t vary in the rows that decide it.';
+    noSe = { classical: why };
+    const first = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
+    const main = await run(first, ['educ']);
+    await store.actions.lock(first, main, []);
+    for (const se of ['classical', 'HC0', 'HC2'] as const) {
+      await store.actions.newEstimand(`Does schooling raise wages under ${se}?`, hash);
+      const threadId = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(threadId, { ...asked, text: `Does schooling raise wages under ${se}?` });
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'exper'], undefined, se), []);
+    }
+    for (const se of ['HC0', 'classical'] as const) await store.actions.promote(first, main, await run(first, ['educ'], main, se));
+    await report(first);
+    expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe(
+      'Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance',
+    );
+    expect(screen.getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toBe('Holds in 1 of 2 alternatives: same sign, significant at 5%; 1 can’t be tested');
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const row = within(section).getByRole('row', { name: /SE: classical/ });
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['classical', '0.111', 'can’t be given', '', '', '', '525', 'Can’t be tested']);
+    expect(within(section).getAllByText(new RegExp(why)).map((p) => p.textContent)).toEqual([`Run 3: SE: classical: ${why}`]);
+    expect(page()).not.toMatch(/undefined|NaN/);
   });
 
   test('rule 5: Copy table carries no hidden number of a run not looked at in either clipboard form, and a looked-at run’s', async () => {
@@ -753,6 +822,36 @@ describe('Report', () => {
     });
     // Both runs' lists, each drawn at display and at full precision.
     expect(saved[0]?.content.match(/RESET adds nothing new here\./g)).toHaveLength(4);
+  });
+
+  test('a square with a coefficient of 0 leaves the report its marginal effect, with why there is no turning point (5.5)', async () => {
+    const why = 'There is no turning point, because the coefficient on educsq is 0.';
+    square = { turningPoint: { unavailable: why } };
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    await report(threadId);
+    expect(screen.getByText(why)).toBeTruthy();
+    expect(screen.getByRole('row', { name: /^Effect of one more educ/ }).textContent).toContain('0.091');
+  });
+
+  test('a reading the engine refuses costs the report that reading alone: the rest prints, with why in its place', async () => {
+    square = { kind: 'bad-request', message: 'The answer holds a number too large or undefined to state.' };
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    await report(threadId);
+    expect(screen.getByText('Couldn’t give a reading of educ: The answer holds a number too large or undefined to state.')).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
+  });
+
+  test('a reading that fails in the engine itself still stops the report, and says so', async () => {
+    square = { kind: 'internal', message: 'The engine stopped.' };
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'educsq']), []);
+    const Failure = () => <p>{store.useFailure()}</p>;
+    render(wrap(threadId, [<views.Report key="report" threadId={threadId} />, <Failure key="failure" />]));
+    await screen.findByText(/The engine stopped\./);
+    expect(screen.queryByRole('heading', { name: 'Every model estimated' })).toBeNull();
+    expect(screen.getByText('The engine stopped.')).toBeTruthy();
   });
 
   test('an estimand created after a look reads exploratory, naming the result seen', async () => {

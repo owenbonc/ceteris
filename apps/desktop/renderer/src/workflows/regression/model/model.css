@@ -383,7 +383,7 @@
   border-bottom: 0;
   border-radius: 0 0 var(--r-card) var(--r-card);
 }
-/* A narrow workbench: the specification tests move under the results. */
+/* A narrow workbench, or a table whose columns don't fit beside them: the specification tests move under the results. */
 @container (max-width: 860px) {
   .model-results {
     flex-direction: column;
@@ -391,6 +391,26 @@
   .model-side {
     width: auto;
   }
+  .model-side .hist-card {
+    flex: none;
+    max-height: 320px;
+  }
+}
+.model-results[data-stacked] {
+  flex: none;
+  flex-direction: column;
+}
+.model-results[data-stacked] > :first-child {
+  flex: none;
+  height: var(--beside);
+}
+.model-results[data-stacked] > .model-side {
+  width: auto;
+}
+/* Under the table, by either rule, History has no height to fill, so it shows a few runs and scrolls (5.5). */
+.model-results[data-stacked] .hist-card {
+  flex: none;
+  max-height: 320px;
 }
 .model-said {
   position: absolute;

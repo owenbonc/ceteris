@@ -34,13 +34,20 @@ type PanelShape = dict[str, Any]
 type FixedEffectsTerms = dict[str, Any]  # {neverChange, collinear: [{terms, leaveOut}]}, leaveOut None: no one choice
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
-# binary: [regressor]; gap?: {term, of, at} (5.7); mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} (5.5)
+# coefs: [{term, estimate, se, t, p, ci, ownSignificant, classicalSe, hc3?: {se, t, p, ci}, conclusion}]. Where the data
+# can't give an SE (section 8), {unavailable} replaces classicalSe or hc3, and unavailable replaces the model's own se,
+# t, p, ci and ownSignificant; without the model's or a present hc3's there is no conclusion ({significant, borderline},
+# rule 10)
+# binary: [regressor]; gap?: {term, of, at} (5.7)
+# mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} or {unavailable} (5.5)
 # f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3; panel:
 # on every fe and re result and no other
 type EstimateResult = dict[str, Any]
 # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10); textbook: on every hausman result and no
 # other, {statistic, df, p} or {unavailable}
 type TestResult = dict[str, Any]
+# Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give. A
+# quadratic with no turning point has {unavailable} in its place, and no sharePast (5.5)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 

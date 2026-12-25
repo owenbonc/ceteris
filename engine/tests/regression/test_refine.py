@@ -47,6 +47,16 @@ def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_
     json.dumps(result, allow_nan=False)
 
 
+def test_a_joint_test_can_hold_the_intercept_to_a_value(wage):
+    restrictions = [
+        {"combination": combination(("const", 1)), "value": 0.5},
+        {"combination": combination(("const", 1), ("educ", 12)), "value": 1.2},
+    ]
+    result = restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False)
+    reference = native(wage, "lwage", EXAMPLE_76, "HC1").f_test("Intercept = 0.5, Intercept + 12 * educ = 1.2")
+    close([result["statistic"], result["p"]], [float(np.squeeze(reference.fvalue)), float(reference.pvalue)])
+
+
 def pay(unit: float) -> pd.DataFrame:
     """500 people in 50 firms, their salary, in thousands times unit, about 60 thousand."""
     rng = np.random.default_rng(1)
@@ -592,6 +602,32 @@ def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample
     half = stats.t.ppf(0.975, hc3.df_resid) * se
     close(result["turningPoint"]["hc3"]["se"], se)
     close(result["turningPoint"]["hc3"]["ci"], [-b1 / (2 * b2) - half, -b1 / (2 * b2) + half])
+
+
+@pytest.mark.parametrize("small_sample", [False, True])
+def test_a_square_with_a_coefficient_of_zero_has_no_turning_point_says_why_and_keeps_the_marginal_effect(small_sample):
+    for a in range(-6, 7):
+        for b in range(-6, 7):
+            # y averages a at x = -1, 0 at 0 and -a at 1, so its line has slope -a and no bend.
+            frame = pd.DataFrame({"x": [-1.0, 1, -1, 1, 0, 0], "y": [a + 1.0, 1 - a, a - 1, -a - 1, b, -b]})
+            frame["xsq"] = frame.x**2
+            request = {"kind": "quadratic", "term": "x", "square": "xsq", "at": 0.5}
+            model = spec(regressors=["x", "xsq"], outcome="y")
+            result = helper(frame, model, request, recipes=[], columns={}, small_sample=small_sample)
+            marginal = result.pop("marginal")
+            assert result == {
+                "kind": "quadratic",
+                "form": "level",
+                "at": 0.5,
+                "turningPoint": {
+                    "unavailable": "There is no turning point, because the coefficient on xsq is 0: the effect of x is "
+                    "the same at every value of x."
+                },
+            }
+            combined = native(frame, "y", ["x", "xsq"], "HC1").t_test("x + xsq = 0")
+            assert marginal["estimate"] == pytest.approx(-a, abs=1e-12)
+            assert marginal["se"] == pytest.approx(float(np.squeeze(combined.sd)), rel=1e-9)
+            assert ("hc3" in marginal) == small_sample
 
 
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):

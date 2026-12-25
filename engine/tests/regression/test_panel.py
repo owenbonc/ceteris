@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
-from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, unbalanced
+from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, trended, unbalanced
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -65,7 +65,8 @@ def check_table(result: dict, params: pd.Series, covariance: pd.DataFrame, df: i
         half = stats.t.ppf(0.975, df) * se
         close(coef["ci"], [b - half, b + half])
         significant = coef["p"] < 0.05
-        assert coef["conclusion"] == {"significant": significant, "borderline": False, "ownSignificant": significant}
+        assert coef["conclusion"] == {"significant": significant, "borderline": False}
+        assert coef["ownSignificant"] == significant
     slopes = [name for name in params.index if name != "Intercept" and name != "const"]
     b, v = params[slopes].to_numpy(), covariance.loc[slopes, slopes].to_numpy()
     f = b @ np.linalg.solve(v, b) / len(slopes)
@@ -150,6 +151,13 @@ def test_fixed_effects_names_each_regressor_that_never_changes_within_a_unit(wag
     )
     error = refused(estimated, wagepan, panel_spec("fe", ["educ", "union"]))
     assert error.message.startswith("educ never changes within nr, so fixed effects can't estimate it.")
+
+
+def test_a_regressor_that_changes_only_in_its_last_digits_never_changes(wagepan):
+    few = wagepan.head(80)
+    frame = few.assign(share=np.where(few.year % 2, 0.1 + 0.2, 0.3))
+    error = refused(estimated, frame, panel_spec("fe", ["share", "union"], "classical"))
+    assert (error.kind, error.fields["terms"]) == ("never-changes", ["share"])
 
 
 def test_whether_a_regressor_changes_is_judged_on_the_rows_the_model_uses(wagepan):
@@ -327,6 +335,12 @@ def test_rows_with_no_unit_are_left_out_and_counted_by_every_estimator(wagepan):
         (lambda w: w.assign(lwage=w.educ), ["union"], "classical", "lwage never changes within nr"),
         (lambda w: w.assign(lwage=2 * w.union + w.nr), ["union"], "classical", "fit lwage's changes within nr exactly"),
         (lambda w: w.assign(lwage=np.nan), ["union"], "classical", "no row"),
+        (
+            lambda w: w[w.nr.isin(w.nr.unique()[:4]) & (w.year < 1982)],
+            ["hours", "exper", "expersq", "union"],
+            "classical",
+            "4 slopes that change within them but only 8 complete rows",
+        ),
     ],
 )
 def test_a_model_the_panel_cannot_estimate_is_refused_in_plain_words(wagepan, kind, rows, regressors, se, says):
@@ -434,6 +448,58 @@ def test_random_effects_is_gls_with_statas_default_variance_components(few, se):
     e, u = variances(few)
     close(result["panel"]["unitShare"], u / (e + u))
     assert result["estimator"] == "re" and "adjR2" not in result and "absorbed" not in result["panel"]
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
+def test_a_calendar_years_powers_are_all_kept_whatever_its_level_and_the_number_of_rows(balanced, kind):
+    """Calendar years beside their square and cube span what years since the panel's start do, over any number of rows.
+    With the same years for every unit only the rows' variance rests on them; otherwise the units' does too."""
+    frame = trended(balanced)
+    trends = ["year", "year2", "year3"], ["t", "t2", "t3"]
+    specs = [panel_spec(kind, ["x", *powers]) | {"outcome": "y"} for powers in trends]
+    raw, start = (estimated(frame, spec, "x") for spec in specs)
+    for number in ("estimate", "se", "classicalSe"):
+        assert raw["by"]["x"][number] == pytest.approx(start["by"]["x"][number], rel=1e-6)
+    assert 0.1 < start["panel"]["unitShare"] < 0.9
+    assert raw["panel"]["unitShare"] == pytest.approx(start["panel"]["unitShare"], rel=1e-6)
+    raw, start = (panel.hausman(frame, spec, time="year") for spec in specs)
+    assert raw["terms"] == start["terms"] == ["x"]
+    assert raw["statistic"] == pytest.approx(start["statistic"], rel=1e-4)
+    assert raw["textbook"]["statistic"] == pytest.approx(start["textbook"]["statistic"], rel=1e-4)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_no_number_of_rows_makes_a_calendar_years_fourth_power_pass_for_rounding(kind):
+    """The rows' and the units' variances, and so random effects' estimates, need every power the model holds."""
+    frame = trended(balanced=False)
+    trends = ["year", "year2", "year3", "year4"], ["t", "t2", "t3", "t4"]
+    raw, start = (
+        estimated(frame, panel_spec(kind, ["x", *powers]) | {"outcome": "y4"}, "x")["by"]["x"] for powers in trends
+    )
+    # The powers are near copies, so the slope keeps some rounding and its SE is left out.
+    assert raw["estimate"] == pytest.approx(start["estimate"], rel=1e-4)
+
+
+def test_no_number_of_rows_makes_a_small_change_beside_a_units_high_level_pass_for_rounding():
+    frame = trended(balanced=True)
+    levels = np.random.default_rng(5).integers(0, 10**11, 40_000)[frame.nr]
+    change = frame.x.round(0)
+    frame = frame.assign(change=change, high=levels + change)
+    high, low = (
+        estimated(frame, panel_spec("fe", [name, "t"]) | {"outcome": "y"}, name)["by"][name]
+        for name in ("high", "change")
+    )
+    assert high["estimate"] == pytest.approx(low["estimate"], rel=1e-6)
+    assert high["se"] == pytest.approx(low["se"], rel=1e-6)
+
+
+def test_a_term_one_unit_identifies_is_named_alone_beside_a_calendar_years_powers():
+    frame = trended(balanced=False)
+    frame = frame.assign(treated=((frame.nr == 7) & (frame.t > frame.t[frame.nr == 7].min())) * 1)
+    powers = ["year", "year2", "year3", "year4"]
+    error = refused(estimated, frame, panel_spec("re", ["x", "treated", *powers]) | {"outcome": "y"})
+    assert "7 identify treated, so" in error.message
 
 
 def test_random_effects_r_squareds_are_squared_correlations(few):
@@ -545,6 +611,13 @@ def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared
     frame = wagepan.assign(union_average=wagepan.groupby("nr").union.transform("mean"))
     spec = panel_spec("re", [*CHANGING, "union_average"])
     assert panel.hausman(frame, spec, time="year")["terms"] == ["expersq", "married"]
+
+
+def test_the_hausman_test_needs_more_units_than_the_slopes_it_adds_up_to(wagepan):
+    frame = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:6])]
+    error = refused(panel.hausman, frame, panel_spec("re", ["union", "hours", "expersq"], "classical"), time="year")
+    assert error.kind == "bad-request"
+    assert "makes 6 slopes" in error.message and "nr has 6 here" in error.message
 
 
 def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):
@@ -795,8 +868,13 @@ def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
     spec = panel_spec(kind, ["union", "year", "yearsq", *EVENTS])
     ols = spec | {"estimator": {"kind": "ols"}}
     f = pooled.fit(frame, ols, small_sample=False) if kind == "ols" else panel._fitted(frame, spec)
+    names = [*([] if kind == "fe" else ["const"]), *spec["regressors"]]
+    x, y = pd.DataFrame(f.model.x, columns=names), f.model.fitted + f.model.residuals
+    native = sm.OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": f.model.groups})
+    # The constant the unit effects hold counts in fixed effects' correction.
+    scale = native.df_resid / (native.df_resid - 1) if kind == "fe" else 1
     for terms in (EVENTS, ["year", "yearsq"], spec["regressors"]):
-        b, v = f.model.params[terms].to_numpy(), f.model.cov_params().loc[terms, terms].to_numpy()
+        b, v = native.params[terms].to_numpy(), native.cov_params().loc[terms, terms].to_numpy() * scale
         expected = b @ np.linalg.solve(v, b) / len(terms)
         close(answered(kind, frame, spec, {"kind": "joint", "terms": terms})["statistic"], expected)
     result = pooled_estimate(frame, spec) if kind == "ols" else estimated(frame, spec)

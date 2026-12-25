@@ -12,6 +12,7 @@ import json
 import platform
 import re
 import time
+import traceback
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any, NamedTuple
@@ -73,13 +74,12 @@ def respond(text: str, data: Any = None) -> str:
     except json.JSONDecodeError:
         request = None
     if data is not None and isinstance(request, dict) and isinstance(request.get("payload"), dict):
-        request["payload"]["bytes"] = bytes(data)
+        request["payload"]["bytes"] = data
     response = handle(request)
     try:
         return _dumps(response)
-    except (TypeError, ValueError) as error:
-        body = {"kind": "internal", "message": f"The engine produced a result it can't send ({error})."}
-        return _dumps({"id": response["id"], "ok": False, "error": body})
+    except Exception as error:
+        return _dumps(_fault(response["id"], error))
 
 
 def handle(request: Any) -> dict[str, Any]:
@@ -104,10 +104,21 @@ def handle(request: Any) -> dict[str, Any]:
             )
         return {"id": request_id, "ok": True, "result": result}
     except EngineError as error:
-        return {"id": request_id, "ok": False, "error": error.body()}
+        body = error.body()
+        if error.kind == "unreadable-file" and error.__cause__ is not None:
+            body["fault"] = _place(error.__cause__)
+        return {"id": request_id, "ok": False, "error": body}
     except Exception as error:
-        message = f"The engine hit an unexpected error ({type(error).__name__}: {error})."
-        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
+        return _fault(request_id, error)
+
+
+def _fault(request_id: str, error: Exception) -> dict[str, Any]:
+    return {"id": request_id, "ok": False, "error": {"kind": "internal", "fault": _place(error)}}
+
+
+def _place(error: BaseException) -> str:
+    """An error's type and the code it came through, never its text: it can quote the data or a number rule 5 hides."""
+    return f"{type(error).__name__}\n{''.join(traceback.format_tb(error.__traceback__))}"
 
 
 def _non_finite(value: Any) -> str | None:
@@ -146,12 +157,22 @@ def _init(_: dict[str, Any]) -> dict[str, Any]:
 
 
 def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
-    data = _bytes(p, "bytes")
+    name = _text(p, "name")
     fmt = _choice(p, "format", FORMATS)
-    digest = hashlib.sha256(data).hexdigest()
-    kept = _datasets.get(digest)
-    table = kept.table if kept else io.read_file(data, fmt)
-    return _keep(digest, _Dataset(table, _text(p, "name"), fmt))
+    digest = ""
+    try:
+        data = _bytes(p, "bytes")
+        digest = hashlib.sha256(data).hexdigest()
+        kept = _datasets.get(digest)
+        table = kept.table if kept else io.read_file(data, fmt, name)
+        return _keep(digest, _Dataset(table, name, fmt))
+    except MemoryError:
+        # Kept before its columns were read, it would hold the memory the next file needs.
+        _datasets.pop(digest, None)
+        raise EngineError(
+            "unreadable-file",
+            f"{name} is too large for the engine's memory. Try a file with fewer rows or columns.",
+        ) from None
 
 
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
