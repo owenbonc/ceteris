@@ -392,6 +392,22 @@ def test_a_weight_of_any_size_a_double_holds_has_its_f_and_a_value_past_them_all
         assert together(apart(1), ([("a", 1e-200)], 1e200)) == np.inf
 
 
+def test_the_smallest_number_a_double_holds_in_full_is_tested_and_the_next_one_below_is_refused():
+    least = np.finfo(float).tiny
+    one = together(apart(1), ([("a", 1)], 0))
+    assert together(apart(1), ([("a", least)], 0)) == pytest.approx(one, rel=1e-8)
+    assert "too close to zero" in str(together(apart(1), ([("a", np.nextafter(least, 0))], 0)))
+
+
+def test_a_value_solved_for_its_term_counts_up_to_the_largest_double_and_is_undefined_past_it():
+    """b's coefficient is near 1e250, so that its F against the largest double is one a double holds."""
+    largest, frame = np.finfo(float).max, apart(1e-150).assign(y=lambda f: 1e100 * f.y)
+    found, a_twentieth = (together(frame, ([("b", 1)], value)) for value in (largest, largest / 20))
+    assert found == pytest.approx(400 * a_twentieth, rel=1e-8)
+    with np.errstate(all="ignore"):
+        assert together(frame, ([("b", np.nextafter(1, 0))], largest)) == np.inf
+
+
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
 
 
