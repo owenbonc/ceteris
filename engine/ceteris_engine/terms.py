@@ -16,7 +16,8 @@ def build_terms(frame: pd.DataFrame, recipes: list[TermRecipe]) -> tuple[pd.Data
     """Adds each recipe's columns to a copy of the frame, in recipe order, so a recipe can use an earlier one's column.
 
     Returns the frame and plain-English warnings. Raises EngineError("log-nonpositive", column=..., rows=...) for a
-    log of zero or negative values unless its recipe drops those rows. Never mutates the frame it is given.
+    log of zero or negative values unless its recipe drops those rows, and EngineError("bad-request") for a term too
+    large for a number to hold. Never mutates the frame it is given.
     """
     warnings: list[str] = []
     frame = frame.copy()
@@ -40,6 +41,29 @@ def built_columns(recipes: list[TermRecipe]) -> list[str]:
     ]
 
 
+def _rows(count: int) -> str:
+    return f"{count:,} row{'' if count == 1 else 's'}"
+
+
+def _those(count: int) -> str:
+    return "that row" if count == 1 else "those rows"
+
+
+def _held(frame: pd.DataFrame, recipe: TermRecipe, values: pd.Series) -> pd.Series:
+    """The term's values, refused where finite inputs made one too large for a number to hold."""
+    finite = np.isfinite(frame[recipe["inputs"]].to_numpy(dtype=float)).all(axis=1)
+    large = values.index[np.isinf(values) & finite]
+    if large.empty:
+        return values
+    first = f"row {large[0] + 1:,}"
+    where = first if len(large) == 1 else f"{_rows(len(large))}, {first} the first"
+    message = (
+        f"{recipe['name']} is too large for a number to hold in {where}. Rescale {' and '.join(recipe['inputs'])} "
+        f"first so the values lie nearer 1, or filter {_those(len(large))} out in Clean."
+    )
+    raise EngineError("bad-request", message)
+
+
 def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     name, built = recipe["inputs"][0], recipe["name"]
     x = numbers(frame, name)
@@ -48,25 +72,26 @@ def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
         return {built: np.log(x)}, []
     if not recipe["params"]["dropNonPositive"]:
         message = (
-            f"The log of {name} isn't defined where {name} is zero or negative ({nonpositive} rows). "
-            f"Leave those rows out, or keep {name} in levels."
+            f"The log of {name} isn't defined where {name} is zero or negative ({_rows(nonpositive)}). "
+            f"Leave {_those(nonpositive)} out, or keep {name} in levels."
         )
         raise EngineError("log-nonpositive", message, column=name, rows=nonpositive)
     # There is no log(x + c): its results depend on the constant and the units (Chen and Roth 2024).
     note = (
-        f"{built} leaves out the {nonpositive} rows where {name} is zero or negative. "
+        f"{built} leaves out the {_rows(nonpositive)} where {name} is zero or negative. "
         "If it is the outcome, that selects the sample on the outcome."
     )
     return {built: np.log(x.where(x > 0))}, [note]
 
 
 def _power(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
-    return {recipe["name"]: numbers(frame, recipe["inputs"][0]) ** recipe["params"]["power"]}, []
+    values = numbers(frame, recipe["inputs"][0]) ** recipe["params"]["power"]
+    return {recipe["name"]: _held(frame, recipe, values)}, []
 
 
 def _interaction(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     first, second = recipe["inputs"]
-    return {recipe["name"]: numbers(frame, first) * numbers(frame, second)}, []
+    return {recipe["name"]: _held(frame, recipe, numbers(frame, first) * numbers(frame, second))}, []
 
 
 def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
@@ -94,7 +119,8 @@ def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
             notes.append(f"{dummy['name']} matches no rows.")
     unmatched = int((known & ~matched).sum())
     if unmatched:
-        notes.append(f"{unmatched} rows match no group of {recipe['name']}, so they count with the base group.")
+        match, count = ("matches", "it counts") if unmatched == 1 else ("match", "they count")
+        notes.append(f"{_rows(unmatched)} {match} no group of {recipe['name']}, so {count} with the base group.")
     return columns, notes
 
 
@@ -104,7 +130,7 @@ def _rescale(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
         f"{built} is {name} times {factor:g}: its coefficient is the coefficient on {name} divided by {factor:g}, "
         f"and as the outcome it multiplies every coefficient by {factor:g}."
     )
-    return {built: numbers(frame, name) * factor}, [note]
+    return {built: _held(frame, recipe, numbers(frame, name) * factor)}, [note]
 
 
 _BUILDS: dict[str, Callable[[pd.DataFrame, TermRecipe], Built]] = {

@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import re
 import warnings
 from io import BytesIO, TextIOWrapper
 from itertools import islice
@@ -24,6 +25,9 @@ _EMPTY = {
     "xls": ("The workbook's first sheet", "column names"),
     "dta": ("The .dta file", "variables"),
 }
+# pandas' words for a row longer than those above it. Its line counts as a spreadsheet's rows do: blank lines too, and a
+# value's own line breaks not.
+_TOO_LONG = re.compile(r"Expected \d+ fields in line (\d+), saw (\d+)")
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
 # shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
@@ -70,6 +74,14 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file") -> Table:
         # pandas' C tokenizer reports running out of memory as an error of the file's.
         if isinstance(error, pd.errors.ParserError) and "out of memory" in str(error):
             raise MemoryError from error
+        if longer := _TOO_LONG.search(str(error)):
+            message = (
+                f"Row {int(longer[1]):,} of {name} splits into {longer[2]} values, more than any row above it, so "
+                "nothing shows which column each belongs to. Look there for an extra separator, or one inside a value "
+                "that has no quotes around it, and load the file again. Rows count as in a spreadsheet, "
+                "the column names included."
+            )
+            raise EngineError("unreadable-file", message) from error
         label = _LABELS[fmt]
         raise EngineError(
             "unreadable-file", f"{name} can't be read as {label}. It may be damaged, or not {label} at all."
@@ -545,4 +557,4 @@ def cell(value: Any) -> str | int | float | None:
         return str(value)
     if isinstance(value, int | float | str):
         return value
-    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+    return as_text(value)

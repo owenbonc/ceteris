@@ -224,7 +224,6 @@ def test_a_whole_number_past_2_to_the_53_reaches_the_app_with_every_digit():
     ("data", "fmt", "label"),
     [
         (b'wage,educ\n"3.1,Ana Secret\n', "csv", "a CSV file"),
-        (b"wage\n3.1\nAna Secret,4,5\n", "csv", "a CSV file"),
         (b"not a workbook", "xlsx", "an Excel workbook"),
         (b"not a workbook", "xls", "an .xls workbook"),
         (b"not stata", "dta", "a Stata .dta file"),
@@ -734,6 +733,41 @@ def test_a_page_of_rows_keeps_each_rows_place_in_the_original_file():
     assert page == {
         "total": 3,
         "positions": [2, 3],
-        "values": [[4.0, "c", "2020-03-01T00:00:00"], ["inf", "d", "2020-04-01T00:00:00"]],
+        "values": [[4.0, "c", "2020-03-01"], ["inf", "d", "2020-04-01"]],
     }
     assert io.rows(data, offset=1, limit=1)["values"] == [[None, None, None]]
+
+
+def test_the_grid_shows_a_date_without_a_time_as_the_date_and_keeps_a_time_it_has():
+    source = pd.DataFrame({"day": pd.to_datetime(["2020-01-05T00:00:00", "2020-01-05T09:30:00"])})
+    timed = [["2020-01-05"], ["2020-01-05T09:30:00"]]
+    for data, fmt, values in [
+        (xlsx([["day"], [date(2020, 1, 5)]]), "xlsx", timed[:1]),
+        (dta(source, {}, convert_dates={"day": "tc"}), "dta", timed),
+    ]:
+        assert io.rows(io.read_file(data, fmt).frame, 0, 2)["values"] == values
+
+
+@pytest.mark.parametrize(
+    ("data", "row", "values"),
+    [
+        (b"wage,educ\n3.1,12\n4,13\n5,Ana Secret,14\n6,1,2,3\n", "4", 3),
+        (b"wage\n3.1\nAna Secret,4,5\n", "3", 3),
+        # Blank lines and line breaks inside quotes count as a spreadsheet counts them.
+        (b"\n\nwage,educ\n3.1,12\n4,13,14\n", "5", 3),
+        (b'wage,note\n\n3.1,"two\nlines"\n4,a,b\n', "4", 3),
+        ("wage;note\n3,1;a\n4;b;c\n".encode("utf-16"), "3", 3),
+        (b"wage,educ\n" + b"1,2\n" * 1500 + b"1,2,3\n", "1,502", 3),
+        # A comma left at the end of the first rows is a value more than the names.
+        (b"wage,educ\n1,2,\n3,4,\n5,6,,7\n", "4", 4),
+    ],
+)
+def test_a_later_row_longer_than_the_column_names_is_refused_naming_the_row(data, row, values):
+    error = ask("loadDataset", {"name": "wages.csv", "format": "csv"}, data)["error"]
+    assert "Ana Secret" not in error.pop("fault")
+    assert error == {
+        "kind": "unreadable-file",
+        "message": f"Row {row} of wages.csv splits into {values} values, more than any row above it, so nothing shows "
+        "which column each belongs to. Look there for an extra separator, or one inside a value that has no quotes "
+        "around it, and load the file again. Rows count as in a spreadsheet, the column names included.",
+    }

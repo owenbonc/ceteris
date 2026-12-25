@@ -212,7 +212,7 @@ describe('the Estimand page', () => {
     expect(screen.queryByText(/selects the sample on y/)).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Outcome: choose a variable' }));
     await user.click(await screen.findByRole('menuitem', { name: /^log_educ/ }));
-    expect(await screen.findByText('log_educ leaves out the rows where educ is zero or less: as the outcome, that selects the sample on y.')).toBeTruthy();
+    expect((await screen.findByText(/selects the sample on y/)).textContent).toBe('log_educ leaves out the rows where educ is zero or less: as the outcome, that selects the sample on y.');
   });
 
   test('Build a term makes a term that becomes the variable of interest', async () => {
@@ -259,7 +259,7 @@ describe('other terms built from the variable of interest', () => {
   const section = () => screen.getByRole('region', { name: /^Are there other terms built from/ });
   /** Each row as its name and its reason. */
   const rows = async () =>
-    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll('span')].map((part) => part.textContent).join(': '));
+    [...(await within(section()).findByRole('list', { name: /^Terms built from/ })).querySelectorAll('li')].map((li) => [...li.querySelectorAll(':scope > span')].map((part) => part.textContent).join(': '));
 
   test('asks with the variable’s name, lists what is known with its reason, and no row can be removed', async () => {
     engine({ female: ['marrfem'] });
@@ -271,6 +271,7 @@ describe('other terms built from the variable of interest', () => {
     await waitFor(async () => {
       expect(await rows()).toEqual(['exper_female: exper × female', 'marrfem: found in the data', 'singfem: built from female']);
     });
+    expect([...section().querySelectorAll('li > .small')].map((r) => [...r.querySelectorAll('bdi')].map((b) => b.textContent))).toEqual([['exper', 'female'], [], ['female']]);
     expect(within(within(section()).getByRole('list')).queryAllByRole('button')).toHaveLength(0);
     expect(within(section()).queryByText('expersq')).toBeNull();
   });
@@ -419,7 +420,7 @@ describe('other terms built from the variable of interest', () => {
     explanations.level = 'detailed';
     engine();
     page(ready({ column: 'female' }));
-    expect(screen.getByText(/^Expected sign of/).querySelector('bdi')?.textContent).toBe('female');
+    expect(screen.getByTitle('Expected sign of female').querySelector('bdi')?.textContent).toBe('female');
     expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 

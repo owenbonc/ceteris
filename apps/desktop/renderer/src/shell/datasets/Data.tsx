@@ -273,7 +273,6 @@ function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: 
           <Select
             label={`${column.name} is the log of`}
             value={logOf === null ? null : inFile ? logOf : OTHER}
-            title={logOf ?? undefined}
             placeholder="Which variable?"
             options={[
               ...others.map((c) => {
@@ -368,7 +367,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
       />
       {draft && count !== null &&
         Array.from({ length: count }, (_, i) => (
-          <Select key={i} label={`${column.name} is built from, column ${String(i + 1)}`} value={inputs[i] ?? null} title={inputs[i]} placeholder="Which column?" options={columns} onChange={(input) => { at(i, input); }} />
+          <Select key={i} label={`${column.name} is built from, column ${String(i + 1)}`} value={inputs[i] ?? null} placeholder="Which column?" options={columns} onChange={(input) => { at(i, input); }} />
         ))}
       {draft && count === null && (
         <>

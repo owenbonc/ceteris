@@ -15,7 +15,7 @@ import { clock, formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon, type IconName } from '../../ui/icons';
 import { Menu, MenuItem, MenuSeparator } from '../../ui/menu';
-import { Name } from '../../ui/name';
+import { Cut, Line, Name } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { TermBuilder, VariableDetails, useVariableDetails } from '../../workflows/regression/model/terms';
 import { isNumber, variableHint, variablesOf, type Variable } from '../../workflows/regression/model/terms/recipes';
@@ -49,6 +49,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const fixed = estimated(project, thread.id);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const variables = dataset ? variablesOf(dataset).filter(isNumber) : [];
+  const names = dataset ? variablesOf(dataset).map((v) => v.name) : [];
   const { estimand } = thread;
   const [building, setBuilding] = useState(false);
   const details = useVariableDetails();
@@ -177,10 +178,11 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                     </span>
                     <div className="est-pick-row">
                       {fixed ? (
-                        <FixedVariable variables={variables} value={estimand.outcome} labelledBy={`${thread.id}-outcome`} />
+                        <FixedVariable names={names} variables={variables} value={estimand.outcome} labelledBy={`${thread.id}-outcome`} />
                       ) : (
                         <VariablePicker
                           label="Outcome"
+                          names={names}
                           variables={variables.filter((v) => !estimand.focus || !sameRef(v.ref, estimand.focus))}
                           value={estimand.outcome}
                           onChange={(outcome) => { attempt(save({ outcome })); }}
@@ -192,7 +194,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                       <p className="build-warn small" role="note">
                         <Icon name="alert" small />
                         <span>
-                          {outcomeName} leaves out the rows where {selects} is zero or less: as the outcome, that selects the sample on y.
+                          <Name among={names}>{outcomeName ?? ''}</Name> leaves out the rows where <Name among={names}>{selects}</Name> is zero or less: as the outcome, that selects the sample on y.
                         </span>
                         <InfoLink entry="logs" />
                       </p>
@@ -204,10 +206,11 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                     </span>
                     <div className="est-pick-row">
                       {fixed ? (
-                        <FixedVariable variables={variables} value={estimand.focus} labelledBy={`${thread.id}-focus`} />
+                        <FixedVariable names={names} variables={variables} value={estimand.focus} labelledBy={`${thread.id}-focus`} />
                       ) : (
                         <VariablePicker
                           label="Variable of interest"
+                          names={names}
                           variables={variables.filter((v) => !estimand.outcome || !sameRef(v.ref, estimand.outcome))}
                           value={estimand.focus}
                           onChange={(focus) => { attempt(save({ focus })); }}
@@ -250,7 +253,14 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                 </div>
                 <div className="field">
                   <span className="field-label est-label">
-                    Expected sign{focusName && <> of <Name>{focusName}</Name></>} <InfoLink entry="question" />
+                    {focusName ? (
+                      <span className="est-sign" title={`Expected sign of ${focusName}`}>
+                        <Line words={['Expected sign of ', { name: focusName }]} among={names} />
+                      </span>
+                    ) : (
+                      'Expected sign'
+                    )}{' '}
+                    <InfoLink entry="question" />
                   </span>
                   {fixed && estimand.expected ? (
                     <Fixed lock>
@@ -292,7 +302,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
                 </label>
               </div>
               {dataset && estimand.focus && focusName !== undefined && (
-                <OtherTerms dataset={dataset} thread={thread} focus={focusName} focusRef={estimand.focus} built={built} asks={!confirmed(thread)} />
+                <OtherTerms dataset={dataset} thread={thread} focus={focusName} focusRef={estimand.focus} names={names} built={built} asks={!confirmed(thread)} />
               )}
             </section>
           </div>
@@ -301,7 +311,7 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
           <Teach title="An estimand">
             {focusName && outcomeName ? (
               <>
-                is the quantity you set out to estimate: here, the coefficient on <Name>{focusName}</Name> in a model of <Name>{outcomeName}</Name>
+                is the quantity you set out to estimate: here, the coefficient on <Name among={names}>{focusName}</Name> in a model of <Name among={names}>{outcomeName}</Name>
                 {estimand.unit ? `, per ${estimand.unit}` : ''}
                 {estimand.reading ? `, read as ${estimand.reading === 'causal' ? 'causal' : 'a descriptive association'}` : ''}.
               </>
@@ -402,24 +412,31 @@ function Fixed({ lock, labelledBy, children }: { lock: boolean; labelledBy?: str
   );
 }
 
-function FixedVariable({ variables, value, labelledBy }: { variables: Variable[]; value: VariableRef | null; labelledBy: string }) {
+function FixedVariable({ names, variables, value, labelledBy }: { names: string[]; variables: Variable[]; value: VariableRef | null; labelledBy: string }) {
   const found = value && variables.find((v) => sameRef(v.ref, value));
   return (
     <Fixed lock labelledBy={labelledBy}>
-      <span className="nm">{found?.name ?? 'Not in this dataset'}</span>
-      {found && <span className="muted small nm">{variableHint(found)}</span>}
+      {found ? <Chosen variable={found} names={names} /> : 'Not in this dataset'}
     </Fixed>
   );
 }
 
+/** The variable a field holds, its name cut where the field is too narrow, once its hint has given way. */
+const Chosen = ({ variable, names }: { variable: Variable; names: string[] }) => (
+  <span className="est-chosen" title={variable.name}>
+    <Cut name={variable.name} among={names} />
+    <span className="muted small nm">{variableHint(variable)}</span>
+  </span>
+);
+
 /** A column or built term as a VariableRef, from a menu that lists columns, then built terms, and, for the variable of interest, Build a term. */
-function VariablePicker({ label, variables, value, onChange, onBuild }: { label: string; variables: Variable[]; value: VariableRef | null; onChange: (ref: VariableRef) => void; onBuild?: () => void }) {
+function VariablePicker({ label, names, variables, value, onChange, onBuild }: { label: string; names: string[]; variables: Variable[]; value: VariableRef | null; onChange: (ref: VariableRef) => void; onBuild?: () => void }) {
   const chosen = value && variables.find((v) => sameRef(v.ref, value));
   const columns = variables.filter((v) => v.kind !== 'built');
   const built = variables.filter((v) => v.kind === 'built');
   const item = (v: Variable) => (
     <MenuItem key={JSON.stringify(v.ref)} onClick={() => { onChange(v.ref); }}>
-      <span className="nm">
+      <span>
         {v.name} <span className="muted small">{variableHint(v)}</span>
       </span>
     </MenuItem>
@@ -430,9 +447,7 @@ function VariablePicker({ label, variables, value, onChange, onBuild }: { label:
       trigger={
         <button type="button" className="select est-pick" aria-label={chosen ? `${label}: ${chosen.name}` : `${label}: choose a variable`}>
           {chosen ? (
-            <span className="nm">
-              {chosen.name} <span className="muted small">{variableHint(chosen)}</span>
-            </span>
+            <Chosen variable={chosen} names={names} />
           ) : (
             <span className="muted">Choose a variable</span>
           )}

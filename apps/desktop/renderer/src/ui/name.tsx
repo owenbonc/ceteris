@@ -8,14 +8,26 @@ export type Words = (string | { name: string })[];
 
 export const plain = (words: Words): string => words.map((w) => (typeof w === 'string' ? w : w.name)).join('');
 
-export function Name({ children }: { children: string }) {
-  return <bdi>{children}</bdi>;
+/** among: the names it could be read as, where the place may be too narrow for it, so it is cut with its whole text in a tooltip. */
+export function Name({ children, among }: { children: string; among?: readonly string[] }) {
+  if (!among) return <bdi>{children}</bdi>;
+  return (
+    <span className="name-in-words" title={children}>
+      <Cut name={children} among={among} />
+    </span>
+  );
 }
 
-export function Said({ words }: { words: Words }) {
-  return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
+/** Words on one line in a narrow place, their names cut before what is said of them. The element around it carries the whole text as its tooltip. */
+export function Line({ words, among }: { words: Words; among: readonly string[] }) {
+  // Names keep no readable part beside more than one other, or beside long words, so the line ends in an ellipsis.
+  const names = words.filter((w) => typeof w !== 'string').length;
+  const list = names > 2 || (names === 2 && words.filter((w) => typeof w === 'string').join('').length > LONG);
+  return <span className={cx('line', list && 'line-list')}>{words.map((w, i) => (typeof w === 'string' ? <span key={i}>{w}</span> : <Cut key={i} name={w.name} among={among} />))}</span>;
 }
 
+/** More letters than this around two names leave them no room on a narrow line. */
+const LONG = 24;
 /** Names that begin with the same letters, this many, could be cut to the same text. */
 const HEAD = 8;
 /** The widest part of a name kept whole beside its cut, in narrow letters. */
@@ -73,7 +85,8 @@ export function shortened(name: string, among: readonly string[], most: number):
 export function Cut({ name, among, className }: { name: string; among: readonly string[]; className?: string }) {
   const cut = useMemo(() => cutOf(name, among), [name, among.join('\n')]);
   return (
-    <bdi className={cx('cut', !cut && 'cut-wraps', className)}>
+    // Its parts are flex items, which the accessible name would put spaces between.
+    <bdi className={cx('cut', !cut && 'cut-wraps', className)} aria-label={cut?.kept ? name : undefined}>
       {cut ? (
         <>
           <span className="cut-head">{cut.head}</span>

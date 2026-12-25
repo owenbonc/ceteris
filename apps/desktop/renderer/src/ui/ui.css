@@ -792,6 +792,33 @@ dl.rule dd {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+/* in a sentence it leaves room on its line for the mark after it */
+.name-in-words > .cut {
+  max-width: calc(100% - 1em);
+}
+/* words on one line: a name gives up its letters first, and long words still leave it some room */
+.line {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre;
+}
+.line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line:has(.cut) > span {
+  flex: none;
+  max-width: 60%;
+}
+.line.line-list {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line-list > .cut {
+  max-width: 70%;
+}
 .tbl .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
