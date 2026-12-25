@@ -596,7 +596,7 @@ def _no_f_of_every_slope(name: str, script: dict, fit: Ols) -> list[str]:
     given = script if name == "script" else {"wald": wald, "no_f": no_f}
     with pytest.raises((EngineError, script["NoTest"])) as raised:
         given["wald"](fit, slopes)
-    return [str(raised.value), given["no_f"]("overall", fit.se)]
+    return [str(raised.value), given["no_f"]("overall", fit)]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

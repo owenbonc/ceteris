@@ -95,10 +95,10 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
     return rows, lost
 
 
-def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
+def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None) -> Sample:
     """The rows OLS uses, as complete_rows gives them, and its classical fit. Refuses what OLS can't estimate: too few
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
-    identifies (leverage 1), and a perfect fit."""
+    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     rows, lost = complete_rows(frame, spec)
     endog = rows[outcome].astype(float)
@@ -117,13 +117,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     collinear = collinear_sets(exog)
     if collinear:
         raise collinear_error(collinear)
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
-    if groups is not None and groups.max() + 1 <= exog.shape[1] - 1:
-        raise EngineError(
-            "bad-request",
-            f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
-            f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
-        )
+    groups = clusters(rows, cluster, len(regressors)) if cluster else None
     y = endog.to_numpy()
     first = ols(y, exog.to_numpy(), "classical", None)
     # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
@@ -142,8 +136,20 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
     if perfect(classical):
-        raise exact_fit_error(outcome)
+        raise exact_fit or exact_fit_error(outcome)
     return Sample(endog, exog, groups, lost, classical)
+
+
+def clusters(rows: pd.DataFrame, by: str, slopes: int) -> np.ndarray:
+    """Each row's cluster, numbered from 0. Refuses no more clusters than the model's slopes."""
+    groups = pd.factorize(rows[by])[0]
+    if groups.max() + 1 <= slopes:
+        raise EngineError(
+            "bad-request",
+            f"Cluster-robust SEs need more clusters than slopes: {by} has {groups.max() + 1} here and the model has "
+            f"{slopes}. Cluster by a column with more groups or pick another SE type.",
+        )
+    return groups
 
 
 def exact_fit_error(outcome: str) -> EngineError:
@@ -288,7 +294,7 @@ def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, 
     if f is None:
         few = too_few_clusters(fit, restrictions)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit.se, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, len(restrictions) if few else 0)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 
