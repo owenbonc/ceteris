@@ -204,8 +204,9 @@ export function changeClean(
 }
 
 /**
- * A text column Clean's Mark as missing leaves only numbers, or its Read as number reads, takes the type its frame shows, and so does one that is text
- * again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
+ * A text column Clean's Mark as missing leaves only numbers, or its Read as number reads, takes the type its frame shows,
+ * and so does one that is text again once that block goes (5.1). before, after: the frames' columns under the pipeline
+ * replaced and the dataset's own.
  */
 export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
   const own = datasetOf(project, dataset);

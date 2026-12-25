@@ -765,7 +765,7 @@ th > .su-name {
 .cl-label {
   font-weight: 600;
   color: var(--ink-2);
-  min-width: 56px;
+  min-width: 64px;
 }
 .cl-value {
   width: 140px;
