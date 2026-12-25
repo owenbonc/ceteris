@@ -28,6 +28,7 @@ from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, listed, mde_form, product_of, standardized
+from .regression.iv import WEAK
 from .regression.panel import SELF_FIT
 from .regression.wald import (
     BLOCK_ROWS,
@@ -80,7 +81,7 @@ _CONSTANTS = {
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
-_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "SELF_FIT": SELF_FIT}
+_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "SELF_FIT": SELF_FIT, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
@@ -532,7 +533,7 @@ def instrument_numbers(run):
     first, moved = on_instruments(run.first, count), float(fit.effects[-count:] @ fit.effects[-count:])
     first["partialR2"] = moved / (moved + float(fit.residuals @ fit.residuals))
     if "stat" in first["f"]:
-        first["weak"] = first["f"]["stat"] < 10
+        first["weak"] = first["f"]["stat"] < WEAK
     return {"firstStage": first, "reducedForm": on_instruments(run.reduced, count)}
 
 

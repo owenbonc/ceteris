@@ -20,7 +20,7 @@ import statsmodels
 from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, trended, unbalanced
 from test_io import XLS, dta, xlsx
 
-from ceteris_engine import EngineError, protocol
+from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 from ceteris_engine.regression.panel import SELF_FIT
@@ -339,6 +339,19 @@ def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
     assert ("overid: One instrument: nothing in the data can test it." in out) == (sample == "card")
     assert "overid: No overidentification test is defined here for clustered SEs." in out
     assert "endogeneity: statistic " in out
+
+
+def test_the_script_calls_an_f_of_exactly_the_rule_strong_as_the_engine_does(tmp_path, monkeypatch):
+    """The rule moved to where the model's F is, since no data promise an F of exactly 10."""
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("mroz"), {"column": "educ"}, small_sample=False)
+    spec = {"outcome": "lwage", "regressors": ["educ"], "se": "HC1"}
+    spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["fatheduc"]}
+    run = f.run(thread, "educ", spec)
+    first = f.expected[run["id"]]["result"]["firstStage"]
+    monkeypatch.setitem(export._CONSTANTS, "WEAK", first["f"]["stat"])
+    rerun = f.rerun()[1][run["id"]]["result"]["firstStage"]
+    assert (first["weak"], rerun["weak"]) == (False, False)
 
 
 def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path, wooldridge_data):

@@ -267,6 +267,13 @@ def test_weak_is_an_f_under_ten_and_not_one_just_over_it():
         assert first["firstStage"]["weak"] is weak
 
 
+def test_an_f_of_exactly_the_rule_is_not_weak(mroz, monkeypatch):
+    """The rule moved to where a model's F is, since no data promise an F of exactly 10."""
+    spec = iv_spec(["educ", *CONTROLS], PARENTS)
+    monkeypatch.setattr(iv, "WEAK", estimated(mroz, spec)["firstStage"]["f"]["stat"])
+    assert estimated(mroz, spec)["firstStage"]["weak"] is False
+
+
 # The instrument tests
 
 
@@ -673,7 +680,7 @@ def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_
     frame = mroz.assign(educ_age=mroz.educ * mroz.age, educ2=mroz.educ**2)
     recorded = [{"name": "educ_age", "inputs": ["educ", "age"]}, {"name": "educ2", "inputs": ["educ"]}]
     spec = iv_spec(["educ_age", "educ", "age"], ["motheduc"], endogenous="educ_age")
-    assert estimated(frame, spec, "educ_age", recorded=recorded)["n"] == 428
+    assert allowed(frame, spec, "educ_age", recorded=recorded)["n"] == 428
     error = refused(
         estimated, frame, iv_spec(["educ2", "educ"], ["motheduc"], endogenous="educ2"), "educ2", recorded=recorded
     )
@@ -696,10 +703,12 @@ def test_a_model_already_looked_at_is_not_judged_again(mroz):
         (["educ", "exper", "age"], ["both"], {"exper", "age", "both"}),
         (["educ", "exper", "age", "both"], ["motheduc"], {"exper", "age", "both"}),
         (["educ", "exper"], ["ones"], {"const", "ones"}),
+        (["educ", "exper", "whole"], ["motheduc"], {"educ", "exper", "whole"}),
     ],
 )
 def test_collinear_instruments_are_named_as_2sls_3s(mroz, regressors, instruments, terms):
     frame = mroz.assign(parents=mroz.motheduc + mroz.fatheduc, both=mroz.exper + mroz.age, ones=1.0)
+    frame = frame.assign(whole=mroz.educ + mroz.exper)
     error = refused(estimated, frame, iv_spec(regressors, instruments), recorded=[])
     assert (error.kind, set(error.fields["terms"])) == ("collinear", terms)
     assert "2SLS.3" in error.message
@@ -716,6 +725,18 @@ def test_instruments_that_do_not_move_the_regressor_or_fit_it_exactly_are_refuse
     exact = frame.assign(b=frame.x - frame.a)
     error = refused(estimated, exact, iv_spec(["x"], ["a", "b"], endogenous="x", outcome="y"), "x", {}, [])
     assert error.kind == "bad-request" and "there is no first stage to show" in error.message
+
+
+def test_an_instrument_that_moves_nothing_is_refused_beside_near_copies_whose_rounding_looks_like_a_move():
+    """z and x share only w's gap to its copy, so with both in z moves x by exactly nothing, and rounding by up to the
+    condition number times a double's precision."""
+    signs = np.tile([[1.0, 1, -1, -1], [1, -1, 1, -1]], 10)
+    for seed in range(10):
+        w, gap, p, q = np.round(np.random.default_rng(seed).normal(size=(4, 10)) * 1024).repeat(4, axis=1) / 1024
+        frame = pd.DataFrame({"w": w, "copy": w + 2.0**-18 * gap, "x": gap + p * signs[0], "z": gap + q * signs[1]})
+        frame["y"] = np.random.default_rng(seed).normal(size=40)
+        spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
+        assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
 
 
 def test_too_few_rows_for_the_first_stage_are_refused_by_its_own_count(mroz):
