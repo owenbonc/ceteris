@@ -28,6 +28,8 @@
 body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: break-word; }
 /* Only the columns that hold names may break inside a word, so the short columns keep theirs whole. */
 .tbl th[scope='row'], .rep-names { overflow-wrap: anywhere; }
+/* Room for a test's name, so only a long name breaks. */
+.rep-names { min-width: 10ch; }
 h1 { font-size: var(--text-headline); margin: 0; }
 h2 { font-size: var(--text-title); margin: var(--space-6) 0 var(--space-2); }
 h3 { font-size: var(--text-lg); margin: 0 0 var(--space-1); }

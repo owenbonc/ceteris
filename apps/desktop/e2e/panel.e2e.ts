@@ -272,4 +272,18 @@ test('the report names the panel, each model’s estimator and both Hausman test
   await shoot('10-report-hausman');
   await page.locator('.rep-models-table').scrollIntoViewIfNeeded();
   await shoot('10-report-models');
+  // The tests' names keep their words whole in the narrow window.
+  await page.setViewportSize({ width: 1024, height: 700 });
+  expect(
+    await page.locator('.rep-models-table td.rep-names').filter({ hasText: 'Hausman' }).first().evaluate((cell) => {
+      const { document } = globalThis as unknown as { document: { createRange(): { setStart(node: unknown, at: number): void; setEnd(node: unknown, at: number): void; getClientRects(): { length: number } } } };
+      const text = (cell as unknown as { firstChild: { data: string } }).firstChild;
+      const range = document.createRange();
+      const at = text.data.indexOf('Hausman');
+      range.setStart(text, at);
+      range.setEnd(text, at + 'Hausman'.length);
+      return range.getClientRects().length;
+    }),
+  ).toBe(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
 });
