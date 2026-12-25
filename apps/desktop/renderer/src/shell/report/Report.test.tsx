@@ -236,7 +236,7 @@ async function ready(): Promise<string> {
   return threadId;
 }
 
-const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' = 'HC1') =>
+const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' | 'HC3' = 'HC1') =>
   (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, parentId)).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
@@ -648,6 +648,43 @@ describe('Report', () => {
     }
   });
 
+  test('a row HC3 judges, and the locked result, print HC3’s p, the one Holds rests on; a row its own SEs judge prints its own alone (5.8)', async () => {
+    small = true;
+    const threadId = await ready();
+    // HC2's own p is above 0.05 where HC3 is significant, so its own p alone would stand beside a verdict it didn't give.
+    const main = await run(threadId, ['educ', 'exper'], undefined, 'HC2');
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, ['educ'], main, 'HC2'));
+    await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, 'HC0'));
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const heads = within(section).getAllByRole('columnheader').map((h) => h.textContent);
+    // The interval's heading spans two cells, and the row's name is a heading of its own.
+    const at = heads.indexOf('HC3 p');
+    const cells = within(section).getAllByRole('row').slice(1).map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent));
+    expect(cells.map((c) => [c[0], c[3], c[at], c.at(-1)])).toEqual([
+      ['HC2', formatP(0.0633), formatP(HC3.p), ''],
+      ['HC2', formatP(0.0633), formatP(HC3.p), 'Holds'],
+      ['HC0', formatP(0.0222), '', 'Holds'],
+    ]);
+    expect(within(section).getByText('HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.')).toBeTruthy();
+  });
+
+  test.each([
+    ['outside a small-sample estimand', false, 'HC1'],
+    ['when the locked model’s own SEs are HC3', true, 'HC3'],
+  ] as const)('no HC3 p column %s: each row’s own p is the one that judges it', async (_, smallSample, se) => {
+    small = smallSample;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper'], undefined, se);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, ['educ'], main, se));
+    await report(threadId);
+    const section = within(screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement);
+    expect(section.queryByRole('columnheader', { name: 'HC3 p' })).toBeNull();
+    expect(section.queryByText(/^HC3 p judges/)).toBeNull();
+  });
+
   test('P2.1: the robustness summary and each row’s mark follow the row’s own verdict in a small-sample estimand, not HC3’s', async () => {
     small = true;
     const threadId = await ready();
@@ -666,7 +703,7 @@ describe('Report', () => {
     ['a row its own SEs judge', {}, { classical: 'no HC3 SE here' }, ['Holds', 'Holds'], []],
     ['such a row without its own SE either', { classical: 'no classical SE here' }, { classical: 'no HC3 SE here' }, ['Can’t be tested', 'Holds'], ['Run 2: SE: classical: no classical SE here']],
     ['the locked result', {}, { HC1: 'no HC3 SE here' }, ['', ''], ['Main result (locked): no HC3 SE here']],
-  ])('with no HC3 column, the robustness table says why HC3’s SE can’t be given only where it keeps a row from being tested: %s (5.8)', async (_, own, hc3, marks, reasons) => {
+  ])('the robustness table says why HC3’s p can’t be given only where HC3 judges: %s (5.8)', async (_, own, hc3, marks, reasons) => {
     small = true;
     noSe = own;
     noHc3 = hc3;
@@ -694,7 +731,8 @@ describe('Report', () => {
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
     const mark = within(section).getAllByRole('row').at(-1)?.querySelector('td:last-child');
     expect(mark?.textContent).toBe('Can’t be tested');
-    expect(document.getElementById(mark?.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Run 2: Without exper: no HC3 SE here');
+    const why = within(section).getByText('can’t be given').closest('td');
+    expect(document.getElementById(why?.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Run 2: Without exper: no HC3 SE here');
     expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
   });
 

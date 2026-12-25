@@ -7,6 +7,11 @@ export const cx = (...names: (string | false | null | undefined)[]) => names.fil
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
 
+/** Escape closes a tooltip and still reaches the dialog it shows in, which closes in the same press (5.6). */
+const letEscapeThrough = (_: boolean, details: Tooltip.Root.ChangeEventDetails) => {
+  if (details.reason === 'escape-key') details.allowPropagation();
+};
+
 function TipPopup({ side = 'bottom', children }: { side?: Side; children: ReactNode }) {
   return (
     <Tooltip.Portal>
@@ -20,7 +25,7 @@ function TipPopup({ side = 'bottom', children }: { side?: Side; children: ReactN
 /** A tooltip on any trigger: hover after a short wait, keyboard focus at once; once one shows, the next shows instantly. */
 export function Tip({ label, side, children }: { label: ReactNode; side?: Side; children: ReactElement }) {
   return (
-    <Tooltip.Root>
+    <Tooltip.Root onOpenChange={letEscapeThrough}>
       <Tooltip.Trigger render={children} />
       <TipPopup side={side}>{label}</TipPopup>
     </Tooltip.Root>
@@ -61,7 +66,7 @@ type IconButtonProps = Omit<ComponentProps<'button'>, 'children' | 'aria-label'>
 
 export function IconButton({ label, icon, size = 'md', look = 'plain', side, render, className, ...rest }: IconButtonProps) {
   return (
-    <Tooltip.Root>
+    <Tooltip.Root onOpenChange={letEscapeThrough}>
       <Tooltip.Trigger {...rest} render={render} aria-label={label} className={cx('ib', `ib-${size}`, `ib-${look}`, className)}>
         <Icon name={icon} small={size === 'sm'} />
       </Tooltip.Trigger>
