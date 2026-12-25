@@ -118,7 +118,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       tested.push(payload.test);
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     case 'helper':
-      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], conclusion: { significant: true, borderline: false } }, ...square };
+      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
       return { script: '# analysis\n' };
     default:
@@ -1004,7 +1004,7 @@ describe('Report', () => {
 
   test('beside a square the found sign, its row and the chance line follow the effect at the mean, not the coefficient at 0 (5.7, 5.10)', async () => {
     const turningPoint = { estimate: 10, se: 1, ci: [8, 12] };
-    square = { turningPoint, marginal: { estimate: -0.0456, se: 0.0401, t: -1.137, p: 0.2561, ci: [-0.1244, 0.0332], conclusion: { significant: false, borderline: false } } };
+    square = { turningPoint, marginal: { estimate: -0.0456, se: 0.0401, t: -1.137, p: 0.2561, ci: [-0.1244, 0.0332], ownSignificant: false, conclusion: { significant: false, borderline: false } } };
     const first = await ready();
     const asked = project().threads[0]?.estimand;
     if (!asked) throw new Error('No estimand.');

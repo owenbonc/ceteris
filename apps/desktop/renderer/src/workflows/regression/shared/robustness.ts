@@ -1,45 +1,77 @@
-// The robustness table's opening line (5.8), which Robustness and the Report share: how many rows keep the main
-// result's sign and its significance at 5 percent, as the engine concludes them. A count of signs and conclusions, not a statistic.
+// The robustness table's opening line and what its rows are judged by (5.8), which Robustness and the Report share: how
+// many rows keep the sign and the significance at 5 percent of the main result's reading, as the engine concludes them.
+// A count of signs and conclusions, not a statistic.
 import type { CoefView, ModelSpec, Project, Run } from '@ceteris/contracts';
 import { runName } from '@ceteris/project';
+import { saidOf, type Read } from './verdict';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
 
-/** A model's variable of interest with the SE type it was estimated under. */
-export type Judged = { coef: ShownCoef; se: ModelSpec['se'] };
+/** What a model is judged by, the SE type it was estimated under beside it. */
+export type Judged = {
+  se: ModelSpec['se'];
+  /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it. */
+  reads: Read[];
+  refused?: string;
+  /** The same per 1 percent, where the variable of interest alone is logged. */
+  perPercent?: Read[];
+};
 
 /**
  * HC3's column where the main result's or a row's verdict rests on it, not on the p of its own column, or why the data
  * can't give it there. undefined under another SE type than the main result's, beside no HC3, or with no own SE and so no verdict.
  */
-export function judgingHc3({ coef, se }: Judged, mainSe: ModelSpec['se']): ShownCoef['hc3'] {
-  if (se !== mainSe || se === 'HC3' || !coef.hc3) return undefined;
-  return 'conclusion' in coef || 'unavailable' in coef.hc3 ? coef.hc3 : undefined;
+export function judgingHc3(effect: Read['effect'], se: ModelSpec['se'], mainSe: ModelSpec['se']): Read['effect']['hc3'] {
+  if (se !== mainSe || se === 'HC3' || !effect.hc3) return undefined;
+  return 'conclusion' in effect || 'unavailable' in effect.hc3 ? effect.hc3 : undefined;
 }
 
-/** holds: each row's answer, null where the data can't give its significance; absent when they can't give the main result's. */
-export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean | null)[] };
+/** The main result's effects that a row's is held against: the one read at the same value, else each of them. */
+export function against(main: Read[], { where }: Read): Read[] {
+  const same = main.filter((read) => read.where === where);
+  return same.length > 0 ? same : main;
+}
+
+/** The models in one unit, per 1 percent once one is read so, and what each line says of where it is read, nothing where every one is its coefficient. */
+export function asTable<J extends Judged | null>(models: J[]): { models: J[]; whereOf: (read: Read) => string } {
+  const placed = models.some((model) => model?.reads.some(({ where }) => where !== ''));
+  const percent = placed && models.some((model) => model?.perPercent?.some(({ where }) => where !== ''));
+  return {
+    models: percent ? models.map((model) => (model?.perPercent ? { ...model, reads: model.perPercent } : model)) : models,
+    whereOf: ({ where }) => (placed ? `${percent ? 'per 1%, ' : ''}${where || 'the same at every value'}` : ''),
+  };
+}
+
+/** holds: each row's answer for each of its effects, null where the data can't give its significance; absent when they can't give the main result's. */
+export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean | null)[][] };
 
 /**
- * The summary of the main result's variable of interest against each row's, or null with no rows yet. A row under
- * another SE type is there to show what that type says, so its own p judges it, never HC3's, given or not (rule 10's one
- * exception). alone: the reading is of another size than the coefficient the rows are judged by, which the line then says.
+ * The summary of the main result's reading against each row's, or null with no rows yet. A row under another SE type is
+ * there to show what that type says, so its own p judges it, never HC3's, given or not (rule 10's one exception).
  */
-export function robustnessSummary(main: Judged, rows: Judged[], alone = false): RobustnessSummary | null {
+export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSummary | null {
   if (rows.length === 0) return null;
-  if (!('conclusion' in main.coef)) return { lead: `${alone ? 'The main result’s coefficient alone' : 'The main result'} can’t be tested,`, rest: 'so there is no count of the alternatives it holds in' };
-  const { significant } = main.coef.conclusion;
-  const holds = rows.map(({ coef, se }) => {
-    const own = 'ownSignificant' in coef ? coef.ownSignificant : null;
-    const concluded = 'conclusion' in coef ? coef.conclusion.significant : null;
-    const verdict = se === main.se ? concluded : own;
-    return verdict === null ? null : Math.sign(coef.estimate) === Math.sign(main.coef.estimate) && verdict === significant;
-  });
-  const held = holds.filter(Boolean).length;
-  const untested = holds.filter((h) => h === null).length;
+  const verdict = ({ effect }: Read, se: ModelSpec['se']) => {
+    if (se !== main.se) return 'ownSignificant' in effect ? effect.ownSignificant : null;
+    return 'conclusion' in effect ? effect.conclusion.significant : null;
+  };
+  if (main.reads.length === 0 || main.reads.some((read) => verdict(read, main.se) === null))
+    return { lead: 'The main result can’t be tested,', rest: 'so there is no count of the alternatives it holds in' };
+  const holds = rows.map(({ reads, se }) =>
+    reads.length === 0
+      ? [null]
+      : reads.map((read) => {
+          const found = verdict(read, se);
+          return found === null ? null : against(main.reads, read).every((claim) => Math.sign(claim.effect.estimate) === Math.sign(read.effect.estimate) && verdict(claim, main.se) === found);
+        }),
+  );
+  const held = holds.filter((row) => row.every(Boolean)).length;
+  const untested = holds.filter((row) => row.includes(null) && !row.includes(false)).length;
+  const sign = saidOf(main.reads, ({ effect }) => (effect.estimate === 0 ? 'zero too' : 'same sign'));
+  const significance = saidOf(main.reads, (read) => `${verdict(read, main.se) ? '' : 'not '}significant at 5%`);
   return {
-    lead: `${alone ? 'The coefficient alone holds' : 'Holds'} in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
-    rest: `${main.coef.estimate === 0 ? 'zero too' : 'same sign'}, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
+    lead: `Holds in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
+    rest: `${sign}, ${significance}${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
     holds,
   };
 }

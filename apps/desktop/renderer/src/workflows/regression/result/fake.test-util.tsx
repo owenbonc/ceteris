@@ -207,12 +207,12 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           kind: 'average',
           form: 'log-level',
           at: state.averages,
-          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
+          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], ownSignificant: false, conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
         };
       return {
         kind: 'logs',
         form: 'log-level',
-        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], conclusion: { significant: true, borderline: false } },
+        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], ownSignificant: true, conclusion: { significant: true, borderline: false } },
         ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
     }

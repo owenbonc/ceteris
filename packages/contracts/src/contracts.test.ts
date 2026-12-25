@@ -344,7 +344,7 @@ describe('engine messages', () => {
   it('takes a quadratic’s turning point with the share of rows past it, or why there is none, and its marginal effect either way', () => {
     const reading = { estimate: 0.02, se: 0.004, ci: [0.01, 0.03] };
     const none = { unavailable: 'The coefficient on expersq is 0.' };
-    const marginal = { ...reading, t: 5, p: 0.0001, conclusion: { significant: true, borderline: false } };
+    const marginal = { ...reading, t: 5, p: 0.0001, ownSignificant: true, conclusion: { significant: true, borderline: false } };
     const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal, ...rest }).success;
     expect(takes({ turningPoint: reading, sharePast: 0.4 })).toBe(true);
     expect(takes({ turningPoint: { estimate: 24.4, ...none }, sharePast: 0.4 })).toBe(true);

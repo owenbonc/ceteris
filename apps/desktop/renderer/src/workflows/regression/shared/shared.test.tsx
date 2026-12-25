@@ -506,7 +506,7 @@ describe('TestBuilder', () => {
 describe('Helpers', () => {
   const ci = { se: 0.5, ci: [1, 3] as [number, number] };
   // A combination of coefficients carries its own t, p and conclusion.
-  const told = { ...ci, t: 4, p: 0.0001, conclusion: { significant: true, borderline: false } };
+  const told = { ...ci, t: 4, p: 0.0001, ownSignificant: true, conclusion: { significant: true, borderline: false } };
   const logs = (term: string): HelperItem => ({
     request: { kind: 'logs', term },
     view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...told }, exact: { estimate: 2.716, ...ci } },
@@ -721,7 +721,7 @@ describe('Helpers', () => {
   });
 
   test('P2.1: a product of two 0/1 variables of interest has one row, the extra gap in the outcome’s own units', () => {
-    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, t: -4.2, p: 0.0001, ci: [-0.442, -0.159], conclusion: { significant: true, borderline: false } } } }], {
+    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, t: -4.2, p: 0.0001, ci: [-0.442, -0.159], ownSignificant: true, conclusion: { significant: true, borderline: false } } } }], {
       binary: new Set(['female', 'married', 'female_married']),
     });
     expect(rowsOf(document.body).slice(1)).toEqual([['Gap between married = 1 and married = 0, at female = 1 against female = 0', '−0.301', '0.072', '−0.442', '−0.159']]);
