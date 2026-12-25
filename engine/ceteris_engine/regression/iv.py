@@ -192,7 +192,7 @@ def _overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     model = _model(frame, spec)
     statistic = overidentified(model.fit.model, model.first.classical, count)
     if statistic is None:
-        raise EngineError("no-test", no_f("overid", spec["se"]))
+        raise EngineError("no-test", no_f("overid", model.fit.model))
     p = float(stats.chi2.sf(statistic, count - 1))
     verdict = conclusion(p, None, spec["se"])
     return {

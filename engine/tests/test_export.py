@@ -342,18 +342,27 @@ def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
 
 
 def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path, wooldridge_data):
-    """Three instruments that vary in the same two clusters only, and too few rows for the endogeneity
-    test, and an instrument beside a near copy of itself."""
+    """Three instruments that vary in the same two clusters only, four with four clusters, too few rows for the
+    endogeneity test, an instrument beside a near copy of itself, and one that hardly moves the regressor."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("mroz").dropna(subset=["lwage"]).reset_index(drop=True)
     noise = np.random.default_rng(8).normal(size=(2, len(frame)))
     here = frame.index % 40 < 2
     made = {"a": here * noise[0], "b": here * noise[1], "c": here * noise[0] * noise[1], "firm": frame.index % 40}
+    left = noise[1] - np.polyval(np.polyfit(noise[0], noise[1], 1), noise[0])
+    made |= {"four": frame.index % 4, "dead": noise[0], "still": left + 1e-11 * noise[0]}
     whole = f.dataset("few.csv", "csv", frame.assign(**made).to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ"], "se": "cluster", "clusterBy": "firm"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["a", "b", "c"]}
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec)
     assert "weak" not in f.expected[run["id"]]["result"]["firstStage"]
+    four = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc", "fatheduc", "huseduc", "city"]}
+    f.run(
+        f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec | {"clusterBy": "four", "estimator": four}
+    )
+    dead = {"outcome": "lwage", "regressors": ["still"], "se": "HC1"}
+    dead["estimator"] = {"kind": "2sls", "endogenous": "still", "instruments": ["dead"]}
+    f.run(f.thread(whole, {"column": "still"}, small_sample=False), "still", dead)
     rows = f.dataset("rows.csv", "csv", wooldridge_data("mroz").iloc[20:24].to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
@@ -365,6 +374,8 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     check(f)
     out = printed(f)
     assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
+    assert "const, still: There is no HC1 SE, because " in out
+    assert "or the instruments hardly move the regressor they are for." in out
     assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them together" in out
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 

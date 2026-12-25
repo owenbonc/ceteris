@@ -37,6 +37,7 @@ from .regression.wald import (
     REFIT,
     TERMS,
     Ols,
+    almost_a_copy,
     clear_powers,
     combined,
     corrected,
@@ -84,8 +85,8 @@ _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": s
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
 _RULE += [sound, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued]
-_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
-_RULE += [collinear_sets, listed]
+_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, almost_a_copy, no_f, no_se]
+_RULE += [standardized, collinear_sets, listed]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -391,7 +392,7 @@ def wald_or_why(fit, matrix, values=None, test="joint"):
     if f is None:
         few = too_few_clusters(fit, matrix)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit.se, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, few)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
@@ -437,7 +438,7 @@ def columns(fit):
     return [
         {"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]}
         if told
-        else {"unavailable": no_se(fit.se)}
+        else {"unavailable": no_se(fit)}
         for told, se, t, p, a, b in rows
     ]
 
@@ -476,7 +477,7 @@ def mde(run, focus, unit, held):
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
-        return {"unavailable": no_se(under.se)}
+        return {"unavailable": no_se(under)}
     se = float(se)
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
@@ -623,7 +624,7 @@ def overid(run):
         raise NoTest("No overidentification test is defined here for clustered SEs.")
     statistic = overidentified(run.model, run.first.classical, spare + 1)
     if statistic is None:
-        raise NoTest(no_f("overid", run.se))
+        raise NoTest(no_f("overid", run.model))
     return {"test": "overid", "statistic": statistic, "df": [spare], "p": float(stats.chi2.sf(statistic, spare))}
 
 
@@ -693,7 +694,7 @@ def linear(run, combination, value, direction=None):
     def t(fit, one_sided):
         (gap,), (se,), (given,) = combined(fit, rows, values)
         if not given:
-            raise NoTest(no_se(fit.se))
+            raise NoTest(no_se(fit))
         statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:

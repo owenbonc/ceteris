@@ -271,7 +271,7 @@ def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, 
     if f is None:
         few = too_few_clusters(fit, restrictions)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit.se, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, few)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 
@@ -344,7 +344,7 @@ def _columns(fit: Ols) -> list[dict]:
     t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
     rows = zip(given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
     return [
-        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit.se)}
+        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit)}
         for told, se, t, p, ci in rows
     ]
 
@@ -451,7 +451,7 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
     _, (se,), (given,) = combined(fit, np.array([list(weights.values())]))
     if not given:
-        return {"unavailable": no_se(fit.se)}
+        return {"unavailable": no_se(fit)}
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:

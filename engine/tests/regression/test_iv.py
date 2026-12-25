@@ -444,13 +444,19 @@ def near_copies(seed: int, control: float, level: float, moves: float, instrumen
     return pd.DataFrame({"z": z, "z2": z2, "w": w, "w2": w2, "x": x, "y": y})
 
 
+def dot(a: list[Fraction], b: list[Fraction]) -> Fraction:
+    return sum(p * q for p, q in zip(a, b, strict=True))
+
+
+def centred(a: list[Fraction]) -> list[Fraction]:
+    mean = sum(a) / len(a)
+    return [value - mean for value in a]
+
+
 def test_sargans_statistic_on_near_copies_is_the_exact_one():
     """Against rational arithmetic, which rounds nothing."""
     frame = near_copies(1470, 1e-6, 1e6, 3e-6, 3e-7)
     columns = {name: [Fraction(value) for value in frame[name]] for name in frame}
-
-    def dot(a, b):
-        return sum(p * q for p, q in zip(a, b, strict=True))
 
     def rest(a, basis):
         for b in basis:
@@ -485,6 +491,43 @@ def test_endogeneity_says_why_when_the_first_stages_residual_completes_the_outco
     frame = pd.DataFrame({"x": x, "z": z, "y": x + sm.OLS(x, on).fit().resid})
     error = refused(ran, frame, iv_spec(["x"], ["z"], se, endogenous="x", outcome="y"), "endogeneity")
     assert error.kind == "no-test" and "first stage's residual varies too little" in error.message
+
+
+def exact_ses(frame: pd.DataFrame) -> dict[str, float]:
+    """The classical and HC1 SEs of x's slope with z its instrument, y the outcome and no control, in rational
+    arithmetic until the root."""
+    x, z, y = (centred([Fraction(value) for value in frame[name]]) for name in "xzy")
+    moved, n = dot(z, x), len(frame)
+    slope = dot(z, y) / moved
+    left = [b - slope * a for a, b in zip(x, y, strict=True)]
+    variances = {
+        "classical": dot(left, left) / (n - 2) * dot(z, z) / moved**2,
+        "HC1": Fraction(n, n - 2) * sum(a * a * u * u for a, u in zip(z, left, strict=True)) / moved**2,
+    }
+    return {se: float(variance) ** 0.5 for se, variance in variances.items()}
+
+
+def test_an_se_beside_a_first_stage_next_to_nothing_is_the_exact_one_or_left_out_with_its_reason():
+    """The instrument moves x by a tenth to a trillionth of the rest of it: under a billionth, rounding shows."""
+    for seed in range(40):
+        z, v, u = np.random.default_rng(seed).normal(size=(3, 50))
+        on = sm.add_constant(z)
+        v = v - on @ np.linalg.lstsq(on, v)[0]
+        for tenths in range(1, 13):
+            x = v + 10.0**-tenths * z
+            frame = pd.DataFrame({"x": x, "z": z, "y": 1 + 0.5 * x + 0.6 * v + u})
+            exact = exact_ses(frame)
+            for se in ("classical", "HC1"):
+                result = allowed(frame, iv_spec(["x"], ["z"], se, endogenous="x", outcome="y"), "x", {}, [])
+                slope = result["by"]["x"]
+                if tenths < 8:
+                    assert "se" in slope, (seed, tenths)
+                if tenths > 9:
+                    assert "se" not in slope, (seed, tenths)
+                    left_out = [slope["unavailable"], result["mde"]["unavailable"], result["f"]["unavailable"]]
+                    assert all("the instruments hardly move the regressor they are for" in why for why in left_out)
+                else:
+                    assert slope.get("se", exact[se]) == pytest.approx(exact[se], rel=1e-6, abs=0), (seed, tenths)
 
 
 # Refusals

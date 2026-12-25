@@ -80,7 +80,7 @@ class Ols(NamedTuple):
     effects: np.ndarray  # y's coefficients on the basis
     residuals: np.ndarray
     leverage: np.ndarray
-    estimator: str = "ols"  # or "fe" or "re", whose y and x are panel_ols's transform of the data
+    estimator: str = "ols"  # or "2sls", or "fe" or "re", whose y and x are panel_ols's transform of the data
 
     @property
     def left(self) -> int:
@@ -107,9 +107,10 @@ class Ols(NamedTuple):
     @property
     def rounding(self) -> float:
         """About how far rounding moves a length taken from this fit as first computed: a double's precision, times the
-        regressors' condition number, times the outcome's length. What solves for a coefficient keeps that much when
-        corrected has taken the basis's own out."""
-        return float(np.finfo(float).eps * self.condition * self.length)
+        regressors' condition number, times the outcome's length, or the residuals' where 2SLS's are longer, as beside
+        weak instruments. What solves for a coefficient keeps that much when corrected has taken the basis's own
+        out."""
+        return float(np.finfo(float).eps * self.condition * max(self.length, np.linalg.norm(self.residuals)))
 
     @property
     def r2(self) -> float:
@@ -287,6 +288,7 @@ def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instrumen
         effects=turn.T @ np.append(effects[:others], slope * size),
         residuals=left - slope * first.residuals + added @ (effects[-instruments:] - slope * moves),
         leverage=(basis**2).sum(axis=1),
+        estimator="2sls",
     )
 
 
@@ -684,9 +686,15 @@ def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
     )
 
 
-def no_f(test: str, se: str, few: bool = False) -> str:
-    """Why a test has no F under these SEs, for the user. few: the clusters are too few for it."""
-    name = "clustered" if se == "cluster" else se
+def almost_a_copy(fit: Ols, what: str) -> str:
+    """The example of rounding that hides an SE or an F, by what is almost a copy."""
+    hardly = ", or the instruments hardly move the regressor they are for" if fit.estimator == "2sls" else ""
+    return f"{what} is almost an exact combination of others{hardly}"
+
+
+def no_f(test: str, fit: Ols, few: bool = False) -> str:
+    """Why a test has no F under this fit's SEs, for the user. few: the clusters are too few for it."""
+    se, name = fit.se, "clustered" if fit.se == "cluster" else fit.se
     if few:
         too_few = "vary in too few of the clusters for"
         if test == "reset":
@@ -706,15 +714,15 @@ def no_f(test: str, se: str, few: bool = False) -> str:
         )
     if test == "overid":
         return (
-            "The outcome or the instruments vary too little to test whether the instruments agree, as when one "
-            "instrument is almost an exact combination of others."
+            "The outcome or the instruments vary too little to test whether the instruments agree, as when "
+            f"{almost_a_copy(fit, 'one instrument')}."
         )
     if test == "endogeneity":
         return (
             f"The outcome or the first stage's residual varies too little for {name} SEs to test whether OLS and 2SLS "
             "differ, as when the instruments hardly move the regressor or the model then fits the outcome exactly."
         )
-    example, far = "one term is almost an exact combination of others", ""
+    example, far = almost_a_copy(fit, "one term"), ""
     if se != "classical":
         example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
     if se in ("HC2", "HC3"):
@@ -728,9 +736,9 @@ def no_f(test: str, se: str, few: bool = False) -> str:
     return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."
 
 
-def no_se(se: str) -> str:
-    """Why an estimate has no SE under these SEs, nor the t, p and interval made from it, for the user."""
-    others = "a term is almost an exact combination of others"
+def no_se(fit: Ols) -> str:
+    """Why an estimate has no SE under this fit's SEs, nor the t, p and interval made from it, for the user."""
+    se, others = fit.se, almost_a_copy(fit, "a term")
     if se == "classical":
         return f"There is no classical SE, because {others}."
     typo = "a few rows hold a typo many orders of magnitude out"
