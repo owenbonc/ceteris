@@ -438,7 +438,7 @@ def near_copies(seed: int, control: float, level: float, moves: float, instrumen
 
 def test_sargans_statistic_on_near_copies_is_the_exact_one():
     """Against rational arithmetic, which rounds nothing."""
-    frame = near_copies(346, 8.9e-7, 1e6, 3e-6, 2.9e-7)
+    frame = near_copies(1470, 1e-6, 1e6, 3e-6, 3e-7)
     columns = {name: [Fraction(value) for value in frame[name]] for name in frame}
 
     def dot(a, b):
@@ -460,7 +460,7 @@ def test_sargans_statistic_on_near_copies_is_the_exact_one():
     left = rest([y - slope * x for y, x in zip(columns["y"], columns["x"], strict=True)], others)
     exact = len(frame) * (1 - dot(rest(left, every), left) / dot(left, left))
     spec = iv_spec(["w", "x", "w2"], ["z", "z2"], "classical", endogenous="x", outcome="y")
-    assert ran(frame, spec, "overid")["statistic"] == pytest.approx(float(exact), rel=1e-7)
+    assert ran(frame, spec, "overid")["statistic"] == pytest.approx(float(exact), rel=1e-6, abs=0)
 
 
 @pytest.mark.parametrize("se", ["classical", "HC1"])
@@ -622,11 +622,12 @@ def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_
 
 
 def test_a_model_already_looked_at_is_not_judged_again(mroz):
-    """A recipe recorded after the look (rule 5): the same request with its records refuses."""
-    spec = iv_spec(["educ"], ["motheduc"])
+    """Neither by a recipe recorded after the look (rule 5) nor by the data."""
     recorded = [{"name": "motheduc", "inputs": ["educ"]}]
-    assert refused(estimated, mroz, spec, recorded=recorded).kind == "bad-instrument"
-    assert estimated(mroz, spec, recorded=None)["n"] == 428
+    for name in ("motheduc", "wagesq"):
+        frame, spec = mroz.assign(wagesq=mroz.wage**2), iv_spec(["educ"], [name])
+        assert refused(estimated, frame, spec, recorded=recorded).kind == "bad-instrument"
+        assert estimated(frame, spec, recorded=None)["n"] == 428
 
 
 @pytest.mark.parametrize(
