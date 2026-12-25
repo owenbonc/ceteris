@@ -40,14 +40,17 @@ def design(seed: int, near: float) -> pd.DataFrame:
     return frame
 
 
+def applied(dataset: str, clean: list = (), terms: list = ()) -> str:
+    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": list(clean), "terms": list(terms)})
+
+
 def loaded(frame: pd.DataFrame, clean: list = (), power: int = 2) -> dict:
     """The key of the frame loaded from its CSV, cleaned, with a raised to power as the term "power"."""
     meta = json.loads(ask("loadDataset", {"name": "f.csv", "format": "csv"}, frame.to_csv(index=False).encode()))
     term = {"id": "t", "name": "power", "kind": "power", "inputs": ["a"], "params": {"power": power}}
-    built = json.loads(
-        ask("applyPipeline", {"dataset": meta["result"]["hash"], "clean": list(clean), "terms": [term]})
-    )["result"]
-    return {"dataset": meta["result"]["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+    dataset = meta["result"]["hash"]
+    built = json.loads(applied(dataset, clean, [term]))["result"]
+    return {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
 
 
 def models(frame: pd.DataFrame) -> list[tuple[dict, dict]]:
@@ -136,7 +139,7 @@ def test_a_file_read_or_data_cleaned_lets_the_fit_go():
     for step in (
         lambda: ask("loadDataset", {"name": "f.csv", "format": "csv"}, b"p,q\n1,2\n"),
         lambda: ask("loadSample", {"name": "wage1"}),
-        lambda: ask("applyPipeline", {"dataset": model[0]["dataset"], "clean": [], "terms": []}),
+        lambda: applied(model[0]["dataset"]),
     ):
         request(model, KINDS[1])
         assert estimate._kept

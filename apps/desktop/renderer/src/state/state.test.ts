@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
 import { columnName, confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
@@ -39,9 +40,9 @@ function fakeEngine() {
         return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' }, loadMs: 1 };
       case 'loadDataset':
         if (payload.name === 'broken.csv') throw new Error('broken.csv is unreadable.');
-        return { name: payload.name, format: payload.format, rows: 1, hash: file, columns };
+        return { name: payload.name, format: payload.format, rows: 1, hash: file, reading: { ...READING, firstRow: (payload.firstRow as number | null) ?? 2 }, columns };
       case 'loadSample':
-        return { meta: { name: 'WAGE1', format: 'sample', rows: 1, hash: sample, columns }, bytes };
+        return { meta: { name: 'WAGE1', format: 'sample', rows: 1, hash: sample, reading: READING, columns }, bytes };
       case 'rows': {
         const { pipeline } = payload.key as { pipeline: string };
         if (frames && !frames.includes(pipeline)) throw new EngineError({ kind: 'missing-pipeline', message: 'The engine no longer holds this cleaned data.' });
@@ -51,7 +52,7 @@ function fakeEngine() {
         return { share: payload.a === file ? 0.94 : 0.5 };
       case 'applyPipeline':
         frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
-        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns: types(payload.clean as CleanBlock[]) }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
+        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, reading: READING, columns: types(payload.clean as CleanBlock[]) }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
@@ -63,7 +64,7 @@ function fakeEngine() {
       case 'runTest': {
         const test = payload.test as TestRequest;
         const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
-        return payload.smallSample ? { ...result, hc3: { statistic: 1000, p: 1000 } } : result;
+        return payload.smallSample ? { ...result, hc3: { statistic: 1000, df: [2, 520], p: 1000 } } : result;
       }
       case 'helper':
         return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
@@ -447,7 +448,7 @@ describe('an engine that gives no answer', () => {
       sent.push(await restore.dataset(file).catch((error: unknown) => error));
     });
     await store.actions.addDataset(wage1);
-    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } };
+    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } };
     expect(sent).toEqual([again, again]);
     expect(session().project.datasets).toHaveLength(2);
     // Once added, the project's own copy is what it is sent, and the bytes aren't kept twice.
@@ -468,7 +469,7 @@ describe('an engine that gives no answer', () => {
     await vi.waitFor(() => { expect(asked).toBe(2); });
     quick.resolve(undefined);
     await vi.waitFor(() => { expect(main.sent('project:addData').at(-1)?.hash).toBe(file); });
-    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } });
+    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } });
     held();
     slow.resolve(undefined);
     await Promise.all([first, second]);
@@ -515,10 +516,45 @@ describe('starting a project', () => {
     await store.actions.addDataset(wage1);
     await store.actions.addDataset(wage1);
     expect(engine.of('compareRows')).toEqual([
-      { a: file, b: sample },
-      { a: sample, b: file },
+      { a: file, b: sample, firstRows: [2, 2] },
+      { a: sample, b: file, firstRows: [2, 2] },
     ]);
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
+  });
+
+  it('sets a first data row in turn: after a step added just before, not at all, and before a dataset is compared with it (5.1)', async () => {
+    await store.actions.start({ question: '', dataset: wage1, groupId: null });
+    await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);
+    expect(engine.of('compareRows').slice(-2)).toEqual([
+      { a: sample, b: file, firstRows: [2, 3] },
+      { a: file, b: sample, firstRows: [3, 2] },
+    ]);
+    const step = store.actions.changeClean(file, () => [{ id: 'd', enabled: true, kind: 'dropDuplicates', params: {} }]);
+    await expect(store.actions.setFirstRow(file, 4)).rejects.toThrow('Clean has a step');
+    await step;
+    expect(session().project.datasets[0]?.meta.reading.firstRow).toBe(3);
+  });
+
+  it('reads a dataset again from the first data row the user sets, and asks the engine for that reading from then on (5.1)', async () => {
+    await store.actions.start({ question: '', dataset: wage1, groupId: null });
+    await store.actions.addDataset({ sample: 'wage1' });
+    await store.actions.setFirstRow(file, 3);
+    expect(engine.of('loadDataset').at(-1)).toEqual({ name: 'wage1.csv', format: 'csv', firstRow: 3, bytes });
+    expect(engine.of('compareRows').slice(-2)).toEqual([
+      { a: file, b: sample, firstRows: [3, 2] },
+      { a: sample, b: file, firstRows: [2, 3] },
+    ]);
+    expect(session().project.datasets.map((d) => [d.meta.reading.firstRow, d.overlap])).toEqual([[3, [{ with: sample, share: 0.94, reverse: 0.5 }]], [2, []]]);
+    expect(session().log.at(-1)).toMatchObject({ type: 'datasetReread', dataset: file, firstRow: 3 });
+    expect(await restore.dataset(file)).toMatchObject({ payload: { firstRow: 3 } });
+    await store.actions.changeClean(file, () => [{ id: 'd', enabled: true, kind: 'dropDuplicates', params: {} }]);
+    expect(engine.of('applyPipeline').at(-1)).toMatchObject({ dataset: file, firstRow: 3 });
+    // The same file added again is the dataset the project has, read as the project reads it.
+    await store.actions.addDataset(wage1);
+    expect(session().project.datasets.map((d) => d.meta.reading.firstRow)).toEqual([3, 2]);
+    const asked = engine.of('loadDataset').length;
+    await expect(store.actions.setFirstRow(file, 4)).rejects.toThrow('The first data row can’t change: Clean has a step.');
+    expect(engine.of('loadDataset')).toHaveLength(asked);
   });
 
   it('drops a dataset whose file was read after another project opened, leaving that project as it was', async () => {
@@ -606,11 +642,13 @@ describe('Clean', () => {
     expect(session().project.datasets[0]?.clean.map((b) => b.enabled)).toEqual([false, false]);
   });
 
-  it('types a text column as numbers once Mark as missing leaves it only numbers, and back when that block goes (5.1)', async () => {
+  it.each<CleanBlock>([
+    { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['schooling'], values: ['NA'] } },
+    { id: 'm1', enabled: true, kind: 'readNumber', params: { columns: ['schooling'], decimal: ',', thousands: null, currency: false, percent: false } },
+  ])('types a text column as numbers once $kind leaves it only numbers, and back when that block goes (5.1)', async (mark) => {
     await ready();
-    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['schooling'], values: ['NA'] } };
     const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
-    const marked = (clean: CleanBlock[]) => clean.some((b) => b.enabled && b.kind === 'markMissing');
+    const marked = (clean: CleanBlock[]) => clean.some((b) => b.enabled && b.kind === mark.kind);
     engine.typesColumns((clean) => columns.map((c) => ({ name: columnName(c.name, clean), kind: c.name === 'educ' && !marked(clean) ? 'categorical' : 'numeric' })));
     const kind = () => session().project.datasets[0]?.meta.columns.find((c) => c.name === 'educ')?.kind;
     await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });
@@ -3096,13 +3134,13 @@ describe('saving and reopening', () => {
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
-    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', bytes } });
+    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', firstRow: 2, bytes } });
   });
 
   it('rebuilds any pipeline asked for this session once the engine has dropped its frame: the data as loaded and an older preview', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     engine.evicts();
-    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, clean, terms: [] });
+    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean, terms: [] });
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const asLoaded = await preview([]);
     const older = await preview([filter(0)]);
@@ -3112,8 +3150,8 @@ describe('saving and reopening', () => {
     await expect(rows(asLoaded, [0])).resolves.toMatchObject({ values: [[asLoaded.pipelineHash]] });
     await expect(rows(older)).resolves.toMatchObject({ values: [[older.pipelineHash]] });
     expect(engine.of('applyPipeline').slice(-2)).toEqual([
-      { dataset: file, clean: [], terms: [] },
-      { dataset: file, clean: [filter(0)], terms: [] },
+      { dataset: file, firstRow: 2, clean: [], terms: [] },
+      { dataset: file, firstRow: 2, clean: [filter(0)], terms: [] },
     ]);
   });
 
@@ -3122,20 +3160,20 @@ describe('saving and reopening', () => {
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const keys: FrameKey[] = [];
     for (let value = 0; value <= 48; value++) {
-      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, clean: [filter(value)], terms: [] });
+      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean: [filter(value)], terms: [] });
       keys.push({ dataset: file, pipeline: pipelineHash, recipes: recipeHash });
     }
     const [oldest, next] = keys;
     if (!oldest || !next) throw new Error('No frames were asked for.');
     await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
-    await expect(restore.pipeline(next)).resolves.toEqual({ clean: [filter(1)], terms: [] });
+    await expect(restore.pipeline(next)).resolves.toEqual({ firstRow: 2, clean: [filter(1)], terms: [] });
   });
 });
 
 type Recorded = Record<string, { result: { coefs: { hc3?: unknown }[] }; tests: unknown[] }>;
 const underRule = (recorded: Recorded[string] | undefined) => {
   expect(recorded?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
-  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, p: 1000 } }) as unknown }]);
+  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, df: [2, 520], p: 1000 } }) as unknown }]);
 };
 const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
 

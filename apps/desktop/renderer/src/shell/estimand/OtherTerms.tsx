@@ -1,7 +1,7 @@
 // The Estimand page's question about terms built from the variable of interest (5.4): what the app knows, Add a term
 // for a column it can't know, and No others, which the page needs before Model.
 import type { Dataset, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom } from '@ceteris/project';
+import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom, readAs } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
 import { actions, engine } from '../../state';
 import { Button } from '../../ui/buttons';
@@ -24,7 +24,7 @@ export type Built = { terms: BuiltTerm[] | null; error: Failure | null; pending:
  */
 export function useBuiltTerms(dataset: Dataset | undefined, focus: string | undefined): Built {
   const asking = dataset && focus !== undefined;
-  const frame = useRequest('applyPipeline', asking ? { dataset: dataset.meta.hash, clean: dataset.clean, terms: dataset.terms } : null);
+  const frame = useRequest('applyPipeline', asking ? { ...readAs(dataset.meta), clean: dataset.clean, terms: dataset.terms } : null);
   const columns = dataset ? datasetColumns(dataset, dataset.clean) : [];
   const key = asking && frame.data ? { dataset: dataset.meta.hash, pipeline: frame.data.pipelineHash, recipes: frame.data.recipeHash } : null;
   const id = key ? JSON.stringify([key, focus, columns]) : null;

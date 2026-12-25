@@ -16,7 +16,7 @@ import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
 import { Cut, Line, Name, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
-import { useDraft, usePlaceKey } from '../../ui/place';
+import { leaveDraft, useDraft, usePlaceKey } from '../../ui/place';
 import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
@@ -53,8 +53,8 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
-  const loaded = useAsLoaded(hash);
-  const current = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
+  const loaded = useAsLoaded(dataset?.meta);
+  const current = usePipeline(dataset?.meta, dataset?.clean ?? NO_TERMS, NO_TERMS);
   const health = useLatest(hash, useRequest('healthCheck', current.data && { key: current.data.key }));
   if (!session || !dataset) return null;
   const { clean } = dataset;
@@ -337,11 +337,12 @@ function findingTitle(finding: WithRows): Words {
   }
 }
 
-const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
+const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'readNumber', 'dropDuplicates', 'rename'];
 const KIND_HINTS: Record<CleanBlock['kind'], string> = {
   dropMissing: 'Drops rows missing any chosen column',
   filter: 'Keeps rows that meet a condition',
   markMissing: 'Turns codes such as −99 into missing values',
+  readNumber: 'Turns text such as 1.234,56 or 45% into numbers',
   dropDuplicates: 'Drops rows that repeat another exactly',
   rename: 'Gives a column a new name',
 };
@@ -511,16 +512,26 @@ function effectText(block: CleanBlock, effect: BlockEffect | undefined): string 
   if (!effect) return '…';
   if (block.kind === 'rename') return 'a name changes, no row or value does';
   if (block.kind === 'markMissing') return `${formatCount(effect.changed)} value${effect.changed === 1 ? '' : 's'} changed · drops ${formatCount(effect.dropped)}`;
+  if (block.kind === 'readNumber') return `${formatCount(effect.changed)} value${effect.changed === 1 ? '' : 's'} read`;
   return `drops ${formatCount(effect.dropped)}`;
 }
 
 /** A new block of the kind, with every setting still to choose. */
 function blank(kind: CleanBlock['kind']): Draft {
-  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '' };
+  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '', decimal: null, thousands: 'none', strip: [] };
 }
 
+/** Leaves a new Read as number for these columns open in the dataset's Clean, for when the user gets there from Data (5.1). */
+export function draftReadNumber(place: string, columns: string[]): void {
+  leaveDraft(place, 'editing', { fresh: 'readNumber' } satisfies Editing);
+  leaveDraft(place, 'draft', { ...blank('readNumber'), columns } satisfies Draft);
+}
+
+type NumberParams = Extract<CleanBlock, { kind: 'readNumber' }>['params'];
+type Strip = 'currency' | 'percent';
+
 /** A block being edited, with room for settings not yet complete. */
-type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string };
+type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string; decimal: NumberParams['decimal'] | null; thousands: NonNullable<NumberParams['thousands']> | 'none'; strip: Strip[] };
 
 function draftOf(block: CleanBlock): Draft {
   const base = blank(block.kind);
@@ -532,6 +543,10 @@ function draftOf(block: CleanBlock): Draft {
       return { ...base, id, enabled, column: block.params.column, op: block.params.op, value: String(block.params.value) };
     case 'markMissing':
       return { ...base, id, enabled, columns: block.params.columns, codes: typedCodes(block.params.values) };
+    case 'readNumber': {
+      const { columns, decimal, thousands, currency, percent } = block.params;
+      return { ...base, id, enabled, columns, decimal, thousands: thousands ?? 'none', strip: [...(currency ? ['currency' as const] : []), ...(percent ? ['percent' as const] : [])] };
+    }
     case 'dropDuplicates':
       return { ...base, id, enabled };
     case 'rename':
@@ -551,6 +566,12 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
       // Codes stay as typed until the block is built, so they are read by the kinds of the columns finally picked.
       const values = [...new Set(draft.codes.flatMap((code) => readCode(code, draft.columns.map(numbers))))];
       return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
+    }
+    case 'readNumber': {
+      const { columns, decimal, strip } = draft;
+      const thousands = draft.thousands === 'none' ? null : draft.thousands;
+      if (columns.length === 0 || decimal === null || decimal === thousands) return null;
+      return { id, enabled, kind: 'readNumber', params: { columns, decimal, thousands, currency: strip.includes('currency'), percent: strip.includes('percent') } };
     }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
@@ -595,12 +616,12 @@ function Editor({
   const draft = stored ?? initial;
   const above = clean.slice(0, index < 0 ? clean.length : index);
   // The columns as the blocks above leave them: their names after any Rename, and which hold numbers.
-  const before = usePipeline(meta.hash, above, NO_TERMS);
+  const before = usePipeline(meta, above, NO_TERMS);
   const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
   // On or off is the switch's to set, so a draft kept from before a switch never turns the block back.
   const made = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
   // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
-  const frame = usePipeline(meta.hash, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
+  const frame = usePipeline(meta, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
   const names = meta.columns.map((c) => columnName(c.name, above));
   const options = names.map((name) => ({ value: name, label: name }));
 
@@ -629,10 +650,11 @@ function Editor({
       actions={<IconButton icon="x" label="Close" onClick={onClose} />}
     >
       <div className="sec cl-settings">
-        {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
+        {(draft.kind === 'dropMissing' || draft.kind === 'markMissing' || draft.kind === 'readNumber') && (
           <Picks label="Columns" items={draft.columns} names={names} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
         {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.map((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
+        {draft.kind === 'readNumber' && <NumberStyle draft={draft} onChange={set} />}
         {draft.kind === 'filter' && (
           <span className="cl-line">
             <span>Keep rows where</span>
@@ -670,6 +692,55 @@ function Editor({
         frame.error && <p className="pad grid-error">{frame.error.message} <TryAgain failure={frame.error} /></p>
       )}
     </Card>
+  );
+}
+
+const DECIMALS: { value: NumberParams['decimal']; label: string }[] = [
+  { value: '.', label: 'Point, 1.5' },
+  { value: ',', label: 'Comma, 1,5' },
+];
+const THOUSANDS: { value: Draft['thousands']; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: ',', label: 'Comma, 1,234' },
+  { value: '.', label: 'Point, 1.234' },
+  { value: ' ', label: 'Space, 1 234' },
+  { value: "'", label: 'Apostrophe, 1’234' },
+];
+const STRIPS: { value: Strip; label: string }[] = [
+  { value: 'currency', label: 'a currency sign' },
+  { value: 'percent', label: 'a percent sign' },
+];
+
+/** How the chosen columns' numbers are written, which only the user can say: 1.234 is one number or another (5.2). */
+function NumberStyle({ draft, onChange }: { draft: Draft; onChange: (change: Partial<Draft>) => void }) {
+  return (
+    <>
+      <span className="cl-line">
+        <span className="small cl-label">Decimals</span>
+        {/* The mark a separator already is can't be the other. */}
+        <Select label="Decimal mark" value={draft.decimal} placeholder="Point or comma?" options={DECIMALS} onChange={(decimal) => { onChange({ decimal, ...(decimal === draft.thousands && { thousands: 'none' }) }); }} />
+      </span>
+      <span className="cl-line">
+        <span className="small cl-label">Thousands</span>
+        <Select label="Thousands separator" value={draft.thousands} options={THOUSANDS.filter((o) => o.value !== draft.decimal)} onChange={(thousands) => { onChange({ thousands }); }} />
+      </span>
+      <span className="cl-line" role="group" aria-label="Strip">
+        <span className="small cl-label">Strip</span>
+        {STRIPS.map(({ value, label }) => (
+          <label key={value} className="cl-strip">
+            <input
+              type="checkbox"
+              checked={draft.strip.includes(value)}
+              onChange={(event) => { onChange({ strip: event.currentTarget.checked ? [...draft.strip, value] : draft.strip.filter((s) => s !== value) }); }}
+            />
+            {label}
+          </label>
+        ))}
+      </span>
+      <p className="small muted">
+        {draft.strip.includes('percent') && '45% reads 45. '}If one value isn’t written this way, no value changes and the block says which.
+      </p>
+    </>
   );
 }
 

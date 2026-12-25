@@ -46,6 +46,8 @@ class _Dataset(NamedTuple):
     table: Table
     name: str
     format: str
+    # The first data row the load asked for, null for the one the file gives (5.1).
+    asked: int | None = None
 
 
 class _Frame(NamedTuple):
@@ -161,14 +163,17 @@ def _init(_: dict[str, Any]) -> dict[str, Any]:
 def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     name = _text(p, "name")
     fmt = _choice(p, "format", FORMATS)
+    first_row = _first_row(p.get("firstRow"))
     digest = ""
     estimate.forget()
     try:
         data = _bytes(p, "bytes")
         digest = hashlib.sha256(data).hexdigest()
         kept = _datasets.get(digest)
-        table = kept.table if kept else io.read_file(data, fmt, name)
-        return _keep(digest, _Dataset(table, name, fmt))
+        # Null asks for the row the file itself gives, which a dataset kept from another first row isn't.
+        same = kept is not None and first_row in (kept.asked, kept.table.reading["firstRow"])
+        table = kept.table if kept and same else io.read_file(data, fmt, name, first_row)
+        return _keep(digest, _Dataset(table, name, fmt, first_row))
     except MemoryError:
         # Kept before its columns were read, it would hold the memory the next file needs.
         _datasets.pop(digest, None)
@@ -188,6 +193,10 @@ def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
 
 
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
+    kept = _datasets.get(digest)
+    if kept and dataset.table.reading["firstRow"] != kept.table.reading["firstRow"]:
+        for key in [key for key in _frames if key[0] == digest]:
+            del _frames[key]
     _datasets[digest] = dataset
     return _meta(digest, dataset, dataset.table)
 
@@ -199,11 +208,15 @@ def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
         "rows": len(table.frame),
         "hash": digest,
         "columns": io.column_meta(table),
+        "reading": table.reading,
     }
 
 
 def _compare_rows(p: dict[str, Any]) -> dict[str, Any]:
-    a, b = _dataset(_hash(p, "a")), _dataset(_hash(p, "b"))
+    rows = _list(p, "firstRows")
+    if len(rows) != 2:
+        raise _bad("firstRows", "a first data row for each dataset")
+    a, b = _read_from(_hash(p, "a"), rows[0]), _read_from(_hash(p, "b"), rows[1])
     return {"share": io.compare_rows(a.table.frame, b.table.frame)}
 
 
@@ -211,17 +224,19 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     blocks = _kinds(p, "clean", _BLOCKS)
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
-    dataset = _dataset(digest)
+    first_row = _first_row(p.get("firstRow"))
     estimate.forget()
+    dataset = _read_from(digest, first_row)
     cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
     built, warnings = terms.build_terms(cleaned, recipes)
-    key = (digest, content_hash(blocks), content_hash(recipes))
+    # The first data row goes into the hash, so a frame of one reading of a file never answers for another.
+    key = (digest, content_hash(blocks if first_row in (None, 2) else [first_row, *blocks]), content_hash(recipes))
     _frames[key] = _Frame(built, blocks, recipes)
     _frames.move_to_end(key)
     while len(_frames) > _FRAMES_KEPT:
         _frames.popitem(last=False)
     return {
-        "meta": _meta(digest, dataset, Table(built, dataset.table.descriptions)),
+        "meta": _meta(digest, dataset, dataset.table._replace(frame=built)),
         "pipelineHash": key[1],
         "recipeHash": key[2],
         "effects": effects,
@@ -334,6 +349,20 @@ def _dataset(digest: str) -> _Dataset:
     if dataset is None:
         raise EngineError("missing-dataset", "The engine no longer holds this dataset, so the app sends it again.")
     return dataset
+
+
+def _read_from(digest: str, first_row: Any) -> _Dataset:
+    """The dataset as read from first_row: two projects can hold one file and read it differently (5.1)."""
+    dataset = _dataset(digest)
+    if dataset.table.reading["firstRow"] != _first_row(first_row):
+        raise EngineError("missing-dataset", "The engine holds this file read another way, so the app sends it again.")
+    return dataset
+
+
+def _first_row(value: Any) -> int | None:
+    if value is not None and (type(value) is not int or value < 2):
+        raise _bad("firstRow", "a row number of at least 2, or null")
+    return value
 
 
 def _frame(p: dict[str, Any]) -> _Frame:
@@ -463,6 +492,16 @@ _BLOCKS: dict[str, dict[str, _Shape]] = {
     "dropMissing": _BLOCK | {"params": {"columns": _Each(_NAME)}},
     "filter": _BLOCK | {"params": {"column": _NAME, "op": _one_of("==", "!=", "<", "<=", ">", ">="), "value": _CELL}},
     "markMissing": _BLOCK | {"params": {"columns": _Each(_NAME), "values": _Each(_CELL)}},
+    "readNumber": _BLOCK
+    | {
+        "params": {
+            "columns": _Each(_NAME),
+            "decimal": _one_of(".", ","),
+            "thousands": _one_of(None, ",", ".", " ", "'"),
+            "currency": _FLAG,
+            "percent": _FLAG,
+        }
+    },
     "dropDuplicates": _BLOCK | {"params": {}},
     "rename": _BLOCK | {"params": {"from": _NAME, "to": _NAME}},
 }

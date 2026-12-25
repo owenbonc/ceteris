@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1). Inside the open
 // project nothing folds by itself, and a dataset's or estimand's row opens the step last open in it.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { LogEntry, Project, ProjectGroup, RecentProject } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -211,7 +212,7 @@ describe("the open project's tree", () => {
   const page = { text: 'Does schooling raise wages?', outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: null, reading: 'causal' as const, expected: { sign: '+' as const, at } };
   /** WAGE1 at Clean, and an estimand on it at Check. */
   const seeded = (): Project => {
-    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
+    const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, reading: READING, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at });
     const asked = newEstimand(reach(loaded.project, { dataset: hash, step: 'clean' }), { threadId: 't', text: page.text, dataset: hash, now: at });
     const filled = editEstimand(asked.project, { threadId: 't', estimand: page, now: at }).project;
     const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t) }), filled);
@@ -352,7 +353,7 @@ describe("the open project's tree", () => {
   test('an estimand names its dataset under its question only when the project has two or more datasets', () => {
     mount(seeded());
     expect(rowText(/^Does schooling/)).toBe(page.text);
-    const wage2 = { meta: { name: 'WAGE2', format: 'sample' as const, rows: 935, hash: 'b'.repeat(64), columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] };
+    const wage2 = { meta: { name: 'WAGE2', format: 'sample' as const, rows: 935, hash: 'b'.repeat(64), reading: READING, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [] };
     mount(addDataset(seeded(), { dataset: wage2, now: at }).project);
     expect(rowText(/^Does schooling/)).toBe(`${page.text}WAGE1`);
   });

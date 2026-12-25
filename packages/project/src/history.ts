@@ -139,17 +139,17 @@ function copyMarking(log: LogEntry[], dataset: string | null, copy: ReturnType<t
   return share !== undefined && share > 0.1 ? { kind: 'exploratory', overlap: { from: copy.from, share } } : { kind: 'planned' };
 }
 
-/** The share of target's rows found in source's, from the datasetAdded entry of whichever was added later. */
+/** The share of target's rows found in source's, from the entry of whichever was read last. */
 function overlap(log: LogEntry[], target: string, source: string): number | null | undefined {
   const shares = log.flatMap((entry) =>
-    entry.type === 'datasetAdded'
+    entry.type === 'datasetAdded' || entry.type === 'datasetReread'
       ? entry.overlaps.flatMap((o) => [
           { of: entry.dataset, in: o.with, share: o.share },
           { of: o.with, in: entry.dataset, share: o.reverse },
         ])
       : [],
   );
-  return shares.find((s) => s.of === target && s.in === source)?.share;
+  return shares.findLast((s) => s.of === target && s.in === source)?.share;
 }
 
 /** The report's opening count, for example "5 estimands: 2 planned, 3 exploratory" (5.10). */

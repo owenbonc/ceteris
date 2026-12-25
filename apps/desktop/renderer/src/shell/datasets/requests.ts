@@ -1,7 +1,8 @@
 // Open engine requests for the Datasets steps (rule 5 hides nothing here): each answer is kept by its payload, so a step
 // that comes back shows its last answer at once while the same request runs again (stale-while-revalidate).
-import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
+import type { CleanBlock, DatasetMeta, FrameKey, TermRecipe } from '@ceteris/contracts';
 import { wentUnanswered, type OpenRequest } from '@ceteris/engine-bridge';
+import { readAs } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { engine, plainMessage } from '../../state';
 
@@ -66,11 +67,11 @@ export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> |
 }
 
 /** The frame a pipeline builds from the dataset: its key for rows, the health check and summaries, and the block effects. */
-export function usePipeline(dataset: string, clean: CleanBlock[], terms: TermRecipe[]): Answer<Result<'applyPipeline'> & { key: FrameKey }> {
-  const { data, error } = useRequest('applyPipeline', { dataset, clean, terms });
-  return { data: data && { ...data, key: { dataset, pipeline: data.pipelineHash, recipes: data.recipeHash } }, error };
+export function usePipeline(meta: DatasetMeta | undefined, clean: CleanBlock[], terms: TermRecipe[]): Answer<Result<'applyPipeline'> & { key: FrameKey }> {
+  const { data, error } = useRequest('applyPipeline', meta ? { ...readAs(meta), clean, terms } : null);
+  return { data: data && meta ? { ...data, key: { dataset: meta.hash, pipeline: data.pipelineHash, recipes: data.recipeHash } } : null, error };
 }
 
 const AS_LOADED: never[] = [];
 /** The dataset as loaded, before Clean and built terms. */
-export const useAsLoaded = (dataset: string) => usePipeline(dataset, AS_LOADED, AS_LOADED);
+export const useAsLoaded = (meta: DatasetMeta | undefined) => usePipeline(meta, AS_LOADED, AS_LOADED);
