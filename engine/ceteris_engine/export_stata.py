@@ -261,6 +261,7 @@ program ceteris_basis
     matrix ceteris_sizes = J(`count', `count', 0)
     local scaled ""
     local basis ""
+    local others ""
     forvalues i = 1/`count' {
         local column = word("`varlist'", `i')
         egen double ceteris_length = total(`column'^2)
@@ -270,15 +271,19 @@ program ceteris_basis
         generate double `stub'`i' = ceteris_scaled`i'
         * Once more takes out the rounding the first time leaves.
         forvalues pass = 1/2 {
-            if `i' > 1 {
-                quietly regress `stub'`i' `basis', noconstant
+            if "`others'" != "" {
+                quietly regress `stub'`i' `others', noconstant
                 predict double ceteris_left if e(sample), residuals
                 replace `stub'`i' = ceteris_left
                 drop ceteris_left
             }
             egen double ceteris_length = total(`stub'`i'^2)
             replace `stub'`i' = cond(ceteris_length > 1e-24, `stub'`i' / sqrt(ceteris_length), 0)
+            scalar ceteris_left_over = ceteris_length[1] > 1e-24
             drop ceteris_length
+        }
+        if ceteris_left_over == 1 {
+            local others "`others' `stub'`i'"
         }
         local scaled "`scaled' ceteris_scaled`i'"
         local basis "`basis' `stub'`i'"
