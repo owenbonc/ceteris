@@ -322,7 +322,10 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
 
     async 'project:write'({ project }) {
       await inCopy(opened(project.id), () => working.write(project)).catch(plainly);
-      await library.wrote(project).catch(plainly);
+      // The project is saved: the list, which is behind until the next write or the close, is no reason to say it isn't.
+      await library.wrote(project).catch((error: unknown) => {
+        console.error('Ceteris couldn’t update the projects list:', error);
+      });
     },
 
     'project:rename': ({ projectId, name }) =>

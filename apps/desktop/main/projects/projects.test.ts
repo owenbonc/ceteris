@@ -1237,6 +1237,18 @@ describe('the working copy', () => {
     expect(projects.isOpen()).toBe(false);
   });
 
+  it('has a change saved though the list couldn’t take it, and the list catches up with the next one', async () => {
+    const { project } = await started();
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    const fixed = writesFail(list());
+    await invoke('project:write', { project: { ...project, name: 'Renamed' } });
+    fixed();
+    expect(JSON.parse(await readFile(path.join(userData, 'working', 'p1', 'recipe.json'), 'utf8'))).toMatchObject({ name: 'Renamed' });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+    await invoke('project:write', { project: { ...project, name: 'Renamed' } });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Renamed' }]);
+  });
+
   it('says in plain words why a change couldn’t be written to it (5.11)', async () => {
     const { project, entries } = await started();
     const fixed = writesFail(path.join(userData, 'working', 'p1', 'recipe.json'));
