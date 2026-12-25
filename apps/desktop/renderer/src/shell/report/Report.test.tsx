@@ -113,10 +113,10 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         // As the engine gives them: the equation's other regressors first, then the instruments.
         const on = (estimate: number) => ({
           coefs: ['const', ...spec.regressors.filter((r) => r !== endogenous), ...instruments].map((term, i) => ({ term, estimate: estimate + i / 1000, se: 0.0361, classicalSe: 0.0352, t: 7.42, p: 0.0002, ci: [0.1971, 0.3391], ownSignificant: true, conclusion: { significant: true, borderline: false } })),
-          f: { stat: 49.53, p: 0.00001, df: [instruments.length, 520], classical: { statistic: 55.4, df: [instruments.length, 520], p: 0.00001 } },
+          f: { stat: 49.5312, p: 0.00001, df: [instruments.length, 520], classical: { statistic: 55.4, df: [instruments.length, 520], p: 0.00001 } },
         });
         const reduced = on(0.7171);
-        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.2076, weak: false, ...first }, reducedForm: { ...reduced, f: { ...reduced.f, stat: 81.81, p: 0.0777 } } };
+        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.207643, weak: false, ...first }, reducedForm: { ...reduced, f: { ...reduced.f, stat: 81.8123, p: 0.0777 } } };
       }
       return {
         estimator: kind,
@@ -954,9 +954,11 @@ describe('Report', () => {
       expect(section(/^Reduced form/).textContent).toContain('With one instrument, 2SLS is the reduced form divided by the first stage: 0.719 ÷ 0.270 = 0.222');
       await exportAs('report', session(), threadId);
       const file = new DOMParser().parseFromString(saved.at(-1)?.content ?? '', 'text/html');
-      const text = (view: string) => file.querySelector(`main.${view}`)?.textContent ?? '';
-      expect(text('display')).toContain('First stage · F = 49.53');
-      for (const exact of ['0.7191 ÷ 0.2701 = 0.2222', 'Partial R-squared0.2076', 'F(1, 520) = 55.4', '0.0361', '0.1971']) expect(text('full')).toContain(exact);
+      const [display, full] = ['display', 'full'].map((view) => [...file.querySelectorAll(`main.${view} section`)].map((el) => el.textContent));
+      const named = (texts: string[] | undefined, heading: string) => texts?.find((text) => text.startsWith(heading)) ?? '';
+      expect(named(display, 'First stage')).toMatch(/^First stage · F = 49\.53/);
+      for (const exact of ['F = 49.5312', '0.2701', '0.0361', '0.1971', 'F(1, 520) = 49.5312', 'Partial R-squared0.207643']) expect(named(full, 'First stage')).toContain(exact);
+      for (const exact of ['F = 81.8123', '0.7191', '0.0361', '0.1971', '0.7191 ÷ 0.2701 = 0.2222']) expect(named(full, 'Reduced form')).toContain(exact);
     });
 
     test('Copy table copies each one’s coefficients, with every digit', async () => {
@@ -1062,7 +1064,7 @@ describe('Report', () => {
       const { run: iv } = await store.actions.estimate(threadId, twoStage(['married']));
       await store.actions.lock(threadId, iv.id, []);
       await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'منطقة' } }));
-      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' } as ModelSpec, '2 clusters.');
+      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
       await report(threadId);
       expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: 2 clusters.']);
       expect([...screen.getByText(/^Couldn’t add/).querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة']);
