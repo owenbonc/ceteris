@@ -28,8 +28,8 @@ export type Restore = {
   pipeline(key: FrameKey): Promise<{ clean: CleanBlock[]; terms: TermRecipe[] }>;
 };
 
-/** cancelled: the user stopped it. internal: a fault of the engine's or the app's. Every other kind comes from the engine. */
-export type EngineFailure = EngineErrorBody | { kind: 'cancelled'; message: string };
+/** cancelled: the user stopped it. internal: a fault of the engine's or the app's. Every other kind is the engine's own answer. */
+export type EngineFailure = Exclude<EngineErrorBody, { kind: 'internal' }> | { kind: 'internal' | 'cancelled'; message: string };
 
 export class EngineError extends Error {
   readonly failure: EngineFailure;
@@ -40,11 +40,12 @@ export class EngineError extends Error {
   }
 }
 
-/** A message that broke its schema: the user gets plain words, and the console what broke, which holds no value (rule 5). */
-function broken(what: string, { issues }: z.ZodError, message: string): EngineError {
-  console.error(`${what} broke its contract:`, JSON.stringify(issues));
+/** A fault of the app's: the user gets plain words, and the console the detail, which holds no value (rule 5). */
+function faulted(what: string, detail: string, message: string): EngineError {
+  console.error(what, detail);
   return new EngineError({ kind: 'internal', message: `${message} The fault is in the app, not in your data, and your work is kept.` });
 }
+const broken = (what: string, { issues }: z.ZodError, message: string) => faulted(`${what} broke its contract:`, JSON.stringify(issues), message);
 const UNREAD = 'Ceteris couldn’t read the engine’s answer, so it shows none.';
 
 /** How long the engine may answer nothing before the user is offered Stop: no request ends by a clock (section 8). */
@@ -121,7 +122,8 @@ export class EngineClient {
     return new Promise<Result<T>>((resolve, reject) => {
       const settle = (response: ResponseEnvelope) => {
         if (!response.ok) {
-          reject(new EngineError(response.error));
+          const { error } = response;
+          reject(error.kind === 'internal' ? faulted(`The engine failed on a ${type} request:`, error.fault, 'The engine couldn’t finish this, so there is no answer.') : new EngineError(error));
           return;
         }
         const result = schema.safeParse(response.result);
