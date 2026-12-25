@@ -1249,13 +1249,19 @@ describe('the working copy', () => {
     expect(await invoke('project:recent')).toMatchObject([{ name: 'Renamed' }]);
   });
 
-  it('says in plain words why a change couldn’t be written to it (5.11)', async () => {
+  it('says in plain words why a change, a dataset or a model’s results couldn’t be written to it (5.11)', async () => {
     const { project, entries } = await started();
     const fixed = writesFail(path.join(userData, 'working', 'p1', 'recipe.json'));
     await expect(invoke('project:write', { project })).rejects.toThrow(/^the disk is full$/);
     fixed();
     vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }));
     await expect(invoke('project:appendLog', { projectId: 'p1', entries })).rejects.toThrow(/^Ceteris isn’t allowed to write there$/);
+    const other = Buffer.from('y\n1\n');
+    const otherHash = sha(other);
+    writesFail(path.join(userData, 'working', 'p1', 'data', otherHash, 'other.csv'));
+    await expect(invoke('project:addData', { projectId: 'p1', hash: otherHash, name: 'other.csv', bytes: other })).rejects.toThrow(/^the disk is full$/);
+    writesFail(path.join(userData, 'working', 'p1', 'results.json'));
+    await expect(invoke('project:recordResults', { projectId: 'p1', runId: 'A', results })).rejects.toThrow(/^the disk is full$/);
   });
 
   it('is changed only for the open project, and only with bytes that match their hash', async () => {

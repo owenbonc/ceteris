@@ -366,9 +366,7 @@ let saving: Promise<unknown> = Promise.resolve();
 
 /** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
 async function settled(): Promise<Project> {
-  const opened = sessions;
   await saving;
-  stillOpen(opened);
   return current().project;
 }
 
@@ -1110,7 +1108,7 @@ export const actions = {
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
           : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
         return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
-      }, opened);
+      });
       // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
       // so a save or close waits for the refits; one that fails leaves the others refit.
       if (!wasSmall && domain.threadOf(project, threadId).smallSample) {

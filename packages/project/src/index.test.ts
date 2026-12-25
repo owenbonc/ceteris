@@ -435,6 +435,8 @@ describe('runs', () => {
     const again = record(story, run('B', ['exper', 'educ'], { createdAt: at(9) }));
     expect(again).toEqual({ project: story.project, entries: [], run: story.project.runs[0] });
     const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+    expect(findRun(story.project, { ...key, recipeHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
+    expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { outcome: 'wage' }) })).toBeUndefined();
     expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { se: 'HC3' }) })).toBeUndefined();
     expect(findRun(story.project, { ...key, pipelineHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
     expect(findRun(story.project, { ...key, threadId: 't2', spec: spec(['educ', 'exper']) })).toBeUndefined();

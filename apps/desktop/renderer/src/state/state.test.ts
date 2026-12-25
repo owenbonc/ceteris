@@ -1243,6 +1243,14 @@ describe('log first', () => {
     expect(session().project.runs).toEqual([]);
   });
 
+  it('a refused row whose project closes for another before it is logged is in neither log (5.8)', async () => {
+    const threadId = await ready();
+    const opening = Promise.all([store.actions.closeProject(), store.actions.start({ question: 'Another question', dataset: wage1, groupId: null })]);
+    await expect(store.actions.refuseRow(threadId, 'run', spec(['educ']), 'Too few clusters.')).rejects.toThrow('The project was closed before this finished');
+    await opening;
+    expect(main.sent('project:appendLog').flatMap((sent) => (sent as { entries: LogEntry[] }).entries).filter((e) => e.type === 'rowRefused')).toEqual([]);
+  });
+
   it('a rename still waiting for the engine when another project opens on the same file changes nothing there (5.11)', async () => {
     await ready();
     const { promise, resolve } = Promise.withResolvers<undefined>();

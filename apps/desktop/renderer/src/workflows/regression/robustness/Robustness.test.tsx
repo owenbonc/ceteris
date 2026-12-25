@@ -657,6 +657,29 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
   });
 
+  test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    window.ceteris.invoke = (async (channel: string, input: unknown) => {
+      if (channel === 'project:close') await promise;
+      return invoke(channel as 'project:close', input as never);
+    }) as typeof invoke;
+    const refusing = vi.spyOn(kit.store.actions, 'refuseRow');
+    const closing = kit.store.actions.closeProject();
+    showRobustness(threadId);
+    await waitFor(() => { expect(refusing).toHaveBeenCalledOnce(); });
+    const reopening = reopen(closing);
+    resolve(undefined);
+    await reopening;
+    await settle();
+    await expect(refusing.mock.results[0]?.value).rejects.toThrow('The project was closed before this finished');
+    expect(fail).not.toHaveBeenCalled();
+    expect(unadded()).toEqual([]);
+  });
+
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
     const { threadId } = await locked();
     const { promise, resolve } = Promise.withResolvers<null>();
