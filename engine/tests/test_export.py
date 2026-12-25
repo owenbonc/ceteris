@@ -340,6 +340,25 @@ def test_a_date_written_two_ways_is_one_period_to_a_rerun_hausman_test(tmp_path,
     check(f)
 
 
+def test_a_date_written_two_ways_is_one_unit_and_one_cluster_to_a_rerun(tmp_path, wooldridge_data):
+    """Workers known by a date, written with a midnight in every other year."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    day = (pd.Timestamp("2020-01-01") + pd.to_timedelta(pd.factorize(frame.nr)[0], "D")).strftime("%Y-%m-%d")
+    frame = frame.assign(day=day + np.where(frame.year % 2 == 1, " 00:00", ""))
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    clustered = {"se": "cluster", "clusterBy": "day"}
+    for kind in ("fe", "re"):
+        spec = panel_spec(kind, CHANGING) | {"estimator": {"kind": kind, "unit": "day"}} | clustered
+        run = f.run(thread, "union", spec, tests=[{"kind": "hausman", "time": "year"}])
+        assert f.expected[run["id"]]["result"]["panel"]["units"] == 545
+    ols = {"outcome": "lwage", "regressors": CHANGING, "estimator": {"kind": "ols"}} | clustered
+    f.run(thread, "union", ols)
+    f.run(thread, "union", ols | {"estimator": {"kind": "2sls", "endogenous": "union", "instruments": ["educ"]}})
+    check(f)
+
+
 @pytest.mark.parametrize(
     ("sample", "controls", "instruments", "cluster"),
     [

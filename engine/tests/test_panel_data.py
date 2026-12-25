@@ -143,6 +143,20 @@ def test_a_date_written_two_ways_is_one_period():
     )
 
 
+def test_a_date_written_two_ways_is_one_unit():
+    """Cohorts known by the day they started, each written with midnight in its second year."""
+    days = ["2020-01-31", "2020-02-29", "2020-03-31"]
+    frame = firms([(day + " 00:00" * (year == 2), year) for day in days for year in (1, 2)]).assign(size=[1, 1] * 3)
+    shape = panel_data.panel_shape(frame, PANEL)
+    assert (shape["units"], shape["rowsPerUnit"], shape["periods"]["balanced"]) == (3, [2, 2, 2], True)
+    assert panel_data.constant_within(frame.assign(size=[1, 2, 1, 1, 1, 1]), ["size"], "firm") == {"size": False}
+    frame["year"] = 1
+    assert panel_data.panel_shape(frame, PANEL)["periods"]["repeats"]["count"] == 6
+    assert panel_data.repeated_rows(frame, [], PANEL) == {"count": 6, "rows": list(range(6)), "handled": False}
+    # Text that isn't all dates is compared as it is.
+    assert panel_data.panel_shape(frame.replace({"firm": {days[0]: "north"}}), PANEL)["units"] == 6
+
+
 def test_a_panel_without_a_time_column_or_a_unit_has_a_shape_too():
     assert panel_data.panel_shape(firms(GRID), PANEL | {"time": None})["periods"] is None
     empty = panel_data.panel_shape(firms([(None, 1), (None, 2)]), PANEL)

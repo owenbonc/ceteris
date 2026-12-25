@@ -220,6 +220,11 @@ def dummy(frame, columns, values):
 $rule
 
 
+def codes(frame, name, rows):
+    """Each of these rows' unit or cluster, numbered from 0."""
+    return pd.factorize(periods_of(frame[name]).loc[rows.index])[0]
+
+
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
     """OLS on the rows that have every variable of the model, leaving out the rows in exclude (positions in the
     original file), with the classical fit beside it and the HC3 fit when the conclusion follows HC3."""
@@ -228,7 +233,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
     rows = kept.dropna()
     y = rows[outcome].astype(float)
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
+    groups = codes(frame, cluster, rows) if cluster else None
     classical = settled(ols(y.to_numpy(), x.to_numpy(), "classical", None), y.to_numpy())
     return SimpleNamespace(
         estimator="ols",
@@ -256,7 +261,7 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
     rows = kept.dropna()
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     on = x.drop(columns=endogenous).join(rows[instruments].astype(float))
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
+    groups = codes(frame, cluster, rows) if cluster else None
 
     def run(y, x, classical, **more):
         model = classical._replace(se=se, groups=groups)
@@ -312,7 +317,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
     names = list(dict.fromkeys([outcome, *regressors, unit, *([cluster] if cluster else [])]))
     kept = frame.loc[~frame.index.isin(exclude), names]
     rows = kept.dropna()
-    units = pd.factorize(rows[unit])[0]
+    units = codes(frame, unit, rows)
     y, slopes = rows[outcome].astype(float), rows[regressors].astype(float)
     within = within_ols(y, slopes, units)
     run = SimpleNamespace(
@@ -324,7 +329,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
         unit=unit,
         units=units,
         cluster=cluster,
-        groups=pd.factorize(rows[cluster])[0] if cluster else units,
+        groups=codes(frame, cluster, rows) if cluster else units,
         exclude=exclude,
         lost={name: int(kept[name].isna().sum()) for name in names},
         hc3=None,

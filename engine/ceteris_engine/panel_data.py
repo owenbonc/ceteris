@@ -43,7 +43,8 @@ def _time_kind(values: pd.Series) -> int | None:
 
 
 def periods_of(times: pd.Series) -> pd.Series:
-    """A time column as its periods compare, which is as a filter compares it: a date written two ways is one."""
+    """A time, unit or cluster column as its values compare, which is as a filter compares them: a date written two ways
+    is one."""
     dates = dates_of(times)
     return times if dates is None else dates
 
@@ -84,7 +85,7 @@ def suggest_panel(table: Table) -> Panel | None:
 
 def _repeats(units: pd.Series, periods: pd.Series) -> pd.Index:
     """The rows that share a unit and period with another; a row missing either can't."""
-    periods = periods_of(periods)
+    units, periods = periods_of(units), periods_of(periods)
     known = units.notna() & periods.notna()
     pairs = pd.DataFrame({"unit": units[known], "period": periods[known]})
     return pairs.index[pairs.duplicated(keep=False)]
@@ -95,7 +96,7 @@ def panel_shape(frame: pd.DataFrame, declared: Panel) -> PanelShape:
     noUnit, periods}, rowsPerUnit [0, 0, 0] when no row has a unit; periods is None without a time column, otherwise
     {count, balanced, repeats, noTime}. noUnit, repeats and noTime are {count, rows}, rows the first 100 positions.
     Raises EngineError("not-a-time", column=...) for a time column of anything but whole numbers or dates."""
-    units = column(frame, declared["unit"])
+    units = periods_of(column(frame, declared["unit"]))
     counts = units.value_counts()
     shape = {
         "units": len(counts),
@@ -138,6 +139,6 @@ def repeated_rows(frame: pd.DataFrame, blocks: list[CleanBlock], declared: Panel
 
 def constant_within(frame: pd.DataFrame, names: list[str], unit: str) -> dict[str, bool]:
     """For each named column, whether it never changes within a unit."""
-    units = column(frame, unit).dropna()
+    units = periods_of(column(frame, unit)).dropna()
     changes = changes_within(frame.loc[units.index, names], units.to_numpy())
     return {name: not changes[name] for name in names}
