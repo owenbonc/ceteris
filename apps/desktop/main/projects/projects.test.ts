@@ -1241,7 +1241,7 @@ describe('the working copy', () => {
     const { project } = await started();
     vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
     const fixed = writesFail(list());
-    await invoke('project:write', { project: { ...project, name: 'Renamed' } });
+    await expect(invoke('project:write', { project: { ...project, name: 'Renamed' } })).resolves.toBeUndefined();
     fixed();
     expect(JSON.parse(await readFile(path.join(userData, 'working', 'p1', 'recipe.json'), 'utf8'))).toMatchObject({ name: 'Renamed' });
     expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
