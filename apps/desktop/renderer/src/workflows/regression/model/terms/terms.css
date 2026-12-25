@@ -247,6 +247,12 @@
 body:has(.builder, .vcard) .select-menu {
   max-height: min(320px, var(--available-height));
 }
+.build-held {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
 .build-table td {
   vertical-align: middle;
 }
