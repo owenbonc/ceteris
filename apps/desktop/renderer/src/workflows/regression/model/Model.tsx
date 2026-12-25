@@ -2,9 +2,9 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, ESTIMATORS, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, engine, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -42,7 +42,7 @@ import {
   useRunTests,
   type Ask,
   type ClusterColumns,
-  type EstimatorKind,
+  type PanelChoice,
   type HelperItem,
   type SeChoice,
 } from '../shared';
@@ -72,7 +72,7 @@ export function Model({ threadId }: { threadId: string }) {
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
 
-const choiceOf = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: 'cluster', clusterBy: spec.clusterBy } : { se: spec.se });
+const kindOf = (estimator: Next['estimator']) => (typeof estimator === 'object' ? (estimator?.kind ?? null) : estimator);
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
 // Moves are announced in the step's own words (5.5), not dnd-kit's ids.
@@ -147,7 +147,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const start = startingModel(project, log, dataset, run);
   const [draftSe, setDraftSe] = useDraft<SeChoice>(key, 'se', loaded(start.se));
   // The estimator the user chose for the next model; until they do on this place, the shown run's (P2.2).
-  const [chosen, setChosen] = useDraft<EstimatorKind | null>(key, 'estimator', null);
+  const [chosen, setChosen] = useDraft<Next['estimator']>(key, 'estimator', null);
   const panel = panelNow(dataset);
   const estimator = panel ? (chosen ?? start.estimator) : start.estimator;
   const named = draftSe.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : draftSe;
@@ -210,7 +210,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const changedFrom = (r: Run, to: Next) => {
     const earlier = to.estimator === null ? runNow : null;
     const draft = { outcome, ...to };
-    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? choiceOf(earlier) : to.se } : draft, 0);
+    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
     if ('spec' in made) return changedSince(project, dataset, r, made.spec);
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
@@ -372,7 +372,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setFailure(!why && error instanceof EngineError ? error.failure : null);
       toRefusal.current = why !== null;
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (to.estimator !== runNow?.estimator.kind) {
+      if (kindOf(to.estimator) !== runNow?.estimator.kind) {
         setChosen(panel && to.estimator);
         setSe(to.se);
       }
@@ -406,7 +406,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const changeSe = async (to: SeChoice) => {
     if (!runNow) return;
     chipBack.current = seChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: runNow.estimator.kind, se: to }, true))) chipBack.current = null;
+    if (!(await estimate({ regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, true))) chipBack.current = null;
   };
 
   /**
@@ -414,8 +414,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * equation has changed since the shown one; otherwise it estimates that run's equation at once, as an SE type does,
    * and waits only if refused.
    */
-  const changeEstimator = async (kind: EstimatorKind) => {
-    const to = runNow?.estimator.kind === kind ? choiceOf(runNow) : seStart(dataset);
+  const changeEstimator = async (kind: PanelChoice) => {
+    const to = runNow?.estimator.kind === kind ? draftOf(runNow).se : seStart(dataset);
     if (!runNow || since?.equation) {
       setChosen(kind);
       setSe(to);
@@ -507,13 +507,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = runNow ? describeChange(terms, runNow.regressors, estimator !== null && estimator !== runNow.estimator.kind ? estimator : null) : '';
-  const chipFor = (shown: EstimatorKind | null) =>
+  const change = runNow ? describeChange(terms, runNow.regressors, kindOf(estimator) !== runNow.estimator.kind ? kindOf(estimator) : null) : '';
+  const chipFor = (shown: ReturnType<typeof kindOf>) =>
     panel && (
       <EstimatorChip
         ref={estimatorChip}
         shown={shown}
-        chosen={estimator ?? shown}
+        chosen={kindOf(estimator) ?? shown}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
         busy={busy}
@@ -575,7 +575,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          {chipFor(estimator)}
+          {chipFor(kindOf(estimator))}
           {estimator !== null && (
             <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(next)}>
               {busy ? 'Estimating…' : 'Estimate'}
@@ -656,7 +656,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           controls={
             <>
               {chipFor(estimator === null && stale ? null : runNow.estimator.kind)}
-              <SeChip ref={seChip} value={choiceOf(runNow)} columns={clusterColumns} unit={runNow.estimator.kind === 'ols' ? null : runNow.estimator.unit} busy={busy} onChange={(to) => void changeSe(to)} />
+              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
           }
           footer={
@@ -952,10 +952,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 }
 
 /** "+ nonwhite; without tenure; estimator: fixed effects": how the next model differs from the run shown. */
-function describeChange(terms: string[], before: string[], estimator: EstimatorKind | null): string {
+function describeChange(terms: string[], before: string[], estimator: ReturnType<typeof kindOf>): string {
   const added = terms.filter((t) => !before.includes(t));
   const removed = before.filter((t) => !terms.includes(t));
-  return [added.length > 0 && `+ ${added.join(', ')}`, removed.length > 0 && `without ${removed.join(', ')}`, estimator && `estimator: ${ESTIMATORS[estimator]}`].filter(Boolean).join('; ');
+  return [added.length > 0 && `+ ${added.join(', ')}`, removed.length > 0 && `without ${removed.join(', ')}`, estimator && `estimator: ${estimatorName(estimator, estimator)}`].filter(Boolean).join('; ');
 }
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));

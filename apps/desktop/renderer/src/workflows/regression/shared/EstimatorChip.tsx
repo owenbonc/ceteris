@@ -1,18 +1,20 @@
 // The estimator chip (P2.2), on a declared panel only: pooled OLS, fixed or random effects, each with what it assumes.
 // The app picks none (section 1), and a change makes a new run.
 import type { Estimator } from '@ceteris/contracts';
-import { ESTIMATORS } from '@ceteris/project';
+import { estimatorName } from '@ceteris/project';
 import { useState, type Ref } from 'react';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices } from '../../../ui/menu';
 
-export type EstimatorKind = Estimator['kind'];
+type Kind = Estimator['kind'];
+/** The estimators the menu offers; 2SLS comes from naming instruments (P2.3). */
+export type PanelChoice = Exclude<Kind, '2sls'>;
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
 /** "Fixed effects": the estimator's name on a chip or at the start of a line. */
-export const estimatorLabel = (kind: EstimatorKind): string => capital(ESTIMATORS[kind]);
+export const estimatorLabel = (kind: Kind): string => capital(estimatorName(kind, kind));
 
-const assumes = (unit: string): Record<EstimatorKind, string> => ({
+const assumes = (unit: string): Record<PanelChoice, string> => ({
   ols: `Treats every row as a separate observation. Biased if something fixed about each ${unit} is related to your regressors.`,
   fe: `Compares each ${unit} with itself over time, so everything about a unit that doesn’t change drops out. Can’t estimate a variable that never changes within a unit.`,
   re: 'Also compares units with each other, so it is more precise. Assumes that what is fixed about each unit is unrelated to your regressors.',
@@ -31,13 +33,13 @@ export function EstimatorChip({
   ref,
   onChange,
 }: {
-  shown: EstimatorKind | null;
-  chosen: EstimatorKind | null;
+  shown: Kind | null;
+  chosen: Kind | null;
   unit: string;
   neverChanges: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
-  onChange: (next: EstimatorKind) => void;
+  onChange: (next: PanelChoice) => void;
 }) {
   const [open, setOpen] = useState(false);
   const hints = assumes(unit);
@@ -49,15 +51,17 @@ export function EstimatorChip({
         setOpen(next && !busy);
       }}
       trigger={
-        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${ESTIMATORS[shown]}. Change it` : 'Choose estimator'}>
+        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${estimatorName(shown, shown)}. Change it` : 'Choose estimator'}>
           {shown ? estimatorLabel(shown) : 'Choose estimator'}
           <Icon name="chevd" small />
         </button>
       }
     >
-      <MenuChoices<EstimatorKind>
+      <MenuChoices<Kind>
         value={chosen}
-        onChange={onChange}
+        onChange={(next) => {
+          if (next !== '2sls') onChange(next);
+        }}
         options={(['ols', 'fe', 're'] as const).map((kind) => ({
           value: kind,
           label: estimatorLabel(kind),

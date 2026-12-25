@@ -1,7 +1,7 @@
 // The regression pieces Model, Result, compare and the report share: each takes masked views and shows exactly what
 // they carry (rule 5).
 export { CardNote } from './CardNote';
-export { EstimatorChip, estimatorLabel, type EstimatorKind } from './EstimatorChip';
+export { EstimatorChip, estimatorLabel, type PanelChoice } from './EstimatorChip';
 export { DataChanged } from './DataChanged';
 export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';

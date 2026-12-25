@@ -186,7 +186,7 @@ function CheckStep({
   // The run's data as declared now, or for a fixed or random effects model by its own unit.
   const snapshot = { ...dataset, clean, terms: recipes };
   const declared = panelOf(snapshot, run.spec);
-  const panel: PanelModel | null = estimator.kind === 'ols' || !declared ? null : { ...declared, kind: estimator.kind };
+  const panel: PanelModel | null = declared && 'unit' in estimator ? { ...declared, kind: estimator.kind } : null;
   const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : GROUPS;
   const order = groups.flatMap((group) => group.cards);
   const [view, setView] = useState<RunView | null>(null);
