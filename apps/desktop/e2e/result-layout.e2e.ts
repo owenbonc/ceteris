@@ -206,12 +206,12 @@ async function seed(): Promise<string> {
   await support.invoke(page, 'project:save', {
     projectId: created.id,
     as: false,
-    analysis: '',
+    analysis: { python: '', stata: '' },
     versions,
   });
   await support.invoke(page, 'project:close', {
     projectId: created.id,
-    file: { analysis: '', versions },
+    file: { analysis: { python: '', stata: '' }, versions },
     place: null,
   });
   return file;

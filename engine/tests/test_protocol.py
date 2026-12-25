@@ -475,3 +475,10 @@ def test_a_test_of_an_extra_gap_words_its_null_by_the_loaded_columns_recipe(wool
     against |= {"pipelineHash": key["pipeline"], "recipeHash": key["recipes"]}
     nested = asked | {"test": {"kind": "nested", "against": against}, "recipes": both}
     assert ask("runTest", nested)["result"]["hypothesis"] == same
+
+
+@pytest.mark.parametrize(("export", "head"), [("exportPython", "# -*- coding"), ("exportStata", "* Ceteris do-file")])
+def test_each_export_answers_its_script_and_refuses_a_project_that_isnt_one(export, head):
+    project = {"name": "Wages", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
+    assert ask(export, {"project": project})["result"]["script"].startswith(head)
+    assert ask(export, {"project": "Wages"})["error"]["kind"] == "bad-request"

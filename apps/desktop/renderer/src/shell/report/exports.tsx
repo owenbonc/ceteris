@@ -30,6 +30,10 @@ export async function exportAs(kind: ExportKind, session: Session, threadId: str
       const { script } = await engine.request('exportPython', { project });
       return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
     }
+    case 'stata': {
+      const { script } = await engine.request('exportStata', { project });
+      return window.ceteris.invoke('file:save', { name: 'analysis.do', kind: 'stata', content: script });
+    }
     case 'package':
       return actions.exportPackage(project.id, reportHtml(await combined(session), project.name));
   }
@@ -54,8 +58,11 @@ export function ExportMenu({ session, threadId }: { session: Session; threadId: 
       <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels" onClick={run('python')}>
         Python script
       </MenuItem>
+      <MenuItem icon="file" hint="analysis.do: reruns every model in Stata 17 or later" onClick={run('stata')}>
+        Stata do-file
+      </MenuItem>
       <MenuSeparator />
-      <MenuItem icon="down" hint="One .zip: the combined report, the script, the data as loaded and the log" onClick={run('package')}>
+      <MenuItem icon="down" hint="One .zip: the combined report, both scripts, the data as loaded and the log" onClick={run('package')}>
         Replication package
       </MenuItem>
     </SubMenu>

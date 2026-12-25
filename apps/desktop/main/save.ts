@@ -3,7 +3,7 @@ import { dialog, type BrowserWindow } from 'electron';
 import path from 'node:path';
 import { withExtension, writeAtomic } from './projects/files';
 
-const FILTERS = { html: { name: 'Web page', extension: 'html' }, python: { name: 'Python script', extension: 'py' } };
+const FILTERS = { html: { name: 'Web page', extension: 'html' }, python: { name: 'Python script', extension: 'py' }, stata: { name: 'Stata do-file', extension: 'do' } };
 
 export async function saveFile(window: BrowserWindow | null, { name, kind, content }: ChannelInput<'file:save'>): Promise<string | null> {
   const filter = FILTERS[kind];

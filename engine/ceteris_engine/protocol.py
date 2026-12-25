@@ -28,7 +28,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, io, panel_data, summary, terms  # noqa: E402
+from . import EngineError, built_from, clean, export, export_stata, io, panel_data, summary, terms  # noqa: E402
 from .contracts import BuiltColumn, BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, iv, panel, refine  # noqa: E402
 
@@ -375,6 +375,10 @@ def _export_python(p: dict[str, Any]) -> dict[str, Any]:
     return {"script": export.export_python(_object(p, "project"))}
 
 
+def _export_stata(p: dict[str, Any]) -> dict[str, Any]:
+    return {"script": export_stata.export_stata(_object(p, "project"))}
+
+
 _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "init": _init,
     "loadDataset": _load_dataset,
@@ -393,6 +397,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "helper": _helper,
     "diagnose": _diagnose,
     "exportPython": _export_python,
+    "exportStata": _export_stata,
 }
 
 

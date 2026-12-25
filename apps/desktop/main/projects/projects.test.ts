@@ -68,6 +68,10 @@ const script = `# -*- coding: utf-8 -*-
 #     python analysis.py
 import pandas
 `;
+// The head of analysis.do, and the note in its place when the engine couldn't write it.
+const doFile = '* Ceteris do-file for the project Returns to education.\nversion 17\n';
+const doFallback = '* Ceteris couldn’t write this script: the engine stopped.\n* second line\n';
+const noScripts = { python: '', stata: '' };
 const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
 const KEPT = '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.';
@@ -173,16 +177,17 @@ describe('saving a project', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: script, versions })).toEqual({ path: file, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, stata: doFile }, versions })).toEqual({ path: file, projectId: 'p1' });
     const files = await unzipped(file);
     expect(Object.keys(files).sort()).toEqual(
-      ['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
+      ['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
     );
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(JSON.parse(text(files['recipe.json']))).toEqual(project);
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(JSON.parse(text(files['results.json']))).toEqual({ A: results });
     expect(text(files['analysis.py'])).toBe(script);
+    expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     expect(text(files['README.txt'])).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: file, name: 'Returns to education' }]);
@@ -192,18 +197,30 @@ describe('saving a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: fallback, versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: fallback, stata: doFile }, versions });
     const readme = text((await unzipped(file))['README.txt']);
     expect(readme).toContain('Ceteris couldn’t write analysis.py');
     expect(readme).not.toContain('pip install');
+    expect(readme).toContain('do analysis.do');
+  });
+
+  it('says the same of analysis.do when it is the fallback note, and still says how to run analysis.py', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, stata: doFallback }, versions });
+    const readme = text((await unzipped(file))['README.txt']);
+    expect(readme).toContain('Ceteris couldn’t write analysis.do');
+    expect(readme).not.toContain('do analysis.do');
+    expect(readme).toContain('run "python analysis.py"');
   });
 
   it('reopens with every run intact, and a re-save’s log begins with the old log unchanged', async () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await invoke('project:recoverable')).toEqual([]);
     const oldLog = (await unzipped(file))['log.jsonl'];
 
@@ -211,7 +228,7 @@ describe('saving a project', () => {
     expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: file, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions })).toEqual({ path: file, projectId: 'p1' });
     expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
     const newLog = (await unzipped(file))['log.jsonl'];
     expect(newLog?.subarray(0, oldLog?.length)).toEqual(oldLog);
@@ -264,11 +281,11 @@ describe('saving a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: 'first\n', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'first\n', stata: '' }, versions });
     const before = await readFile(file);
 
     vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
-    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: 'second\n', versions })).rejects.toThrow('disk full');
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'second\n', stata: '' }, versions })).rejects.toThrow('disk full');
     expect(await readFile(file)).toEqual(before);
     expect(await readdir(dir)).toEqual(['returns.ctrs', 'user-data']);
   });
@@ -278,7 +295,7 @@ describe('saving a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     await writeFile(path.join(dir, '.returns.ctrs.tmp'), 'half a zip');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: 'whole\n', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'whole\n', stata: '' }, versions });
     expect(text((await unzipped(file))['analysis.py'])).toBe('whole\n');
     expect(await readdir(dir)).toEqual(['returns.ctrs', 'user-data']);
   });
@@ -288,12 +305,12 @@ describe('saving a project', () => {
     const { project } = await started('p1', group.id);
     const first = path.join(dir, 'returns.ctrs');
     saveTo(first);
-    expect(await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).toEqual({ path: first, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).toEqual({ path: first, projectId: 'p1' });
     const before = await readFile(first);
 
     const second = path.join(dir, 'returns-hc3.ctrs');
     saveTo(second);
-    const saved = await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions });
+    const saved = await invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions });
     const copy = saved?.projectId ?? '';
     expect(saved).toEqual({ path: second, projectId: expect.not.stringMatching(/^p1$/) as unknown });
     expect(await readFile(first)).toEqual(before);
@@ -313,9 +330,9 @@ describe('saving a project', () => {
     await started();
     const first = path.join(dir, 'returns.ctrs');
     saveTo(first);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     saveTo(path.join(dir, 'gone', 'returns-hc3.ctrs'));
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('its folder is gone');
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).rejects.toThrow('its folder is gone');
     expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
     expect(await invoke('project:recoverable')).toEqual([]);
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: first }]);
@@ -327,11 +344,11 @@ describe('saving a project', () => {
     const { project } = await started('p1', group.id);
     const first = path.join(dir, 'returns.ctrs');
     saveTo(first);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const second = path.join(dir, 'returns-hc3.ctrs');
     const freeDisk = writesFail(list());
     saveTo(second);
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow(
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).rejects.toThrow(
       'Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: the disk is full. Your project is still open as returns.ctrs, with all your work: use File › Save As again to work in the new file.',
     );
     freeDisk();
@@ -341,8 +358,8 @@ describe('saving a project', () => {
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
 
     await expect(invoke('project:write', { project: { ...project, name: 'Wages' } })).resolves.toBeUndefined();
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: first, projectId: 'p1' });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions })).toEqual({ path: first, projectId: 'p1' });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(JSON.parse(text((await unzipped(first))['recipe.json']))).toMatchObject({ id: 'p1', name: 'Wages' });
     expect(projects.isOpen()).toBe(false);
   });
@@ -352,7 +369,7 @@ describe('saving a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     const freeDisk = writesFail(list());
     saveTo(file);
-    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions })).rejects.toThrow(
       'Ceteris wrote returns.ctrs, but couldn’t update its own records: the disk is full. Your project is still open, with all your work: save it again.',
     );
     freeDisk();
@@ -362,14 +379,14 @@ describe('saving a project', () => {
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null }]);
     await invoke('project:restore', { projectId: 'p1' });
     saveTo(file);
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).toEqual({ path: file, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions })).toEqual({ path: file, projectId: 'p1' });
   });
 
   it('says a re-save wrote the file when only the list couldn’t be updated, and saves again to the same file', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    const save = () => invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    const save = () => invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await save();
     const freeDisk = writesFail(list());
     await expect(save()).rejects.toThrow(
@@ -382,10 +399,10 @@ describe('saving a project', () => {
   it('leaves no copy behind when Save As can’t finish copying the project, and the first project open', async () => {
     const { project } = await started();
     saveTo(path.join(dir, 'returns.ctrs'));
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     vi.mocked(rename).mockImplementation((from, to) => (path.basename(String(to)) === 'results.json' ? Promise.reject(new Error('no space left')) : fs.rename(from, to)));
     saveTo(path.join(dir, 'returns-hc3.ctrs'));
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('no space left');
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).rejects.toThrow('no space left');
     vi.mocked(rename).mockImplementation(fs.rename);
     expect(await copies()).toEqual(['p1']);
     await expect(invoke('project:write', { project })).resolves.toBeUndefined();
@@ -395,14 +412,14 @@ describe('saving a project', () => {
     const { project } = await started();
     const first = path.join(dir, 'returns.ctrs');
     saveTo(first);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages, HC3' } });
     const release = removalsFail('p1', 'recipe.json');
     const second = path.join(dir, 'returns-hc3.ctrs');
     saveTo(second);
-    const copy = (await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions }))?.projectId ?? '';
+    const copy = (await invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions }))?.projectId ?? '';
     await expect(invoke('project:write', { project: { ...project, id: copy, name: 'Wages, HC3' } })).resolves.toBeUndefined();
-    await invoke('project:close', { projectId: copy, file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: copy, file: { analysis: noScripts, versions }, place: null });
     release();
     expect(await copies()).toEqual(['p1']);
 
@@ -410,14 +427,14 @@ describe('saving a project', () => {
     expect(await invoke('project:recoverable')).toEqual([]);
     expect(await invoke('project:open', { path: first, groupId: null, versions })).toMatchObject({ project: { id: 'p1', name: 'Returns to education' }, path: first });
     const releaseAgain = removalsFail('p1', 'recipe.json');
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     releaseAgain();
     expect(await nameIn(first)).toBe('Returns to education');
     expect(await nameIn(second)).toBe('Wages, HC3');
 
     await renamedElsewhere(first, 'Newer');
     expect((await invoke('project:open', { path: first, groupId: null, versions })).project.name).toBe('Newer');
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await nameIn(first)).toBe('Newer');
   });
 
@@ -425,15 +442,15 @@ describe('saving a project', () => {
     const { project } = await started();
     const first = path.join(dir, 'returns.ctrs');
     saveTo(first);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const release = removalsFail('p1', 'where.json');
     const second = path.join(dir, 'returns-hc3.ctrs');
     saveTo(second);
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: another program has the file open. Your project is still open as returns.ctrs');
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs, but couldn’t update its own records: another program has the file open. Your project is still open as returns.ctrs');
     release();
     expect(await copies()).toEqual(['p1']);
     await expect(invoke('project:write', { project: { ...project, name: 'Wages' } })).resolves.toBeUndefined();
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await nameIn(first)).toBe('Wages');
     expect((await invoke('project:open', { path: second, groupId: null, versions })).project.name).toBe('Returns to education');
   });
@@ -441,15 +458,15 @@ describe('saving a project', () => {
   it('never opens the copy of a failed Save As in place of its file when that copy can’t be removed either', async () => {
     await started();
     saveTo(path.join(dir, 'returns.ctrs'));
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const freeDisk = writesFail(list());
     vi.mocked(rm).mockImplementation((target, options) => (path.basename(String(target)) === 'recipe.json' ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
     const second = path.join(dir, 'returns-hc3.ctrs');
     saveTo(second);
-    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs');
+    await expect(invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions })).rejects.toThrow('Ceteris wrote returns-hc3.ctrs');
     freeDisk();
     vi.mocked(rm).mockImplementation(fs.rm);
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await renamedElsewhere(second, 'Newer');
     expect((await invoke('project:open', { path: second, groupId: null, versions })).project.name).toBe('Newer');
   });
@@ -462,26 +479,28 @@ describe('the replication package', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns replication.zip');
     saveTo(file);
-    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: script, versions })).toBe(file);
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: script, stata: doFile }, versions })).toBe(file);
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
     const files = await unzipped(file);
-    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
+    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(text(files['report.html'])).toBe(report);
     expect(text(files['analysis.py'])).toBe(script);
+    expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     const readme = text(files['README.txt']);
-    for (const name of ['report.html', 'analysis.py', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
+    for (const name of ['report.html', 'analysis.py', 'analysis.do', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
     expect(readme).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
   });
 
-  it('reruns outside the app: unzipped, its analysis.py run by the engine’s own Python reproduces WAGE1’s educ estimate', { timeout: 120_000 }, async () => {
+  it('reruns outside the app: unzipped, its analysis.py run by the engine’s own Python, and its analysis.do by the tests’ small Stata, reproduce WAGE1’s educ estimate', { timeout: 120_000 }, async () => {
     const wage1 = new Uint8Array(await readFile(path.join(engine, 'ceteris_engine', 'samples', 'wage1.csv')));
+    const header = text(wage1).split('\n')[0]?.trim().split(',') ?? [];
     const data = sha(wage1);
-    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: [] };
+    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: header.map((name) => ({ name, kind: 'numeric' as const })) };
     const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
     const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
     const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });
@@ -494,10 +513,8 @@ describe('the replication package', () => {
     await invoke('project:create', { project: created, groupId: null });
     await invoke('project:addData', { projectId: 'p1', hash: data, name: 'wage1.csv', bytes: wage1 });
     await invoke('project:write', { project });
-    const analysis = python(['-c', 'import json, sys; from ceteris_engine.export import export_python; sys.stdout.write(export_python(json.load(sys.stdin)))'], {
-      cwd: engine,
-      input: JSON.stringify(project),
-    });
+    const scripts = 'import json, sys; from ceteris_engine.export import export_python; from ceteris_engine.export_stata import export_stata; p = json.load(sys.stdin); json.dump({"python": export_python(p), "stata": export_stata(p)}, sys.stdout)';
+    const analysis = JSON.parse(python(['-c', scripts], { cwd: engine, input: JSON.stringify(project) })) as { python: string; stata: string };
     const file = path.join(dir, 'replication.zip');
     saveTo(file);
     await invoke('project:exportPackage', { projectId: 'p1', report, analysis, versions });
@@ -505,6 +522,9 @@ describe('the replication package', () => {
     await unzipTo(file, folder);
     // Wooldridge Example 3.2 (equation 3.19): log(wage) on educ, exper and tenure gives educ .092.
     expect(python(['-I', 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
+    // No Stata here, so the engine's tests' reading of the commands runs the do-file as unzipped, from its folder.
+    const stata = 'import sys; sys.path.append(sys.argv[1]); from pathlib import Path; from stata import Stata; print(Stata(Path(".")).run(Path("analysis.do").read_text("utf-8")).runs[1][0]["coefs"]["educ"][0])';
+    expect(Number(python(['-c', stata, path.join(engine, 'tests')], { cwd: folder }))).toBeCloseTo(0.0920290, 6);
     // The engine's own header, read by the readme: a change to its wording fails here.
     const pins = python(['-c', 'import numpy, scipy, pandas, statsmodels, patsy as p; print(" ".join(f"{m.__name__}=={m.__version__}" for m in (numpy, scipy, pandas, statsmodels, p)))']);
     const native = python(['-c', 'import platform; print(platform.python_version())']).trim();
@@ -515,7 +535,7 @@ describe('the replication package', () => {
     await started();
     const file = path.join(dir, 'returns replication.zip');
     saveTo(file);
-    await invoke('project:exportPackage', { projectId: 'p1', report, analysis: fallback, versions });
+    await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: fallback, stata: doFile }, versions });
     const readme = text((await unzipped(file))['README.txt']);
     expect(readme).toContain('Ceteris couldn’t write analysis.py');
     expect(readme).not.toContain('pip install');
@@ -524,9 +544,9 @@ describe('the replication package', () => {
   it('writes only where the dialog answers, and nothing when it is cancelled', async () => {
     await started();
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
-    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBeNull();
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: noScripts, versions })).toBeNull();
     expect(await readdir(dir)).toEqual(['user-data']);
-    await expect(call(main as never, 'project:exportPackage', { projectId: 'p1', report, analysis: '', versions, path: path.join(dir, 'chosen.zip') })).rejects.toThrow();
+    await expect(call(main as never, 'project:exportPackage', { projectId: 'p1', report, analysis: noScripts, versions, path: path.join(dir, 'chosen.zip') })).rejects.toThrow();
     expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
     expect(await readdir(dir)).toEqual(['user-data']);
   });
@@ -534,7 +554,7 @@ describe('the replication package', () => {
   it('adds .zip to a name without it', async () => {
     await started();
     saveTo(path.join(dir, 'returns'));
-    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).toBe(path.join(dir, 'returns.zip'));
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: noScripts, versions })).toBe(path.join(dir, 'returns.zip'));
   });
 
   it('leaves an existing package as it was, and no temporary file, when the write fails midway', async () => {
@@ -543,7 +563,7 @@ describe('the replication package', () => {
     await writeFile(file, 'the old package');
     saveTo(file);
     vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
-    await expect(invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).rejects.toThrow('disk full');
+    await expect(invoke('project:exportPackage', { projectId: 'p1', report, analysis: noScripts, versions })).rejects.toThrow('disk full');
     expect(await readFile(file, 'utf8')).toBe('the old package');
     expect(await readdir(dir)).toEqual(['returns.zip', 'user-data']);
   });
@@ -564,7 +584,7 @@ describe('results.json', () => {
 
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     expect(JSON.parse(text((await unzipped(file))['results.json']))).toEqual({
       A: { result: refit, tests: [{ request: reset, result: outcome('reset', 1) }, { request: linear, result: outcome('linear', 3) }] },
     });
@@ -593,11 +613,11 @@ describe('a run holding a coefficient whose SE the data can’t give (section 8)
     await invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: unavailable });
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     main = handlers();
     expect(await invoke('project:open', { path: file, groupId: null, versions })).toEqual({ project, path: file, log: entries, warnings: [], place: null });
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     expect(JSON.parse(text((await unzipped(file))['results.json']))).toEqual({ A: unavailable });
   });
 });
@@ -607,8 +627,8 @@ describe('opening a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     if (edit) {
       await writeFile(file, zipSync(edit(await unzipped(file))));
     }
@@ -669,8 +689,8 @@ describe('opening a project', () => {
     await invoke('project:create', { project, groupId: null });
     const file = path.join(dir, 'q.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'q1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'q1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'q1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'q1', file: { analysis: noScripts, versions }, place: null });
     expect(await readdir(path.join(userData, 'working'))).toEqual([]);
     main = handlers();
     await expect(invoke('project:open', { path: file, groupId: null, versions })).resolves.toMatchObject({ project, path: file, log: [] });
@@ -706,7 +726,7 @@ describe('the working copy', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const log = path.join(userData, 'working', 'p1', 'log.jsonl');
     await appendFile(log, '{"type":"look","at":"2026-12');
 
@@ -723,7 +743,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
 
@@ -740,7 +760,7 @@ describe('the working copy', () => {
     const { project, entries } = await started('p1', group.id);
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
@@ -757,9 +777,9 @@ describe('the working copy', () => {
     expect(kept).toMatchObject({ path: null, name: 'Returns to education' });
     expect(await readFile(path.join(userData, 'working', kept?.id ?? '', 'log.jsonl'))).toEqual(log);
     expect((await invoke('groups:list'))[0]?.projects.sort()).toEqual(['p1', kept?.id].sort());
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await invoke('project:restore', { projectId: kept?.id ?? '' })).toMatchObject({ path: null, log: [...entries, look] });
-    await invoke('project:close', { projectId: kept?.id ?? '', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: kept?.id ?? '', file: { analysis: noScripts, versions }, place: null });
     expect(await readFile(file)).toEqual(saved);
   });
 
@@ -767,7 +787,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
@@ -780,7 +800,7 @@ describe('the working copy', () => {
 
     main = handlers();
     await invoke('project:open', { path: other, groupId: null, versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1')?.id ?? '';
     const keptLog = await readFile(path.join(userData, 'working', kept, 'log.jsonl'));
     await cp(crash, stale, { recursive: true });
@@ -798,7 +818,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
@@ -808,7 +828,7 @@ describe('the working copy', () => {
 
     main = handlers();
     await invoke('project:open', { path: other, groupId: null, versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1')?.id ?? '';
     await appendFile(path.join(userData, 'working', kept, 'log.jsonl'), `${JSON.stringify({ type: 'look', at: at(10), runId: 'A', threadId: 't1' })}\n`);
     await cp(crash, stale, { recursive: true });
@@ -829,7 +849,7 @@ describe('the working copy', () => {
     await symlink(path.join(dir, 'real'), path.join(dir, 'link'));
     const file = path.join(dir, 'real', 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
 
@@ -844,7 +864,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
@@ -870,8 +890,8 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const freeDisk = writesFail(list());
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
     // Its folder can stay behind: what is left is unlinked, so it can't open in place of the file.
@@ -882,7 +902,7 @@ describe('the working copy', () => {
     expect(projects.isOpen()).toBe(false);
     await renamedElsewhere(file, 'Newer');
     expect((await invoke('project:open', { path: file, groupId: null, versions })).project.name).toBe('Newer');
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await nameIn(file)).toBe('Newer');
   });
 
@@ -890,8 +910,8 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const freeDisk = writesFail(list());
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
     freeDisk();
@@ -902,8 +922,8 @@ describe('the working copy', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const restoring = Promise.withResolvers<ChannelOutput<'project:restore'>>();
     let failed = false;
     vi.mocked(rename).mockImplementation((from, to) => {
@@ -916,7 +936,7 @@ describe('the working copy', () => {
     expect(await restoring.promise).toMatchObject({ project, path: file });
     expect(await copies()).toEqual(['p1']);
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await nameIn(file)).toBe('Wages');
   });
 
@@ -924,8 +944,8 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const freeDisk = writesFail(path.join(userData, 'working', 'p1', 'where.json'));
     await expect(invoke('project:open', { path: file, groupId: null, versions })).rejects.toThrow('no space left');
     freeDisk();
@@ -936,7 +956,7 @@ describe('the working copy', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
 
@@ -952,7 +972,7 @@ describe('the working copy', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
     const copy = () => Promise.all(['recipe.json', 'where.json', 'log.jsonl', 'results.json'].map((name) => readFile(path.join(userData, 'working', 'p1', name))));
@@ -974,7 +994,7 @@ describe('the working copy', () => {
     const file = path.join(dir, 'returns.ctrs');
     const freeDisk = writesFail(list());
     saveTo(file);
-    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow('Ceteris wrote returns.ctrs');
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions })).rejects.toThrow('Ceteris wrote returns.ctrs');
     freeDisk();
     await invoke('project:close', { projectId: 'p1', file: null, place: null });
     const full = writesFail(list());
@@ -990,7 +1010,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
@@ -1040,7 +1060,7 @@ describe('the working copy', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
@@ -1049,7 +1069,7 @@ describe('the working copy', () => {
     await cp(stale, crash, { recursive: true });
     main = handlers();
     await invoke('project:open', { path: other, groupId: null, versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await cp(crash, stale, { recursive: true });
     main = handlers();
     return { file, other, stale };
@@ -1098,7 +1118,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     await invoke('project:appendLog', { projectId: 'p1', entries: [{ type: 'look', at: at(9), runId: 'A', threadId: 't1' }] });
@@ -1124,7 +1144,7 @@ describe('the working copy', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     const stale = path.join(userData, 'working', 'p1');
@@ -1138,7 +1158,7 @@ describe('the working copy', () => {
     const kept = (await invoke('project:recent')).find((r) => r.id !== 'p1')?.id ?? '';
     expect(await readFile(path.join(userData, 'working', kept, 'log.jsonl'))).toEqual(log);
 
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(JSON.parse(text((await unzipped(other))['recipe.json']))).toMatchObject({ id: 'p1' });
     expect((await invoke('project:restore', { projectId: kept })).project.id).toBe(kept);
     await expect(invoke('project:readData', { projectId: kept, hash })).rejects.toThrow('wage1.csv no longer matches its SHA-256 hash');
@@ -1148,7 +1168,7 @@ describe('the working copy', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const other = path.join(dir, 'returns from a colleague.ctrs');
     await writeFile(other, await readFile(file));
     const stale = path.join(userData, 'working', 'p1');
@@ -1170,7 +1190,7 @@ describe('the working copy', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await writeFile(path.join(userData, 'working', 'p1', 'results.json'), earlierResults());
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
@@ -1214,7 +1234,7 @@ describe('closing and quitting', () => {
     const group = await invoke('groups:create', { name: 'Dissertation' });
     const { project, entries } = await started('p1', group.id);
     const place = { screen: 'estimand' as const, threadId: 't1', step: 'model' as const };
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place });
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(dialog.showSaveDialog).not.toHaveBeenCalled();
     expect(projects.isOpen()).toBe(false);
@@ -1248,8 +1268,8 @@ describe('closing and quitting', () => {
 
   it('is safe twice: a second close of the same project changes nothing', async () => {
     await started();
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null }]);
   });
@@ -1258,9 +1278,9 @@ describe('closing and quitting', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: 'closed\n', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'closed\n', stata: '' }, versions }, place: null });
     expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     const files = await unzipped(file);
@@ -1273,7 +1293,7 @@ describe('closing and quitting', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const copy = path.join(userData, 'working', 'p1');
     // Removing the copy stops part-way: its data is gone, the rest is not.
     vi.mocked(rm).mockImplementation(async (target, options) => {
@@ -1281,7 +1301,7 @@ describe('closing and quitting', () => {
       await fs.rm(path.join(copy, 'data'), { recursive: true });
       throw new Error('busy');
     });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(projects.isOpen()).toBe(false);
     vi.mocked(rm).mockReset();
 
@@ -1295,7 +1315,7 @@ describe('closing and quitting', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const before = await readFile(file);
     const log = path.join(userData, 'working', 'p1', 'log.jsonl');
     // The read of the log's bytes for the file fails as a scanner holding it would; the earlier read as text succeeds.
@@ -1304,7 +1324,7 @@ describe('closing and quitting', () => {
       if (target === log) throw Object.assign(new Error('i/o error'), { code: 'EIO' });
       return fs.readFile(target);
     }) as typeof readFile);
-    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(/couldn’t write returns\.ctrs: .*Save As/);
+    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null })).rejects.toThrow(/couldn’t write returns\.ctrs: .*Save As/);
     vi.mocked(readFile).mockReset();
     vi.mocked(readFile).mockImplementation(fs.readFile);
 
@@ -1317,7 +1337,7 @@ describe('closing and quitting', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const before = await readFile(file);
     await expect(invoke('project:close', { projectId: 'p1', file: null, place: null })).rejects.toThrow('Ceteris didn’t write returns.ctrs: the close came without its script.');
     expect(projects.isOpen()).toBe(true);
@@ -1330,10 +1350,10 @@ describe('closing and quitting', () => {
     const file = path.join(dir, 'gone', 'returns.ctrs');
     await mkdir(path.dirname(file));
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
     await rm(path.dirname(file), { recursive: true });
-    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(
+    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null })).rejects.toThrow(
       /couldn’t write returns\.ctrs: its folder is gone\. .*Save As/,
     );
     expect(projects.isOpen()).toBe(true);
@@ -1343,7 +1363,7 @@ describe('closing and quitting', () => {
 
     const elsewhere = path.join(dir, 'elsewhere.ctrs');
     saveTo(elsewhere);
-    await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: true, analysis: noScripts, versions });
     expect(JSON.parse(text((await unzipped(elsewhere))['recipe.json']))).toMatchObject({ name: 'Wages' });
   });
 
@@ -1353,9 +1373,9 @@ describe('closing and quitting', () => {
     const linked = kind === 'with a file';
     if (linked) {
       saveTo(file);
-      await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+      await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     }
-    const close = () => invoke('project:close', { projectId: 'p1', file: linked ? { analysis: '', versions } : null, place: null });
+    const close = () => invoke('project:close', { projectId: 'p1', file: linked ? { analysis: noScripts, versions } : null, place: null });
     const freeDisk = writesFail(list());
     await expect(close()).rejects.toThrow(
       `Ceteris ${linked ? 'wrote returns.ctrs, but ' : ''}couldn’t update its own records: the disk is full. Your project is still open, with all your work: close it again.`,
@@ -1374,8 +1394,8 @@ describe('closing and quitting', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: { screen: 'estimand', threadId: 't1', step: 'model' } });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: { screen: 'estimand', threadId: 't1', step: 'model' } });
     const freeDisk = secondListWriteFails();
     await expect(close()).rejects.toThrow('no space left');
     freeDisk();
@@ -1389,10 +1409,10 @@ describe('closing and quitting', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const close = async () => {
       const release = removalsFail('p1', 'recipe.json');
-      await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+      await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
       release();
       expect(projects.isOpen()).toBe(false);
       expect(await copies()).toContain('p1');
@@ -1407,7 +1427,7 @@ describe('closing and quitting', () => {
     await close();
     await renamedElsewhere(file, 'Newer');
     expect((await invoke('project:open', { path: file, groupId: null, versions })).project.name).toBe('Newer');
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await nameIn(file)).toBe('Newer');
   });
 
@@ -1415,8 +1435,8 @@ describe('closing and quitting', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     const release = removalsFail('p1', 'where.json');
     await expect(close()).rejects.toThrow(
       'Ceteris wrote returns.ctrs, but couldn’t update its own records: another program has the file open. Your project is still open, with all your work: close it again.',
@@ -1467,7 +1487,7 @@ describe('deleting a project with no file', () => {
   it('asks first, naming the project, with Cancel the default, and on Cancel keeps everything', async () => {
     const group = await invoke('groups:create', { name: 'Dissertation' });
     await started('p1', group.id);
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     answer(1);
     expect(await invoke('project:delete', { projectId: 'p1' })).toBe(false);
     expect(dialog.showMessageBox).toHaveBeenCalledWith(
@@ -1488,8 +1508,8 @@ describe('deleting a project with no file', () => {
     await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('close it before deleting');
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('has a file');
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     expect(await readFile(file)).toBeTruthy();
@@ -1507,7 +1527,7 @@ describe('project groups', () => {
     await started('p1', thesis.id);
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     expect(ids(await invoke('groups:list'))).toEqual({ Dissertation: ['p1'], Work: [] });
 
     await invoke('groups:delete', { groupId: thesis.id });
@@ -1534,7 +1554,7 @@ describe('project groups', () => {
     await started('p1', group.id);
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     const inside = Object.values(await unzipped(file)).map(text).join('\n');
     expect(inside).not.toContain(group.id);
     expect(inside).not.toContain('Competition cases');
@@ -1555,7 +1575,7 @@ describe('project groups', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
     expect(await invoke('project:recent')).toMatchObject([{ name: 'Wages' }]);
     await invoke('project:forget', { projectId: 'p1' });
@@ -1565,7 +1585,7 @@ describe('project groups', () => {
 
   it('never forgets a project with no file, which only Delete project removes', async () => {
     await started();
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await expect(invoke('project:forget', { projectId: 'p1' })).rejects.toThrow('has no file');
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1' }]);
   });
@@ -1577,8 +1597,8 @@ describe('the recent list', () => {
     await started('p1', groupId);
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     return file;
   }
 
@@ -1586,7 +1606,7 @@ describe('the recent list', () => {
     const { project } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     // toEqual, so a field holding a count or any statistic fails it (rule 5).
     expect(await invoke('project:recent')).toEqual([
       {
@@ -1606,7 +1626,7 @@ describe('the recent list', () => {
     await invoke('project:write', { project: reaching('model') });
     expect(await invoke('project:recent')).toMatchObject([{ stage: 'specify' }]);
     await invoke('project:write', { project: reaching('model', 'result') });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect(await invoke('project:recent')).toMatchObject([{ stage: 'conclude' }]);
   });
 
@@ -1615,11 +1635,11 @@ describe('the recent list', () => {
     main = handlers();
     await invoke('project:open', { path: file, groupId: null, versions });
     const place = { screen: 'estimand' as const, threadId: 't1', step: 'model' as const };
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place });
     expect(Object.values(await unzipped(file)).map(text).join('\n')).not.toContain('"step"');
     expect((await invoke('project:open', { path: file, groupId: null, versions })).place).toEqual(place);
     // Closed from a screen outside the project, it keeps the step recorded before.
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     expect((await invoke('project:open', { path: file, groupId: null, versions })).place).toEqual(place);
   });
 
@@ -1636,10 +1656,10 @@ describe('the recent list', () => {
     await invoke('project:open', { path: file, groupId: null, versions });
     expect(await untouched()).toEqual(before);
     expect((await invoke('groups:list')).find((g) => g.id === thesis.id)?.projects).toEqual(['p1']);
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await invoke('project:open', { path: file, groupId: work.id, versions });
     expect(Object.fromEntries((await invoke('groups:list')).map((g) => [g.name, g.projects]))).toEqual({ Thesis: [], Work: ['p1'] });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     // A group deleted meanwhile stops the import before anything opens.
     await expect(invoke('project:open', { path: file, groupId: 'gone', versions })).rejects.toThrow('no longer exists');
     expect(projects.isOpen()).toBe(false);
@@ -1687,8 +1707,8 @@ describe('renaming a project that isn’t open', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: 'import pandas\n', versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: 'import pandas\n', versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'import pandas\n', stata: '' }, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'import pandas\n', stata: '' }, versions }, place: null });
     return file;
   }
 
@@ -1721,7 +1741,7 @@ describe('renaming a project that isn’t open', () => {
 
   it('renames a project with no file in its working copy and the list', async () => {
     await started();
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await invoke('project:rename', { projectId: 'p1', name: 'Wages' });
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null, name: 'Wages' }]);
     expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
@@ -1736,7 +1756,7 @@ describe('renaming a project that isn’t open', () => {
     expect(renaming).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('That project is open') as unknown } });
     expect(opening).toMatchObject({ status: 'fulfilled', value: { project: { name: 'Returns to education' } } });
     expect(JSON.parse(text((await unzipped(file))['recipe.json']))).toMatchObject({ name: 'Returns to education' });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
 
     const [renamed, opened] = await Promise.all([
       invoke('project:rename', { projectId: 'p1', name: 'Wages' }),
@@ -1770,7 +1790,7 @@ describe('renaming a project that isn’t open', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     main = handlers();
     await invoke('project:rename', { projectId: 'p1', name: 'Wages' });
     expect((await invoke('project:restore', { projectId: 'p1' })).project.name).toBe('Wages');
@@ -1780,7 +1800,7 @@ describe('renaming a project that isn’t open', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     main = handlers();
     checkFails('p1');
     await expect(invoke('project:rename', { projectId: 'p1', name: 'Wages' })).rejects.toThrow(UNCHECKED);
@@ -1793,7 +1813,7 @@ describe('renaming a project that isn’t open', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     main = handlers();
     const fs = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
     const recipe = path.join(userData, 'working', 'p1', 'recipe.json');
@@ -1833,8 +1853,8 @@ describe('archiving and the sidebar’s layout', () => {
       await started(id);
       const file = path.join(dir, `${name}.ctrs`);
       saveTo(file);
-      await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-      await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+      await invoke('project:save', { projectId: id, as: false, analysis: noScripts, versions });
+      await invoke('project:close', { projectId: id, file: { analysis: noScripts, versions }, place: null });
       files.push(file);
     }
     return files;

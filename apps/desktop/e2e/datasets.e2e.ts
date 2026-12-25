@@ -164,7 +164,7 @@ const fileMenu = (label: string) =>
 async function saved(file: string, change?: (opened: OpenedProject) => Promise<void>): Promise<OpenedProject> {
   const opened = await invoke(page, 'project:open', { path: file, groupId: null, versions });
   await change?.(opened);
-  await invoke(page, 'project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:close', { projectId: opened.project.id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
   return opened;
 }
 
@@ -249,7 +249,7 @@ test('an estimand on WAGE1 leads Summary with its pair; after its look a Clean c
     const locked = lock(project, { threadId: thread.id, runId: run.id, openCards: [], now: at, log });
     await invoke(page, 'project:appendLog', { projectId: project.id, entries: [...locked.entries, { type: 'look', at, runId: run.id, threadId: thread.id }] });
     await invoke(page, 'project:write', { project: locked.project });
-    await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: '', versions });
+    await invoke(page, 'project:save', { projectId: project.id, as: false, analysis: { python: '', stata: '' }, versions });
   });
   await reopen(file);
 

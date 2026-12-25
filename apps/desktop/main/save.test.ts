@@ -48,7 +48,9 @@ describe('file:save', () => {
     expect(await saveFile(null, { name: 'analysis.py', kind: 'python', content: '' })).toBe(path.join(dir, 'analysis.py'));
     saveTo(path.join(dir, 'kept.py'));
     expect(await saveFile(null, { name: 'analysis.py', kind: 'python', content: '' })).toBe(path.join(dir, 'kept.py'));
-    expect((await readdir(dir)).sort()).toEqual(['analysis.py', 'kept.py', 'report.html']);
+    saveTo(path.join(dir, 'analysis'));
+    expect(await saveFile(null, { name: 'analysis.do', kind: 'stata', content: '' })).toBe(path.join(dir, 'analysis.do'));
+    expect((await readdir(dir)).sort()).toEqual(['analysis.do', 'analysis.py', 'kept.py', 'report.html']);
   });
 
   it('suggests only a file name, never a folder the renderer chose', async () => {

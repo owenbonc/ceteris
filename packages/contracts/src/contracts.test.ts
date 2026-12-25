@@ -613,7 +613,7 @@ describe('log.jsonl entries', () => {
 describe('files main writes', () => {
   const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' };
   const report = { name: 'report.html', kind: 'html', content: '<!DOCTYPE html>' };
-  const replication = { projectId: 'p1', report: '<!DOCTYPE html>', analysis: 'import pandas\n', versions };
+  const replication = { projectId: 'p1', report: '<!DOCTYPE html>', analysis: { python: 'import pandas\n', stata: 'version 17\n' }, versions };
 
   it('takes what to write and never where: the path comes from main’s save dialog', () => {
     expect(channels['file:save'].input.parse(report)).toEqual(report);
