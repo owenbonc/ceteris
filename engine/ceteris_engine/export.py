@@ -32,17 +32,21 @@ from .regression.wald import (
     BLOCK_ROWS,
     CELLS,
     CORRECT,
+    FAR,
     LEFT,
     PASSES,
     REFIT,
     TERMS,
     Ols,
+    centred,
     clear_powers,
+    cleared,
     combined,
     corrected,
     directions,
     exact_sum,
     exactly_added,
+    explained,
     in_blocks,
     lm_statistic,
     many_valued,
@@ -55,22 +59,27 @@ from .regression.wald import (
     passes,
     pivots,
     powers_of_fitted,
+    raised,
     refined,
+    scaled,
     scored,
     settled,
     solved,
     sound,
+    stated,
     typed,
     wald_f,
+    weighed,
     white_regressors,
     whole,
     with_powers,
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, directions, scored]
-_RULE += [sound, combined, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued, exactly_added]
-_RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE = [scaled, in_blocks, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, cleared]
+_RULE += [weighed, stated, raised, directions, scored, sound, combined, typed, centred, solved, wald_f, clear_powers]
+_RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
+_RULE += [explained, lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -251,8 +260,7 @@ def two_sided(t, df):
 
 def columns(fit):
     """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
-    t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
+    estimates, ses, t, given = combined(fit, np.eye(fit.x.shape[1]))
     half = stats.t.isf(0.05 / 2, fit.df) * ses
     rows = zip(given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
     return [
@@ -279,8 +287,9 @@ def tested(name, test, *arguments, **options):
     try:
         json.dumps(result, allow_nan=False)
     except ValueError:
-        why = "The answer holds a number too large or undefined to state. Rescale the model's variables so their "
-        return {"test": name, "unavailable": why + "values lie nearer 1, or leave out the one that is far off."}
+        why = "The answer holds a number too large, too close to zero or undefined to state. Rescale the "
+        why += "model's variables so their values lie nearer 1, or leave out the one that is far off."
+        return {"test": name, "unavailable": why}
     return {**result, "conclusion": conclusion(result)}
 
 
@@ -293,9 +302,9 @@ def mde(run, focus, unit, held):
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
     for term, factor, powers in held:
-        weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
+        weights[term] += raised(factor, means, powers)
     under = run.model if run.hc3 is None else run.hc3
-    _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
+    _, (se,), _, (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
         return {"unavailable": no_se(under.se)}
     se = float(se)
@@ -320,7 +329,7 @@ def estimate(run, focus, unit, held, product=()):
     the two variables the variable of interest is the product of. When both are 0/1 and in the model, its coefficient
     is the extra gap: how much one's gap differs between the other's groups, in the outcome's units. A coefficient has a
     conclusion when the data can give every SE it rests on."""
-    estimates, _, _ = combined(run.model, np.eye(run.x.shape[1]))
+    estimates, *_ = combined(run.model, np.eye(run.x.shape[1]))
     classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
     coefs = []
     for i, (term, column) in enumerate(zip(run.x.columns, columns(run.model), strict=True)):
@@ -372,8 +381,10 @@ def reset(run):
 
 
 def variance_test(run, test, regressors):
-    """Do these regressors explain the squared residuals? The LM form, n times the auxiliary R-squared."""
-    (statistic, refused), df = lm_statistic(run.classical, regressors), regressors.shape[1] - 1
+    """Do these regressors, or the model's own when None, explain the squared residuals? The LM form, n times the
+    auxiliary R-squared."""
+    statistic, refused = lm_statistic(run.classical, run.y.to_numpy(), regressors)
+    df = (run.classical.x if regressors is None else regressors).shape[1] - 1
     if refused:
         raise NoTest(refused)
     return {"test": test, "statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
@@ -381,7 +392,7 @@ def variance_test(run, test, regressors):
 
 def breusch_pagan(run):
     """Does the error variance change with the regressors?"""
-    return variance_test(run, "breuschPagan", run.classical.x)
+    return variance_test(run, "breuschPagan", None)
 
 
 def white(run):
@@ -442,10 +453,9 @@ def linear(run, combination, value, direction=None):
     rows, values = matrix(run, [(combination, value)])
 
     def t(fit, one_sided):
-        (gap,), (se,), (given,) = combined(fit, rows, values)
+        _, _, (statistic,), (given,) = combined(fit, rows, values)
         if not given:
             raise NoTest(no_se(fit.se))
-        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
@@ -518,7 +528,7 @@ def export_python(project: Project) -> str:
             ).strip(),
             rule="\n\n".join(
                 [
-                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}"
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nFAR = {FAR}\nLEFT = {LEFT}"
                     f"\nPASSES = {PASSES}\nREFIT = {REFIT}\nTERMS = {TERMS}\n",
                     *map(inspect.getsource, _RULE),
                 ]

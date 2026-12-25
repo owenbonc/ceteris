@@ -332,11 +332,15 @@ def test_a_parabola_about_zero_turns_at_zero_and_never_at_minus_zero(bend):
 
 
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
-def test_a_regressor_too_small_for_its_se_to_be_a_number_is_still_refused_and_rescaling_it_helps():
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_a_slope_no_double_holds_is_refused_naming_its_term_and_rescaling_it_helps():
     rng = np.random.default_rng(6)
     x = rng.normal(size=60)
-    tiny = pd.DataFrame({"x": x * 1e-160, "y": x + rng.normal(size=60)})
+    y = x + rng.normal(size=60)
     options = {"regressors": ["x"], "focus": "x", "recipes": {}}
-    refused = ask("estimate", tiny, "HC1", **options)["error"]
-    assert refused["kind"] == "bad-request" and "too large or undefined to state for x. Rescale" in refused["message"]
-    assert ask("estimate", tiny.assign(x=x), "HC1", **options)["ok"]
+    for up in (160, -160):
+        frame = pd.DataFrame({"x": x * 10.0**-up, "y": y * 10.0**up})
+        refused = ask("estimate", frame, "HC1", **options)["error"]
+        said = "holds a number too large, too close to zero or undefined to state for x. Rescale"
+        assert refused["kind"] == "bad-request" and said in refused["message"]
+        assert ask("estimate", frame.assign(x=x), "HC1", **options)["ok"]
