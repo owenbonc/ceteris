@@ -92,3 +92,5 @@ for (const [name, body, url] of [
     await app.ceteris.close();
   });
 }
+
+test('deliberately red', () => { expect(1).toBe(2); });

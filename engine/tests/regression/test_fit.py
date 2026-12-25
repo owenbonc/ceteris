@@ -1160,3 +1160,7 @@ def test_regressors_any_distance_apart_in_scale_keep_their_t_and_degrees_of_free
     assert alike["df"] == far["df"] == (59 if se == "cluster" else 297)
     for one, other in zip(alike["coefs"], far["coefs"], strict=True):
         assert [other["t"], other["p"]] == pytest.approx([one["t"], one["p"]], rel=1e-9)
+
+
+def test_deliberately_red():
+    assert 1 == 2
