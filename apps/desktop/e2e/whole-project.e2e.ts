@@ -223,8 +223,17 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   await expect.poll(() => readFile(zip).then(() => true, () => false), { timeout: 60_000 }).toBe(true);
   const { project, results } = await saved();
   const hash = project.datasets[0]?.meta.hash ?? '';
-  expect(Object.keys(unzipSync(await readFile(zip))).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  const entries = unzipSync(await readFile(zip));
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(project.runs.length).toBeGreaterThanOrEqual(2);
+  // The do-file loads the data where the package holds it, and each run is in it with its command.
+  const doFile = new TextDecoder().decode(entries['analysis.do']);
+  expect(new TextDecoder().decode(unzipSync(await readFile(file))['analysis.do'])).toBe(doFile);
+  expect(doFile).toContain(`"data/" + "${hash}" + "/" + "wage1.csv"`);
+  expect(doFile.match(/^\* Run \d+: .*$/gm)).toHaveLength(project.runs.length);
+  expect(doFile.match(/^regress lwage .*vce\(robust\)$/gm)?.length).toBeGreaterThanOrEqual(1);
+  expect(doFile).not.toContain('isn\'t in the do-file');
+  expect(new TextDecoder().decode(entries['README.txt'])).toContain('do analysis.do');
   expect(project.runs.flatMap((r) => r.tests.map((t) => t.kind))).toEqual(expect.arrayContaining(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'nested']));
   expect(Object.keys(results).sort()).toEqual(project.runs.map((r) => r.id).sort());
 

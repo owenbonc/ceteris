@@ -401,3 +401,10 @@ def test_summarize_says_whether_each_column_changes_within_a_unit_only_when_aske
     asked = ask("summarize", payload | {"unit": "educ"})["result"]["columns"]
     assert [column["unitConstant"] for column in asked] == [False, True]
     assert all("unitConstant" not in column for column in ask("summarize", payload)["result"]["columns"])
+
+
+@pytest.mark.parametrize(("export", "head"), [("exportPython", "# -*- coding"), ("exportStata", "* Ceteris do-file")])
+def test_each_export_answers_its_script_and_refuses_a_project_that_isnt_one(export, head):
+    project = {"name": "Wages", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
+    assert ask(export, {"project": project})["result"]["script"].startswith(head)
+    assert ask(export, {"project": "Wages"})["error"]["kind"] == "bad-request"

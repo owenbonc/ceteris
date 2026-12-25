@@ -5,6 +5,7 @@ import {
   SIDEBAR_WIDTH,
   datasetStep,
   estimandStep,
+  type Analysis,
   type CardState,
   type CeterisApi,
   type ChannelOutput,
@@ -447,16 +448,24 @@ async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): P
   }
 }
 
-/** analysis.py, regenerated on every save (5.10); a project still saves when the engine can't write it. */
-async function script(project: Project, again = true): Promise<string> {
+/** analysis.py and analysis.do, regenerated on every save (5.10); a project still saves when the engine can't write one. */
+async function scripts(project: Project): Promise<Analysis> {
+  const [python, stata] = await Promise.all([script('exportPython', project), script('exportStata', project)]);
+  return { python, stata };
+}
+
+async function script(type: 'exportPython' | 'exportStata', project: Project, again = true): Promise<string> {
   try {
-    return (await engine.request('exportPython', { project })).script;
+    return (await engine.request(type, { project })).script;
   } catch (error) {
     // Queued behind other work, it ends with that work's Stop or crash, through no fault of its own (section 8).
-    if (again && wentUnanswered(error)) return script(project, false);
+    if (again && wentUnanswered(error)) return script(type, project, false);
     // Python ends a line at \r\n, \r or \n, so each line of the message is commented, or its text would run.
     const note = `Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}`;
-    return `${note.split(/\r\n|\r|\n/).map((line) => `# ${line}`).join('\n')}\n`;
+    const lines = note.split(/\r\n|\r|\n/);
+    // Even in a comment Stata reads macros, and /* and /// carry it on to the next line.
+    const commented = type === 'exportPython' ? lines.map((line) => `# ${line}`) : lines.map((line) => `* ${line.replace(/`/g, "'").replace(/\$/g, '$ ').replace(/(?<=[/*])(?=[/*])/g, ' ')}`);
+    return `${commented.join('\n')}\n`;
   }
 }
 
@@ -530,7 +539,7 @@ async function close(): Promise<void> {
       throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
     });
     unwritten = false;
-    const file = path === null ? null : { analysis: await script(project), versions: await versions() };
+    const file = path === null ? null : { analysis: await scripts(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     quitFailed = false;
@@ -742,7 +751,7 @@ export const actions = {
   async saveProject(as: boolean): Promise<void> {
     await queued(async () => {
       const { project } = current();
-      const [analysis, running] = await Promise.all([script(project), versions()]);
+      const [analysis, running] = await Promise.all([scripts(project), versions()]);
       const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
       const session = current();
       if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
@@ -750,14 +759,14 @@ export const actions = {
     await refreshLibrary();
   },
 
-  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and analysis.py. */
+  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and both scripts. */
   async exportPackage(projectId: string, report: string): Promise<string | null> {
     const still = () => {
       const { project } = current();
       if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
       return project;
     };
-    const [analysis, running] = await Promise.all([script(still()), versions()]);
+    const [analysis, running] = await Promise.all([scripts(still()), versions()]);
     return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
   },
 

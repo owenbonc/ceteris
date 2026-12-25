@@ -62,8 +62,8 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, `${id}.ctrs`);
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: id, as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: id, as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
 }
 
 /** Opens a seeded project as a double-click on its file would. */

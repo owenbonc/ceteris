@@ -490,9 +490,11 @@ def _long_numbers(project: Project, meta: dict[str, Any], run: dict[str, Any], k
     model on the same frame groups by, which must stay text."""
     if meta["format"] in _TYPED:
         return []
-    same = [r["spec"] for r in project["runs"] if key[1:] == (r["pipelineHash"], r["recipeHash"])]
-    groups = {group for spec in same for group in (spec.get("clusterBy"), spec["estimator"].get("unit"))}
-    groups |= {test.get("time") for test in run["tests"]}
+    groups = set()
+    for same in project["runs"]:
+        if key[1:] == (same["pipelineHash"], same["recipeHash"]):
+            groups |= {same["spec"].get("clusterBy"), same["spec"]["estimator"].get("unit")}
+            groups |= {test.get("time") for test in same["tests"]}
     built = built_columns(project["recipes"][run["recipeHash"]])
     model = [run["spec"]["outcome"], *run["spec"]["regressors"]]
     return [name for name in model if name not in groups and name not in built]

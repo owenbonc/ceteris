@@ -74,6 +74,8 @@ function fakeEngine() {
       }
       case 'helper':
         return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
+      case 'exportStata':
+        return { script: '* analysis\n' };
       default:
         throw new Error(`not implemented: ${type}`);
     }
@@ -216,7 +218,7 @@ function fakeMain() {
         if (input.place) places.set(saved.project.id, input.place as ProjectPlace);
         // A project with no file keeps its working copy (5.11).
         if (saved.path !== null) {
-          const written = input.file as { analysis: string } | null;
+          const written = input.file as { analysis: unknown } | null;
           if (!written) throw new Error('A linked file closed without its script.');
           files.set(saved.path, structuredClone({ ...saved, analysis: written.analysis }));
           copies.delete(saved.project.id);
@@ -423,16 +425,17 @@ describe('an engine that gives no answer', () => {
   it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
     for (const kind of ['cancelled', 'stopped'] as const) {
-      let ends = 1;
-      engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
+      const ended = new Set<string>();
+      engine.intercept((type) => /^export/.test(type) && !ended.has(type) && !!ended.add(type), failing(kind));
       await store.actions.saveProject(false);
-      expect(main.sent('project:save').at(-1)?.analysis).not.toContain('No answer.');
+      expect([...ended].sort()).toEqual(['exportPython', 'exportStata']);
+      expect(JSON.stringify(main.sent('project:save').at(-1)?.analysis)).not.toContain('No answer.');
     }
     let asked = 0;
     engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
     await store.actions.saveProject(false);
     expect(asked).toBe(2);
-    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* analysis\n' });
   });
 
   it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
@@ -441,7 +444,7 @@ describe('an engine that gives no answer', () => {
     engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('internal'));
     await store.actions.saveProject(false);
     expect(asked).toBe(1);
-    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* analysis\n' });
   });
 
   it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
@@ -2403,13 +2406,13 @@ describe('the library and settings', () => {
 });
 
 describe('saving and reopening', () => {
-  it('saves with the script the engine gives, or a note when it can’t, and reopens every run, looked-at runs still shown', async () => {
+  it('saves with the scripts the engine gives, or a note for one it can’t, and reopens every run, looked-at runs still shown', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     await store.actions.lock(threadId, run.id, []);
     await store.actions.saveProject(false);
     expect(main.sent('project:save')).toMatchObject([
-      { as: false, analysis: expect.stringContaining('# Ceteris couldn') as unknown, versions: { pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' } },
+      { as: false, analysis: { python: expect.stringContaining('# Ceteris couldn') as unknown, stata: '* analysis\n' }, versions: { pyodide: '314.0.8', pandas: '3.0.2', statsmodels: '0.14.6' } },
     ]);
     const { project, log, path } = session();
     expect(path).toBe(`/projects/${question}.ctrs`);
@@ -2430,6 +2433,7 @@ describe('saving and reopening', () => {
     await store.actions.saveProject(false);
     await renaming;
     expect(engine.of('exportPython').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
+    expect(engine.of('exportStata').map((p) => (p.project as Project).name)).toEqual(['Renamed just before saving']);
   });
 
   it('still saves when the engine’s message spans lines, every line of it a comment, so no text of it runs as Python', async () => {
@@ -2437,9 +2441,18 @@ describe('saving and reopening', () => {
     engine.intercept((type) => type === 'exportPython', () => Promise.reject(new Error('first\r\nsecond\rthird\nprint("ran")')));
     await store.actions.saveProject(false);
     expect(main.sent('project:save')).toMatchObject([
-      { analysis: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n' },
+      { analysis: { python: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', stata: '* analysis\n' } },
     ]);
     expect(session().path).toBe(`/projects/${question}.ctrs`);
+  });
+
+  it('comments every line of the engine’s message in the do-file’s place, with nothing in it Stata would open a comment, go on to a new line or read a macro for', async () => {
+    await ready();
+    engine.intercept((type) => type === 'exportStata', () => Promise.reject(new Error('a /* b */ c\r\ndisplay "ran" ///\r`x\' ${y}\nerase z')));
+    await store.actions.saveProject(false);
+    expect(main.sent('project:save')).toMatchObject([
+      { analysis: { stata: '* Ceteris couldn\'t write this script: a / * b * / c\n* display "ran" / / /\n* \'x\' $ {y}\n* erase z\n' } },
+    ]);
   });
 
   it('reads a run’s first look from the log when the project was saved between the look and its lookedAt', async () => {
