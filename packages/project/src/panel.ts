@@ -138,3 +138,13 @@ export function startingModel(project: Project, log: LogEntry[], dataset: Datase
   const byUnit = run.spec.se === 'cluster' && (!pooled || loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit);
   return { estimator: choiceOf(now), se: byUnit ? start : seChoice(now) };
 }
+
+/**
+ * Whether a pooled model's SEs were clustered by the panel's unit and another is declared now. Its next estimate clusters
+ * by the new one, so its data changed as a fixed effects model's did, which unitChanged says (P2.2).
+ */
+export function followsUnit(project: Project, log: LogEntry[], dataset: Dataset, run: Run): boolean {
+  const now = specNow(project, dataset, run);
+  const start = startingModel(project, log, dataset, run);
+  return unitOf(now) === null && now.se === 'cluster' && start.estimator === 'ols' && !sameValue(start.se, seChoice(now));
+}

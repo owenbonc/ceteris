@@ -904,13 +904,8 @@ def export_python(project: Project) -> str:
             parts.append("# A model here had under 250 observations, so every unclustered OLS run carries HC3.")
         if meta["hash"] not in loaded:
             dataset = loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
-            # A sample is kept under its bundled file name, which read_sample gives as its lower-case name.
-            stored = f"{meta['name'].lower()}.csv" if meta["format"] == "sample" else meta["name"]
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
-            # A shared project file can be edited by hand, and the script must never read outside its data folder.
-            if stored != PurePath(stored).name or "\\" in stored or stored in {".", ".."}:
-                raise EngineError("bad-request", f"A dataset's file name can't be a path: {stored!r}.")
-            source = ", ".join(map(_literal, (meta["hash"], stored, fmt)))
+            source = ", ".join(map(_literal, (meta["hash"], stored_name(meta), fmt)))
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):
             clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
@@ -926,6 +921,16 @@ def export_python(project: Project) -> str:
                 reading.append(product)
             parts.append(_run(index, run, built[key], reading, thread["smallSample"]))
     return "\n".join(parts) + "\n"
+
+
+def stored_name(meta: dict[str, Any]) -> str:
+    """The dataset's file name in its folder of data/."""
+    # A sample is kept under its bundled file name, which read_sample gives as its lower-case name.
+    stored = f"{meta['name'].lower()}.csv" if meta["format"] == "sample" else meta["name"]
+    # A shared project file can be edited by hand, and a script must never read outside its data folder.
+    if stored != PurePath(stored).name or "\\" in stored or stored in {".", ".."}:
+        raise EngineError("bad-request", f"A dataset's file name can't be a path: {stored!r}.")
+    return stored
 
 
 def _literal(value: Any) -> str:

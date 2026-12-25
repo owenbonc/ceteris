@@ -35,11 +35,6 @@
 .model-body:not(.model-est) .eq-line {
   padding: 36px 18px 30px;
 }
-.eq-line > .card-note {
-  align-self: stretch;
-  padding-inline: 0;
-  border: 0;
-}
 .eq-wrap {
   width: 100%;
   position: relative;
@@ -112,9 +107,20 @@
     color: CanvasText;
   }
 }
+/* A term the estimator refused, or the group one is folded into (P2.2). */
+.eq-wrap .term-refused,
+.eq-wrap .term-refused:hover {
+  border-color: var(--amber);
+}
+.term-refused > .icon:not(:last-child),
+.term.term-refused > .icon {
+  color: var(--amber);
+}
+.eq .chip.term,
 .eq-group {
   gap: 0.33em;
 }
+.eq .chip.term > .icon,
 .eq-group > .icon {
   width: 0.83em;
   height: 0.83em;
@@ -274,8 +280,19 @@
     transition: none;
   }
 }
+/* The refusal line takes focus itself, so its ring stays inside the card's rounded top. */
+.eq-refusal {
+  outline-offset: -3px;
+  border-radius: var(--r-card) var(--r-card) 0 0;
+}
+/* A button's words around a name are spaced as words. */
+.eq-refusal .btn {
+  gap: 0.3em;
+}
 .eq-act {
   display: flex;
+  align-items: center;
+  gap: var(--space-2);
   justify-content: flex-end;
   padding: var(--space-3) var(--space-4);
   border-top: 1px solid var(--line);

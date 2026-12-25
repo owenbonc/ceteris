@@ -66,6 +66,11 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
   );
 }
 
+/** Leaves a value for a screen to open with, as if set there: a link into another step that opens something on it. */
+export function leaveDraft(key: string, name: string, value: unknown): void {
+  place(key).drafts.set(name, value);
+}
+
 /**
  * A value typed or set on a screen but not yet submitted, such as a question, a note or a folded panel: it comes back
  * when the user returns.

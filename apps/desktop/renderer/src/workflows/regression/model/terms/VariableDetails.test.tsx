@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { addDataset, createProject } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -77,6 +77,31 @@ describe('the variable details card', () => {
     fireEvent.pointerLeave(tenure, { pointerType: 'mouse' });
     act(() => { vi.advanceTimersByTime(300); });
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  test('says under its numbers that a variable never changes within the panel’s unit, by the name the unit has now', async () => {
+    const project = createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T10:00:00.000Z' });
+    const rename: CleanBlock = { id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'person' } };
+    store.seed(addDataset(project, { dataset: { ...wage1, clean: [rename], panel: { unit: 'educ', time: null } }, now: '2026-12-13T10:00:00.000Z' }).project);
+    const asked: unknown[] = [];
+    let constant = true;
+    store.answer((type, payload) => {
+      if (type === 'applyPipeline') return { meta: wage1.meta, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+      asked.push(payload.unit);
+      return { columns: [{ kind: 'numeric', name: 'tenure', count: 526, missing: 0, mean: 5.104, sd: 7.224, min: 0, q1: 0, median: 2, q3: 7, max: 44, histogram: { edges: [], counts: [] }, unitConstant: constant }], correlations: { columns: [], matrix: [] }, scatter: [] };
+    });
+    const user = userEvent.setup();
+    const { unmount } = render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    const said = await screen.findByText(/Never changes within/);
+    expect(said.textContent).toBe('Never changes within person, so fixed effects can’t estimate it');
+    expect(asked).toEqual(['person']);
+    unmount();
+    constant = false;
+    render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    await screen.findByText('5.104');
+    expect(screen.queryByText(/Never changes within/)).toBeNull();
   });
 
   test('a press cancels the pending hover and opens nothing while the button is down; the release of a click opens it at once', () => {

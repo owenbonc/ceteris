@@ -14,8 +14,8 @@ import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
-import { debatableControls } from './answers';
-import { reasonedStatus, type ReasoningId } from './cards';
+import { debatableOf } from './answers';
+import { reasonedStatus, type PanelReasoningId, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
@@ -23,7 +23,7 @@ type Answers = Record<string, unknown>;
 export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
 
 /** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
-export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId): Saved {
+export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId | PanelReasoningId): Saved {
   const stored = cards.find((c) => c.card === id);
   const answers = stored?.answers ?? {};
   const reasoned = reasonedStatus(cards, id) === 'reasoned';
@@ -54,7 +54,7 @@ const SIGNS = ['+', '-', '?'] as const;
 // A picker's "none" choice: column names are never empty (contracts' name schema).
 const NONE = '';
 
-function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
+export function Question<T extends string>({ label, value, options, onChange }: { label: string; value: T | null; options: { value: T; label: ReactNode }[]; onChange: (value: T) => void }) {
   return (
     <div className="field">
       <span className="field-label">{label}</span>
@@ -63,7 +63,7 @@ function Question<T extends string>({ label, value, options, onChange }: { label
   );
 }
 
-const unsure = (
+export const unsure = (
   <>
     <Icon name="help" small />
     Unsure
@@ -71,7 +71,7 @@ const unsure = (
 );
 
 /** The verdict a card's answers lead to, and the note the report carries beside it. */
-function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
+export function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
   const [draft, setDraft] = useDraft(usePlaceKey(), `note:${saved.id}`, saved.note);
   return (
     <section className="check-verdict">
@@ -112,6 +112,8 @@ export function Selection({
   loaded,
   cleaned,
   columns,
+  unit,
+  outcome,
   fixInModel,
 }: {
   saved: Saved;
@@ -120,11 +122,16 @@ export function Selection({
   loaded: number;
   cleaned: number | null;
   columns: string[];
+  /** The declared panel's unit, which is the group rows come in (P2.2). */
+  unit: string | null;
+  outcome: string;
   fixInModel: () => void;
 }) {
   const cut = pick(saved.answers.cut, ['none', 'x', 'y', 'unsure'] as const);
   const missing = pick(saved.answers.missing, ['no', 'yes', 'unsure'] as const);
-  const groups = text(saved.answers.groups);
+  const groups = unit ?? text(saved.answers.groups);
+  const [fewest, , most] = view?.panel?.rowsPerUnit ?? [0, 0, 0];
+  const leaving = pick(saved.answers.leaving, ['no', 'yes', 'unsure'] as const);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
   const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
   return (
@@ -162,6 +169,18 @@ export function Selection({
                     <Td num>{formatCount(view.n)}</Td>
                   </tr>
                 )}
+                {fewest < most && (
+                  <>
+                    <tr>
+                      <Td>Rows per unit: fewest</Td>
+                      <Td num>{formatCount(fewest)}</Td>
+                    </tr>
+                    <tr>
+                      <Td>Rows per unit: most</Td>
+                      <Td num>{formatCount(most)}</Td>
+                    </tr>
+                  </>
+                )}
               </tbody>
             </Table>
           </section>
@@ -191,16 +210,30 @@ export function Selection({
                 saved.save({ answers: { missing: next } });
               }}
             />
+            {fewest < most && (
+              <Question
+                label={`Are units missing periods for a reason related to ${outcome}?`}
+                value={leaving}
+                options={[
+                  { value: 'no', label: 'No' },
+                  { value: 'yes', label: 'Yes' },
+                  { value: 'unsure', label: unsure },
+                ]}
+                onChange={(next) => {
+                  saved.save({ answers: { leaving: next } });
+                }}
+              />
+            )}
             <div className="field">
               <span className="field-label">Do observations come in groups?</span>
-              <Select
+              {unit === null ? <Select
                 label="Do observations come in groups? The grouping column"
                 value={groups ?? NONE}
                 options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
                 onChange={(next) => {
                   saved.save({ answers: { groups: next === NONE ? null : next } });
                 }}
-              />
+              /> : <p>Yes, by {unit}, the panel’s unit</p>}
             </div>
           </div>
         </div>
@@ -222,7 +255,7 @@ export function Selection({
             </>
           ) : cut === 'none' ? (
             <>
-              {missing === 'no' ? (
+              {missing === 'no' && (fewest === most || leaving === 'no') ? (
                 <>
                   <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
                 </>
@@ -237,6 +270,12 @@ export function Selection({
             </>
           ) : null}
           {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+          {fewest < most && leaving === 'yes' && (
+            <>
+              {' '}
+              <b>Units that leave for a reason related to {outcome} select the sample on it:</b> the estimate is likely biased.
+            </>
+          )}
         </Verdict>
       </div>
     </>
@@ -268,7 +307,8 @@ function Fraction({ top, bottom }: { top: string; bottom: string }) {
   );
 }
 
-export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string; outcome: string }) {
+/** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). */
+export function Omitted({ saved, focus, outcome, over }: { saved: Saved; focus: string; outcome: string; over?: string }) {
   const candidates = candidatesOf(saved.answers);
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
@@ -334,7 +374,13 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
           />
         )}
       </div>
-      {candidates.length === 0 && <p className="small muted">Name a variable that affects {outcome} and moves with {focus} but isn't in the model, such as ability in a wage equation.</p>}
+      {candidates.length === 0 && (
+        <p className="small muted">
+          {over === undefined
+            ? `Name a variable that affects ${outcome} and moves with ${focus} but isn't in the model, such as ability in a wage equation.`
+            : `Name a variable that changes over time within ${over}, affects ${outcome} and moves with ${focus} but isn't in the model, such as health in a wage equation.`}
+        </p>
+      )}
       {chosen && (
         <>
           <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
@@ -570,7 +616,7 @@ const badOptions = [
   { value: 'unsure', label: 'Unsure' },
 ];
 
-export function BadControls({ saved, cards, focus, outcome, controls }: { saved: Saved; cards: CardState[]; focus: string; outcome: string; controls: ControlRow[] }) {
+export function BadControls({ saved, focus, outcome, controls }: { saved: Saved; focus: string; outcome: string; controls: ControlRow[] }) {
   const answers = (typeof saved.answers.controls === 'object' && saved.answers.controls !== null ? saved.answers.controls : {}) as Record<string, unknown>;
   const answer = (row: ControlRow, question: 'channel' | 'caused') => {
     const found = answers[row.key];
@@ -587,7 +633,7 @@ export function BadControls({ saved, cards, focus, outcome, controls }: { saved:
     });
   const name = (row: ControlRow) => row.terms.join(', ');
   const doubtful = controls.filter((row) => said(row, ['maybe', 'yes']));
-  const debatable = debatableControls(cards);
+  const debatable = debatableOf(saved.answers);
   const marked = (ref: VariableRef) => debatable.some((d) => sameRef(d, ref));
   // A control the user is unsure of can be marked debatable, which adds the estimate without it to Robustness (5.8).
   const markable = controls.flatMap((row) => (row.ref !== null && (said(row, ['maybe', 'unsure']) || marked(row.ref)) ? [{ row, ref: row.ref }] : []));

@@ -13,6 +13,7 @@ import { SettingsScreen } from './Settings';
 import { Sidebar } from './Sidebar';
 import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
+import { screenKey } from './tree';
 import { UpdateNotice } from './UpdateNotice';
 import { DatasetLoading } from './datasets/Data';
 import { EngineWait } from './EngineWait';
@@ -47,19 +48,6 @@ function onMenu(command: MenuCommand, session: Session | null, route: Route): vo
       if (session) attempt(exportAs(command.export, session, route.screen === 'estimand' ? route.threadId : null));
   }
 }
-
-const screenKey = (route: Route): string => {
-  switch (route.screen) {
-    case 'start':
-      return 'start';
-    case 'settings':
-      return `settings/${route.page}`;
-    case 'dataset':
-      return `dataset/${route.dataset}/${route.step}`;
-    case 'estimand':
-      return `estimand/${route.threadId}/${route.step}`;
-  }
-};
 
 function Screen({ route }: { route: Route }) {
   const session = useSession();

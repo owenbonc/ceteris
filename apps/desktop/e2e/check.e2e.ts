@@ -115,8 +115,8 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
   await invoke('project:write', { project });
   const file = path.join(dir, `${name}.ctrs`);
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: id, as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
   return file;
 }
 
@@ -336,7 +336,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await dialog.getByRole('button', { name: 'Lock anyway' }).dblclick();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await expect(page.locator('.result-row')).toContainText('educ0.079', { timeout: 60_000 });
-  await invoke('project:save', { projectId: 'check-first', as: false, analysis: '', versions });
+  await invoke('project:save', { projectId: 'check-first', as: false, analysis: { python: '', stata: '' }, versions });
   const log = new TextDecoder().decode(unzipSync(await readFile(file))['log.jsonl']).trimEnd().split('\n').map((line) => (JSON.parse(line) as LogEntry).type);
   expect(log.filter((type) => type === 'lock')).toHaveLength(1);
   expect(log.filter((type) => type === 'look')).toHaveLength(1);

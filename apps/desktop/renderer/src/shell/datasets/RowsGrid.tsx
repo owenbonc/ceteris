@@ -23,8 +23,8 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
-  // Wide enough for the last row's number.
-  const rowWidth = 32 + formatCount(total).length * 8;
+  // Wide enough for the last row's number: a finding's few rows can come from far down the file.
+  const rowWidth = 32 + formatCount(Math.max(total, (positions?.at(-1) ?? 0) + 1)).length * 8;
 
   // A new frame starts from its first page; pages of the old one are dropped.
   useEffect(() => {

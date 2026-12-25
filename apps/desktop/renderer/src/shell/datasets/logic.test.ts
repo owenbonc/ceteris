@@ -1,7 +1,7 @@
 import type { CleanBlock, Dataset, LogEntry, Project, TermRecipe, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
-import { afterLook, blockWords, filtersOutcome, findingKey, findings, frameKinds, leadingPair, move, overlapLines, parseCell, typeOptions } from './logic';
+import { article, afterLook, blockWords, filtersOutcome, findingKey, findings, frameKinds, leadingPair, move, overlapLines, parseCell, typeOptions } from './logic';
 
 const hash = (c: string) => c.repeat(64);
 const dataset = (h: string, name: string, columns: string[], overlap: Dataset['overlap'] = []): Dataset => ({
@@ -72,7 +72,7 @@ describe('Clean', () => {
   };
 
   it('gives each finding its one-click block under the column’s name at the end of the pipeline, and the constant column a note', () => {
-    const found = findings(report, [rename('hours', 'weekly_hours'), rename('income', 'pay')], newId);
+    const found = findings(report, { clean: [rename('hours', 'weekly_hours'), rename('income', 'pay')], panel: null }, newId);
     expect(found.map((f) => f.kind)).toEqual(['missing', 'created', 'code', 'duplicates', 'constant']);
     expect(found[0]).toMatchObject({ count: 61, rows: [0, 1], handled: false, block: { kind: 'dropMissing', params: { columns: ['weekly_hours'] } } });
     expect(found[1]).toMatchObject({ column: 'income', block: { kind: 'dropMissing', params: { columns: ['pay'] } } });
@@ -83,7 +83,18 @@ describe('Clean', () => {
   });
 
   it('lists no duplicates finding when no row repeats', () => {
-    expect(findings({ ...report, duplicates: rows(0) }, [], newId).map((f) => f.kind)).not.toContain('duplicates');
+    expect(findings({ ...report, duplicates: rows(0) }, { clean: [], panel: null }, newId).map((f) => f.kind)).not.toContain('duplicates');
+  });
+
+  it('lists the rows that repeat a unit and period of the declared panel, with no block to add', () => {
+    const repeated = { ...report, repeats: rows(12) };
+    const [found] = findings(repeated, { clean: [], panel: { unit: 'nr', time: 'year' } }, newId).filter((f) => f.kind === 'repeats');
+    expect(found).toEqual({ kind: 'repeats', unit: 'nr', time: 'year', ...rows(12) });
+    expect(findings(report, { clean: [], panel: { unit: 'nr', time: 'year' } }, newId).map((f) => f.kind)).not.toContain('repeats');
+  });
+
+  it.each([['nr', 'an'], ['year', 'a'], ['id', 'an'], ['firm', 'a'], ['city', 'a'], ['bcd', 'a']])('writes %s after "%s"', (name, word) => {
+    expect(article(name)).toBe(word);
   });
 
   it('moves a block, and leaves the list when the move goes past an end', () => {

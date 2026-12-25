@@ -86,8 +86,8 @@ async function seed(file: string, small = false): Promise<void> {
   await invoke('project:appendLog', { projectId: created.id, entries: [...added.entries, ...asked.entries] });
   await invoke('project:write', { project });
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: created.id, as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: created.id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
 }
 
 const open = (file: string) =>
@@ -307,7 +307,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const opened = await invoke('project:open', { path: file, groupId: null, versions });
   const [first, second] = opened.project.runs;
   if (!first || !second) throw new Error('The project lost its runs.');
-  await invoke('project:close', { projectId: opened.project.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:close', { projectId: opened.project.id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
   expect(exported).toContain(await educOf(file, second.id));
   expect(exported).not.toContain(await educOf(file, first.id));
 
@@ -332,7 +332,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const entries = unzipSync(await readFile(zip));
   const wage1 = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const hash = createHash('sha256').update(wage1).digest('hex');
-  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(entries[`data/${hash}/wage1.csv`]).toEqual(new Uint8Array(wage1));
   const report = new TextDecoder().decode(entries['report.html']);
   expect(report).toContain(question);

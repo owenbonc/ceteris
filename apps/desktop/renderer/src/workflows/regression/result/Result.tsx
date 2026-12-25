@@ -2,8 +2,8 @@
 // when the model's SEs and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
-import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
+import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -25,6 +25,7 @@ import {
   TestList,
   atDummyValues,
   formats,
+  estimatorLabel,
   helperRequests,
   isRestrictionTest,
   levelOf,
@@ -61,6 +62,7 @@ export function Result({ threadId }: { threadId: string }) {
     <ResultStep
       key={locked.id}
       project={project}
+      log={session.log}
       thread={thread}
       dataset={dataset}
       locked={locked}
@@ -72,6 +74,7 @@ export function Result({ threadId }: { threadId: string }) {
 
 type Props = {
   project: Project;
+  log: LogEntry[];
   thread: Thread;
   dataset: Dataset;
   locked: Run;
@@ -79,7 +82,7 @@ type Props = {
   label: string | null;
 };
 
-function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
+function ResultStep({ project, log, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
   const [view, setView] = useState<RunView | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
@@ -153,7 +156,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, unit: locked.spec.estimator.kind === 'fe' ? unitOf(locked.spec) : null })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
@@ -174,6 +177,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
                   {outcome} on {locked.spec.regressors.join(', ')}
                 </span>
+                {(panelNow(dataset) || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>
@@ -191,7 +195,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 : undefined
             }
           >
-            <DataChanged project={project} dataset={dataset} run={locked} />
+            <DataChanged project={project} log={log} dataset={dataset} run={locked} />
             {!shown ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />
@@ -226,7 +230,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -382,7 +386,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>

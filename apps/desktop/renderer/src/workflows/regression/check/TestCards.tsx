@@ -10,13 +10,13 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
-import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
+import { cardOf, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type AnyCardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
 type Answered = Extract<TestView, { statistic: number }>;
 /** A test's view when it holds numbers. */
-const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'shown' && !('unavailable' in test) ? [test] : []);
+export const answered = (test: Tests[Diagnostic]): Answered[] => (test?.state === 'shown' && !('unavailable' in test) ? [test] : []);
 
 export type Evidence = {
   view: RunView | null;
@@ -32,8 +32,8 @@ export type Evidence = {
 export const sesOf = (view: RunView): Ses => (view.seType !== 'classical' ? 'robust' : view.coefs.some((c) => c.hc3 !== undefined) ? 'hc3' : 'classical');
 
 /** The engine's full sentences for a card's tests: teaching text, so Detailed only. */
-export function readings(card: CardId, tests: Tests): string[] {
-  return CARDS[card].tests.flatMap((kind) => answered(tests[kind]).map((test) => test.reading));
+export function readings(card: AnyCardId, tests: Tests): string[] {
+  return cardOf(card).tests.flatMap((kind) => answered(tests[kind]).map((test) => test.reading));
 }
 
 /** A testable card's short lead in words, bold, with the consequence after it. */
@@ -52,7 +52,7 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
 }
 
 /** In the expanded view, Detailed's readings sit under the lead and scroll inside their own area. */
-function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
+function ExpandedReadings({ card, tests }: { card: AnyCardId; tests: Tests }) {
   return (
     <div className="check-x-notes">
       {readings(card, tests).map((text) => (
@@ -62,10 +62,10 @@ function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
   );
 }
 
-/** The statistic as it is written: F with its degrees of freedom for RESET, chi-squared for the LM tests and Jarque-Bera. */
-function written(view: Answered, statistic: number, value: (x: number) => string): string {
+/** The statistic as it is written: F with its degrees of freedom for RESET and the robust Hausman test, chi-squared for the LM tests and Jarque-Bera. */
+export function written(view: Answered, statistic: number, value: (x: number) => string): string {
   const df = (view.df ?? []).map((d) => formatCount(d)).join(', ');
-  const name = view.test === 'reset' ? 'F' : 'χ²';
+  const name = view.test === 'reset' || view.test === 'hausman' ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 
@@ -78,7 +78,7 @@ const breakable = (name: string) =>
     </Fragment>
   ));
 
-function Waiting() {
+export function Waiting() {
   return (
     <div className="stack" aria-busy="true" aria-label="Running the checks">
       <Skeleton width="70%" height={16} />
@@ -87,14 +87,14 @@ function Waiting() {
   );
 }
 
-const Said = ({ items }: { items: NoNumbers[] }) =>
+export const Said = ({ items }: { items: NoNumbers[] }) =>
   items.map(({ lead, why }) => (
     <p key={lead} className="read check-said">
       <b>{lead}.</b> {why}
     </p>
   ));
 
-function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
+export function WithoutView({ kinds, tests, rest }: { kinds: Diagnostic[]; tests: Tests; rest: NoNumbers[] }) {
   const failed = withoutNumbers(kinds, tests);
   return failed.length > 0 ? <Said items={[...failed, ...rest]} /> : <Waiting />;
 }
@@ -151,7 +151,7 @@ function TestTable({ kinds, tests, view, precision, figures = [] }: { kinds: Dia
 
 const withoutPlot = (diagnose: Diagnosed) => withoutDiagnose('The residual plot', diagnose);
 
-function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
+export function ResidualPlot({ diagnose, view, label }: { diagnose: Diagnosed; view: RunView; label: string }) {
   if (!diagnose) return <Skeleton width="100%" height={200} />;
   if (diagnose.state === 'failed') return <Said items={withoutPlot(diagnose)} />;
   return (
@@ -177,7 +177,8 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
   );
 }
 
-export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evidence: Evidence; precision: Precision }) {
+/** unit: a panel model's, whose VIFs are its transformed regressors' (P2.2); varies: fixed effects also needs each to change within it. */
+export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, varies = false }: { evidence: Evidence; precision: Precision; unit?: string; varies?: boolean }) {
   if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
@@ -185,7 +186,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const scale = Math.max(15, highest?.value ?? 0);
   const vif = (
     <section className="check-sec shrink">
-      <h3 className="check-lab">Variance inflation, by term</h3>
+      <h3 className="check-lab">Variance inflation, by term{unit !== undefined && ', on the transformed regressors'}</h3>
       <RowScroll>
         <Table className="vif">
           <thead>
@@ -247,7 +248,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   return (
     <>
       <p className="read">
-        <b>No exact combination: the model estimated.</b>
+        <b>{varies ? `Every regressor changes within ${unit ?? ''}, and none is an exact combination: the model estimated.` : 'No exact combination: the model estimated.'}</b>
       </p>
       {highest && (
         <p className="tn">

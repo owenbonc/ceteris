@@ -3,6 +3,7 @@
 // raw correlation lead and show before any look: a simple correlation is not the model's result, though with one
 // regressor it gives it (rule 5). Every number is the engine's.
 import type { ColumnSummary, SummaryResult } from '@ceteris/contracts';
+import { panelNow } from '@ceteris/project';
 import { Menu as Base } from '@base-ui/react/menu';
 import { useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
@@ -45,7 +46,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const offered = (c: string | undefined): c is string => c !== undefined && numbers.includes(c);
   const correlate = chosen ? chosen.filter(offered) : [...new Set([lead?.y, lead?.x, ...numbers])].filter(offered).slice(0, 6);
   const shownPair = pair ?? lead;
-  const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [] });
+  const unit = dataset && panelNow(dataset)?.unit;
+  const stats = useRequest('summarize', frame.data && kinds && { key: frame.data.key, columns: kinds, correlate: [], scatter: [], ...(unit !== undefined && { unit }) });
   const table = useRequest('summarize', frame.data && correlate.length > 0 ? { key: frame.data.key, columns: [], correlate, scatter: [] } : null);
   const scatter = useRequest(
     'summarize',
@@ -76,7 +78,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
               onClose={lead ? undefined : () => { setPair(null); }}
             />
           )}
-          <StatsCard columns={stats.data?.columns ?? null} />
+          <StatsCard columns={stats.data?.columns ?? null} unit={unit} />
           <DistributionCard columns={stats.data?.columns ?? null} preferred={lead?.y ?? numbers[0] ?? null} />
           <CorrelationCard
             ready={kinds !== null}
@@ -171,7 +173,8 @@ function PairCard({
 
 const STAT_HEADS = ['Mean', 'SD', 'Min', '25%', 'Median', '75%', 'Max'];
 
-function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: Format }) {
+/** unit: the declared panel's, within which a column may never change (P2.2). */
+function StatsTable({ columns, unit, format }: { columns: ColumnSummary[]; unit: string | undefined; format: Format }) {
   const cell = (x: number | null) => (x === null ? '' : format(x));
   return (
     <Table>
@@ -194,6 +197,11 @@ function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: For
               <span className="nm su-name" title={c.name}>
                 {c.name}
               </span>
+              {c.unitConstant && c.name !== unit && (
+                <span className="small muted su-within" title={`never changes within ${unit ?? ''}`}>
+                  never changes within {unit}
+                </span>
+              )}
             </Td>
             <Td num>{formatCount(c.count)}</Td>
             <Td num>{formatCount(c.missing)}</Td>
@@ -211,14 +219,14 @@ function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: For
   );
 }
 
-function StatsCard({ columns }: { columns: ColumnSummary[] | null }) {
+function StatsCard({ columns, unit }: { columns: ColumnSummary[] | null; unit: string | undefined }) {
   const [open, setOpen] = useState(false);
   return (
     <Card className="ds-card su-stats" title="Summary statistics" onExpand={columns ? () => { setOpen(true); } : undefined}>
-      <div className="ds-scroll">{columns ? <StatsTable columns={columns} format={formatValue} /> : <TableSkeleton />}</div>
+      <div className="ds-scroll">{columns ? <StatsTable columns={columns} unit={unit} format={formatValue} /> : <TableSkeleton />}</div>
       {columns && (
         <ExpandView open={open} onOpenChange={setOpen} title="Summary statistics">
-          <StatsTable columns={columns} format={formatFull} />
+          <StatsTable columns={columns} unit={unit} format={formatFull} />
         </ExpandView>
       )}
     </Card>

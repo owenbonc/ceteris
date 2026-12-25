@@ -164,6 +164,15 @@ describe('the engine in Pyodide', () => {
     expect(meta.hash).toBe(createHash('sha256').update(bytes).digest('hex'));
   });
 
+  it('writes a project’s analysis.py and analysis.do, each with the run’s own command', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const project = await ceoProject(engineClient, meta);
+    const [python, stata] = [await engineClient.request('exportPython', { project }), await engineClient.request('exportStata', { project })];
+    expect(python.script).toContain('import statsmodels');
+    expect(stata.script).toMatch(/^regress lsalary sales lsales lsalessq roe, vce\(robust\)$/m);
+  });
+
   it('infers WAGE1’s lwage as the log of wage and reads it as a log in the helpers, with no log built (5.1, 5.5)', async () => {
     const engineClient = client(noRestore);
     const { meta } = await engineClient.request('loadSample', { name: 'wage1' });

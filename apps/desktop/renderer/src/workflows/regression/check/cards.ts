@@ -50,11 +50,12 @@ export const REASONING: { id: ReasoningId; name: string }[] = [
   { id: 'mlr4-bad', name: 'Bad controls' },
 ];
 
-export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera';
-/** Every diagnostic Check runs on the current run. */
+export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman';
+/** Every diagnostic Check runs on an OLS run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
-export type Failed = { state: 'failed'; message: string };
+/** kind: the engine's, when it answered with an error. */
+export type Failed = { state: 'failed'; message: string; kind?: EngineErrorBody['kind'] | 'cancelled' | 'stopped' };
 
 /** The diagnostics that have answered: each test's view, or what went wrong running it. */
 export type Tests = Partial<Record<TestKind, TestView | Failed>>;
@@ -76,7 +77,7 @@ function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
 /** The verdicts of the tests that have one. */
 export function verdictsOf(tests: Tests): Verdicts {
   const verdicts: Verdicts = {};
-  for (const kind of DIAGNOSTICS) {
+  for (const kind of [...DIAGNOSTICS, 'hausman'] as const) {
     const verdict = tests[kind] && verdictOf(tests[kind]);
     if (verdict !== undefined) verdicts[kind] = verdict;
   }
@@ -84,12 +85,12 @@ export function verdictsOf(tests: Tests): Verdicts {
 }
 
 /** The Hausman card's reading of its answer; undefined, so not checked, on any refusal but having nothing to compare. */
-export function hausmanVerdict(answer: TestView | { kind: EngineErrorBody['kind'] | 'cancelled' | 'stopped'; message: string }): PanelContext['hausman'] {
-  if ('kind' in answer) return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
-  return verdictOf(answer);
+export function hausmanVerdict(answer: Tests['hausman']): PanelContext['hausman'] {
+  if (answer?.state === 'failed') return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
+  return answer && verdictOf(answer);
 }
 
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test' };
 
 export type NoNumbers = { lead: string; why: string };
 
@@ -107,11 +108,12 @@ export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
   });
 }
 
-export const DIAGNOSED = { mlr3: 'VIF', influence: "Cook's distance" };
+export const DIAGNOSED = { mlr3: 'VIF', fe3: 'VIF', re3: 'VIF', influence: "Cook's distance" };
 
-export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
-  if (card === 'mlr3' || card === 'influence') return withoutDiagnose(DIAGNOSED[card], diagnose)[0];
-  const kinds = CARDS[card].tests;
+export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
+  if (card in DIAGNOSED) return withoutDiagnose(DIAGNOSED[card as keyof typeof DIAGNOSED], diagnose)[0];
+  if (card === 'hausman' && hausmanVerdict(tests.hausman) === 'nothing-to-compare') return { lead: 'Nothing to compare', why: tests.hausman?.state === 'failed' ? tests.hausman.message : '' };
+  const kinds = cardOf(card).tests;
   const failed = kinds.filter((kind) => tests[kind]?.state === 'failed');
   return withoutNumbers([...failed, ...kinds], tests)[0];
 }
@@ -144,8 +146,8 @@ export function cardStatus(
   return found.includes('cant-test') ? 'cant-test' : 'looks-fine';
 }
 
-export const reasonedLine = (cards: CardState[]) =>
-  `${String(REASONING.filter((r) => reasonedStatus(cards, r.id) === 'reasoned').length)} of ${String(REASONING.length)} reasoned`;
+/** ids: the questions of the card. */
+export const reasonedLine = (cards: CardState[], ids: string[]) => `${String(ids.filter((id) => reasonedStatus(cards, id) === 'reasoned').length)} of ${String(ids.length)} reasoned`;
 
 /** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
@@ -159,22 +161,27 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
 export type PanelKind = Extract<Estimator['kind'], 'fe' | 're'>;
 export type PanelCardId = 'fe1' | 'fe2' | 'fe3' | 'fe4' | 'fe5' | 'fe6' | 'fe7' | 're3' | 're4' | 're5' | 'hausman';
 export type PanelReasoningId = 'fe1' | 'fe2' | 'fe4-omitted' | 'fe4-measurement' | 'fe4-bad' | 'fe4-feedback' | 'fe4-lagged' | 're4-unit';
-/** handled: the SEs clustered by unit allow for a failure, which nothing has tested. */
-export type PanelStatus = Status | 'handled';
 
-export const PANEL_CARDS: Record<PanelCardId, { name: string }> = {
-  fe1: { name: 'FE.1 Linear, with a unit effect' },
-  fe2: { name: 'FE.2 Random sampling' },
-  fe3: { name: 'FE.3 Variation over time' },
-  fe4: { name: 'FE.4 Strict exogeneity' },
-  fe5: { name: 'FE.5 Homoskedasticity' },
-  fe6: { name: 'FE.6 No serial correlation' },
-  fe7: { name: 'FE.7 Normality' },
-  re3: { name: 'RE.3 No perfect collinearity' },
-  re4: { name: 'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors' },
-  re5: { name: 'RE.5 Homoskedasticity' },
-  hausman: { name: 'Fixed or random effects' },
+const BIASED = "the estimate is biased, and more data doesn't fix it";
+const CLASSICAL_WRONG = 'classical SEs and every test built on them are wrong';
+export const PANEL_CARDS: Record<PanelCardId, Card> = {
+  fe1: { name: 'FE.1 Linear, with a unit effect', tests: [], fails: CARDS.mlr1.fails },
+  fe2: { name: 'FE.2 Random sampling', tests: [], fails: 'units missing for a reason related to the outcome: biased' },
+  fe3: { name: 'FE.3 Variation over time', tests: [], fails: CARDS.mlr3.fails },
+  fe4: { name: 'FE.4 Strict exogeneity', tests: [], fails: BIASED },
+  fe5: { name: 'FE.5 Homoskedasticity', tests: [], fails: CLASSICAL_WRONG },
+  fe6: { name: 'FE.6 No serial correlation', tests: [], fails: CLASSICAL_WRONG },
+  fe7: { name: 'FE.7 Normality', tests: ['jarqueBera'], fails: CARDS.mlr6.fails },
+  re3: { name: 'RE.3 No perfect collinearity', tests: [], fails: CARDS.mlr3.fails },
+  re4: { name: 'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors', tests: [], fails: BIASED },
+  re5: { name: 'RE.5 Homoskedasticity', tests: [], fails: CLASSICAL_WRONG },
+  hausman: { name: 'Fixed or random effects', subtitle: 'Hausman test', tests: ['hausman'], fails: 'random effects estimates are biased' },
 };
+
+export type AnyCardId = CardId | PanelCardId;
+export const cardOf = (card: AnyCardId): Card => (card in CARDS ? CARDS[card as CardId] : PANEL_CARDS[card as PanelCardId]);
+/** A stored card id's name, as the lock's list of open cards names it in the report. */
+export const cardName = (id: string): string => (id in CARDS || id in PANEL_CARDS ? cardOf(id as AnyCardId).name : id);
 
 export const PANEL_GROUPS: Record<PanelKind, { name: string; cards: PanelCardId[] }[]> = {
   fe: [
@@ -191,6 +198,16 @@ export const PANEL_GROUPS: Record<PanelKind, { name: string; cards: PanelCardId[
   ],
 };
 
+/** The names of FE.4's and RE.4's tabs, in PANEL_REASONING's order. */
+export const PANEL_TABS: Partial<Record<PanelReasoningId, string>> = {
+  'fe4-omitted': 'Omitted variables',
+  'fe4-measurement': 'Measurement error',
+  'fe4-bad': 'Bad controls',
+  'fe4-feedback': 'Feedback',
+  'fe4-lagged': 'Lagged outcome',
+  're4-unit': 'Unit effect',
+};
+
 /** The tests Check runs on a panel model: the ones its cards follow. */
 export const PANEL_TESTS: Record<PanelKind, ('hausman' | 'jarqueBera')[]> = { fe: ['hausman', 'jarqueBera'], re: ['hausman'] };
 
@@ -204,13 +221,15 @@ export type PanelContext = {
   se: SeType;
   n: number;
   estimated: boolean;
+  /** FE.3 and RE.3 wait for its VIFs, as MLR.3 does. */
+  diagnose: Diagnosed;
   /** Each test's verdict, the Hausman one's by its robust test; absent until it answers. */
   jarqueBera?: Verdict;
   hausman?: Verdict | 'nothing-to-compare';
 };
 
 /** A fixed or random effects card's status (P2.2). FE.1, FE.2, FE.4 and RE.4 read only their reasoning (rule 7). */
-export function panelCardStatus(card: PanelCardId, { estimator, cards, se, n, estimated, jarqueBera, hausman }: PanelContext): PanelStatus {
+export function panelCardStatus(card: PanelCardId, { estimator, cards, se, n, estimated, diagnose, jarqueBera, hausman }: PanelContext): Status {
   switch (card) {
     case 'fe1':
     case 'fe2':
@@ -219,7 +238,7 @@ export function panelCardStatus(card: PanelCardId, { estimator, cards, se, n, es
       return PANEL_REASONING[card].every((id) => reasonedStatus(cards, id) === 'reasoned') ? 'reasoned' : 'cant-test';
     case 'fe3':
     case 're3':
-      return estimated ? 'looks-fine' : 'not-checked';
+      return estimated && diagnose?.state === 'shown' ? 'looks-fine' : 'not-checked';
     case 'fe5':
     case 're5':
     case 'fe6':
