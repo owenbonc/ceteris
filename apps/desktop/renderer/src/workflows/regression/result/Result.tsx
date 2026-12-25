@@ -29,6 +29,7 @@ import {
   isRestrictionTest,
   levelOf,
   pText,
+  readWhereZero,
   rescaleHint,
   seName,
   termsOf,
@@ -153,7 +154,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, zero: readWhereZero(focus, locked.spec.regressors, recipes, loaded) })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
