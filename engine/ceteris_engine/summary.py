@@ -42,7 +42,7 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     x = numbers(frame, name)
     q1, median, q3 = x.quantile([0.25, 0.5, 0.75])
     finite = x[np.isfinite(x)]
-    bars, edges = np.histogram(finite, bins=2 if kind == "binary" else "sturges") if len(finite) else ([], [])
+    bars, edges = _histogram(finite, 2 if kind == "binary" else "sturges") if len(finite) else ([], [])
     return {
         "kind": "numeric",
         **counts,
@@ -59,6 +59,15 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
             "shares": [float(n / len(finite)) for n in bars],
         },
     }
+
+
+def _histogram(finite: pd.Series, bins: int | str) -> tuple[Any, Any]:
+    try:
+        with np.errstate(over="ignore", invalid="ignore"):
+            return np.histogram(finite, bins=bins)
+    except ValueError:
+        # Too close together or too far apart for doubles to space the bars' edges, so one bar holds every value.
+        return [len(finite)], [finite.min(), finite.max()]
 
 
 def _points(frame: pd.DataFrame, x: str, y: str) -> dict[str, Any]:

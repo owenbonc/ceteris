@@ -130,8 +130,16 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   );
 }
 
+const digits = (value: number) => String(value).replace(/e.*$|[-.]/g, '').replace(/^0+/, '').length;
+
 /**
- * A data value as the file holds it; a missing value is an empty cell. Fractions show 7 significant figures, so a value a
- * file stored in single precision (3.0999999 for 3.1) reads as written; whole numbers show in full.
+ * A data value as the file holds it; a missing value is an empty cell. A fraction a file stored in single precision reads
+ * as it was written, 3.1: from a .dta file it is a single exactly (3.0999999046325684), from text 8 or 9 digits (3.0999999).
  */
-const shown = (value: Cell | null) => (value === null ? '' : typeof value === 'number' && !Number.isInteger(value) ? String(Number(value.toPrecision(7))) : String(value));
+function shown(value: Cell | null): string {
+  if (value === null) return '';
+  if (typeof value !== 'number' || Number.isInteger(value)) return String(value);
+  const short = Number(value.toPrecision(7));
+  const single = Math.fround(value) === value || (digits(value) <= 9 && digits(value) - digits(short) >= 2 && !Number.isInteger(short));
+  return String(single && Math.fround(short) === Math.fround(value) ? short : value);
+}

@@ -1,6 +1,6 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
-import { confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
+import { columnName, confirmCard, estimandMarking, lastLock, locks, modelLabel, threadLog, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,6 +27,8 @@ function fakeEngine() {
   const requests: { type: string; payload: Record<string, unknown> }[] = [];
   let n = 526;
   let pipeline = { effects: [] as unknown[], warnings: [] as string[] };
+  // How the engine types each column of the frame a pipeline builds; as loaded unless a test says.
+  let types = (_clean: CleanBlock[]): ColumnMeta[] => columns;
   // The engine's frame cache: the pipelines it still holds, newest last, when the test bounds it.
   let frames: string[] | null = null;
   let intercepted: { when: (type: string, payload: Record<string, unknown>) => boolean; then: () => Promise<void> } | undefined;
@@ -49,7 +51,7 @@ function fakeEngine() {
         return { share: payload.a === file ? 0.94 : 0.5 };
       case 'applyPipeline':
         frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
-        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
+        return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, columns: types(payload.clean as CleanBlock[]) }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
       case 'estimate': {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
@@ -78,6 +80,9 @@ function fakeEngine() {
     /** What applyPipeline answers beside its meta and hashes. */
     says(said: typeof pipeline) {
       pipeline = said;
+    },
+    typesColumns(by: typeof types) {
+      types = by;
     },
     /** Keeps only the last 8 frames, as the engine does, re-sending a lost one through the store's restore as the client does. */
     evicts() {
@@ -592,6 +597,48 @@ describe('Clean', () => {
     const off = (id: string) => (clean: CleanBlock[]) => clean.map((b) => (b.id === id ? { ...b, enabled: false } : b));
     await Promise.all([store.actions.changeClean(file, off('a')), store.actions.changeClean(file, off('b'))]);
     expect(session().project.datasets[0]?.clean.map((b) => b.enabled)).toEqual([false, false]);
+  });
+
+  it('types a text column as numbers once Mark as missing leaves it only numbers, and back when that block goes (5.1)', async () => {
+    await ready();
+    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['schooling'], values: ['NA'] } };
+    const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
+    const marked = (clean: CleanBlock[]) => clean.some((b) => b.enabled && b.kind === 'markMissing');
+    engine.typesColumns((clean) => columns.map((c) => ({ name: columnName(c.name, clean), kind: c.name === 'educ' && !marked(clean) ? 'categorical' : 'numeric' })));
+    const kind = () => session().project.datasets[0]?.meta.columns.find((c) => c.name === 'educ')?.kind;
+    await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });
+    await store.actions.changeClean(file, () => [rename]);
+    expect(kind()).toBe('categorical');
+    await store.actions.changeClean(file, (clean) => [...clean, mark]);
+    expect(kind()).toBe('numeric');
+    // The user's own choice of type holds through a change that leaves the column numbers.
+    await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });
+    await store.actions.changeClean(file, (clean) => [...clean, { id: 'd1', enabled: true, kind: 'dropDuplicates', params: {} }]);
+    expect(kind()).toBe('categorical');
+    await store.actions.setColumnType(file, 'educ', { kind: 'numeric' });
+    await store.actions.changeClean(file, (clean) => clean.map((b) => (b.id === 'm1' ? { ...b, enabled: false } : b)));
+    expect(kind()).toBe('categorical');
+  });
+
+  it.each([
+    [{ kind: 'binary' as const }, 'binary'],
+    [{ kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } }, 'numeric'],
+  ])('types a text column the frame shows as %j as %s, taking no recipe from it (5.1)', async (shown, typed) => {
+    await ready();
+    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['educ'], values: ['NA'] } };
+    engine.typesColumns((clean) => columns.map((c) => ({ name: c.name, ...(c.name !== 'educ' ? { kind: 'numeric' as const } : clean.length ? shown : { kind: 'categorical' as const }) })));
+    await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });
+    await store.actions.changeClean(file, () => [mark]);
+    expect(session().project.datasets[0]?.meta.columns.find((c) => c.name === 'educ')?.kind).toBe(typed);
+  });
+
+  it('a pipeline the engine refuses can still be replaced by one it takes (5.2)', async () => {
+    await ready();
+    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['educ'], values: ['NA'] } };
+    await store.actions.changeClean(file, () => [mark]);
+    engine.intercept((type, payload) => type === 'applyPipeline' && (payload.clean as CleanBlock[]).length > 0, () => Promise.reject(new EngineError({ kind: 'bad-request', message: 'No.' })));
+    await store.actions.changeClean(file, () => []);
+    expect(session().project.datasets[0]?.clean).toEqual([]);
   });
 });
 

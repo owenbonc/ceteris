@@ -55,23 +55,24 @@ const { Summary } = await import('./Summary');
 const hash = 'a'.repeat(64);
 const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
-// What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
+// What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
+// first row, some columns' statistics, and the columns Clean leaves as numbers.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
   switch (type) {
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) ? 'text' : 'numeric' })) },
+        meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) && !((payload.clean as CleanBlock[]).length > 0 && said.cleaned.includes(name)) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
         effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0, kept: 2 })),
         warnings: [],
       };
     case 'rows': {
-      const values = [[3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]];
+      const values = [said.row ?? [3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]];
       const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
       return { total: positions.length, positions, values: positions.map((p) => values[p]) };
     }
@@ -85,7 +86,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
         columns: asked.map(({ name }) =>
           said.categories > 0
             ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1, share: 1 / said.categories })) }
-            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] } },
+            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] }, ...said.stats[name] },
         ),
         correlations: { columns: correlate, matrix: correlate.map((_, i) => correlate.map((_, j) => (i === j ? 1 : 0.4059))) },
         scatter: scatter.map(([x, y]) => ({ x, y, xs: [11, 12], ys: [1.1, 1.2] })),
@@ -137,6 +138,9 @@ beforeEach(() => {
   said.health = null;
   said.categories = 0;
   said.text = [];
+  said.row = null;
+  said.stats = {};
+  said.cleaned = [];
   said.unanswered = [];
   said.faults = () => false;
   said.rows = 3;
@@ -235,6 +239,38 @@ describe('Data', () => {
     const cells = [...grid.querySelectorAll('tbody td.num')];
     expect(cells).toHaveLength(9);
     for (const cell of cells) expect(cell.getAttribute('title')).toBe(cell.textContent);
+  });
+
+  test.each([
+    [[12345678.9, 1234567890.12, 524288.12], ['12345678.9', '1234567890.12', '524288.12']],
+    [[99999999.5, 0.1234567891, 4194304.1], ['99999999.5', '0.1234567891', '4194304.1']],
+    [[3.0999999046325684, 3.0999999, 1.1314021], ['3.1', '3.1', '1.1314021']],
+    [[1234567.5, 0.1000000001, 3.0000001], ['1234567.5', '0.1000000001', '3.0000001']],
+  ])('the rows grid shows %j as the file holds them, and one stored in single precision as it was written', async (row, texts) => {
+    said.row = row;
+    open([]);
+    show(<Data dataset={hash} />);
+    const grid = await screen.findByRole('region', { name: /^Rows of / });
+    await waitFor(() => {
+      expect([...grid.querySelectorAll('tbody tr:first-child td.num')].map((cell) => cell.textContent)).toEqual(texts);
+    });
+  });
+
+  test('a text column Clean renames and leaves as numbers is offered the number types, whatever type it has', async () => {
+    said.text = ['wage'];
+    said.cleaned = ['wage'];
+    open([
+      { id: 'r1', enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } },
+      { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['pay'], values: ['NA'] } },
+    ]);
+    const wage = store.session?.project.datasets[0]?.meta.columns[0];
+    if (wage) wage.kind = 'categorical';
+    const user = userEvent.setup();
+    show(<Data dataset={hash} />);
+    const type = await screen.findByRole('combobox', { name: 'Type of wage' });
+    expect(type.textContent).toContain('categorical');
+    await user.click(type);
+    expect(await screen.findByRole('option', { name: 'binary' })).toBeTruthy();
   });
 
   test('Escape in a column’s description cancels the typing: nothing is saved and the field shows the saved text again', async () => {
@@ -888,6 +924,17 @@ describe('Summary', () => {
     show(<Summary dataset={hash} />);
     expect(await screen.findByText('Choose columns to correlate.')).toBeTruthy();
     expect(table()).toBeUndefined();
+  });
+
+  test.each([
+    ['has no values', { count: 0, missing: 3, min: null, max: null }, 'educ has no values to plot.'],
+    ['holds an infinite value', { mean: null, sd: null, max: null }, 'educ holds an infinite value. Mark it as missing in Clean to plot it.'],
+  ])('a pair with a column that %s says so in place of its plot', async (_, stats, reason) => {
+    said.stats = { educ: stats };
+    open([], [thread('lwage', 'educ')]);
+    show(<Summary dataset={hash} />);
+    await waitFor(() => { expect(screen.getByRole('region', { name: 'The outcome against the variable of interest' }).textContent).toContain(reason); });
+    expect(screen.queryByText(/Raw correlation/)).toBeNull();
   });
 
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {

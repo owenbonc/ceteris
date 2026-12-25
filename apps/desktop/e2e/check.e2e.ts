@@ -4,7 +4,7 @@
 // one with its estimand and runs too) and opened as a double-click on its file would.
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, unlock } from '@ceteris/project';
-import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { unzipSync } from 'fflate';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -57,10 +57,12 @@ const marital: TermRecipe = {
  * A project on WAGE1 with a new estimand, its question asked. switched: its estimand set, run A estimated, locked and
  * looked at, then unlocked, and run B (A plus nonwhite) the latest. regions: its estimand set on south, and one run on
  * the region dummies alone, with RESET on its list. groups: a 0/1 outcome on three group dummies, constant in the base
- * group and in d1's, so neither has a robust SE. Saved to a file and closed, ready to open.
+ * group and in d1's, so neither has a robust SE. level: the same outcome a billion higher, so White's test can't be run
+ * either. Saved to a file and closed, ready to open.
  */
-async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'groups'): Promise<string> {
-  const bytes = state === 'groups' ? groups() : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'groups' | 'level'): Promise<string> {
+  const grouped = state === 'groups' || state === 'level';
+  const bytes = grouped ? groups(state === 'level' ? 1e9 : 0) : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const rows = new TextDecoder().decode(bytes).trim().split('\n').length - 1;
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
@@ -84,7 +86,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     }).project;
     project = atCheck(step(recordRun(project, { run: { ...run('A', ['south', 'northcen', 'west'], 4), tests: [{ kind: 'reset' }] }, clean: [], terms: [], n: 526, now: at(4) })));
   }
-  if (state === 'groups') {
+  if (grouped) {
     project = editEstimand(project, {
       threadId: 't1',
       estimand: { text: question, outcome: { column: 'y' }, focus: { column: 'd1' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
@@ -118,12 +120,12 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
   return file;
 }
 
-/** 200 rows in four groups: y is 0 throughout the base group and d1's, and mixed in the other two. */
-function groups(): Buffer {
+/** 200 rows in four groups: y is level throughout the base group and d1's, and level or 1 above it in the other two. */
+function groups(level: number): Buffer {
   const lines = Array.from({ length: 200 }, (_, i) => {
     const [g, k] = [i % 4, Math.floor(i / 4)];
     const y = g === 2 ? Number(k % 5 < 2) : g === 3 ? Number(k % 3 === 0) : 0;
-    return [y, Number(g === 1), Number(g === 2), Number(g === 3)].join(',');
+    return [level + y, Number(g === 1), Number(g === 2), Number(g === 3)].join(',');
   });
   return Buffer.from(['y,d1,d2,d3', ...lines].join('\n'));
 }
@@ -160,6 +162,21 @@ async function neverScrollsAsAWhole(column = peek().locator('.peek-main')) {
     .poll(() => column.evaluate((box: { scrollHeight: number; clientHeight: number }) => box.scrollHeight - box.clientHeight))
     .toBeLessThanOrEqual(1);
 }
+
+type Rect = { top: number; bottom: number };
+type El = { getBoundingClientRect: () => Rect; querySelector: (s: string) => El | null; querySelectorAll: (s: string) => Iterable<El> };
+/** How many rows of the tables show cut: a row crossing its header's bottom or its box's, with 1 px of rounding allowed. */
+const rowsCut = (tables: Locator) =>
+  tables.evaluateAll((boxes: El[]) =>
+    boxes.flatMap((box) => {
+      const port = box.getBoundingClientRect();
+      const top = box.querySelector('thead')?.getBoundingClientRect().bottom ?? port.top;
+      return [...box.querySelectorAll('tbody tr')].filter((tr) => {
+        const r = tr.getBoundingClientRect();
+        return (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1);
+      });
+    }).length,
+  );
 
 /** The last reason a standard error can't be given, scrolled to, shows inside the part that scrolls, which has room to read. */
 async function lastReasonShows() {
@@ -368,29 +385,17 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   expect(pairs && pairs.scroll <= pairs.client).toBe(true);
   for (const th of await peek().locator('th').all()) await expect(th).toHaveCSS('overflow-wrap', 'normal');
   // The VIF table snaps to whole rows: at rest and after each page, no row shows cut, and the keyboard reaches the last.
-  type Rect = { top: number; bottom: number };
-  type El = { getBoundingClientRect: () => Rect; querySelector: (s: string) => El | null; querySelectorAll: (s: string) => Iterable<El> };
-  const cut = () =>
-    scrolls.first().evaluate((box: El) => {
-      const port = box.getBoundingClientRect();
-      const top = box.querySelector('thead')?.getBoundingClientRect().bottom ?? port.top;
-      // A row is cut when it crosses the header's bottom or the box's bottom; 1 px of rounding is allowed.
-      return [...box.querySelectorAll('tbody tr')].filter((tr) => {
-        const r = tr.getBoundingClientRect();
-        return (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1);
-      }).length;
-    });
   const last = peek().locator('.check-sec .scroll').first().locator('tbody tr').last();
   for (const [w, h] of [[1280, 800], [1512, 945]] as const) {
     await size(w, h);
-    expect(await cut()).toBe(0);
+    expect(await rowsCut(scrolls.first())).toBe(0);
     await scrolls.first().focus();
     await expect(scrolls.first()).toBeFocused();
     // Up and down move between cards (5.6), so the table pages with Page Down, End and Home.
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('PageDown');
       await page.waitForTimeout(400);
-      expect(await cut()).toBe(0);
+      expect(await rowsCut(scrolls.first())).toBe(0);
     }
     await page.keyboard.press('End');
     await page.waitForTimeout(600);
@@ -513,4 +518,116 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await expect(peek()).toHaveCount(0);
   }
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
+});
+
+test('no table of Check shows a cut row: expanded, or when the plot beside it comes late', async () => {
+  // The plots' answer is held back until released, so MLR.5 opens on its tables before its plot is there.
+  await page.evaluate(() => {
+    const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: { type?: string }) => void } }; release: () => void };
+    const post = scope.Worker.prototype.postMessage;
+    scope.Worker.prototype.postMessage = function (message) {
+      if (message.type === 'diagnose') scope.release = () => { post.call(this, message); };
+      else post.call(this, message);
+    };
+  });
+  await size(1512, 945);
+  await open(await seed('switched', 'switched'));
+  await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
+  await page.locator('.side').getByText('Check', { exact: true }).click();
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await row('MLR.5 Homo').click();
+  const ses = peek().locator('.scroll-rows');
+  await expect(ses.locator('tbody tr')).toHaveCount(22);
+  await expect(peek().locator('svg.plot')).toHaveCount(0);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { (globalThis as unknown as { release: () => void }).release(); });
+  await expect(peek().locator('svg.plot')).toBeVisible({ timeout: 60_000 });
+  await page.waitForTimeout(400);
+  expect.soft(await rowsCut(ses), 'MLR.5, its plot late').toBe(0);
+  await page.keyboard.press('Escape');
+  await expect(peek()).toHaveCount(0);
+
+  for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800], [1512, 945]] as const) {
+    await size(w, h);
+    for (const [name, tables] of [['MLR.3 No perfect', 2], ['MLR.5 Homo', 1], ['Influential points', 1]] as const) {
+      await row(name).click();
+      await peek().getByRole('button', { name: /^Expand/ }).click();
+      const wide = page.locator('.xcard .scroll-rows');
+      await expect(wide).toHaveCount(tables);
+      await page.waitForTimeout(400);
+      expect.soft(await rowsCut(wide), `${name}, expanded at ${String(w)} × ${String(h)}`).toBe(0);
+      await page.keyboard.press('Escape');
+      await expect(page.locator('.xcard')).toHaveCount(0);
+      await peek().getByRole('button', { name: 'Close' }).click();
+      await expect(peek()).toHaveCount(0);
+    }
+  }
+});
+
+test('MLR.2’s panel keeps its diagram in place while its rows, questions and verdict scroll', async () => {
+  await open(await seed('groups', 'groups'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  for (const view of ['concise', 'detailed']) {
+    if (view === 'detailed') await page.getByRole('button', { name: 'Detailed explanations' }).click();
+    await row('MLR.2 Random').click();
+    for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+      await size(w, h);
+      await neverScrollsAsAWhole();
+      const note = peek().getByRole('textbox', { name: 'Note for the report' });
+      await note.scrollIntoViewIfNeeded();
+      await expect(note).toBeInViewport({ ratio: 1 });
+      await expect(peek().locator('svg.dg')).toBeInViewport({ ratio: 1 });
+    }
+    await page.keyboard.press('Escape');
+    await expect(peek()).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+});
+
+test('MLR.5 keeps why White’s test can’t be run clear of its standard errors and their reasons, which the keyboard reaches', async () => {
+  await open(await seed('level', 'level'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  await row('MLR.5 Homo').click();
+  await expect(peek().locator('.check-said')).toHaveText(/^White \(special form\) can't be run on this model\. .{30,}/);
+  await expect(peek().locator('.no-se p')).toHaveCount(2);
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await neverScrollsAsAWhole();
+    // Every line of the tests' side ends above the reasons.
+    const over = await peek().locator('.check-tables').evaluate((box: El) => {
+      const reasons = box.querySelector('.no-se')?.getBoundingClientRect().top ?? 0;
+      return [...box.querySelectorAll('.check-said, .check-mlr5 p, .check-mlr5 tr')].filter((part) => part.getBoundingClientRect().bottom > reasons + 1).length;
+    });
+    expect.soft(over, `at ${String(w)} × ${String(h)}`).toBe(0);
+  }
+  // Tab from the card's title reaches the part that scrolls, and End its last reason.
+  await size(1024, 700);
+  const tables = peek().getByRole('group', { name: 'Tests and standard errors' });
+  await expect(tables).toHaveCount(1);
+  for (let i = 0; i < 12 && !(await tables.evaluate((node: unknown) => (globalThis as unknown as { document: { activeElement: unknown } }).document.activeElement === node)); i++) await page.keyboard.press('Tab');
+  await expect(tables).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(peek().locator('.no-se p').last()).toBeInViewport({ ratio: 1 });
+});
+
+test('expanded, a very long reason a test has no numbers scrolls to its end', async () => {
+  await open(await seed('regions', 'regions'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await expect(row('MLR.1 Linear').getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
+  await row('MLR.1 Linear').click();
+  await peek().getByRole('button', { name: /^Expand/ }).click();
+  const said = page.locator('.xcard .check-said');
+  await expect(said).toBeVisible();
+  // No fixture makes the engine fail at this length, so the reason is lengthened in place.
+  await said.evaluate((node: { append: (...text: string[]) => void }) => { node.append(' The engine stopped before it finished.'.repeat(200), ' The end.'); });
+  await said.focus();
+  await page.keyboard.press('End');
+  await page.waitForTimeout(400);
+  const [text, card] = [await said.evaluate((node: { scrollHeight: number; clientHeight: number; scrollTop: number }) => node.scrollHeight - node.clientHeight - node.scrollTop), await page.locator('.xcard').boundingBox()];
+  const box = await said.boundingBox();
+  expect(text).toBeLessThanOrEqual(1);
+  expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual((card?.y ?? 0) + (card?.height ?? 0));
 });
