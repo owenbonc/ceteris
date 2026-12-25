@@ -1102,7 +1102,23 @@ def test_one_long_whole_number_in_doubt_is_enough_to_stop(tmp_path, odd):
     frame = synthetic()[["wage", "age"]]
     frame["home"] = [odd, *(str(3 + i % 40) for i in range(1, len(frame)))]
     clean = [block("filter", column="home", op="!=", value=5)]
-    stops(one_run(tmp_path, frame, {"outcome": "wage", "regressors": ["age"], "se": "HC1"}, clean=clean), UNSURE)
+    stops(one_run(tmp_path / "compared", frame, AGE, clean=clean), UNSURE)
+    if odd[0] == "0":
+        stops(one_run(tmp_path / "used", frame, AGE | {"se": "cluster", "clusterBy": "home"}), UNSURE)
+    else:
+        frame.loc[1, "home"] = "2.5"
+        stops(one_run(tmp_path / "decimal", frame, AGE, clean=clean), UNSURE)
+
+
+def test_numbers_past_2_64_are_in_doubt_only_as_the_whole_number_cells_of_an_excel_file(tmp_path):
+    by_x = AGE | {"se": "cluster", "clusterBy": "x"}
+    one = [20000000000000000000, *(i % 9 for i in range(59))]
+    stops(excel_run(tmp_path / "one", one, by_x, []), UNSURE)
+    text = [["unknown", "20000000000000000000", "3", "4"][i % 4] for i in range(60)]
+    check(excel_run(tmp_path / "marked", text, by_x, [block("markMissing", columns=["x"], values=["unknown"])]))
+    frame = synthetic()[["wage", "age"]]
+    frame["x"] = [["1e20", "2.0", "3", "4"][i % 4] for i in range(len(frame))]
+    check(one_run(tmp_path / "csv", frame, by_x, clean=[block("filter", column="x", op="!=", value=3)]))
 
 
 def test_a_quotation_mark_inside_a_plain_value_stops_a_csv(tmp_path):
@@ -1166,6 +1182,24 @@ def test_a_label_two_codes_share_makes_the_whole_dta_file_codes(tmp_path, repeat
         assert (loaded.region.dtype == float) == repeated
         # A name Stata's own do-file needs is changed, and a missing code gets no label.
         assert set(loaded._ceteris_city.replace("", np.nan).dropna()) == set(loaded.region)
+
+
+@pytest.mark.parametrize("labels", [{1: "west", 2: "east", 3: "west"}, {3: "north"}], ids=["shared", "the only one"])
+def test_a_label_on_one_row_of_a_dta_file_counts(tmp_path, labels):
+    rng = np.random.default_rng(13)
+    frame = pd.DataFrame({"wage": rng.normal(10, 2, 60), "age": rng.normal(40, 9, 60)})
+    frame["side"] = np.array([3, *[1, 2] * 29, 1], "int8")
+    f = Fixture(tmp_path)
+    data = f.dataset("d.dta", "dta", stored(frame, value_labels={"side": labels}))
+    clean = [block("filter", column="side", op="!=", value="north")] if len(labels) == 1 else []
+    f.run(
+        f.thread(data, {"column": "age"}, small_sample=False),
+        "age",
+        AGE | {"se": "cluster", "clusterBy": "side"},
+        clean=clean,
+    )
+    _, stata = check(f)
+    assert stata.data.side.nunique() == (3 if len(labels) == 3 else 2)
 
 
 def test_an_empty_label_stops_a_dta_file_and_a_code_without_one_does_not(tmp_path):
@@ -1484,6 +1518,14 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
             f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=clean, terms=[recipe])
             stops(f, UNSURE)
             f.project["runs"].pop()
+
+
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+def test_one_infinite_value_is_enough_to_stop_a_term(tmp_path):
+    frame = synthetic()[["wage", "age", "tenure"]].astype(object)
+    frame.loc[3, "age"] = "inf"
+    terms = [{"id": "p", "name": "age2", "kind": "power", "inputs": ["age"], "params": {"power": 2}}]
+    stops(one_run(tmp_path, frame, AGE | {"regressors": ["tenure"]}, terms=terms), UNSURE)
 
 
 def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
