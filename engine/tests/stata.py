@@ -5,7 +5,7 @@ number, a string and a number can't be compared, and text is expanded for macros
 import csv
 import re
 from dataclasses import dataclass, field
-from io import BytesIO, StringIO
+from io import StringIO
 from pathlib import Path
 
 import numpy as np
@@ -73,19 +73,20 @@ class Stata:
 
     # The language: blocks, macros and qualifiers.
 
+    @staticmethod
+    def closing(lines: list[str], start: int) -> int:
+        """The line that closes the block opened on this one."""
+        if lines[start].startswith("program "):
+            return lines.index("end", start)
+        indent = len(lines[start]) - len(lines[start].lstrip())
+        return lines.index(" " * indent + "}", start)
+
     def block(self, lines: list[str], local: dict[str, str]) -> None:
         i = 0
         while i < len(lines):
             line, end = lines[i].strip(), i
-            if line.endswith("{") or re.match(r"program ", line):
-                closing = "end" if line.startswith("program") else "}"
-                depth = 0
-                for end in range(i, len(lines)):
-                    inner = lines[end].strip()
-                    depth += inner.endswith("{") and closing == "}"
-                    depth -= inner == "}" and closing == "}"
-                    if (closing == "end" and inner == "end") or (closing == "}" and depth == 0):
-                        break
+            if line.endswith("{") or line.startswith("program "):
+                end = self.closing(lines, i)
             body = lines[i + 1 : end]
             if heading := re.match(r"\* Run (\d+): ", line):
                 self.runs[int(heading[1])] = []
@@ -99,14 +100,11 @@ class Stata:
                     self.block(body, local)
             elif line.startswith("if ") and line.endswith("{"):
                 taken = self.truth(self.expand(line[3:-1], local))
-                other = re.match(r"else \{$", lines[end + 1].strip()) if end + 1 < len(lines) else None
                 if taken:
                     self.block(body, local)
-                if other:
-                    start = end = end + 1
-                    while lines[end].strip() != "}" or lines[end].index("}") != lines[start].index("else"):
-                        end += 1
-                    if not taken:
+                if other := re.match(r"else (?:if (.*) )?\{$", lines[end + 1].strip() if lines[end + 1 :] else ""):
+                    start, end = end + 1, self.closing(lines, end + 1)
+                    if not taken and (not other[1] or self.truth(self.expand(other[1], local))):
                         self.block(lines[start + 1 : end], local)
             else:
                 self.line(line, local)
@@ -128,7 +126,7 @@ class Stata:
 
     def extended(self, function: str) -> str:
         if function == "colnames e(b)":
-            return " ".join(self.e["names"])
+            return " ".join(self.e["colnames"])
         if found := re.fullmatch(r"char (\w+)\[(\w+)\]", function):
             return self.frame.chars.get((found[1], found[2]), "")
         if found := re.fullmatch(r"type (\w+)", function):
@@ -165,7 +163,8 @@ class Stata:
             local.update({name: f"__{name}" for name in rest.split()})
         elif command == "local":
             name, _, value = rest.partition(" = ")
-            local[name] = self.value(value)
+            value = self.value(value)
+            local[name] = value if is_text(value) else f"{value:g}"
         else:
             getattr(self, f"do_{command}")(rest)
 
@@ -188,7 +187,7 @@ class Stata:
 
     # Expressions.
 
-    def value(self, text: str, **names):
+    def value(self, text: str):
         tokens, at = [], 0
         text = text.strip()
         while at < len(text):
@@ -196,7 +195,7 @@ class Stata:
             assert token and token.end() > at, f"can't read {text[at:]!r}"
             tokens.append(token)
             at = token.end()
-        return Expression(self, tokens, names).whole()
+        return Expression(self, tokens).whole()
 
     def rows(self, text: str) -> np.ndarray:
         """The rows a condition holds on: any value but 0, a missing one included."""
@@ -281,7 +280,7 @@ class Stata:
         if is_text(value) != (self.data[name].dtype == object):
             raise StataError("type mismatch")
         old = self.data[name].to_numpy()
-        self.data[name] = np.where(self.rows(condition), self.series(value), old)
+        self.data[name] = pd.Series(np.where(self.rows(condition), self.series(value), old), dtype=old.dtype)
 
     def do_rename(self, rest: str) -> None:
         groups = re.fullmatch(r"\((.*)\) \((.*)\)", rest)
@@ -312,7 +311,7 @@ class Stata:
     def do_decode(self, rest: str) -> None:
         name, new = re.fullmatch(r"(\w+), generate\((\w+)\)", rest).groups()
         labels = self.frame.labels[name]
-        self.data[new] = np.array([labels.get(v, "") for v in self.data[name]], dtype=object)
+        self.data[new] = pd.Series([labels.get(v, "") for v in self.data[name]], dtype=object)
 
     def do_bysort(self, rest: str) -> None:
         group, name = re.match(r"(\w+) \((\w+)\): assert \2 == \2\[1\] if \1 != \"\"$", rest).groups()
@@ -337,7 +336,7 @@ class Stata:
             del self.frames[names[0]]
 
     def do_frlink(self, rest: str) -> None:
-        assert (link := re.fullmatch(r"1:1 ceteris_row, frame\((\w+)\)", rest))
+        link = re.fullmatch(r"1:1 ceteris_row, frame\((\w+)\)", rest)
         assert self.frames[link[1]].data.ceteris_row.tolist() == self.data.ceteris_row.tolist()
         self.data[link[1]] = np.arange(len(self.data), dtype=float)
 
@@ -355,6 +354,10 @@ class Stata:
             data, labels, names = reader.read(), reader.value_labels(), reader._lbllist
         types = {name: STORAGE.get(str(data[name].dtype), "str") for name in data}
         attached = {n: labels[label] for n, label in zip(data, names, strict=True) if label in labels}
+        if not self.path(rest.removesuffix(", clear")).read_bytes().startswith(b"<stata_dta><header><release>118"):
+            # Stata reads the bytes as UTF-8, whatever they are.
+            data = data.map(lambda x: as_utf8(x) if isinstance(x, str) else x)
+            attached = {n: {v: as_utf8(text) for v, text in label.items()} for n, label in attached.items()}
         data = data.apply(lambda x: x.astype(object if types[x.name] == "str" else float))
         self.frames[self.current] = Frame(data, types=types, labels=attached)
 
@@ -385,7 +388,7 @@ class Stata:
                 form = shown or "%9.0g"
                 column = np.array([c if isinstance(c, str) else formatted(c, form) for c in cells], dtype=object)
             columns[chr(ord("A") + i)] = column
-        return pd.DataFrame(columns)
+        return pd.DataFrame({name: pd.Series(column, dtype=column.dtype) for name, column in columns.items()})
 
     # Estimation.
 
@@ -417,7 +420,8 @@ class Stata:
         self.e = {
             "b": fit.params,
             "V": fit.cov_params(),
-            "names": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
+            "names": [every[i] for i in kept],
+            "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
             "N": float(sample.sum()),
             "df_r": float(df),
             "sample": pd.Series(sample, index=self.data.index),
@@ -501,6 +505,10 @@ class Stata:
         self.r = {"estimate": row @ self.e["b"], "se": np.sqrt(row @ self.e["V"] @ row), "df": self.e["df_r"]}
 
 
+def as_utf8(text: str) -> str:
+    return text.encode("latin-1").decode(errors="surrogateescape")
+
+
 def formatted(number: float, form: str) -> str:
     width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([eg])", form).groups()
     return format(number, f">{width}.{digits}e") if kind == "e" else format(number, ">9.7g")
@@ -509,8 +517,8 @@ def formatted(number: float, form: str) -> str:
 class Expression:
     """Recursive descent over Stata's operators, the loosest first: |, &, comparisons, + -, * /, unary, ^."""
 
-    def __init__(self, stata: Stata, tokens: list[re.Match], names: dict) -> None:
-        self.stata, self.tokens, self.names, self.at = stata, tokens, names, 0
+    def __init__(self, stata: Stata, tokens: list[re.Match]) -> None:
+        self.stata, self.tokens, self.at = stata, tokens, 0
 
     def peek(self) -> str | None:
         return self.tokens[self.at]["op"] if self.at < len(self.tokens) else None
@@ -600,8 +608,6 @@ class Expression:
 
     def variable(self, name: str):
         data = self.stata.data
-        if name in self.names:
-            return self.names[name]
         if name in data.columns:
             return data[name].to_numpy()
         if name in self.stata.scalars:
@@ -625,7 +631,9 @@ class Expression:
         return np.any([self.compare(np.equal, x, value) != 0 for value in values], axis=0) * 1.0
 
     def fn_cond(self, test, yes, no):
-        return (yes if test != 0 else no) if np.ndim(test) == 0 else np.where(test != 0, yes, no)
+        if np.ndim(test) == 0:
+            return yes if test != 0 else no
+        return np.where(test != 0, yes, no).astype(object if is_text(yes) else float)
 
     def fn_ln(self, x):
         return np.log(np.where(np.asarray(x) > 0, x, np.nan))
@@ -643,16 +651,12 @@ class Expression:
         return stats.t.cdf(t, df)
 
     def each(self, function, x, kind=object):
-        if not is_text(x) and function is not self.shown:
+        if not is_text(x):
             raise StataError("type mismatch")
         return function(x) if np.ndim(x) == 0 else np.array([function(v) for v in x], dtype=kind)
 
-    def shown(self, x):
-        return "." if np.isnan(x) else formatted(x, self.form)
-
     def fn_strofreal(self, x, form):
-        self.form = form
-        return self.each(self.shown, x)
+        return np.array(["." if np.isnan(v) else formatted(v, form) for v in x], dtype=object)
 
     def fn_real(self, x):
         def real(text: str) -> float:
@@ -682,6 +686,12 @@ class Expression:
 
     def fn_fileread(self, path):
         return (self.stata.folder / path).read_bytes().decode("utf-8", errors="surrogateescape")
+
+    def fn_substr(self, text, start, length):
+        return text[int(start) - 1 : int(start + length) - 1]
+
+    def fn_ustrfrom(self, x, encoding, mode):
+        return self.each(lambda v: v.encode(errors="surrogateescape").decode(encoding), x)
 
     def fn_ustrinvalidcnt(self, text):
         return float(sum("\udc80" <= c <= "\udcff" for c in text))

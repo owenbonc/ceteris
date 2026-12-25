@@ -41,6 +41,8 @@ _SINGLE_WHOLE = 2**24
 _CELL = "%24.16e"
 # The dataset's path as a command takes it: macval keeps a $ or a quote in the file's name from being read as a macro.
 _FILE = "`\"`macval(file)'\"'"
+# How a .dta file whose text is UTF-8 starts, before its version.
+_UNICODE_DTA = "<stata_dta><header><release>"
 _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"])
 
 # r"" and $$ keep the regular expressions and the end-of-text sign as Stata reads them.
@@ -325,6 +327,8 @@ def _load_dta(frame: str, shape: str, names: list[str], columns: list[dict[str, 
         lines.append(f"rename ({' '.join(old)}) ({' '.join(new)})")
     lines += [
         "generate long ceteris_row = _n",
+        "* Files older than Stata 14's hold text in Latin-1, which is how Ceteris reads it.",
+        f'local old = !inlist(substr(fileread({_FILE}), 1, 31), "{_UNICODE_DTA}118", "{_UNICODE_DTA}119")',
         "* Every number a double and every missing one alike. A filter needs to know which were single precision.",
         f"foreach column in {' '.join(names)} {{",
         "    capture confirm numeric variable `column'",
@@ -332,6 +336,9 @@ def _load_dta(frame: str, shape: str, names: list[str], columns: list[dict[str, 
         "        char `column'[ceteris_stored] `: type `column''",
         "        recast double `column'",
         "        replace `column' = . if missing(`column')",
+        "    }",
+        "    else if `old' {",
+        "        replace `column' = ustrfrom(`column', \"latin1\", 1)",
         "    }",
         "}",
     ]
@@ -344,6 +351,9 @@ def _load_dta(frame: str, shape: str, names: list[str], columns: list[dict[str, 
             "        decode `column', generate(ceteris_text)",
             '        quietly count if ceteris_text != ""',
             "        if r(N) > 0 {",
+            "            if `old' {",
+            '                replace ceteris_text = ustrfrom(ceteris_text, "latin1", 1)',
+            "            }",
             "            bysort ceteris_text (`column'): assert `column' == `column'[1] if ceteris_text != \"\"",
             f'            replace ceteris_text = strtrim(strofreal(`column\', "{_CELL}")) '
             'if ceteris_text == "" & !missing(`column\')',
