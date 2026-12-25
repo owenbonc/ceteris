@@ -270,6 +270,7 @@ describe('engine messages', () => {
     const takes = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
     expect(takes(none)).toBe(true);
     expect(takes({ ...result.f, classical: { statistic: 61.2, df: [2, 522], p: 1e-60 }, hc3: none })).toBe(true);
+    expect(takes({ ...result.f, classical: { statistic: 61.2, p: 1e-60 } })).toBe(false);
     expect(takes({ ...result.f, ...none })).toBe(false);
     expect(takes({ ...none, unavailable: '' })).toBe(false);
     expect(takes({ ...none, kind: 'other' })).toBe(false);
