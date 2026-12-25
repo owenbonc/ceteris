@@ -1920,6 +1920,14 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     });
   });
 
+  test('a pooled model whose SEs follow the panel’s unit says its data changed once another unit is declared', async () => {
+    show(await panel('ols'));
+    await screen.findByRole('button', { name: /MLR\.4/ });
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    await act(() => store.actions.setPanel(hash, { unit: 'black', time: 'year' }));
+    expect(screen.getByText('Data changed since Run 2. Showing Run 2.')).toBeTruthy();
+  });
+
   test('the notes beside a random effects model’s cards are of random effects and of its SEs', async () => {
     hausman = BOTH;
     await store.actions.setSettings({ explanations: 'detailed' });

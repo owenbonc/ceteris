@@ -421,7 +421,7 @@ function CheckStep({
               setExpanded('list');
             }}
           >
-            <DataChanged project={project} dataset={dataset} run={run} />
+            <DataChanged project={project} log={log} dataset={dataset} run={run} />
             <div className="check-legend">
               <StatusLegend handled={panel !== null} />
               <InfoLink entry="status" />

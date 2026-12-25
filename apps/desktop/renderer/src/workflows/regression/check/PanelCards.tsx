@@ -244,7 +244,7 @@ export function StrictExogeneity({ saved, id, focus, outcome, unit }: { saved: S
     {
       'fe4-feedback': {
         label: `Could a shock to ${outcome} change ${focus}, or another regressor, in a later period?`,
-        about: `For example, when a low ${outcome} in one period leads to a different ${focus} in the next.`,
+        about: `For example, when a low ${outcome} in one period leads to a change in ${focus} in the next.`,
         said: {
           yes: [`Feedback from ${outcome}:`, ' the estimate is biased, and more units don’t fix it.'],
           no: ['No feedback, as you answered.', ' The data can’t show it, so it is your reasoning.'],

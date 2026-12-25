@@ -7,7 +7,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type P
 import { cx } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Cut } from '../../../ui/name';
-import { fold, groupsOf, type Fold, type Group } from './line';
+import { PERIODS, fold, groupsOf, type Fold, type Group } from './line';
 import type { PeriodSet } from './panel';
 import type { DetailsHandlers } from './Tray';
 
@@ -104,9 +104,9 @@ const Plus = () => (
 function GroupChip({ group, names, open, refused, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: number; onToggle: () => void; count?: number }) {
   return (
     <button type="button" className={cx('chip chip-button chip-choice eq-group', refused > 0 && 'term-refused')} data-checked={open || undefined} aria-label={refused > 0 ? `${group.label}, ${String(group.terms.length)} terms, ${String(refused)} refused by fixed effects` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
-      {refused > 0 && <Icon name="alert" small />}
       <Cut className="nm" name={group.label} among={names} />
       {count !== undefined && <span className="muted tn">{count}</span>}
+      {refused > 0 && <Icon name="alert" small />}
       <Icon name={open ? 'chevu' : 'chevd'} small />
     </button>
   );
@@ -118,6 +118,9 @@ export function Equation(props: EquationProps) {
   const names = [outcome, ...terms];
   const labels = [outcome, ...pinned, ...groups.map((g) => g.label)];
   const flat = terms.filter((t) => !focusTerms.has(t));
+  // A panel's period dummies stay one group though every term fits (P2.2), where the first of them stands.
+  const periodGroup = groups.find((g) => g.id === PERIODS);
+  const flatItems = flat.flatMap((term): (string | Group)[] => (periodGroup?.terms.includes(term) ? (term === periodGroup.terms[0] ? [periodGroup] : []) : [term]));
   const [layout, setLayout] = useState<Fold>({ kind: 'flat', scale: 1 });
   const [open, setOpen] = useState<string[]>([]);
   const line = useRef<HTMLDivElement>(null);
@@ -146,7 +149,7 @@ export function Equation(props: EquationProps) {
       observer.disconnect();
     };
     // A mark widens the chip it is on.
-  }, [terms.join('\u0000'), outcome, [...props.refused].join('\u0000'), groups.length]);
+  }, [terms.join('\u0000'), outcome, [...props.refused].join('\u0000'), groups.length, periodGroup?.terms.length]);
 
   const shownGroups = layout.kind === 'grouped' ? groups.slice(0, layout.shown) : [];
   const folded = layout.kind === 'grouped' ? groups.slice(layout.shown) : [];
@@ -161,9 +164,29 @@ export function Equation(props: EquationProps) {
   const toggle = (id: string) => {
     setOpen(open.includes(id) ? open.filter((x) => x !== id) : [...open, id]);
   };
-  const openGroups = layout.kind === 'grouped' ? [...shownGroups.filter((g) => open.includes(g.id)), ...(more && open.includes('more') ? folded : [])] : [];
+  const openGroups = layout.kind === 'flat' ? groups.filter((g) => g === periodGroup && open.includes(g.id)) : [...shownGroups.filter((g) => open.includes(g.id)), ...(more && open.includes('more') ? folded : [])];
   const refusedIn = (group: Group) => group.terms.filter((t) => props.refused.has(t)).length;
   const chip = (term: string) => <TermChip key={term} term={term} focus={term === props.focus} names={names} props={props} />;
+  const groupChip = (group: Group) => (
+    <GroupChip
+      group={group}
+      names={labels}
+      open={open.includes(group.id)}
+      refused={refusedIn(group)}
+      count={group === more ? undefined : group.terms.length}
+      onToggle={() => {
+        toggle(group.id);
+      }}
+    />
+  );
+  const groupMeasure = (group: Group) => (
+    <span className="chip eq-group">
+      <Cut className="nm" name={group.label} among={labels} />
+      <span className="tn">{group.terms.length}</span>
+      {refusedIn(group) > 0 && <Icon name="alert" small />}
+      <Icon name="chevd" small />
+    </span>
+  );
 
   const head = (
     <>
@@ -201,28 +224,22 @@ export function Equation(props: EquationProps) {
           </Fragment>
         ))}
         {layout.kind === 'flat'
-          ? flat.map((term, i) => (
-              <Fragment key={term}>
-                {props.slot === pinned.length + i && <Slot />}
-                <span role="listitem" className="eq-item">
-                  <Plus />
-                  {chip(term)}
-                </span>
-              </Fragment>
-            ))
+          ? flatItems.map((item) => {
+              const first = typeof item === 'string' ? item : item.terms[0] ?? '';
+              return (
+                <Fragment key={first}>
+                  {props.slot === pinned.length + flat.indexOf(first) && <Slot />}
+                  <span role="listitem" className="eq-item">
+                    <Plus />
+                    {typeof item === 'string' ? chip(item) : groupChip(item)}
+                  </span>
+                </Fragment>
+              );
+            })
           : [...shownGroups, ...(more ? [more] : [])].map((group) => (
               <span key={group.id} role="listitem" className="eq-item">
                 <Plus />
-                <GroupChip
-                  group={group}
-                  names={labels}
-                  open={open.includes(group.id)}
-                  refused={refusedIn(group)}
-                  count={group === more ? undefined : group.terms.length}
-                  onToggle={() => {
-                    toggle(group.id);
-                  }}
-                />
+                {groupChip(group)}
               </span>
             ))}
         {props.slot !== null && (layout.kind === 'grouped' || props.slot >= terms.length) && <Slot />}
@@ -251,24 +268,23 @@ export function Equation(props: EquationProps) {
               </span>
             ))}
           </span>
-          {flat.map((term) => (
-            <span key={term} data-m="flat" className="eq-item">
+          {flatItems.map((item) => (
+            <span key={typeof item === 'string' ? item : item.id} data-m="flat" className="eq-item">
               <Plus />
-              <span className="chip term">
-                {props.refused.has(term) && <Icon name="alert" small />}
-                <Cut className="nm" name={term} among={names} />
-              </span>
+              {typeof item === 'string' ? (
+                <span className="chip term">
+                  <Cut className="nm" name={item} among={names} />
+                  {props.refused.has(item) && <Icon name="alert" small />}
+                </span>
+              ) : (
+                groupMeasure(item)
+              )}
             </span>
           ))}
           {groups.map((group) => (
             <span key={group.id} data-m="group" className="eq-item">
               <Plus />
-              <span className="chip eq-group">
-                {refusedIn(group) > 0 && <Icon name="alert" small />}
-                <Cut className="nm" name={group.label} among={labels} />
-                <span className="tn">{group.terms.length}</span>
-                <Icon name="chevd" small />
-              </span>
+              {groupMeasure(group)}
             </span>
           ))}
           <span data-m="more" className="eq-item">

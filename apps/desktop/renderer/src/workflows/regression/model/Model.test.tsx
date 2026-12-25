@@ -1528,6 +1528,21 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(pairs('Fit')).toEqual([['R-squared (within)', '0.6543'], ['Error variance from units', '0.5547'], ['F(0, 525)', '65.43'], ['Prob > F', '< 0.001']]);
   });
 
+  test('the period dummies are one group though every term fits, and it opens on them', async () => {
+    show(await panel());
+    await add('exper');
+    await add('year, 2 dummies');
+    await add('educ');
+    expect(line()).toEqual(['union', 'exper', 'year2', 'educ']);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /^year ?2$/ }));
+    expect(within(screen.getByRole('group', { name: 'Terms in the open groups' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['d81', 'd82']);
+    // One step takes a term past the whole group, as it looks on the line.
+    screen.getByRole('button', { name: /^educ\./ }).focus();
+    await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    expect(line().slice(0, 4)).toEqual(['union', 'exper', 'educ', 'year2']);
+  });
+
   describe('a refused estimate', () => {
     const line_ = () => screen.queryByRole('group', { name: /fixed effects can’t|random effects can’t/ });
     const buttons = () => within(line_() as HTMLElement).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent);
@@ -1551,7 +1566,7 @@ describe('Model on a declared panel (P2.2)', () => {
       expect(screen.queryByText('The first reason only.')).toBeNull();
       const user = userEvent.setup();
       await user.click(screen.getByRole('button', { name: 'Leave educ out' }));
-      expect(line()).toEqual(['union', 'exper', 'd81', 'd82']);
+      expect(line()).toEqual(['union', 'exper', 'year2']);
       expect(line_()?.textContent).not.toContain('educ');
       expect(document.activeElement).toBe(line_());
       await user.click(screen.getByRole('button', { name: 'Leave year out' }));
@@ -1584,7 +1599,7 @@ describe('Model on a declared panel (P2.2)', () => {
 
     test('a regressor folded into a group marks the group, by name and by sign, and the measuring copy has no stray count', async () => {
       const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
-      const box = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(450);
+      const box = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(350);
       unheld = { neverChange: ['educ'], collinear: [{ terms: ['exper', 'd81', 'd82'], leaveOut: ['exper'] }] };
       await refusedOn('educ', 'exper', 'year, 2 dummies');
       const group = screen.getByRole('button', { name: 'controls, 2 terms, 2 refused by fixed effects' });

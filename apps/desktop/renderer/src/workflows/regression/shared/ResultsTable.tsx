@@ -134,12 +134,14 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
     if (run.fit.panel?.unitShare !== undefined) pairs.push(['Error variance from units', f.r2(run.fit.panel.unitShare)]);
   }
   const F = run.fit.state === 'shown' && 'stat' in run.fit.f ? run.fit.f : null;
-  const beside = [
+  // A fixed or random effects model's F is the model's own SE type's alone (P2.2).
+  const others = panel ? [] : [
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
-  ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
+  ];
+  const beside = others.flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
   const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
-  const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
+  const noF = run.fit.state === 'shown' ? [run.fit.f, ...others.map((other) => other.f)].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (

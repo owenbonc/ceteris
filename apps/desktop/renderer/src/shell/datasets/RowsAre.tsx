@@ -82,25 +82,29 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
         />
         {over && (
           <>
-            <span className="muted">unit</span>
-            <Select
-              label="Unit: the person, firm or country each row belongs to"
-              value={panel?.unit ?? null}
-              placeholder="Choose a column"
-              options={options(chosenTime, UNITS)}
-              onChange={(unit) => void declare({ unit, time: chosenTime })}
-            />
-            <span className="muted">time</span>
-            <Select
-              label="Time: the period of each row"
-              value={chosenTime ?? NO_TIME}
-              options={[{ value: NO_TIME, label: 'none' }, ...options(panel?.unit ?? null, TIMES)]}
-              onChange={(next) => {
-                const column = next === NO_TIME ? null : next;
-                if (panel) void declare({ unit: panel.unit, time: column });
-                else setTime(column);
-              }}
-            />
+            <span className="ds-rowspick">
+              <span className="muted">unit</span>
+              <Select
+                label="Unit: the person, firm or country each row belongs to"
+                value={panel?.unit ?? null}
+                placeholder="Choose a column"
+                options={options(chosenTime, UNITS)}
+                onChange={(unit) => void declare({ unit, time: chosenTime })}
+              />
+            </span>
+            <span className="ds-rowspick">
+              <span className="muted">time</span>
+              <Select
+                label="Time: the period of each row"
+                value={chosenTime ?? NO_TIME}
+                options={[{ value: NO_TIME, label: 'none' }, ...options(panel?.unit ?? null, TIMES)]}
+                onChange={(next) => {
+                  const column = next === NO_TIME ? null : next;
+                  if (panel) void declare({ unit: panel.unit, time: column });
+                  else setTime(column);
+                }}
+              />
+            </span>
           </>
         )}
         {!over && pair && (
@@ -109,7 +113,6 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
               <Line words={[{ name: pair.unit }, ' and ', { name: pair.time }, ' together identify every row']} among={names} />
             </span>
             <Button
-              variant="quiet"
               onClick={({ currentTarget }) => {
                 // The button goes with the suggestion, so focus moves to what it set, unless the user has moved it on.
                 void declare(pair).then((done) => {
@@ -190,7 +193,6 @@ function ShapeNotes({ hash, panel: { unit, time }, shape: { rowsPerUnit, noUnit,
             Fixed and random effects wait until each {unit} has one row {article(time)} {time}.
           </span>
           <Button
-            variant="quiet"
             onClick={() => {
               showRepeats(hash);
             }}

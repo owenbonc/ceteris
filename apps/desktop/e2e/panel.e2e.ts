@@ -185,7 +185,7 @@ test('the locked result reads for the same nr over time, and the fit has its gro
   // Wooldridge's Table 14.2: 0.080 on union, so 8.33 percent.
   await expect(page.locator('.result-headline')).toHaveText('+8.33% wage for union = 1 against union = 0, for the same nr over time, other things equal · p < 0.001', { timeout: 60_000 });
   await expect(page.locator('.result-spec .chip')).toHaveText(['Fixed effects', 'clustered by nr', 'Pre-specified']);
-  await expect(page.getByRole('group', { name: 'Fit', exact: true })).toContainText('R-squared (within)');
+  await expect(page.getByRole('group', { name: 'Fit', exact: true })).toContainText(/R-squared \(within\)\s*0\.1806.*F\(10, 544\)\s*46\.59/);
   await shoot('7-result');
 });
 

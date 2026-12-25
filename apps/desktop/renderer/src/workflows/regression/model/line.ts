@@ -5,6 +5,9 @@ import type { PeriodSet } from './panel';
 /** A group chip on the line, standing for its terms: controls, one per dummy set, interactions, or "+N more". */
 export type Group = { id: string; label: string; terms: string[] };
 
+/** The id of the group a panel's period dummies make. */
+export const PERIODS = 'periods';
+
 /**
  * The line's terms by kind. pinned: the variable of interest and every term built from it, which never fold. groups:
  * controls (with their powers, logs and rescales), then one per dummy set in order of appearance, a panel's period
@@ -24,9 +27,9 @@ export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: Rea
     const recipe = recipes.find((r) => (r.kind === 'dummies' ? r.params.dummies.some((d) => d.name === term) : r.name === term));
     if (recipe?.kind === 'interaction') interactions.push(term);
     else if (periods && period) {
-      const set = sets.get('periods') ?? { id: 'periods', label: periods.name, terms: [] };
+      const set = sets.get(PERIODS) ?? { id: PERIODS, label: periods.name, terms: [] };
       set.terms.push(term);
-      sets.set('periods', set);
+      sets.set(PERIODS, set);
     } else if (recipe?.kind === 'dummies') {
       const set = sets.get(recipe.id) ?? {
         id: `dummies:${recipe.id}`,
@@ -45,7 +48,7 @@ export function groupsOf(terms: string[], recipes: TermRecipe[], focusTerms: Rea
   return { pinned, groups };
 }
 
-/** How the line is drawn: every term flat, or the first `shown` groups as chips and the rest in "+N more", at `scale` of its full text size. */
+/** How the line is drawn: every term flat but the period dummies, which are always one group, or the first `shown` groups as chips and the rest in "+N more", at `scale` of its full text size. */
 export type Fold = ({ kind: 'flat' } | { kind: 'grouped'; shown: number }) & { scale: number };
 
 /**

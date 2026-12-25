@@ -2,9 +2,9 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, followsUnit, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, engine, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -203,13 +203,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const estimated = runs.length > 0 && run !== null;
   const next: Next = { regressors: terms, estimator, se };
-  /** A pooled model whose SEs were clustered by the panel's unit has the same equation under another declared unit, on other data. */
-  const followsUnit = (r: Run, spec: ModelSpec): ModelSpec | null => {
-    const own = specNow(project, dataset, r);
-    const from = startingModel(project, log, dataset, r);
-    const followed = own.estimator.kind === 'ols' && spec.estimator.kind === 'ols' && from.estimator === 'ols' && !sameValue(from.se, draftOf(own).se) && sameValue(from.se, draftOf(spec).se);
-    return followed && own.se === 'cluster' && spec.se === 'cluster' ? { ...spec, clusterBy: own.clusterBy } : null;
-  };
   /**
    * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
    * the run on screen, the draft is still that run's pooled OLS, with its SEs while the panel's start is all that differs (P2.2).
@@ -219,8 +212,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const draft = { outcome, ...to };
     const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
     if ('spec' in made) {
-      const under = followsUnit(r, made.spec);
-      return under ? { equation: changedSince(project, dataset, r, under).equation, data: true } : changedSince(project, dataset, r, made.spec);
+      if (!followsUnit(project, log, dataset, r)) return changedSince(project, dataset, r, made.spec);
+      // A pooled model that only follows the panel's unit has the same equation.
+      const same = sameValue(draftOf(made.spec).se, start.se) ? { ...made.spec, ...draftOf(specNow(project, dataset, r)).se } : made.spec;
+      return { equation: changedSince(project, dataset, r, same).equation, data: true };
     }
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
@@ -570,7 +565,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           onRemove={remove}
           slot={slot}
           onStep={(term, step) => {
-            place(term, terms.indexOf(term) + step);
+            // The period dummies are one group on the line, which a term from outside it steps past whole.
+            const inSet = (t: string | undefined) => dummies?.dummies.some((d) => d.name === t && !focusTerms.has(d.name)) ?? false;
+            let to = terms.indexOf(term) + step;
+            while (!inSet(term) && inSet(terms[to]) && inSet(terms[to + step])) to += step;
+            place(term, to);
           }}
           details={detailsHandlers}
         />
