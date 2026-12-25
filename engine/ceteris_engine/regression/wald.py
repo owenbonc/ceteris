@@ -1,10 +1,10 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the constants
-below."""
+rule: each needs only numpy, pandas, NamedTuple, Fraction, frexp, fsum, gcd, lcm, sumprod, solve_triangular and the
+constants below."""
 
 from fractions import Fraction
-from math import fsum, gcd, lcm, sumprod
+from math import frexp, fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -249,11 +249,15 @@ def stated(values: np.ndarray, powers: np.ndarray) -> np.ndarray:
     return np.where((values != 0) & (np.abs(found) < np.finfo(float).tiny), np.nan, found)
 
 
-def raised(factor: float, means: dict[str, float], powers: dict[str, int]) -> float:
-    """factor times each mean to its power, undefined where no double holds that, though it holds every part's."""
-    parts, twos = np.frexp([factor, *(means[name] for name in powers)])
-    exponents = [1, *powers.values()]
-    return float(stated(np.prod(parts**exponents), int(twos @ exponents)))
+def raised(factors: list[float], means: dict[str, float], powers: dict[str, int]) -> float:
+    """The product of factors and of each mean to its power, undefined where that is too close to zero for a double to
+    hold in full. It is kept apart from its power of two, since a product on the way can leave a double's range."""
+    found, power = 1.0, 0
+    for number in [*factors, *(means[name] for name, times in powers.items() for _ in range(times))]:
+        part, two = frexp(number)
+        found, more = frexp(found * part)
+        power += two + more
+    return float(stated(found, power))
 
 
 def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
@@ -452,8 +456,11 @@ def whole(column: list) -> list[int]:
 def exact_sum(values: list[float]) -> Fraction:
     # Each pass gives what is left, rounded once, so a few passes leave exactly nothing.
     parts = []
-    while left := fsum([*values, *parts]):
-        parts.append(-left)
+    try:
+        while left := fsum([*values, *parts]):
+            parts.append(-left)
+    except OverflowError:  # a running sum past a double's range; fractions take many times longer
+        return sum(map(Fraction, values), Fraction())
     return -sum(map(Fraction, parts), Fraction())
 
 

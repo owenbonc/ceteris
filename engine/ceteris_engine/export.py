@@ -108,7 +108,7 @@ import warnings
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from itertools import islice
-from math import fsum, gcd, lcm, sumprod
+from math import frexp, fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -295,14 +295,14 @@ def tested(name, test, *arguments, **options):
 
 def mde(run, focus, unit, held):
     """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
-    plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
+    plus each held term's times prod(factors) * prod(mean(v) ** k), the means over the run's rows. The effect the model
     has an 80 percent chance to detect at 5 percent, in the units of the result's reading: log points of the outcome
     when its percentage is too large for a number. Only why, when the data can't give that SE."""
     means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
-    for term, factor, powers in held:
-        weights[term] += raised(factor, means, powers)
+    for term, factors, powers in held:
+        weights[term] += raised(factors, means, powers)
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), _, (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:

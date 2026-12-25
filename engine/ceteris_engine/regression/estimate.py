@@ -308,31 +308,31 @@ _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elas
 
 
 class Held(NamedTuple):
-    """A term whose coefficient joins the focus's marginal effect with weight factor * prod(mean(v) ** k)."""
+    """A term whose coefficient joins the focus's marginal effect with weight prod(factors) * prod(mean(v) ** k)."""
 
     term: str
-    factor: float
+    factors: list[float]  # apart, because their product can leave a double's range where the weight doesn't
     powers: dict[str, int]
 
 
 def opened(
     name: str, built: dict[str, ColumnRecipe | TermRecipe], stop: str = "", inside: tuple[str, ...] = ()
-) -> tuple[float, dict[str, int]]:
-    """name as factor * prod(v ** k): powers, interactions and rescales opened down to stop and other variables."""
+) -> tuple[list[float], dict[str, int]]:
+    """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to stop and other variables."""
     recipe = built.get(name)
     if name == stop or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
-        return 1.0, {name: 1}
+        return [], {name: 1}
     if name in inside:
         raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
     parts = [opened(source, built, stop, (*inside, name)) for source in recipe["inputs"]]
     if recipe["kind"] == "power":
-        factor, powers = parts[0]
+        factors, powers = parts[0]
         p = recipe["params"]["power"]
-        return factor**p, {v: k * p for v, k in powers.items()}
+        return factors * p, {v: k * p for v, k in powers.items()}
     if recipe["kind"] == "rescale":
-        return recipe["params"]["factor"] * parts[0][0], parts[0][1]
+        return [recipe["params"]["factor"], *parts[0][0]], parts[0][1]
     (a, first), (b, second) = parts
-    return a * b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
+    return a + b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
 
 
 def mde_form(
@@ -344,10 +344,10 @@ def mde_form(
     logged = {name for name, recipe in built.items() if recipe["kind"] == "log"}
     held = []
     for term in spec["regressors"]:
-        factor, powers = opened(term, built, focus)
+        factors, powers = opened(term, built, focus)
         k = powers.pop(focus, 0)
         if term != focus and k:
-            held.append(Held(term, factor * k, {focus: k - 1} | powers if k > 1 else powers))
+            held.append(Held(term, [k, *factors], {focus: k - 1} | powers if k > 1 else powers))
     return _UNITS[(spec["outcome"] in logged, focus in logged)], held
 
 
@@ -388,7 +388,7 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     means = {v: float(rows[v].mean()) for h in held for v in h.powers}
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
-        weights[h.term] += raised(h.factor, means, h.powers)
+        weights[h.term] += raised(h.factors, means, h.powers)
     _, (se,), _, (given,) = combined(fit, np.array([list(weights.values())]))
     if not given:
         return {"unavailable": no_se(fit.se)}

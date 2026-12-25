@@ -49,6 +49,14 @@ def test_a_number_far_out_never_reaches_a_correlation_whose_rows_leave_it_out(si
     assert matrix[0][0] == pytest.approx(1)
 
 
+@pytest.mark.parametrize("unit", [1e-155, 1e-161, 1e-200, 1e155, 1e200])
+def test_a_correlation_is_that_of_the_rows_a_pair_shares_however_far_they_lie_from_the_rest(unit):
+    x, error = np.random.default_rng(1).normal(size=(2, 30))
+    frame = pd.DataFrame({"x": [1, *x * unit], "y": [np.nan, *x + error]})
+    matrix = summary.summarize(frame, [], ["x", "y"], [])["correlations"]["matrix"]
+    assert matrix[0][1] == matrix[1][0] == pytest.approx(np.corrcoef(x, x + error)[0, 1], rel=1e-12)
+
+
 def test_a_mean_whose_sum_passes_a_doubles_range_is_given():
     frame = pd.DataFrame({"x": np.ldexp([1.0, 1.25, 1.5, 1.75], 1023)})
     column = summary.summarize(frame, [{"name": "x", "kind": "numeric"}], [], [])["columns"][0]
