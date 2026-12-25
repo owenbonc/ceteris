@@ -702,7 +702,7 @@ def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_
     rng = np.random.default_rng(4)
     y, z, noise = rng.normal(size=(3, 60))
     control = np.append(np.arange(59.0), 58)[rng.permutation(60)]
-    rare = np.isin(np.argsort(np.argsort(y)), (5, 40, 41)) * 1.0
+    rare = np.isin(np.argsort(np.argsort(y)), (5, 58, 59)) * 1.0
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "control": control, "rare": rare})
     for name in ("control", "rare"):
         assert allowed(frame, iv_spec(["x", name], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
