@@ -2,6 +2,7 @@
 the whole file runs in a small Stata (stata.py), which must give the engine's numbers for every run."""
 
 import re
+import zipfile
 from io import BytesIO
 
 import numpy as np
@@ -14,7 +15,7 @@ from test_io import XLS, xlsx
 
 from ceteris_engine import EngineError
 from ceteris_engine.clean import apply_pipeline
-from ceteris_engine.export_stata import _TERMS, _Data, _letters, _text, export_stata
+from ceteris_engine.export_stata import _TERMS, _as_stored, _Data, _letters, _text, export_stata
 from ceteris_engine.io import read_file
 from ceteris_engine.terms import build_terms
 
@@ -257,6 +258,28 @@ def test_each_se_type_is_its_stata_option_and_hc3_follows_in_a_small_sample(ever
     assert "ovtest\n" not in script and "sktest\n" not in script
 
 
+def test_a_test_after_breusch_pagan_uses_the_runs_own_covariance_and_const_is_statas_cons(tmp_path):
+    tests = [
+        {"kind": "breuschPagan"},
+        {"kind": "joint", "terms": ["age", "const"]},
+        {"kind": "linear", "combination": [{"term": "const", "weight": 1}, {"term": "age", "weight": 40}], "value": 10},
+    ]
+    f = one_run(tmp_path, synthetic(), {"outcome": "wage", "regressors": ["age"], "se": "HC1"}, tests=tests)
+    lines = commands(check(f)[0])
+    assert "test age _cons" in lines and "lincom 1*_b[_cons] + 40*_b[age]" in lines
+
+
+def test_a_test_with_more_restrictions_than_clusters_allow_is_said_to_have_no_f(tmp_path):
+    frame = synthetic()
+    frame["town"] = np.arange(len(frame)) % 4
+    terms = ["age", "tenure", "firm"]
+    spec = {"outcome": "wage", "regressors": terms, "se": "cluster", "clusterBy": "town"}
+    f = one_run(tmp_path, frame, spec, tests=[{"kind": "joint", "terms": [*terms, "const"]}])
+    assert "unavailable" in f.expected[f.project["runs"][0]["id"]]["tests"][0]
+    printed = Stata(f.folder).run(export_stata(f.project)).runs[1]
+    assert "Stata dropped a restriction" in printed[-1]["error"]
+
+
 def test_a_large_sample_run_has_no_hc3_beside_it(tmp_path):
     f = one_run(tmp_path, synthetic(), {"outcome": "wage", "regressors": ["age"], "se": "HC1"})
     assert "vce(hc3)" not in check(f)[0]
@@ -409,7 +432,7 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert not any(line.startswith("!") for line in commands(script))
     for line in script.splitlines():
         assert not line.startswith("*") or not re.search(r"/[/*]|\*/|`|\$\S", line), line
-    assert _text("a\n\u202e$") == '"a" + char(10) + uchar(8238) + char(36)'
+    assert _text("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
 
 
 def test_a_column_keeps_the_type_the_file_gives_it_whatever_the_user_calls_it(tmp_path):
@@ -482,6 +505,41 @@ def test_an_excel_file_keeps_a_number_among_text_whole_and_apart_from_the_same_t
     assert stata.data.sales[1] == 100 + 1 / 7 + 1e-9
 
 
+def special(cells: dict[str, tuple[str, str]], data: bytes) -> bytes:
+    """The workbook with some of its number cells turned into another type: b for true or false, e for an error."""
+    buffer = BytesIO()
+    with zipfile.ZipFile(BytesIO(data)) as old, zipfile.ZipFile(buffer, "w") as new:
+        for name in old.namelist():
+            text = old.read(name).decode()
+            if name.endswith("sheet1.xml"):
+                for ref, (kind, value) in cells.items():
+                    text, count = re.subn(
+                        rf'<c r="{ref}"><v>[^<]*</v>', f'<c r="{ref}" t="{kind}"><v>{value}</v>', text
+                    )
+                    assert count == 1
+            new.writestr(name, text)
+    return buffer.getvalue()
+
+
+def test_excels_true_false_and_error_cells(tmp_path):
+    """An error among numbers is missing; among text Stata can't tell it from the same text, so the file stops."""
+    rng = np.random.default_rng(6)
+    rows = [[float(x), i % 7, i % 2, ["a", "b"][i % 2]] for i, x in enumerate(rng.normal(10, 2, 60))]
+    cells = {f"C{i + 2}": ("b", str(i % 2)) for i in range(60)} | {"B4": ("e", "#N/A"), "B9": ("e", "#DIV/0!")}
+    f = Fixture(tmp_path)
+    data = f.dataset("cells.xlsx", "xlsx", special(cells, xlsx([["wage", "age", "union", "side"], *rows])))
+    spec = {"outcome": "wage", "regressors": ["age", "union"], "se": "HC1"}
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+    _, stata = check(f)
+    assert stata.runs[1][0]["n"] == 58
+    rows[5][3] = "#N/A"
+    f = Fixture(tmp_path / "text")
+    data = f.dataset("cells.xlsx", "xlsx", xlsx([["wage", "age", "union", "side"], *rows]))
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+    with pytest.raises(StataError, match="assertion is false"):
+        Stata(f.folder).run(export_stata(f.project))
+
+
 def test_an_xls_loads(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.xls", "xls", XLS.read_bytes())
@@ -540,11 +598,20 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
     reason = "one of its steps compares the dates in hired, which this kind of file doesn't keep as text."
     assert f"* This run isn't in the do-file: {reason}" in script
     assert body(script, 2) == []
+    for line in ("char `column'[ceteris_stored] `: type `column''", "recast double `column'"):
+        assert line in commands(script)
+    # Stata's .a to .z are missing values that differ, so two rows would not be duplicates.
+    assert "replace `column' = . if missing(`column')" in commands(script)
     share = '(`"`: char share[ceteris_stored]\'" == "float", float(0.1), 0.1)'.replace('(`"', '("')
     assert f"keep if share != cond{share} & !missing(share)" in commands(script)
     skipped = f.project["runs"].pop(1)
     del f.expected[skipped["id"]]
     _, stata = check(f)
+    # Single precision holds every whole number up to 2^24, and not the next one.
+    app = pd.Series([2.0**24], dtype="float32")
+    assert (app == 2**24 + 1).all()
+    dta = _Data("dataset_1", "dta", {}, {})
+    assert _as_stored(dta, "x", 2**24) == "16777216" and "float(16777217)" in _as_stored(dta, "x", 2**24 + 1)
     assert set(stata.frames["dataset_1"].data.partly) == {"no", "yes", "7.0000000000000000e+00"}
 
 

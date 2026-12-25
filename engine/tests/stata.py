@@ -4,6 +4,7 @@ number, a string and a number can't be compared, and text is expanded for macros
 
 import csv
 import re
+import zipfile
 from dataclasses import dataclass, field
 from io import StringIO
 from pathlib import Path
@@ -378,8 +379,16 @@ class Stata:
     def read_excel(self, path: Path, options: str) -> pd.DataFrame:
         shown = re.fullmatch(r'cellrange\(A2\)(?: allstring\("(.*)"\))? clear', options)[1]
         rows = python_calamine.CalamineWorkbook.from_path(path).get_sheet_by_index(0).to_python()[1:]
+        # calamine reads an error cell as an empty one.
+        errors = {}
+        if path.suffix == ".xlsx":
+            sheet = zipfile.ZipFile(path).read("xl/worksheets/sheet1.xml").decode()
+            errors = {ref: error for ref, error in re.findall(r'<c r="(\w+)" t="e"><v>([^<]*)', sheet)}
         columns = {}
         for i, cells in enumerate(zip(*rows, strict=True)):
+            # The manual doesn't say how true, false and error cells come in; the do-file must read them as text too.
+            cells = [str(cell).upper() if isinstance(cell, bool) else cell for cell in cells]
+            cells = [errors.get(f"{chr(ord('A') + i)}{row}", cell) for row, cell in enumerate(cells, 2)]
             numbers = all(cell == "" or isinstance(cell, float | int) for cell in cells)
             if numbers and not shown:
                 column = np.array([np.nan if cell == "" else cell for cell in cells], dtype=float)
