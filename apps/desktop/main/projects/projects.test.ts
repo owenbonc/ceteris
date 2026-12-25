@@ -695,6 +695,46 @@ describe('the working copy', () => {
     expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, look]);
   });
 
+  describe('after a power cut kept a lock’s or a row’s line and lost its look’s (5.11, rule 5)', () => {
+    const own = { at: at(9), runId: 'A', threadId: 't1' };
+    const LOCK: LogEntry = { type: 'lock', ...own, openCards: [] };
+    const ROW: LogEntry = { type: 'robustness', ...own, lockedRunId: 'B' };
+    const LOOK: LogEntry = { type: 'look', ...own };
+    const file = () => path.join(userData, 'working', 'p1', 'log.jsonl');
+    const line = (entry: LogEntry) => `${JSON.stringify(entry)}\n`;
+
+    it.each([
+      ['a lock', LOCK, ''],
+      ['a row', ROW, ''],
+      ['a lock and part of its look', LOCK, '{"type":"look","at":"2026-12'],
+    ])('drops %s, whose result never showed, and the next entry starts clean', async (_what, entry, part) => {
+      const { entries } = await started();
+      await appendFile(file(), line(entry) + part);
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual(entries);
+      expect(lines(await readFile(file()))).toEqual(entries);
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOCK, LOOK] });
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, LOCK, LOOK]);
+    });
+
+    it.each([
+      ['a lock', LOCK],
+      ['a row', ROW],
+    ])('keeps %s of a run looked at before, which writes no look of its own', async (_what, entry) => {
+      const { entries } = await started();
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOOK, entry] });
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, LOOK, entry]);
+    });
+
+    it('drops one a failed append left behind before the next append, so no later entry follows a lock with no look', async () => {
+      const { entries } = await started();
+      await appendFile(file(), line(LOCK));
+      await invoke('project:appendLog', { projectId: 'p1', entries: [ROW, LOOK] });
+      expect(lines(await readFile(file()))).toEqual([...entries, ROW, LOOK]);
+    });
+  });
+
   it('restores instead of overwriting when a crashed project’s file is opened', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
