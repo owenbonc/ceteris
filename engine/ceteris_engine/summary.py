@@ -21,8 +21,9 @@ def summarize(
         numbers(frame, name)
     values = frame[correlate].astype(float).to_numpy()
     matrix = pd.DataFrame(values).corr().to_numpy(copy=True)
-    # Any number far from 1, not only a column's largest: the rows a pair shares can leave that one out.
-    for i in np.flatnonzero((np.abs(np.frexp(values)[1]) > FAR).any(axis=0)):
+    # Any number far from 1, not only a column's largest: the rows a pair shares can leave that one out. In Pyodide a
+    # missing value's power is arbitrary.
+    for i in np.flatnonzero((np.abs(np.frexp(np.nan_to_num(values))[1]) > FAR).any(axis=0)):
         for j in range(len(correlate)):
             both = values[~np.isnan(values[:, [i, j]]).any(axis=1)][:, [i, j]]
             matrix[i, j] = matrix[j, i] = pd.DataFrame(scaled(both)[0]).corr().iloc[0, 1]

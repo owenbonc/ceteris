@@ -17,6 +17,7 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
 from ceteris_engine.regression.estimate import estimate, mde_form
 from ceteris_engine.regression.refine import helper, restriction_test
+from ceteris_engine.regression.wald import raised
 from ceteris_engine.terms import build_terms
 
 TESTS = ("reset", "breuschPagan", "white", "jarqueBera")
@@ -359,8 +360,8 @@ def test_a_detectable_effect_is_the_same_whatever_factor_rescales_a_power_of_its
     found = []
     for factor in (1.0, unit):
         rescale = {"id": "r", "name": "near", "kind": "rescale", "inputs": ["x"], "params": {"factor": factor}}
-        raised = {"id": "p", "name": "power", "kind": "power", "inputs": ["near"], "params": {"power": power}}
-        recipes, model = [rescale, raised], spec(["x", "power"], "HC1")
+        powered = {"id": "p", "name": "power", "kind": "power", "inputs": ["near"], "params": {"power": power}}
+        recipes, model = [rescale, powered], spec(["x", "power"], "HC1")
         frame, _ = build_terms(pd.DataFrame({"x": x / factor, "y": x + x**power + error}), recipes)
         if name == "engine":
             result = estimate(frame, model, focus="x", small_sample=False, recipes=recipes, columns={})
@@ -381,6 +382,53 @@ def test_whites_test_finds_nothing_to_explain_beside_outcomes_whose_sum_passes_a
         design = Design("", y * size, x[:, None], np.arange(40), np.eye(1, 2, k=1), np.zeros(1), 1.0)
         said.append(answer(name, "white", design, script)[1])
     assert said == [said[0]] * 3 and "fitted values are all the same" in said[0]
+
+
+def test_a_term_rescaled_on_both_sides_of_a_product_is_held_with_both_factors():
+    def recipe(name: str, kind: str, inputs: list[str], **params: float) -> dict:
+        return {"id": name, "name": name, "kind": kind, "inputs": inputs, "params": params}
+
+    recipes = [recipe("half", "rescale", ["x"], factor=0.5), recipe("tens", "rescale", ["z"], factor=10)]
+    recipes.append(recipe("both", "interaction", ["half", "tens"]))
+    _, held = mde_form(spec(["x", "both"], "HC1"), "x", recipes=recipes, columns={})
+    assert held == [("both", [1, 0.5, 10], {"z": 1})]
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_detectable_effect_that_rests_on_a_weight_no_double_holds_in_full_is_never_stated(script, name):
+    x, z, error = np.random.default_rng(4).normal(size=(3, 80)) + np.array([[9], [9], [0]])
+    frame = pd.DataFrame({"x": x * 1e299, "z": z * 1e-162, "y": x + error})
+    built = {"near": ("rescale", ["x"], {"factor": 1e-160}), "both": ("interaction", ["near", "z"], {})}
+    columns = {k: {"kind": kind, "inputs": inputs, "params": p} for k, (kind, inputs, p) in built.items()}
+    model = spec(["x", "both", "z"], "HC1")
+    frame["both"] = frame["x"] * 1e-160 * frame["z"]
+    if name == "engine":
+        result = estimate(frame, model, focus="x", small_sample=False, recipes=[], columns=columns)
+    else:
+        _, held = mde_form(model, "x", recipes=[], columns=columns)
+        run = script["fit"](frame, "y", ["x", "both", "z"], "HC1", small_sample=False)
+        result = script["estimate"](run, "x", "level", [tuple(h) for h in held])
+    assert np.isnan(result["mde"].get("value", 0))
+
+
+def test_a_product_of_many_powers_near_1_is_the_exact_one():
+    for mean, power in ((1.0001, 1100), (0.9999, 2187)):
+        assert raised([3], {"x": mean}, {"x": power}) == pytest.approx(float(3 * Fraction(mean) ** power), rel=1e-12)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize(("copy", "varies"), [(1e-6, 1e-5), (1e-7, 1e-5), (1e-10, 1e-6)])
+def test_breusch_pagan_is_the_exact_one_where_near_copies_hide_how_little_the_residuals_sizes_vary(
+    script, name, copy, varies
+):
+    a, b, size = np.random.default_rng(3).normal(size=(3, 30))
+    x = np.column_stack([a, a + copy * b]).repeat(2, axis=0)
+    y = x[:, 0] + np.tile([1.0, -1], 30) * (1 + varies * size).repeat(2)
+    design = Design("", y, x, np.arange(60), np.eye(1, 3, k=1), np.zeros(1), 1.0)
+    found, why = answer(name, PAGAN[name], design, script)
+    assert found, why
+    assert found["statistic"] == pytest.approx(float(Exact(design).breusch_pagan()), rel=TOLERANCE)
 
 
 def test_the_regressor_farthest_out_in_a_row_that_alone_fixes_its_slope_is_named_the_same_in_any_units():

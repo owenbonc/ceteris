@@ -108,7 +108,7 @@ import warnings
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from itertools import islice
-from math import fsum, gcd, lcm, sumprod
+from math import frexp, fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
