@@ -17,7 +17,19 @@ from test_io import XLS, xlsx
 
 from ceteris_engine import EngineError
 from ceteris_engine.clean import apply_pipeline
-from ceteris_engine.export_stata import _TERMS, _as_stored, _Data, _letters, _names, _text, _valid, export_stata
+from ceteris_engine.export_stata import (
+    _TERMS,
+    _as_stored,
+    _Data,
+    _dummies,
+    _filter,
+    _letters,
+    _mark_missing,
+    _names,
+    _text,
+    _valid,
+    export_stata,
+)
 from ceteris_engine.io import read_file
 from ceteris_engine.terms import build_terms
 
@@ -34,8 +46,8 @@ OPTION = {
 STATA_17 = {
     "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop", "duplicates",
     "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "frame", "frlink", "generate", "if",
-    "import", "keep", "lincom", "local", "matrix", "predict", "program", "quietly", "recast", "regress", "rename",
-    "replace", "scalar", "set", "sort", "syntax", "tempname", "tempvar", "test", "use", "version",
+    "import", "keep", "levelsof", "lincom", "local", "matrix", "predict", "program", "quietly", "recast", "regress",
+    "rename", "replace", "scalar", "set", "sort", "syntax", "tempname", "tempvar", "test", "use", "version",
 }  # fmt: skip
 FUNCTIONS = {
     "missing", "inlist", "cond", "real", "ln", "abs", "floor", "ttail", "t", "strtrim", "strlower", "strpos",
@@ -67,13 +79,15 @@ def body(script: str, run: int) -> list[str]:
 
 def only_stata_17(script: str) -> None:
     programs = set(re.findall(r"^program (\w+)", script, re.M))
-    assert programs == {"ceteris_numbers", "ceteris_booleans", "ceteris_complete", "ceteris_hc0"}
+    assert programs == {"ceteris_numbers", "ceteris_booleans", "ceteris_complete", "ceteris_hc0", "ceteris_known"}
     for line in commands(script):
         words = line.removeprefix("quietly ").removeprefix("capture ")
         if line != "}":
             assert words.split()[0].rstrip(":") in STATA_17 | programs, line
         code = re.sub(r'"[^"]*"', '""', line)
-        called = set(re.findall(r"([a-z_0-9]+)\(", re.sub(r", (vce|delimiters|frame|cellrange|esample).*", "", code)))
+        called = set(
+            re.findall(r"([a-z_0-9]+)\(", re.sub(r", (vce|delimiters|frame|cellrange|esample|local).*", "", code))
+        )
         assert called <= FUNCTIONS | {"iid", "generate"}, line
 
 
@@ -192,15 +206,15 @@ def test_a_csv_loads_as_text_by_position_and_stops_on_another_shape(everything):
     start = lines.index("frame create dataset_1")
     assert lines[start + 1] == "frame change dataset_1"
     assert lines[start + 3 : start + 14] == [
-        """scalar ceteris_rest = ustrregexra(fileread(`"`macval(file)'"'), """
-        r"""`"(?<![^,\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^,\r\n])"', "")""",
-        'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest",
         'local encoding = cond(ustrinvalidcnt(fileread(`"`macval(file)\'"\')) == 0, "UTF-8", "windows-1252")',
         'import delimited using `"`macval(file)\'"\', delimiters(",") varnames(nonames) stringcols(_all) '
         'bindquotes(strict) maxquotedrows(unlimited) encoding("`encoding\'") clear',
         "drop in 1",
         "assert _N == 236 & c(k) == 9",
+        """scalar ceteris_rest = ustrregexra(fileread(`"`macval(file)'"'), """
+        r"""`"(?<![^,\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^,\r\n])"', "")""",
+        'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
+        "scalar drop ceteris_rest",
         "rename (v1 v2 v3 v4 v5 v6 v7 v8 v9) (wage age tenure hours score sales region union firm)",
         "ceteris_booleans _all",
         "ceteris_numbers _all, csv",
@@ -215,23 +229,27 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "frame change dataset_1",
         "frame copy dataset_1 work, replace",
         "frame change work",
+        "ceteris_known score, compared",
         "capture confirm string variable score",
         "if _rc == 0 {",
         "ceteris_numbers score",
-        """assert "`: char score[ceteris_long]'" == \"\"""",
         "}",
         "else {",
         "replace score = . if score == -99 & !missing(score)",
         "}",
+        "ceteris_known sales, compared",
         "capture confirm string variable sales",
         "if _rc == 0 {",
         'replace sales = "" if sales == "n" + char(47) + "a" & !missing(sales)',
         "ceteris_numbers sales",
-        """assert "`: char sales[ceteris_long]'" == \"\"""",
         "}",
+        "ceteris_known score",
         "drop if missing(score)",
+        "ceteris_known age, compared",
         "keep if age >= 18 & !missing(age)",
+        "ceteris_known region, compared",
         'keep if region != "east" & !missing(region)',
+        "ceteris_known wage age tenure hours score sales region union firm",
         "duplicates drop wage age tenure hours score sales region union firm, force",
         "sort ceteris_row",
         "rename tenure years",
@@ -241,8 +259,10 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "generate double age3 = age^3",
         "generate double union_years = union * years",
         "generate double sales_k = sales * 0.001",
+        "ceteris_known region, compared",
         'generate double south = (region == "south") if !missing(region)',
         'generate double west = (region == "west") if !missing(region)',
+        "ceteris_known lwage years union union_years age age2 age3",
         "regress lwage years union union_years age age2 age3, vce(robust)",
         "ceteris_complete",
     ]
@@ -253,6 +273,7 @@ def test_each_se_type_is_its_stata_option_and_hc3_follows_in_a_small_sample(ever
     for number, se in enumerate(ALL_SE, 2):
         lines = body(script, number)
         fits = [line for line in lines if "regress " in line and "e(sample)" not in line]
+        assert f"ceteris_known {model}{' firm' if se == 'cluster' else ''}" in lines
         beside = [f"regress {model}, vce(hc3)"] if se not in {"HC3", "cluster"} else []
         assert fits == [f"{'quietly ' if se == 'HC0' else ''}regress {model}{OPTION[se]}", *beside]
         assert lines.count("ceteris_hc0") == (se == "HC0")
@@ -304,7 +325,8 @@ def test_rows_left_out_are_the_apps_rows_counted_from_one(everything):
     lines = body(script, 8)
     start = lines.index("generate byte ceteris_kept = 1")
     assert lines[start + 1] == "replace ceteris_kept = 0 if inlist(ceteris_row, 4, 11, 51)"
-    assert lines[start + 2] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
+    assert lines[start + 2] == f"ceteris_known lwage {' '.join(MODEL)}"
+    assert lines[start + 3] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
     assert lines[-1] == "drop ceteris_kept"
     assert set(stata.used[3].ceteris_row) - set(stata.used[8].ceteris_row) == {4, 11, 51} & set(
         stata.used[3].ceteris_row
@@ -370,6 +392,7 @@ def test_each_recipe_is_the_same_arithmetic_in_stata_and_in_the_app(recipe, by_h
     assert build_terms(table, [recipe])[0].made.tolist() == pytest.approx(by_hand, nan_ok=True)
     stata = Stata(None)
     stata.frame.data = pd.DataFrame({"x": X, "g": np.array(G, dtype=object), "two": TWO})
+    stata.programs["ceteris_known"] = []
     names = {name: name for name in ("x", "g", "two", "made")}
     kinds = {"x": "numeric", "g": "categorical", "two": "binary"}
     stata.run("\n".join(_TERMS[recipe["kind"]](_Data("dataset_1", "csv", names, kinds), recipe)))
@@ -537,7 +560,7 @@ def special(cells: dict[str, tuple[str, str]], data: bytes) -> bytes:
 
 
 def test_excels_true_false_and_error_cells(tmp_path):
-    """An error among numbers is missing; among text Stata can't tell it from the same text, so the file stops."""
+    """An error among numbers is missing; among text Stata can't tell it from the same text, so using it stops."""
     rng = np.random.default_rng(6)
     rows = [[float(x), i % 7, i % 2, ["a", "b"][i % 2]] for i, x in enumerate(rng.normal(10, 2, 60))]
     cells = {f"C{i + 2}": ("b", str(i % 2)) for i in range(60)} | {"B4": ("e", "#N/A"), "B9": ("e", "#DIV/0!")}
@@ -556,16 +579,19 @@ def test_excels_true_false_and_error_cells(tmp_path):
             numbers[i][3] = 1
             numbers[i][2] = 1
         data = f.dataset(f"{cell}.xlsx", "xlsx", special(some, xlsx([["wage", "age", "union", "side"], *numbers])))
-        f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
-        if name == "C":
-            check(f)
-    stops(f)
+        thread = f.thread(data, {"column": "age"}, small_sample=False)
+        f.run(thread, "age", spec)
+        check(f)
+    f.run(thread, "age", spec, clean=[block("dropMissing", columns=["side"])])
+    stops(f, UNSURE)
     rows[5][3] = "#N/A"
     f = Fixture(tmp_path / "text")
     data = f.dataset("cells.xlsx", "xlsx", xlsx([["wage", "age", "union", "side"], *rows]))
-    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
-    with pytest.raises(StataError, match="assertion is false"):
-        Stata(f.folder).run(export_stata(f.project))
+    thread = f.thread(data, {"column": "age"}, small_sample=False)
+    f.run(thread, "age", spec)
+    check(f)
+    f.run(thread, "age", spec, clean=[block("dropDuplicates")])
+    stops(f, UNSURE)
 
 
 CELLS = [
@@ -588,6 +614,10 @@ CELLS = [
 ]
 
 
+# Long whole numbers beside something else, which an Excel file's load can't be sure to read as the app does.
+UNLIKE = [cells for cells in CELLS if str(cells[0]).endswith("0007") and cells[2] != "3"]
+
+
 @pytest.mark.parametrize("fmt", ["csv", "xlsx"])
 @pytest.mark.parametrize("cells", CELLS, ids=repr)
 def test_a_column_loads_with_the_type_and_the_different_values_it_has_in_the_app(tmp_path, cells, fmt):
@@ -602,9 +632,12 @@ def test_a_column_loads_with_the_type_and_the_different_values_it_has_in_the_app
     if app.dtype == object and app.map(type).eq(str).any():
         # A number among text is written in full.
         app = app.map(lambda value: f"{value:.16e}" if isinstance(value, int | float) else value)
-    assert there.isna().tolist() == app.isna().tolist()
-    assert pd.factorize(there)[0].tolist() == pd.factorize(app)[0].tolist()
-    if not stata.frames["dataset_1"].chars.get(("z", "ceteris_long")):
+    unsure = stata.frames["dataset_1"].chars.get(("z", "ceteris_unsure"))
+    assert (unsure == "any") == (fmt == "xlsx" and cells in UNLIKE)
+    if unsure != "any":
+        assert there.isna().tolist() == app.isna().tolist()
+        assert pd.factorize(there)[0].tolist() == pd.factorize(app)[0].tolist()
+    if not unsure:
         assert (
             there.tolist() == pytest.approx(app.tolist(), nan_ok=True) if there.dtype == float else (there == app).all()
         )
@@ -737,6 +770,9 @@ def retype(f: Fixture, **kinds: str) -> None:
             column["kind"] = kinds.get(column["name"], column["kind"])
 
 
+UNSURE = "exit 459"
+
+
 def stops(f: Fixture, why: str = "assertion is false") -> None:
     with pytest.raises(StataError, match=why):
         Stata(f.folder).run(export_stata(f.project))
@@ -852,18 +888,76 @@ def test_a_long_whole_number_beside_a_missing_one_is_a_double_as_in_the_app(tmp_
     assert stata.data.home.dtype == float and stata.data.home.nunique() < 40
 
 
-def test_a_long_whole_number_stops_the_file_where_text_would_differ(tmp_path):
+START = 10**17
+WAYS = {
+    "zeros": lambda i: ("0" if i % 2 else "") + str(START + i % 40),
+    "signs": lambda i: ("+" if i % 2 else "") + str(START + i % 40),
+    "numbers and text": lambda i: 7 if i % 2 else str(START + i % 40),
+    "blanks": lambda i: str(START + i % 40) if i % 9 else None,
+}
+
+
+@pytest.mark.parametrize(("way", "fmt"), [("zeros", "csv"), ("signs", "csv"), *((way, "xlsx") for way in WAYS)])
+def test_long_whole_numbers_that_may_not_be_the_apps_stop_only_the_step_or_run_that_uses_them(tmp_path, way, fmt):
+    """The app may make one identifier of two, or two of one, where the text here doesn't."""
     frame = synthetic()[["wage", "age"]]
-    frame["home"] = [("0" if i % 2 else "") + str(10**17 + i % 40) for i in range(len(frame))]
+    rows = [[*row, WAYS[way](i)] for i, row in enumerate(frame.to_numpy().tolist())]
+    f = Fixture(tmp_path)
+    text = pd.DataFrame(rows, columns=["wage", "age", "home"]).to_csv(index=False).encode()
+    data = f.dataset(f"d.{fmt}", fmt, text if fmt == "csv" else xlsx([["wage", "age", "home"], *rows]))
+    thread, spec = f.thread(data, {"column": "age"}, small_sample=False), {"outcome": "wage", "regressors": ["age"]}
+    f.run(thread, "age", spec | {"se": "HC1"})
+    check(f)
+    uses = [
+        (spec | {"se": "cluster", "clusterBy": "home"}, []),
+        (spec | {"se": "HC1"}, [block("dropDuplicates")]),
+        (spec | {"se": "HC1"}, [block("dropMissing", columns=["home"])]),
+    ]
+    for use, clean in uses:
+        f.run(thread, "age", use, clean=clean)
+        stops(f, UNSURE)
+        f.project["runs"].pop()
+
+
+@pytest.mark.parametrize("digits", [18, 24])
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_a_comparison_with_long_whole_numbers_stops(tmp_path, digits, fmt):
+    """They are text here and numbers in the app, or the other way round, so a comparison could keep other rows."""
+    rows = [[*row, str(10 ** (digits - 1) + i % 40)] for i, row in enumerate(synthetic()[["wage", "age"]].to_numpy())]
+    header = ["wage", "age", "home"]
+    first = str(10 ** (digits - 1))
+    f = Fixture(tmp_path)
+    text = pd.DataFrame(rows, columns=header).to_csv(index=False).encode()
+    data = f.dataset(f"d.{fmt}", fmt, text if fmt == "csv" else xlsx([header, *rows]))
+    thread, spec = f.thread(data, {"column": "age"}, small_sample=False), {"outcome": "wage", "regressors": ["age"]}
+    f.run(thread, "age", spec | {"se": "cluster", "clusterBy": "home"}, clean=[block("dropDuplicates")])
+    check(f)
+    loaded, copied, _ = export_stata(f.project).partition("frame copy dataset_1 work, replace")
+    assert copied
+    names = {name: name for name in [*header, "other"]}
+    held = _Data("dataset_1", fmt, names, dict.fromkeys(header, "text"))
+    base = dummies(["home"], [first], other=[str(10 ** (digits - 1) + 1)])
+    for step in [
+        _filter(held, {"column": "home", "op": "!=", "value": first}),
+        _filter(held, {"column": "home", "op": ">", "value": 5}),
+        _mark_missing(held, {"columns": ["home"], "values": [first]}),
+        _mark_missing(held, {"columns": ["age", "home"], "values": [-99]}),
+        _dummies(held, base),
+    ]:
+        with pytest.raises(StataError, match=UNSURE):
+            Stata(tmp_path).run(loaded + "\n".join(step))
+
+
+def test_long_whole_numbers_left_by_marking_the_text_among_them_stop_the_run_that_uses_them(tmp_path):
+    """The app reads them as numbers with some missing, which are doubles, and can make one of two."""
+    frame = synthetic()[["wage", "age"]]
+    frame["home"] = [str(START + i % 40) if i % 5 else "unknown" for i in range(len(frame))]
+    clean = [block("markMissing", columns=["home"], values=["unknown"])]
     spec = {"outcome": "wage", "regressors": ["age"], "se": "HC1"}
-    stops(one_run(tmp_path / "zeros", frame, spec))
-    frame["home"] = [str(10**17 + i % 40) if i % 5 else "-99" for i in range(len(frame))]
-    f = Fixture(tmp_path / "excel")
-    cells = [[*row[:2], [str(10**17 + i % 40), 7][i % 2]] for i, row in enumerate(frame.to_numpy().tolist())]
-    data = f.dataset("d.xlsx", "xlsx", xlsx([["wage", "age", "home"], *cells]))
-    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
-    stops(f)
-    stops(one_run(tmp_path / "mark", frame, spec, clean=[block("markMissing", columns=["home"], values=[-99])]))
+    f = one_run(tmp_path, frame, spec, clean=clean)
+    check(f)
+    f.run(f.project["threads"][0]["id"], "age", spec | {"se": "cluster", "clusterBy": "home"}, clean=clean)
+    stops(f, UNSURE)
 
 
 def test_a_quotation_mark_inside_a_plain_value_stops_a_csv(tmp_path):
@@ -929,6 +1023,20 @@ def test_a_label_two_codes_share_makes_the_whole_dta_file_codes(tmp_path, repeat
         assert set(loaded._ceteris_city.replace("", np.nan).dropna()) == set(loaded.region)
 
 
+def test_an_empty_label_stops_a_dta_file_and_a_code_without_one_does_not(tmp_path):
+    """The app reads a code whose label is empty as missing, and one without a label as its number."""
+    rng = np.random.default_rng(12)
+    frame = pd.DataFrame({"wage": rng.normal(10, 2, 90), "age": rng.normal(40, 9, 90)})
+    frame["side"] = np.where(np.arange(90) % 7, rng.choice([-1.0, 2.0, 3.0, 4.5], 90), np.nan)
+    spec = {"outcome": "wage", "regressors": ["age"], "se": "cluster", "clusterBy": "side"}
+    for empty, code in ((False, 3), (False, 9), (True, 3), (True, -1)):
+        labels = {"side": {-1: "west", 2: 'the "east"'} | ({code: ""} if empty or code == 9 else {})}
+        f = Fixture(tmp_path / f"{empty}{code}")
+        data = f.dataset("d.dta", "dta", stored(frame, value_labels=labels))
+        f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+        stops(f) if empty else check(f)
+
+
 def test_a_dummy_from_a_single_precision_column_compares_in_single_precision(tmp_path):
     rng = np.random.default_rng(8)
     frame = pd.DataFrame({"wage": rng.normal(10, 2, 90), "age": rng.normal(40, 9, 90)})
@@ -975,7 +1083,7 @@ def test_every_excel_error_among_numbers_is_missing(tmp_path, error):
         assert stata.runs[1][0]["n"] == 39
     # Set to categorical, the column can't be told from one of text that says so.
     retype(f, age="categorical")
-    stops(f)
+    stops(f, UNSURE)
 
 
 def test_excel_text_that_reads_as_numbers_is_numbers_and_a_retyped_number_stays_one(tmp_path):

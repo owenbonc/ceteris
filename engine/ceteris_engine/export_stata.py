@@ -67,7 +67,7 @@ clear all
 set varabbrev off
 
 * A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses. Past 2^53 a double can't
-* hold every whole number, so where Ceteris keeps such a column exactly, it stays text here.
+* hold every whole number, so a column with a longer one stays text here, marked when that may not be Ceteris's.
 program ceteris_numbers
     syntax varlist [, csv]
     foreach column of local varlist {
@@ -86,10 +86,13 @@ program ceteris_numbers
                 local others = r(N)
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^53
                 local long = r(N)
-                quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^63 & "`csv'" != ""
-                if r(N) > 0 | (`long' > 0 & `others' == 0) {
-                    assert ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z") if `column' != ""
-                    char `column'[ceteris_long] yes
+                quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^63
+                if r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == "")) {
+                    char `column'[ceteris_unsure] compared
+                    quietly count if `column' != "" & !ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z")
+                    if r(N) > 0 | (`others' > 0 & "`csv'" == "") {
+                        char `column'[ceteris_unsure] any
+                    }
                     drop ceteris_number
                 }
                 else {
@@ -113,6 +116,18 @@ program ceteris_booleans
             if r(N) == 0 {
                 replace `column' = cond(strlower(`column') == "true", "1", "0") if `column' != ""
             }
+        }
+    }
+end
+
+* Stops at a step or run that uses a column Stata may hold otherwise than Ceteris: any use, or only a comparison.
+program ceteris_known
+    syntax varlist [, compared]
+    foreach column of local varlist {
+        local unsure : char `column'[ceteris_unsure]
+        if "`unsure'" == "any" | ("`unsure'" == "compared" & "`compared'" != "") {
+            display as error "Stata can't be sure it holds `column' as Ceteris does, so the do-file stops here."
+            exit 459
         }
     }
 end
@@ -283,16 +298,16 @@ def _shape(meta: dict[str, Any]) -> str:
 
 def _load_csv(shape: str, names: list[str]) -> list[str]:
     return [
-        "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
-        f'scalar ceteris_rest = ustrregexra(fileread({_FILE}), `"{_QUOTED}"\', "")',
-        'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest",
         "* As Ceteris does, UTF-8 unless the file isn't valid UTF-8. The first row holds the column names.",
         f'local encoding = cond(ustrinvalidcnt(fileread({_FILE})) == 0, "UTF-8", "windows-1252")',
         f'import delimited using {_FILE}, delimiters(",") varnames(nonames) stringcols(_all) '
         'bindquotes(strict) maxquotedrows(unlimited) encoding("`encoding\'") clear',
         "drop in 1",
         shape,
+        "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
+        f'scalar ceteris_rest = ustrregexra(fileread({_FILE}), `"{_QUOTED}"\', "")',
+        'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
+        "scalar drop ceteris_rest",
         f"rename ({' '.join(f'v{i}' for i in range(1, len(names) + 1))}) ({' '.join(names)})",
         "ceteris_booleans _all",
         "ceteris_numbers _all, csv",
@@ -338,7 +353,10 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         lines += [
             "* In any other column, Stata can't tell an error value, true or false from the same text.",
             f"foreach column in {' '.join(others)} {{",
-            f'    assert !inlist(`column\', {_ERRORS}, "TRUE", "FALSE")',
+            f'    quietly count if inlist(`column\', {_ERRORS}, "TRUE", "FALSE")',
+            "    if r(N) > 0 {",
+            "        char `column'[ceteris_unsure] any",
+            "    }",
             "}",
         ]
     return [
@@ -405,6 +423,12 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
         "        if r(N) > 0 {",
         "            local codes = 1",
         "        }",
+        "        * Without a label, a code shows as itself. Ceteris reads an empty label as missing.",
+        "        quietly levelsof `column' if ceteris_text == \"\" & `column' == floor(`column'), local(bare)",
+        "        foreach code of local bare {",
+        "            local shown : label (`column') `code'",
+        '            assert "`shown\'" != ""',
+        "        }",
         "        drop ceteris_text ceteris_same",
         "    }",
         "}",
@@ -466,13 +490,18 @@ def _own(data: _Data, name: str, values: list[str | float]) -> str:
     return data.names[name]
 
 
+def _known(columns: list[str], *, compared: bool = False) -> str:
+    return f"ceteris_known {' '.join(columns)}{', compared' if compared else ''}"
+
+
 def _cell(value: str | float) -> str:
     """A value as a text column holds it: a number among text in the form the load gives it."""
     return _text(value) if isinstance(value, str) else f'"{float(_number(value)):{_CELL[3:]}}"'
 
 
 def _drop_missing(data: _Data, params: dict[str, Any]) -> list[str]:
-    return [f"drop if missing({', '.join(data.names[name] for name in params['columns'])})"]
+    columns = [data.names[name] for name in params["columns"]]
+    return [_known(columns), f"drop if missing({', '.join(columns)})"]
 
 
 def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
@@ -482,7 +511,7 @@ def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     compared = _text(value) if isinstance(value, str) else _as_stored(data, x, value)
-    return [f"keep if {x} {op} {compared} & !missing({x})"]
+    return [_known([x], compared=True), f"keep if {x} {op} {compared} & !missing({x})"]
 
 
 def _as_stored(data: _Data, x: str, value: float) -> str:
@@ -506,12 +535,11 @@ def _mark_missing(data: _Data, params: dict[str, Any]) -> list[str]:
         if data.format in _TYPED and len(numbers) < len(values):
             numeric.insert(0, f'assert !ustrregexm("`: format {x}\'", "{_DATE_FORMAT}")')
         lines += [
+            _known([x], compared=True),
             f"capture confirm string variable {x}",
             "if _rc == 0 {",
             *(f"    {line}" for line in _marked(x, '""', cells)),
             f"    ceteris_numbers {x}",
-            "    * Ceteris holds long whole numbers as numbers here, so text can't stand for them.",
-            f'    assert "`: char {x}[ceteris_long]\'" == ""',
             "}",
             *(["else {", *(f"    {line}" for line in numeric), "}"] if numeric else []),
         ]
@@ -523,9 +551,11 @@ def _marked(x: str, missing: str, values: list[str]) -> list[str]:
 
 
 def _drop_duplicates(data: _Data, _: dict[str, Any]) -> list[str]:
+    columns = [data.names[name] for name in data.kinds]
     return [
         "* The row's number would make every row unique, so it is left out.",
-        f"duplicates drop {' '.join(data.names[name] for name in data.kinds)}, force",
+        _known(columns),
+        f"duplicates drop {' '.join(columns)}, force",
         "sort ceteris_row",
     ]
 
@@ -572,6 +602,7 @@ def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
     # One text group shows that the column holds text, so a number among its groups is a number cell in it.
     text = [any(isinstance(value, str) for value in values) for values in zip(*groups, strict=True)]
     lines = [_note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
+    lines.append(_known(columns, compared=True))
     for dummy in dummies:
         hits = [
             f"{x} == {_cell(value) if is_text else _as_stored(data, x, value)}"
@@ -600,6 +631,7 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool) -> list
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     vce = f", vce(cluster {names[spec['clusterBy']]})" if spec["se"] == "cluster" else _VCE[spec["se"]]
     hc0 = spec["se"] == "HC0"
+    lines.append(_known([*model.split(), *([names[spec["clusterBy"]]] if spec["se"] == "cluster" else [])]))
     lines += [f"{'quietly ' if hc0 else ''}regress {model}{kept}{vce}", "ceteris_complete"]
     if hc0:
         lines.append("ceteris_hc0")

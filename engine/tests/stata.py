@@ -137,9 +137,9 @@ class Stata:
             return self.frame.types[found[1]]
         if found := re.fullmatch(r"format (\w+)", function):
             return self.frame.formats.get(found[1], "%10.0g")
-        # Each labelled variable's label goes by the variable's own name.
-        found = re.fullmatch(r"value label (\w+)", function)
-        return found[1] if found[1] in self.frame.labels else ""
+        # Only a whole number can have a label.
+        found = re.fullmatch(r"label \((\w+)\) (-?\d+)", function)
+        return self.frame.labels[found[1]].get(float(found[2]), found[2])
 
     def line(self, line: str, local: dict[str, str]) -> None:
         if line.startswith("capture "):
@@ -169,6 +169,10 @@ class Stata:
             return self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
         if command in {"tempname", "tempvar"}:
             local.update({name: f"__{name}" for name in rest.split()})
+        elif command == "levelsof":
+            name, condition, option = self.split(rest)
+            found = np.unique(self.data.loc[self.rows(condition), name].dropna())
+            local[re.fullmatch(r"local\((\w+)\)", option)[1]] = " ".join(f"{value:.16g}" for value in found)
         elif command == "local":
             name, _, value = rest.partition(" = ")
             value = self.value(value)
