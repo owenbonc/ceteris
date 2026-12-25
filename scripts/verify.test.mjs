@@ -13,6 +13,7 @@ it('CI’s jobs together run every part of verify.sh, and every shard of the end
   const total = Number(run.find((part) => part.startsWith('e2e:'))?.split('/')[1]);
   const shards = Array.from({ length: total }, (_, i) => `e2e:${i + 1}/${total}`);
   expect(all).toContain('e2e');
+  expect(total).toBeGreaterThan(0);
   expect([...new Set(run)].sort()).toEqual([...all.filter((part) => part !== 'e2e'), ...shards].sort());
 });
 
