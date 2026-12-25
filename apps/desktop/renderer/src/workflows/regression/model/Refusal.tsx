@@ -15,7 +15,7 @@ import type { PeriodSet } from './panel';
 export type RefusedInstrument = {
   message: string;
   terms: string[];
-  /** A term of the equation dropped on the row, which stayed as it was: there is nothing to take out. */
+  /** Dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks. */
   dropped?: true;
 };
 export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;

@@ -94,12 +94,41 @@ test('a regressor gets its instruments from its details card, one dragged in and
   await shoot('1-two');
 });
 
-test('an instrument that gives the outcome away is refused in a line that takes focus, and its button takes it out', async () => {
-  await add('wage', 'the instruments for educ');
-  await press('Estimate');
+test('an instrument that gives the outcome away is refused as it is dropped, by pointer and by keyboard, and the row stays as it was', async () => {
+  const chip = tray().getByRole('button', { name: /^wage[,.]/ });
   const refusal = page.getByRole('group', { name: /^wage can't be an instrument\. lwage is the log of wage/ });
-  await expect(refusal).toBeFocused({ timeout: 60_000 });
+  const refused = async () => {
+    await expect(refusal).toBeVisible({ timeout: 60_000 });
+    await expect(chip).toHaveAccessibleName('wage, refused as an instrument. Enter adds it to the instruments for educ');
+    await expect(page.locator('.model-said')).toContainText("wage can't be an instrument.");
+    await expect(row().getByRole('button', { name: /takes it out/ })).toHaveText(['motheduc', 'fatheduc']);
+    // Nothing was estimated, so nothing of a first stage or a reduced form is there to read (rule 5).
+    await expect(page.locator('body')).not.toContainText(/First stage|Reduced form|F\(/);
+  };
+  await chip.hover();
+  await page.mouse.down();
+  await page.mouse.move(600, 300, { steps: 5 });
+  const slot = await row().locator('.iv-slot').boundingBox();
+  await page.mouse.move((slot?.x ?? 0) + 20, (slot?.y ?? 0) + 10, { steps: 10 });
+  await page.mouse.up();
+  await refused();
   await shoot('1-refused');
+  await row().getByRole('button', { name: /^fatheduc/ }).focus();
+  await page.keyboard.press('Delete');
+  await expect(refusal).toHaveCount(0);
+  await add('fatheduc', 'the instruments for educ');
+  await chip.focus();
+  await page.keyboard.press('Enter');
+  await refused();
+  await expect(chip).toBeFocused();
+});
+
+test('what the equation gains since is Estimate’s to refuse, in a line that takes focus, and its button takes it out', async () => {
+  await page.locator('.eq').first().getByRole('button', { name: /^educ, the variable of interest/ }).focus();
+  await add('wage');
+  await press('Estimate');
+  const refusal = page.getByRole('group', { name: /^wage can't stay in a model with instruments\./ });
+  await expect(refusal).toBeFocused({ timeout: 60_000 });
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
   await expect(refusal).toHaveCount(0);

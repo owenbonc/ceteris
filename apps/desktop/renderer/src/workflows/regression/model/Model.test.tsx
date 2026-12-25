@@ -62,7 +62,7 @@ let written: Project | undefined;
 let writes = 0;
 let asked: { type: string; payload: Record<string, unknown> }[] = [];
 // A request of this type held until the test lets it finish, to see the step while it runs.
-let held: { type: string; until: Promise<unknown> } | null = null;
+let heldRequest: { type: string; until: Promise<unknown> } | null = null;
 // The term whose numbers are the hidden SECRET ones: the variable of interest.
 let focus = 'educ';
 // The regressors the engine finds are exactly 0 and 1.
@@ -70,6 +70,8 @@ let zeroOne = ['female'];
 let neverChanges = false;
 // Whether the instruments' first-stage F is under 10.
 let weak = false;
+// What the engine says of an instrument as it is dropped, when it isn't null; estimate refuses wage whatever this says.
+let verdict: ((instrument: string) => object | null) | null = null;
 // Whether the instruments add up to the constant.
 let withConstant = false;
 // On a panel: the rows repeating a unit and period, the variables that never change within a unit, and what fixed effects can't hold.
@@ -215,6 +217,10 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const none = { count: 0, rows: [] };
       return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: none, periods: { count: 3, balanced: repeats === 0, repeats: { count: repeats, rows: repeats > 0 ? [0] : [] }, noTime: none } };
     }
+    case 'judgeInstrument': {
+      const failure = verdict ? verdict(payload.instrument as string) : payload.instrument === 'wage' ? BAD_INSTRUMENT : null;
+      return failure && { failure };
+    }
     case 'fixedEffectsTerms':
       return unheld;
     case 'summarize':
@@ -309,7 +315,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
         engine: {
           async request(type: string, payload: Record<string, unknown>) {
             const answer = engine(type, payload);
-            if (type === held?.type) await held.until;
+            if (type === heldRequest?.type) await heldRequest.until;
             if (answer && typeof answer === 'object' && 'failure' in answer) throw new bridge.EngineError(answer.failure as typeof FAILS);
             return answer;
           },
@@ -332,6 +338,7 @@ beforeEach(async () => {
   neverChanges = false;
   weak = false;
   withConstant = false;
+  verdict = null;
   columns = WAGE1;
   repeats = 0;
   constantWithin = ['educ'];
@@ -341,7 +348,7 @@ beforeEach(async () => {
   explanations = 'concise';
   writes = 0;
   asked = [];
-  held = null;
+  heldRequest = null;
   noTest = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal(
@@ -995,7 +1002,7 @@ describe('Model', () => {
     await add('exper');
     await before();
     const gate = Promise.withResolvers<undefined>();
-    held = { type: 'estimate', until: gate.promise };
+    heldRequest = { type: 'estimate', until: gate.promise };
     const from = asked.length;
     const user = userEvent.setup();
     const button = screen.getByRole('button', { name: 'Estimate' });
@@ -1024,7 +1031,7 @@ describe('Model', () => {
     const builder = screen.getByRole('dialog', { name: 'New test' });
     await user.click(within(builder).getByRole('button', { name: 'exper' }));
     const gate = Promise.withResolvers<undefined>();
-    held = { type: 'runTest', until: gate.promise };
+    heldRequest = { type: 'runTest', until: gate.promise };
     const from = asked.length;
     const run = within(builder).getByRole('button', { name: /Run test/ });
     await user.click(run);
@@ -1064,7 +1071,7 @@ describe('Model', () => {
     await add('tenure');
     await estimate();
     const gate = Promise.withResolvers<undefined>();
-    held = { type: 'estimate', until: gate.promise };
+    heldRequest = { type: 'estimate', until: gate.promise };
     const from = asked.length;
     await pickSe('HC0');
     const chip = seChip();
@@ -1077,7 +1084,7 @@ describe('Model', () => {
     await user.keyboard('{Enter}');
     expect(screen.queryByRole('menu')).toBeNull();
     gate.resolve(undefined);
-    held = null;
+    heldRequest = null;
     await waitFor(() => {
       expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     });
@@ -1096,7 +1103,7 @@ describe('Model', () => {
     await add('exper');
     await estimate();
     const gate = Promise.withResolvers<undefined>();
-    held = { type: 'estimate', until: gate.promise };
+    heldRequest = { type: 'estimate', until: gate.promise };
     const user = userEvent.setup();
     act(() => {
       seChip().focus();
@@ -1107,7 +1114,7 @@ describe('Model', () => {
     });
     await user.keyboard('{Enter}');
     gate.resolve(undefined);
-    held = null;
+    heldRequest = null;
     await waitFor(() => {
       expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     });
@@ -1121,14 +1128,14 @@ describe('Model', () => {
     await add('exper');
     await estimate();
     const gate = Promise.withResolvers<undefined>();
-    held = { type: 'estimate', until: gate.promise };
+    heldRequest = { type: 'estimate', until: gate.promise };
     await pickSe('HC0');
     const next = screen.getByRole('button', { name: 'Next: Check' });
     act(() => {
       next.focus();
     });
     gate.resolve(undefined);
-    held = null;
+    heldRequest = null;
     await waitFor(() => {
       expect(seChip().getAttribute('aria-label')).toMatch(/^Standard error type: HC0/);
     });
@@ -1737,6 +1744,7 @@ describe('instruments (P2.3)', () => {
   async function instrument(name: string) {
     within(tray()).getByRole('button', { name: `${name}. Enter adds it to the instruments for educ` }).focus();
     await userEvent.keyboard('{Enter}');
+    await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
   }
   /** Values left on Model by another step or an earlier visit. */
   async function leave(threadId: string, drafts: Record<string, unknown>) {
@@ -1835,7 +1843,101 @@ describe('instruments (P2.3)', () => {
     expect(screen.queryByRole('group', { name: 'Instruments for exper' })).toBeNull();
   });
 
-  test('one the engine refuses answers Estimate in a line that takes focus, with a mark and a button that takes it out', async () => {
+  const judgments = () => asked.filter((a) => a.type === 'judgeInstrument').map((a) => a.payload);
+  const inTray = (name: string) => within(tray()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
+
+  test('one refused as it is added leaves the row and the lock as they were, with the reason in the line, on its chip and read out', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    const estimates = specs().length;
+    await instrument('wage');
+    expect(held()).toEqual(['tenure']);
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Take wage out' })).toBeNull();
+    expect(said()).toBe(BAD_INSTRUMENT.message);
+    expect(document.activeElement).toBe(inTray('wage'));
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage, refused as an instrument. Enter adds it to the instruments for educ');
+    expect(specs()).toHaveLength(estimates);
+    expect(judgments().at(-1)).toMatchObject({
+      spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure', 'wage'] }, se: 'HC1' },
+      instrument: 'wage',
+      recipes: { lwage: { kind: 'log', inputs: ['wage'] } },
+      recorded: expect.arrayContaining([{ name: 'lwage', inputs: ['wage'] }]) as unknown,
+    });
+    // The next change to the model answers it.
+    await instrument('female');
+    expect(held()).toEqual(['tenure', 'female']);
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the instruments for educ');
+  });
+
+  test('one being judged stands in the row as no part of the model, Estimate waits, and the next is judged with it in the row', async () => {
+    show(await ready());
+    await use('educ');
+    let finish = () => undefined as void;
+    heldRequest = { type: 'judgeInstrument', until: new Promise<void>((resolve) => { finish = resolve; }) };
+    for (const name of ['tenure', 'female']) {
+      inTray(name).focus();
+      await userEvent.keyboard('{Enter}');
+    }
+    await waitFor(() => { expect(judgments()).toHaveLength(1); });
+    expect([...row().querySelectorAll('.iv-judging')].map((c) => c.textContent)).toEqual(['tenure', 'female']);
+    expect(held()).toEqual([]);
+    expect(screen.getByText('OLS until the row holds an instrument')).toBeTruthy();
+    const button = screen.getByRole('button', { name: 'Estimate' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    await userEvent.click(button);
+    expect(specs()).toEqual([]);
+    heldRequest = null;
+    await act(async () => { finish(); await Promise.resolve(); });
+    await waitFor(() => { expect(held()).toEqual(['tenure', 'female']); });
+    expect(judgments().map((p) => (p.spec as ModelSpec).estimator)).toMatchObject([{ instruments: ['tenure'] }, { instruments: ['tenure', 'female'] }]);
+    expect(button.getAttribute('aria-disabled')).toBe('false');
+  });
+
+  test('only a refusal of the variable or of the model’s variables shows; anything else the engine says lets it in unseen, for Estimate to judge (rule 5)', async () => {
+    show(await ready());
+    await use('educ');
+    verdict = () => ({ kind: 'no-test', message: `The reduced form is ${SECRET.reduced}.` });
+    await instrument('tenure');
+    expect(held()).toEqual(['tenure']);
+    verdict = () => ({ kind: 'internal', fault: `The reduced form is ${SECRET.reduced}.` });
+    await instrument('exper');
+    expect(held()).toEqual(['tenure', 'exper']);
+    for (const secret of [SECRET.reduced, SECRET.reducedF]) expect(page()).not.toContain(String(secret));
+    expect(page()).not.toContain('reduced form');
+    // A variable the engine can't use, which can be another one of the model: the line says which, and no chip is marked.
+    verdict = () => REFUSED;
+    await instrument('wage');
+    expect(held()).toEqual(['tenure', 'exper']);
+    expect(screen.getByRole('group', { name: REFUSED.message })).toBeTruthy();
+    expect(inTray('wage').getAttribute('aria-label')).not.toContain('refused');
+  });
+
+  test('a model already looked at takes its instruments back unjudged by recipes recorded since', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    expect(judgments().at(-1)?.recorded).not.toBeNull();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    within(row()).getByRole('button', { name: /^tenure/ }).focus();
+    await userEvent.keyboard('{Delete}');
+    await instrument('tenure');
+    expect(judgments().at(-1)).toMatchObject({ instrument: 'tenure', recorded: null });
+  });
+
+  test('one that Estimate refuses is answered in a line that takes focus, with a mark and a button that takes it out', async () => {
+    verdict = () => null;
     show(await ready());
     await use('educ');
     await instrument('tenure');
