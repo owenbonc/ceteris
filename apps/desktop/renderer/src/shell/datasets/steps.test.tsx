@@ -341,6 +341,19 @@ describe('Data', () => {
     expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'wage' });
   });
 
+  test('a variable the file doesn’t hold is named in a field that keeps the focus once the list closes', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('combobox', { name: 'Type of lwage' }));
+    await user.click(await screen.findByRole('option', { name: 'log' }));
+    await user.click(screen.getByRole('combobox', { name: 'lwage is the log of' }));
+    await user.click(await screen.findByRole('option', { name: /^Not in this file/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    await user.keyboard('hourly pay{Enter}');
+    expect(store.actions.setColumnType).toHaveBeenCalledWith(hash, 'lwage', { kind: 'log', of: 'hourly pay' });
+  });
+
   test('Built from names the kind, then its columns by their loaded-file names, and saves only a complete choice', async () => {
     const user = userEvent.setup();
     open([rename]);

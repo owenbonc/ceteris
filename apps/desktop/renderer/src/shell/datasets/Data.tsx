@@ -232,6 +232,11 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
 
 const OTHER = '\u0000other';
 
+// The closing list hands focus back once this field is drawn, which would blur it empty and so close it.
+const focusAfterList = (field: HTMLInputElement | null) => {
+  setTimeout(() => field?.focus());
+};
+
 /**
  * The column's type; Log asks which variable it is the log of, from the dataset's columns under their loaded-file names,
  * with free text only for a variable the file doesn't hold (5.1). Only a complete choice is saved.
@@ -296,7 +301,7 @@ function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: 
           className="field-input ds-logof"
           aria-label={`${column.name} is the log of`}
           placeholder="Variable it is the log of"
-          autoFocus
+          ref={focusAfterList}
           value={typing}
           onChange={(event) => { setTyping(event.target.value); }}
           onKeyDown={(event) => {
