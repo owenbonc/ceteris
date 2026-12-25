@@ -85,7 +85,7 @@ scripts/verify.sh             # every check; prints READY when all pass
 
 First run: `pnpm dev` and `pnpm build` both start with `packages/engine-bridge/scripts/fetch-pyodide.mjs`. It copies Pyodide's core from the `pyodide` npm package and downloads the wheels pandas, statsmodels and python-calamine need from the jsDelivr CDN into `packages/engine-bridge/public/pyodide/`, checking each against the sha256 in `pyodide-lock.json`. Downloads are cached in `~/.cache/ceteris/pyodide-<version>` (set `CETERIS_PYODIDE_CACHE` to move it), so later runs work offline. `pnpm test` needs a build first, because the bridge's tests load Pyodide and the Help tests read the built notices.
 
-`scripts/verify.sh` runs, in order: typecheck, lint, the engine's pytest and ruff checks, the build, the TypeScript tests, the end-to-end suite on the packaged app, and a scan of the git history for secrets.
+`scripts/verify.sh` runs, in order: typecheck, lint, the engine's pytest and ruff checks, the build, the TypeScript tests, the end-to-end suite on the packaged app, and a scan of the git history for secrets. Given part names (`scripts/verify.sh typecheck lint`), it runs only those, which is how CI splits the parts across parallel jobs.
 
 ## Repository layout
 
