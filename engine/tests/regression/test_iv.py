@@ -544,6 +544,7 @@ def test_an_se_beside_a_first_stage_next_to_nothing_is_the_exact_one_or_left_out
     ("instruments", "regressors", "terms", "says"),
     [
         (["exper", "motheduc"], ["educ", *CONTROLS], ["exper"], "exper can't be an instrument. It is already in the"),
+        (["educ"], ["educ"], ["educ"], "educ can't be an instrument. It is already in the equation."),
         (["motheduc", "motheduc"], ["educ"], ["motheduc"], "motheduc is an instrument twice."),
         (["lwage"], ["educ"], ["lwage"], "lwage can't be an instrument. It is the outcome,"),
         (
@@ -710,7 +711,7 @@ def test_collinear_instruments_are_named_as_2sls_3s(mroz, regressors, instrument
     frame = mroz.assign(parents=mroz.motheduc + mroz.fatheduc, both=mroz.exper + mroz.age, ones=1.0)
     frame = frame.assign(whole=mroz.educ + mroz.exper)
     error = refused(estimated, frame, iv_spec(regressors, instruments), recorded=[])
-    assert (error.kind, set(error.fields["terms"])) == ("collinear", terms)
+    assert (error.kind, set(error.fields.get("terms", []))) == ("collinear", terms)
     assert "2SLS.3" in error.message
 
 
