@@ -34,9 +34,10 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # a fit is settled from, the leverage that counts in it and the rows to a block of its exact product, the most an F may
 # carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows and terms, the
 # envelopes it is always given in, how far above rounding a power adds something, up to where squared residuals vary by
-# rounding alone, how small a share of them that must be and the level it is refused from, a missing-value code, and the
-# 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "25", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+# rounding alone, how small a share of them that must be and the level it is refused from, a missing-value code, the
+# significant digits a double is sure of, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000", "2.8"}
+GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
@@ -52,11 +53,11 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 
 
 def answer(payload: dict) -> dict:
-    """A test's result as the bridge holds it: the engine's answer, or its reason when the data can't give one."""
+    """A listed test's result as the bridge holds it: the engine's answer, or its reason when it refuses one."""
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
     if response["ok"]:
         return response["result"]
-    assert response["error"]["kind"] == "no-test", response
+    assert response["error"]["kind"] in ("no-test", "bad-request"), response
     return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
@@ -335,6 +336,48 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
         assert row == ["south", "0"]  # the SE, t and p left empty
     [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
     assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
+
+
+def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
+    """Restrictions that repeat or cancel, a weight too close to zero, a value whose F no number holds, and residuals
+    whose fourth powers none does."""
+    f = Fixture(tmp_path)
+    a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
+    frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
+    data = f.dataset("far.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "a"}, small_sample=True)
+
+    def equals(value: float, *weights: tuple[str, float]) -> dict:
+        return {"combination": [{"term": term, "weight": weight} for term, weight in weights], "value": value}
+
+    tests = [
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 0.1)), equals(0, ("a", 0.3))]},
+        # Seven times the first is the second as typed, but not in doubles.
+        {
+            "kind": "restrictions",
+            "restrictions": [equals(0, ("a", 2.3), ("b", 2.7)), equals(0, ("a", 16.1), ("b", 18.9))],
+        },
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 1e-320))]},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1e-200))]},
+        {"kind": "joint", "terms": ["a", "a"]},
+        {"kind": "linear", **equals(0, ("a", 1), ("a", -1))},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1)), equals(0, ("b", 1))]},
+        # Only the classical F beside it passes the largest number a double holds.
+        {"kind": "restrictions", "restrictions": [equals(1.85e153, ("a", 1))]},
+        {"kind": "joint", "terms": ["a", "b"]},
+    ]
+    f.run(thread, "a", {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}, tests=tests)
+    f.run(thread, "a", {"outcome": "huge", "regressors": ["a", "b"], "se": "HC1"}, tests=DIAGNOSTICS)
+    check(f)
+    first, second = printed(f).split("\nRun ")[1:]
+    assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 4
+    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 3
+    assert (
+        first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
+    )
+    assert first.count("joint: statistic ") == 1
+    assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
+    assert not re.search(r"\b(nan|inf)\b", first + second)
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:
