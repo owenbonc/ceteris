@@ -40,7 +40,7 @@ from .estimate import (
     terms_f,
     wald,
 )
-from .instruments import refuse_bad_instruments
+from .instruments import refuse_bad_instruments, refuse_unusable
 from .refine import nested_test_of, reading_of, test_of
 from .wald import no_f, ols, overidentified, settled, two_stage
 
@@ -56,8 +56,9 @@ class _Model(NamedTuple):
 
 
 def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
-    """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, and instruments that
-    don't move the endogenous regressor or that fit it exactly."""
+    """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, instruments that don't
+    move the endogenous regressor or that fit it exactly, and what refuse_unusable refuses."""
+    refuse_unusable(spec)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     others = [name for name in regressors if name != endogenous]
@@ -77,19 +78,25 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     for columns in (exog, on):
         if collinear := collinear_sets(columns):
             raise collinear_error(collinear, assumption="2SLS.3")
-    if perfect(ols(x, on.to_numpy(), "classical", None)):
-        raise EngineError(
-            "bad-request",
-            f"{listed([*instruments, *others])} fit {endogenous} exactly in these rows, so 2SLS is OLS here and "
-            "there is no first stage to show. Take out an instrument, or estimate without instruments.",
-        )
     groups = clusters(rows, spec["clusterBy"], len(regressors)) if "clusterBy" in spec else None
 
-    def on_instruments(name: str) -> Fit:
-        s = sample(rows, {"outcome": name, "regressors": [*others, *instruments]})
+    def on_instruments(name: str, exact_fit: str) -> Fit:
+        terms = [*instruments, *others]
+        why = f"{listed(terms)} {'fits' if len(terms) == 1 else 'fit'} {name} exactly in these rows, {exact_fit}"
+        stage = {"outcome": name, "regressors": [*others, *instruments]}
+        s = sample(rows, stage, exact_fit=EngineError("bad-request", why))
         return Fit(s, s.classical._replace(se=spec["se"], groups=groups), s.classical, None)
 
-    first, reduced = on_instruments(endogenous), on_instruments(outcome)
+    first = on_instruments(
+        endogenous,
+        "so 2SLS is OLS here and there is no first stage to show. Take out an instrument, or estimate without "
+        "instruments.",
+    )
+    reduced = on_instruments(
+        outcome,
+        f"with no residual left to estimate the reduced form's standard errors from, as when {outcome} is a sum of "
+        "some of them. Leave one of those out.",
+    )
     stage, count = first.classical, len(instruments)
     # What rounding alone could leave of a first stage that isn't there.
     if np.linalg.norm(stage.effects[-count:]) <= COLLINEAR * stage.condition * stage.length:

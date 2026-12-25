@@ -93,10 +93,10 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, group: str | None) -> tu
     return rows, lost
 
 
-def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
+def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None) -> Sample:
     """The rows OLS uses, as complete_rows gives them, and its classical fit. Refuses what OLS can't estimate: too few
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
-    identifies (leverage 1), and a perfect fit."""
+    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     rows, lost = complete_rows(frame, spec, cluster)
     endog = rows[outcome].astype(float)
@@ -134,7 +134,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
     if perfect(classical):
-        raise exact_fit_error(outcome)
+        raise exact_fit or exact_fit_error(outcome)
     return Sample(endog, exog, groups, lost, classical)
 
 

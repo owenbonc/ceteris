@@ -705,6 +705,29 @@ def test_a_model_that_fits_the_outcome_exactly_is_refused(mroz):
     assert error.kind == "bad-request" and "fit made exactly" in error.message
 
 
+def test_instruments_that_fit_the_outcome_exactly_are_named_and_not_the_equations_regressors(mroz):
+    """Two that add up to it, alone and with a control."""
+    noise = np.random.default_rng(3).normal(size=len(mroz))
+    frame = mroz.assign(a=noise, b=mroz.lwage - noise, c=mroz.lwage - noise - mroz.exper)
+    for regressors, last, names in ((["educ"], "b", "a and b"), (["educ", "exper"], "c", "a, c and exper")):
+        error = refused(estimated, frame, iv_spec(regressors, ["a", last]))
+        assert error.kind == "bad-request"
+        assert error.message.startswith(f"{names} fit lwage exactly in these rows, with no residual left")
+
+
+@pytest.mark.parametrize(
+    ("fitted", "says"), [("x", "there is no first stage to show"), ("y", "the reduced form's standard errors")]
+)
+def test_an_exact_fit_that_near_copies_hide_blames_the_instruments_too(fitted, says):
+    """fitted is 2**34 times the gap between the two instruments, which rounding leaves a residual on most seeds."""
+    for seed in range(30):
+        a, b, other = np.round(np.random.default_rng(seed).normal(size=(3, 20)) * 1024) / 1024
+        frame = pd.DataFrame({"a": a, "a2": a + 2.0**-34 * b, "x": a + other, "y": other} | {fitted: b})
+        error = refused(estimated, frame, iv_spec(["x"], ["a", "a2"], endogenous="x", outcome="y"), "x", {}, [])
+        assert error.kind == "bad-request"
+        assert error.message.startswith(f"a and a2 fit {fitted} exactly in these rows") and says in error.message
+
+
 def test_a_test_or_f_the_data_cannot_give_says_why(mroz):
     """Two instruments that are 1 for the same two clusters only can't be tested together under clustered SEs."""
     rows = mroz.dropna(subset=["lwage"]).reset_index(drop=True)

@@ -388,6 +388,27 @@ def test_a_2sls_model_is_never_answered_with_ols_numbers(data_modules, monkeypat
     assert ask(type_, payload | {"key": held_key(), "spec": IV})["result"] == {"from": answers}
 
 
+@pytest.mark.parametrize(
+    ("type_", "payload"),
+    [("estimate", {"recorded": []}), ("estimate", {"recorded": None}), ("diagnose", {}), ("runTest", {})],
+)
+@pytest.mark.parametrize(
+    ("instruments", "says"),
+    [(["exper"], "exper can't be an instrument. It is already in"), (["z", "z"], "z is an instrument twice.")],
+)
+def test_an_instrument_in_the_equation_or_named_twice_is_refused_by_every_request(
+    data_modules, monkeypatch, wage1, type_, payload, instruments, says
+):
+    """Looked at or not: the engine can't estimate with it, so it is the user's to fix and no fault of the app's."""
+    monkeypatch.setattr(io, "read_file", lambda data, fmt, name: Table(wage1.assign(z=wage1.tenure), {}))
+    spec = SPEC | {"regressors": ["educ", "exper"]}
+    spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": instruments}
+    asked = {"key": held_key(), "spec": spec, "focus": "educ", "smallSample": False, "recipes": {}, "test": JOINT}
+    error = ask(type_, asked | payload)["error"]
+    assert (error["kind"], error.get("terms")) == ("bad-instrument", instruments[:1])
+    assert error["message"].startswith(says)
+
+
 @pytest.mark.parametrize("kind", ["overid", "endogeneity"])
 @pytest.mark.parametrize(("spec", "says"), [(SPEC, "this model has none"), (FE, "")])
 def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modules, spec, says, kind):

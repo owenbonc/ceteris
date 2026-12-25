@@ -39,6 +39,21 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
         built = grown
 
 
+def _bad(name: str, why: str) -> EngineError:
+    return EngineError("bad-instrument", why, terms=[name])
+
+
+def refuse_unusable(spec: ModelSpec) -> None:
+    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument that is in the equation or named
+    twice, with which no first stage can be made, whether or not the model was looked at."""
+    instruments = spec["estimator"]["instruments"]
+    for name in instruments:
+        if name in spec["regressors"]:
+            raise _bad(name, f"{name} can't be an instrument. It is already in the equation.")
+        if instruments.count(name) > 1:
+            raise _bad(name, f"{name} is an instrument twice. Take one out.")
+
+
 def refuse_bad_instruments(
     frame: pd.DataFrame,
     spec: ModelSpec,
@@ -47,11 +62,12 @@ def refuse_bad_instruments(
     columns: dict[str, ColumnRecipe],
     recorded: list[BuiltColumn],
 ) -> None:
-    """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that is in
-    the equation, named twice, or built from the endogenous regressor; another term of the equation built from it or
-    from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
+    """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that
+    refuse_unusable refuses or that is built from the endogenous regressor; another term of the equation built from it
+    or from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
     built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
     had."""
+    refuse_unusable(spec)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     shown_by = relations(frame)
@@ -65,9 +81,6 @@ def refuse_bad_instruments(
 
     logs = {(name, recipe["inputs"][0]) for name, recipe in columns.items() if recipe["kind"] == "log"}
     logs |= {(recipe["name"], recipe["inputs"][0]) for recipe in recipes if recipe["kind"] == "log"}
-
-    def refuse(name: str, why: str) -> EngineError:
-        return EngineError("bad-instrument", why, terms=[name])
 
     def made(name: str, source: str) -> str:
         return f"{name} is {'the log of' if (name, source) in logs else 'built from'} {source}"
@@ -98,14 +111,10 @@ def refuse_bad_instruments(
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
     for name in instruments:
-        if name in regressors:
-            raise refuse(name, f"{name} can't be an instrument. It is already in the equation.")
-        if instruments.count(name) > 1:
-            raise refuse(name, f"{name} is an instrument twice. Take one out.")
         if why := holds_outcome(name):
-            raise refuse(name, f"{name} can't be an instrument. {why}")
+            raise _bad(name, f"{name} can't be an instrument. {why}")
         if name in same:
-            raise refuse(
+            raise _bad(
                 name,
                 f"{name} can't be an instrument. {related(name, endogenous)}, so {name} is as endogenous as "
                 f"{endogenous} is.",
@@ -114,10 +123,10 @@ def refuse_bad_instruments(
     beside = (_built(shown_by, {endogenous, *sources}, inputs, releasable=False) - sources) | same
     for name in regressors:
         if why := holds_outcome(name):
-            raise refuse(name, f"{name} can't stay in a model with instruments. {why}")
+            raise _bad(name, f"{name} can't stay in a model with instruments. {why}")
         if name in beside - {endogenous}:
             why = related(name, endogenous)
-            raise refuse(
+            raise _bad(
                 name,
                 f"{why}, so {'it' if why.startswith(f'{name} is') else name} is endogenous too and needs its own "
                 "instrument. Take it out, or estimate without instruments.",
