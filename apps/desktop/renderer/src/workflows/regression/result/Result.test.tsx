@@ -110,6 +110,19 @@ describe('Result', () => {
     expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
   });
 
+  test('P2.2: on a declared panel the line that names the model has its estimator’s chip, before the SE type’s; a cross-section has none', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('54.05');
+    });
+    const chips = () => [...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent);
+    expect(chips()).not.toContain('Pooled OLS');
+    const before = chips();
+    await act(() => kit.store.actions.setPanel(hash, { unit: 'female', time: null }));
+    expect(chips()).toEqual(['Pooled OLS', ...before]);
+  });
+
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
     const { threadId } = await locked();
     showResult(threadId);

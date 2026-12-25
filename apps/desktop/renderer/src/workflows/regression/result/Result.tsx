@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, unitOf } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -25,6 +25,7 @@ import {
   TestList,
   atDummyValues,
   formats,
+  estimatorLabel,
   helperRequests,
   isRestrictionTest,
   levelOf,
@@ -153,7 +154,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, unit: locked.spec.estimator.kind === 'fe' ? unitOf(locked.spec) : null })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
@@ -174,6 +175,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
                   {outcome} on {locked.spec.regressors.join(', ')}
                 </span>
+                {panelNow(dataset) && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>
