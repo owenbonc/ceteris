@@ -210,7 +210,8 @@ def dummy(frame, columns, values):
     """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
     hit = pd.Series(True, index=frame.index)
     for name, value in zip(columns, values, strict=True):
-        hit &= frame[name] == meant(frame[name], value)
+        own, value = comparable(frame[name], value)
+        hit &= own == value
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 

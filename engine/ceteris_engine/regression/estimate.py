@@ -436,7 +436,7 @@ def identifying_units(
     x: pd.DataFrame, weights: np.ndarray, groups: np.ndarray, units: np.ndarray | None = None
 ) -> int | None:
     """How many of groups, each row's cluster, identify the 0/1 terms of x that the tested weights, a row a restriction,
-    weigh, or None when none is 0/1 (P2.2). units: each row's, under fixed effects, whose effects leave a term only
+    weigh, or None when none is 0/1. units: each row's, under fixed effects, whose effects leave a term only
     what changes within them."""
     dummies = zero_one(x.loc[:, weights.any(axis=0)])
     if not dummies:

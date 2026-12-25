@@ -306,6 +306,23 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
     assert "fixed effects by" in script and "linearmodels" not in script
 
 
+def test_a_dummy_of_a_date_written_two_ways_reruns(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame["date"] = frame.year.astype(str) + "-12-31" + np.where(frame.nr % 2 == 1, " 00:00", "")
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    dummies = [{"id": str(y), "name": f"y{y}", "values": [f"{y}-12-31"]} for y in range(1981, 1988)]
+    params = {"dummies": dummies, "base": ["1980-12-31"]}
+    terms = [{"id": "d", "name": "date", "kind": "dummies", "inputs": ["date"], "params": params}]
+    made = [dummy["name"] for dummy in dummies]
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    run = f.run(thread, "union", panel_spec("fe", ["union", *made]), terms=terms)
+    own = f.run(thread, "union", panel_spec("fe", ["union", *YEARS]))
+    numbers = [[coef["estimate"] for coef in f.expected[each["id"]]["result"]["coefs"]] for each in (run, own)]
+    assert numbers[0] == numbers[1]
+    check(f)
+
+
 def test_a_date_written_two_ways_is_one_period_to_a_rerun_hausman_test(tmp_path, wooldridge_data):
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
