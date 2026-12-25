@@ -699,8 +699,8 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
     if few:
         if fit.df < few:
             return (
-                f"With {fit.df + 1} clusters, clustered SEs can test at most {fit.df} terms together, and these are "
-                f"{few}."
+                "Clustered SEs can only test fewer terms together than there are clusters. Here there are "
+                f"{fit.df + 1} clusters and {few} terms."
             )
         too_few = "vary in too few of the clusters for"
         if test == "reset":
