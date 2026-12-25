@@ -1,5 +1,6 @@
 """OLS with the model's SE type (5.5, rule 10): the estimation sample, the fits results need, and the results table."""
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
@@ -10,7 +11,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, settled, too_few_clusters, wald_f
+from .wald import Ols, combined, mean, no_f, no_se, ols, settled, too_few_clusters, wald_f, within_units
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -28,9 +29,10 @@ class Sample(NamedTuple):
 
     endog: pd.Series
     exog: pd.DataFrame  # "const" first, then the regressors; a fixed effects model has no const
-    groups: np.ndarray | None
+    groups: np.ndarray | None  # each row's cluster, under cluster SEs
     lost: dict[str, int]  # rows each variable's missing values cost
     classical: Ols | None = None  # OLS's, which its checks read; a panel model's fit is made from the sample
+    units: np.ndarray | None = None  # each row's unit, in a panel model
 
 
 class Fit(NamedTuple):
@@ -64,12 +66,12 @@ def perfect(fit: Ols) -> bool:
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
-def complete_rows(frame: pd.DataFrame, spec: ModelSpec, group: str | None) -> tuple[pd.DataFrame, dict[str, int]]:
-    """The rows a model uses, of its variables and group, the column that groups the rows: spec's excludeRows left out,
-    then every row missing any of them, with the rows each one's missing values cost. Refuses absent, text and infinite
-    variables."""
+def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
+    """The rows a model uses, of its variables, unit and clusterBy: spec's excludeRows left out, then every row missing
+    any of them, with the rows each one's missing values cost. Refuses absent, text and infinite variables."""
     outcome, regressors = spec["outcome"], spec["regressors"]
-    names = list(dict.fromkeys([outcome, *regressors, *([group] if group else [])]))
+    groups = [name for name in (unit, spec.get("clusterBy")) if name is not None]
+    names = list(dict.fromkeys([outcome, *regressors, *groups]))
     absent = [name for name in names if name not in frame.columns]
     if absent:
         raise EngineError("bad-request", f"The data has no variable called {listed(absent)}.")
@@ -98,7 +100,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | Non
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
     identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
-    rows, lost = complete_rows(frame, spec, cluster)
+    rows, lost = complete_rows(frame, spec)
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     if len(rows) <= exog.shape[1]:
@@ -126,7 +128,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | Non
     if exact.any():
         identified = {term for terms in collinear_sets(exog[~exact]) for term in terms}
         # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
-        terms = [term for term in exog.columns[1:] if term in identified] or [_farthest(exog, exact)]
+        terms = [term for term in exog.columns[1:] if term in identified] or [farthest(exog.iloc[:, 1:], exact)]
         raise EngineError(
             "bad-request",
             f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
@@ -172,9 +174,8 @@ def collinear_error(sets: list[list[str]], *, where: str = "", assumption: str =
     )
 
 
-def _farthest(exog: pd.DataFrame, rows: np.ndarray) -> str:
+def farthest(slopes: pd.DataFrame, rows: np.ndarray) -> str:
     """The regressor whose values in rows lie the most standard deviations from its mean."""
-    slopes = exog.iloc[:, 1:]
     return str(((slopes[rows] - slopes.mean()).abs() / slopes.std()).max().idxmax())
 
 
@@ -182,14 +183,17 @@ def _named(terms: list[str]) -> str:
     return listed(["the intercept" if term == "const" else term for term in terms])
 
 
-def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def standardized(
+    x: np.ndarray, lengths: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The triangle of x, the constant first, once centered and scaled, with each column's mean, scale and length. It
-    is built from blocks of rows, because over many rows at once its rounding grows with their number."""
-    lengths = np.linalg.norm(x, axis=0)
-    lengths[lengths == 0] = 1
-    means = x.mean(axis=0)
+    is built from blocks of rows, because over many rows at once its rounding grows with their number. lengths: the
+    columns' before a transform made them, whose rounding they carry."""
+    lengths = np.linalg.norm(x, axis=0) if lengths is None else lengths
+    lengths = np.where(lengths == 0, 1, lengths)
+    means = mean(x, x[:, 0])
     means[0] = 0
-    rows, block = x - means, max(1024, 2 * x.shape[1])
+    rows, block = x - np.outer(x[:, 0], means), max(1024, 2 * x.shape[1])
     while len(rows) >= 2 * block:
         parts = np.array_split(rows, len(rows) // block)
         rows = np.vstack([np.linalg.qr(part, mode="r") for part in parts])
@@ -199,12 +203,13 @@ def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.
     return triangle / sizes, means, sizes, lengths
 
 
-def collinear_sets(exog: pd.DataFrame) -> list[list[str]]:
+def collinear_sets(exog: pd.DataFrame, lengths: np.ndarray | None = None) -> list[list[str]]:
     """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it. A
     term whose share of the relation is under COLLINEAR times the condition number the columns have but for the relation
-    can go unnamed, because rounding alone could give it that share, but the relation is found all the same."""
+    can go unnamed, because rounding alone could give it that share, but the relation is found all the same. lengths:
+    as standardized takes them."""
     x = exog.to_numpy()
-    triangle, means, sizes, lengths = standardized(x)
+    triangle, means, sizes, lengths = standardized(x, lengths)
 
     def independent(columns: list[int]) -> bool:
         singular = np.linalg.svd(triangle[:, columns], compute_uv=False)
@@ -232,6 +237,24 @@ def collinear_sets(exog: pd.DataFrame) -> list[list[str]]:
     involved = linked.diagonal()
     sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
     return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
+
+
+def collinear_within(exog: pd.DataFrame, units: np.ndarray) -> list[list[str]]:
+    """collinear_sets of the regressors' changes within a unit. A set of one, which the intercept joins, never changes
+    but by rounding."""
+    x = exog.assign(const=1.0)[["const", *exog.columns]]
+    changes = pd.DataFrame(within_units(x.to_numpy(), units, np.zeros(len(units))), x.index, x.columns)
+    return collinear_sets(changes.assign(const=1.0), np.linalg.norm(x, axis=0))
+
+
+def independent(terms: list[str], relations: Callable[[list[str]], list[list[str]]]) -> tuple[list[str], set[str]]:
+    """terms less the last of each set that relations finds among them, until it finds none, as Stata leaves them out;
+    and every term of those sets."""
+    involved = set()
+    while sets := relations(terms):
+        involved |= {term for found in sets for term in found}
+        terms = [term for term in terms if term not in {found[-1] for found in sets}]
+    return terms, involved
 
 
 def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
@@ -340,12 +363,13 @@ def interval(estimates: np.ndarray, ses: np.ndarray, df: int) -> np.ndarray:
 
 def _columns(fit: Ols) -> list[dict]:
     """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    own = np.eye(fit.x.shape[1])
+    estimates, ses, given = combined(fit, own)
     t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
-    rows = zip(given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
+    rows = zip(own, given, ses, t, two_sided(t, fit.df), interval(estimates, ses, fit.df), strict=True)
     return [
-        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit)}
-        for told, se, t, p, ci in rows
+        {"se": float(se), "t": float(t), "p": float(p), "ci": ci.tolist()} if told else {"unavailable": no_se(fit, row)}
+        for row, told, se, t, p, ci in rows
     ]
 
 
@@ -427,7 +451,7 @@ def extra_gap(
     held = zero_one(exog)
     if spec["estimator"]["kind"] == "fe":
         absent = frame.loc[exog.index, [v for v in product if v not in exog and v in frame]]
-        held += [v for v in zero_one(absent) if absent[v].groupby(f.sample.groups).nunique().max() == 1]
+        held += [v for v in zero_one(absent) if absent[v].groupby(f.sample.units).nunique().max() == 1]
     if not set(product) <= set(held):
         return None
     return {"term": focus, "of": product[1], "at": product[0]}
@@ -449,9 +473,10 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
         weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
-    _, (se,), (given,) = combined(fit, np.array([list(weights.values())]))
+    row = np.array(list(weights.values()))
+    _, (se,), (given,) = combined(fit, row[None])
     if not given:
-        return {"unavailable": no_se(fit)}
+        return {"unavailable": no_se(fit, row)}
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > _LARGEST_EXPONENT
     if too_large:

@@ -852,7 +852,8 @@ def test_an_overall_f_the_clusters_cant_give_is_left_out_and_the_model_still_est
     assert result["f"] == {
         "kind": "too-few-clusters",
         "unavailable": "There is no overall F under clustered SEs: some regressors vary in too few of the clusters for "
-        "all the slopes to be tested together, as when several dummies are 1 for the same few clusters only.",
+        "all the slopes to be tested together, as when a dummy is 1 for one cluster only, or several are 1 for the "
+        "same few.",
     }
     reference = native(panel.assign(**events), "lwage", [*events], "cluster", groups=panel.nr.to_numpy())
     for name, coef in coefs(result).items():

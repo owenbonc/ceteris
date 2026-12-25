@@ -10,7 +10,7 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from linearmodels.iv import IV2SLS
-from reference import close, native, printed
+from reference import PLAIN, close, native, printed
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
@@ -78,7 +78,7 @@ def allowed(*arguments, **keywords) -> dict:
 
 
 def ran(frame, spec, kind, **test) -> dict:
-    return iv.run_test(frame, spec, {"kind": kind, **test}, smaller=None)
+    return iv.run_test(frame, spec, {"kind": kind, **test}, smaller=None, **PLAIN)
 
 
 def by(frame) -> str:
@@ -371,15 +371,36 @@ def test_wald_tests_run_under_the_models_ses(mroz, se):
     close(linear["statistic"], t)
     close(linear["oneSidedP"], stats.t.sf(t, df))
     smaller = iv_spec(["educ"], PARENTS[::-1], se)
-    nested = iv.run_test(mroz, spec, {"kind": "nested", "against": {"runId": "r1", "spec": smaller}}, smaller=mroz)
+    nested = iv.run_test(
+        mroz, spec, {"kind": "nested", "against": {"runId": "r1", "spec": smaller}}, smaller=mroz, **PLAIN
+    )
     assert (nested["statistic"], nested["against"]) == (joint["statistic"], "r1")
+
+
+def test_a_coefficient_one_cluster_alone_identifies_keeps_its_estimate_and_has_no_clustered_se(mroz):
+    """A dummy only one cluster has, and an instrument that moves educ in that cluster only."""
+    rows = mroz.dropna(subset=["lwage"]).reset_index(drop=True)
+    rows["firm"] = rows.index % 40
+    here = rows.firm == 3
+    rows = rows.assign(here=here * 1.0, only=here * rows.motheduc, first=here * (rows.index < 200))
+    for regressors, instruments, lone, kept in [
+        (["educ", "first", *CONTROLS], PARENTS, "first", "educ"),
+        (["educ", "here"], ["only"], "educ", "here"),
+    ]:
+        answers = {
+            se: estimated(rows, iv_spec(regressors, instruments, se, by="firm"))["by"]
+            for se in ("classical", "cluster")
+        }
+        assert "one cluster alone" in answers["cluster"][lone]["unavailable"]
+        close(answers["cluster"][lone]["estimate"], answers["classical"][lone]["estimate"])
+        assert (kept == "educ") == ("se" in answers["cluster"][kept])
 
 
 def test_a_nested_test_refuses_an_instrument_whose_values_changed(mroz):
     against = {"runId": "r1", "spec": iv_spec(["educ"], PARENTS)}
     changed = mroz.assign(motheduc=mroz.motheduc + 1)
     spec = iv_spec(["educ", *CONTROLS], PARENTS)
-    error = refused(iv.run_test, mroz, spec, {"kind": "nested", "against": against}, smaller=changed)
+    error = refused(iv.run_test, mroz, spec, {"kind": "nested", "against": against}, smaller=changed, **PLAIN)
     assert "motheduc has different values in the two runs" in error.message
 
 

@@ -269,7 +269,7 @@ export class Bridge {
    */
   async #runTest(context: RunContext, test: TestRequest, listed: boolean): Promise<TestResult> {
     try {
-      return await this.#options.engine.request('runTest', { ...keyed(context), test });
+      return await this.#options.engine.request('runTest', { ...keyed(context), test, recipes: context.recipesNow });
     } catch (error) {
       if (refusedAs(error, 'no-test', ...(listed ? (['bad-request', 'nothing-to-compare'] as const) : []))) return { test: test.kind, unavailable: error.message };
       throw error;

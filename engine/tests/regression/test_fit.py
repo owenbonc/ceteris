@@ -27,6 +27,7 @@ from exact import (
     nearly_flat_designs,
     nearly_level_designs,
 )
+from reference import PLAIN
 from scipy import stats
 from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
@@ -73,7 +74,7 @@ def engine_answer(design: Design, se: str) -> tuple[dict, dict]:
     test = {"kind": "linear", "combination": [{"term": t, "weight": w} for t, w in parts], "value": value}
     model = spec(regressors, se)
     try:
-        linear = restriction_test(frame, model, test, small_sample=True)
+        linear = restriction_test(frame, model, test, small_sample=True, **PLAIN)
     except EngineError as refused:
         assert refused.kind == "no-test"
         linear = {"unavailable": refused.message}
@@ -270,7 +271,7 @@ def t_test(name: str, script: dict, frame: pd.DataFrame, term: str, weight: floa
     """The t test under HC1, with HC3's beside it, that weight times term's coefficient equals value."""
     if name == "engine":
         test = {"kind": "linear", "combination": [{"term": term, "weight": weight}], "value": value}
-        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True)
+        return restriction_test(frame, spec(["x0", "x1"], "HC1"), test, small_sample=True, **PLAIN)
     return script["linear"](script["fit"](frame, "y", ["x0", "x1"], "HC1", small_sample=True), [(term, weight)], value)
 
 

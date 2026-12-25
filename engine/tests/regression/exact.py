@@ -25,6 +25,7 @@ class Design(NamedTuple):
     spread: float  # the outcome's SD over the smallest residual SD a tested effect rests on
     keep: np.ndarray | None = None  # a panel model's, by the units in groups: 0 under fixed effects
     few: bool = False  # the tested effects are as many as the clusters whose rows alone identify them, or more
+    clusters: np.ndarray | None = None  # what a panel model's SEs are clustered by when it isn't the unit
 
     @property
     def condition(self) -> float:
@@ -92,6 +93,81 @@ def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
     return 1 - (int(y @ y) - b[:, 0] @ (x.T @ y)) / total if total else None
 
 
+def _ssr(y: np.ndarray, x: np.ndarray) -> Fraction:
+    """The residual sum of squares of fractions y on x, whose columns are independent."""
+    _, b = _solve(x.T @ x, (x.T @ y)[:, None])
+    residuals = y - x @ b[:, 0]
+    return residuals @ residuals
+
+
+def components(design: Design) -> tuple[float, float]:
+    """The variances of a panel design's row errors and of its units' own, as xtreg, re takes them by default. Every
+    regressor changes within the units, and between them."""
+    y, x = _exactly(design.y), _exactly(design.x)
+    counts = np.bincount(design.groups)
+    none = _exactly(np.zeros(len(y)))
+    row = _ssr(transformed(y[:, None], design.groups, none)[:, 0], transformed(x, design.groups, none))
+    row /= len(y) - len(counts) - x.shape[1]
+    averages = np.array(
+        [
+            [1, *(columns[design.groups == unit].sum() / int(count) for columns in (*x.T, y))]
+            for unit, count in enumerate(counts)
+        ],
+        dtype=object,
+    )
+    between = _ssr(averages[:, -1], averages[:, :-1]) / (len(counts) - x.shape[1] - 1)
+    return float(row), float(max(0, between - row * sum(Fraction(1, int(count)) for count in counts) / len(counts)))
+
+
+def _independent(x: np.ndarray) -> int:
+    """The rank of whole numbers or fractions."""
+    m, rank = [[Fraction(v) for v in row] for row in x], 0
+    for column in range(x.shape[1]):
+        lead = next((i for i in range(rank, len(m)) if m[i][column]), None)
+        if lead is None:
+            continue
+        m[rank], m[lead] = m[lead], m[rank]
+        for i in range(rank + 1, len(m)):
+            share = m[i][column] / m[rank][column]
+            m[i] = [v - share * w for v, w in zip(m[i], m[rank], strict=True)]
+        rank += 1
+    return rank
+
+
+def decided_by_one(design: Design) -> list[bool]:
+    """Whether some one cluster's rows alone identify each regressor's coefficient: without them it is a combination of
+    the others, the constant or the unit effects included."""
+    x = _exactly(np.column_stack([np.ones(len(design.y)), design.x]))
+    if design.keep is not None and not design.keep.any():
+        x = transformed(x, design.groups, _exactly(design.keep))[:, 1:]
+    slopes = range(x.shape[1] - design.x.shape[1], x.shape[1])
+    others = [x[design.groups != g] for g in np.unique(design.groups)]
+    ranks = [_independent(rows) for rows in others]
+    return [
+        any(_independent(np.delete(rows, j, axis=1)) == rank for rows, rank in zip(others, ranks, strict=True))
+        for j in slopes
+    ]
+
+
+def sparse_panel(seed: int, kind: str) -> Design:
+    """8 to 12 units over 3 to 5 periods, whose regressors are 0 but in a unit or two, a dummy or small whole numbers
+    there, beside one that varies everywhere."""
+    rng = np.random.default_rng(seed)
+    count, periods = int(rng.integers(8, 13)), int(rng.integers(3, 6))
+    units = np.repeat(np.arange(count), periods)
+    x = [rng.integers(-3, 4, len(units))]
+    for _ in range(int(rng.integers(1, 5))):
+        there = np.isin(units, rng.choice(count, int(rng.integers(1, 3)), replace=False))
+        x.append(np.where(there, rng.integers(0, int(rng.integers(2, 5)), len(units)), 0))
+    x = np.column_stack(x).astype(float)
+    if rng.random() < 0.5:
+        # The same model with the terms mixed, so that no column shows whose rows it rests on.
+        x = x @ (np.eye(x.shape[1]) + np.triu(rng.integers(0, 2, (x.shape[1],) * 2), 1))
+    y = x.sum(axis=1) + rng.normal(size=len(units))
+    keep = {"ols": None, "fe": np.zeros(len(units)), "re": np.full(len(units), 0.5)}[kind]
+    return Design("sparse", y, x, units, np.eye(x.shape[1] + 1)[1:], np.zeros(x.shape[1]), 1.0, keep)
+
+
 class Exact:
     """A design's exact fit, whose Wald F under each SE type f gives, and estimates and variances each restriction's
     own."""
@@ -119,7 +195,8 @@ class Exact:
         self.det = int(determinant)
         assert self.det, "the design is exactly collinear"
         adjugate = np.array([[int(v * self.det) for v in row] for row in inverse], dtype=object)
-        self.groups, self.x, self.y, self.inverse = design.groups, x, y[:, 0], inverse
+        self.groups = design.groups if design.clusters is None else design.clusters
+        self.x, self.y, self.inverse = x, y[:, 0], inverse
         self.units = np.array([Fraction(unit * scale) for scale in whole], dtype=object)
         self.n, self.k, self.q = *x.shape, len(r)
         self.left = self.n - self.k - absorbed  # the error variance's degrees of freedom

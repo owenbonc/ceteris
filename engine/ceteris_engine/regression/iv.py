@@ -63,7 +63,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     others = [name for name in regressors if name != endogenous]
     every = spec | {"regressors": [*regressors, *instruments]}
-    rows, lost = complete_rows(frame, every, spec.get("clusterBy"))
+    rows, lost = complete_rows(frame, every)
     exog = rows[regressors].astype(float)
     exog.insert(0, "const", 1.0)
     on = exog[["const", *others]].join(rows[instruments].astype(float))
@@ -163,18 +163,27 @@ def estimate(
     }
 
 
-def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller: pd.DataFrame | None) -> TestResult:
+def run_test(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    test: TestRequest,
+    *,
+    smaller: pd.DataFrame | None,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> TestResult:
     """A joint, linear, restrictions, nested, overid or endogeneity test on a 2SLS model, shaped as refine's are,
     without hc3; endogeneity has its classical F beside it. smaller: the frame of a nested test's other run, whose spec
     is in test["against"] and has spec's estimator and instruments; None for every other kind.
+    recipes and columns: as helper reads them.
     Raises EngineError("no-test"), saying why, when the data or the SE type can't give the test, and
     EngineError("bad-request") for a diagnostic P2.3 gives 2SLS no card for."""
-    kind, se = test["kind"], spec["se"]
+    kind, read = test["kind"], {"recipes": recipes, "columns": columns}
     if kind == "nested":
         against = test["against"]
-        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"])
+        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"], **read)
     if kind in ("joint", "linear", "restrictions"):
-        return test_of(_fitted(frame, spec), se, test)
+        return test_of(_fitted(frame, spec), frame, spec, test, **read)
     if kind == "overid":
         return _overid(frame, spec)
     if kind == "endogeneity":

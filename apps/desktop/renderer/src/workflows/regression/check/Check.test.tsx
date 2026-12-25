@@ -107,7 +107,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       return {
         estimator: kind,
         ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
-        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit, singletons: 0, absorbed: 545, unitShare: 0.5 } }),
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit, belowMost: 0, singletons: 0, absorbed: 545, unitShare: 0.5 } }),
         n,
         df: n - coefs.length,
         rowsLost: {},
