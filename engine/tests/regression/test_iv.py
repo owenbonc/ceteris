@@ -695,12 +695,15 @@ def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not
 
 
 def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
-    """Whatever order its codes are in, one band alone, with a group of one value, with some of it missing, and beside
-    a log of what it bands."""
+    """Whatever order its codes are in, one band alone, two bands apart, with a group of one value, with some of it
+    missing, and beside a log of what it bands."""
     frame = mroz.assign(band=mroz.hours // 500, middle=mroz.hours.between(1000, 1999) * 1.0)
+    frame["apart"] = (mroz.hours.between(500, 999) | mroz.hours.between(1500, 1999)) * 1.0
     frame = frame.assign(shuffled=frame.band * 3 % 11, some=frame.band.where(mroz.index % 7 > 0))
     frame["quarter"] = pd.qcut(mroz.wage, 4, labels=False)
-    bands = [("hours", name) for name in ("band", "shuffled", "middle", "some", "inlf")] + [("lwage", "quarter")]
+    bands = [("hours", name) for name in ("band", "shuffled", "middle", "apart", "some", "inlf")] + [
+        ("lwage", "quarter")
+    ]
     for outcome, name in bands:
         for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
             error = refused(estimated, frame, spec | {"outcome": outcome}, recorded=RECORDED)
@@ -727,6 +730,18 @@ def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "control": control, "rare": rare})
     for name in ("control", "rare"):
         assert allowed(frame, iv_spec(["x", name], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+def test_a_control_that_nearly_sorts_the_outcome_is_no_band_of_it():
+    """A treatment worth five times the noise, whose rows overlap the others' at one place in the outcome's order."""
+    rng = np.random.default_rng(6)
+    treated = np.repeat([0.0, 1.0], 100)
+    y = np.sort(rng.normal(size=200)) + 5 * treated
+    y[99], y[100] = y[100], y[99]
+    z, noise = rng.normal(size=(2, 200))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "treated": treated})
+    spec = iv_spec(["x", "treated"], ["z"], endogenous="x", outcome="y")
+    assert allowed(frame, spec, "x", {}, [])["n"] == 200
 
 
 def test_an_offer_whose_outcome_is_0_without_it_and_for_some_with_it_stays_an_instrument_in_a_file_sorted_by_it():
