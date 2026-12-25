@@ -364,6 +364,14 @@ def test_cluster_robust_ses_with_no_more_clusters_than_slopes_are_refused_with_b
     )
 
 
+def test_cluster_robust_ses_with_as_many_clusters_as_slopes_are_refused(wage):
+    frame = wage.assign(eighth=np.arange(len(wage)) % 8)
+    assert refusal(frame, spec("cluster", clusterBy="eighth"), "marrfem") == (
+        "Cluster-robust SEs need more clusters than slopes: eighth has 8 here and the model has 8. Cluster by a column "
+        "with more groups or pick another SE type."
+    )
+
+
 @pytest.mark.parametrize("restated", ["lwage", "lwage100"])
 def test_a_regressor_that_restates_the_outcome_is_refused(wage, restated):
     frame = wage.assign(lwage100=wage.lwage * 100)
@@ -396,6 +404,14 @@ def test_an_outcome_restated_in_single_precision_is_refused_and_one_nearly_expla
     # What wage leaves unexplained is the noise.
     reference = native(wage.assign(noise=5e-6 * noise), "noise", ["wage"], "HC1")
     assert coefs(result)["wage"]["se"] == pytest.approx(reference.bse["wage"], rel=1e-6)
+
+
+def test_an_outcome_explained_but_for_under_1e_12_of_its_variation_is_refused(wage):
+    near = wage.assign(near=wage.wage + 2e-6 * np.random.default_rng(1).normal(size=len(wage)))
+    fitted = native(near, "near", ["wage"], "HC1")
+    assert 1e-13 < fitted.ssr / fitted.centered_tss < 1e-12
+    model = {"outcome": "near", "regressors": ["wage"], "se": "HC1"}
+    assert str(refusal(near, model, "wage")).startswith("The regressors fit near exactly")
 
 
 def test_a_row_of_leverage_just_under_1_leaves_its_slope_estimated():
