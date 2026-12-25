@@ -911,7 +911,7 @@ def test_long_whole_numbers_that_may_not_be_the_apps_stop_only_the_step_or_run_t
     uses = [
         (spec | {"se": "cluster", "clusterBy": "home"}, []),
         (spec | {"se": "HC1"}, [block("dropDuplicates")]),
-        (spec | {"se": "HC1"}, [block("dropMissing", columns=["home"])]),
+        (spec | {"se": "HC1"}, [block("dropMissing", columns=["age", "home"])]),
     ]
     for use, clean in uses:
         f.run(thread, "age", use, clean=clean)

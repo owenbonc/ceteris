@@ -80,9 +80,7 @@ program ceteris_numbers
                 generate double ceteris_number = real(ceteris_plain)
                 assert !missing(ceteris_number) if `column' != ""
                 generate byte ceteris_whole = ustrregexm(ceteris_plain, "^[+-]?[0-9]+$$")
-                * A whole number in an Excel cell is whole however it is written here.
-                quietly count if ceteris_whole == 0 & ///
-                    !(ustrregexm(ceteris_plain, "$cell") & ceteris_number == floor(ceteris_number))
+                quietly count if ceteris_whole == 0
                 local others = r(N)
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^53
                 local long = r(N)
@@ -177,7 +175,7 @@ def export_stata(project: Project) -> str:
     """A do-file for Stata 17 that rebuilds each run's pipeline and terms from their snapshots and estimates and tests
     every run, in the order they were made."""
     title = _note(f"Ceteris do-file for the project {project['name']}.")
-    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, cell=_NUMBER_CELL)]
+    parts = [_PRELUDE.substitute(title=title, blank=_BLANK)]
     threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
     built = None
