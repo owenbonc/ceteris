@@ -10,7 +10,7 @@ from io import BytesIO
 import numpy as np
 import pandas as pd
 import pytest
-from regression.reference import EXAMPLE_76
+from regression.reference import EXAMPLE_76, panel_spec
 from stata import Stata, StataError
 from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, synthetic
 from test_io import XLS, xlsx
@@ -932,6 +932,23 @@ def test_text_in_a_dta_file_reads_as_the_app_reads_it_in_old_and_new_files(tmp_p
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec, clean=clean, terms=terms)
     _, stata = check(f)
     assert set(stata.data.town) == {"Århus", "Oslo"}
+
+
+def test_a_fixed_or_random_effects_run_is_left_out_with_its_reason_and_the_runs_around_it_stay(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wagepan"), {"column": "union"}, small_sample=False)
+    pooled = {"outcome": "lwage", "regressors": ["union"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    f.run(thread, "union", pooled)
+    f.run(thread, "union", panel_spec("fe", ["union"]))
+    f.run(thread, "union", panel_spec("re", ["union"]), tests=[{"kind": "hausman", "time": "year"}])
+    f.run(thread, "union", pooled | {"se": "HC2"})
+    script = export_stata(f.project)
+    assert script.count("* This run isn't in the do-file: ") == 2
+    for number, words in ((2, "fixed effects by nr"), (3, "random effects by nr")):
+        assert body(script, number) == []
+        assert f"* This run isn't in the do-file: it has {words}, which the do-file doesn't estimate yet." in script
+    stata = Stata(f.folder).run(script)
+    assert list(stata.runs) == [1, 2, 3, 4] and [bool(stata.runs[n]) for n in stata.runs] == [True, False, False, True]
 
 
 def test_a_run_after_one_left_out_on_another_dataset_rebuilds_its_data(tmp_path):

@@ -259,16 +259,25 @@ def export_stata(project: Project) -> str:
         parts.append("\n".join(_heading(number, run, position, thread)))
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
-        if key != built:
-            try:
+        try:
+            _estimated(run["spec"])
+            if key != built:
                 clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))
-            except _CannotWrite as reason:
-                parts.append(_note(f"This run isn't in the do-file: {reason}"))
-                continue
-            built = key
+                built = key
+        except _CannotWrite as reason:
+            parts.append(_note(f"This run isn't in the do-file: {reason}"))
+            continue
         parts.append("\n".join(_run(run, data.names, thread["smallSample"])))
     return "\n".join(parts) + "\n"
+
+
+def _estimated(spec: dict[str, Any]) -> None:
+    """Refuses a model that isn't one of regress's: its line would give pooled OLS under the run's name."""
+    estimator = spec["estimator"]
+    if estimator["kind"] != "ols":
+        name = {"fe": "fixed", "re": "random"}[estimator["kind"]]
+        raise _CannotWrite(f"it has {name} effects by {estimator['unit']}, which the do-file doesn't estimate yet.")
 
 
 def _note(text: str) -> str:
