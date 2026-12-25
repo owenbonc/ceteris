@@ -211,14 +211,14 @@ function Ask({ saved, id, label }: { saved: Saved; id: string; label: string }) 
   return <Question label={label} value={answerOf(saved, id)} options={[...YES_NO]} onChange={(next) => { saved.save({ answers: { [id]: next } }); }} />;
 }
 
-/** FE.1: the plot of the transformed model, then whether the effect could bend or differ. */
-export function UnitEffectShape({ saved, evidence: { view, diagnose, focus }, precision }: { saved: Saved; evidence: Evidence; precision: Precision }) {
+/** FE.1 and 2SLS.1, whose shape no test here checks: the residual plot, then whether the effect could bend or differ. */
+export function UntestedShape({ saved, evidence: { view, diagnose, focus }, precision, transformed }: { saved: Saved; evidence: Evidence; precision: Precision; transformed: boolean }) {
   const bends = answerOf(saved, 'bends');
   const differs = answerOf(saved, 'differs');
   const missing = [bends === 'yes' && 'a square or a log', differs === 'yes' && 'an interaction'].filter((what) => what !== false);
   return (
     <>
-      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label="Scatter of the transformed model's residuals against its fitted values, with a dashed line at zero." /> : <Waiting />)}
+      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <Waiting />)}
       <div className="duo">
         <Ask saved={saved} id="bends" label={`Could the effect of ${focus} bend?`} />
         <Ask saved={saved} id="differs" label="Could it differ between groups?" />

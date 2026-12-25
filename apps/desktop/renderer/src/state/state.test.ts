@@ -381,7 +381,7 @@ async function ready() {
   return threadId;
 }
 /** No others on the estimand's page (5.4). */
-const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
+const confirm = (threadId: string) => store.actions.setCard(threadId, () => confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
 
@@ -1651,7 +1651,7 @@ describe('log first', () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const release = main.hold('project:write', () => true);
-    const carded = store.actions.setCard(threadId, { card: 'ovb', status: 'not-checked', answers: {} });
+    const carded = store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'not-checked', answers: {} }));
     await vi.waitFor(() => {
       expect(main.sent('project:write').some((input) => (input.project as Project).threads[0]?.cards.length === 1)).toBe(true);
     });
@@ -2465,7 +2465,7 @@ describe('saving and reopening', () => {
     expect(session().project.id).not.toBe(first.project.id);
     expect(session().path).not.toBe(first.path);
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
-    await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
+    await store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'reasoned', answers: {} }));
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
 

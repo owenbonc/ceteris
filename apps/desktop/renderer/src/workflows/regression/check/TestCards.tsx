@@ -62,10 +62,10 @@ function ExpandedReadings({ card, tests }: { card: AnyCardId; tests: Tests }) {
   );
 }
 
-/** The statistic as it is written: F with its degrees of freedom for RESET and the robust Hausman test, chi-squared for the LM tests and Jarque-Bera. */
+/** The statistic as it is written: F with its degrees of freedom for RESET, the robust Hausman test and the endogeneity test, chi-squared for the LM tests and Jarque-Bera. */
 export function written(view: Answered, statistic: number, value: (x: number) => string): string {
   const df = (view.df ?? []).map((d) => formatCount(d)).join(', ');
-  const name = view.test === 'reset' || view.test === 'hausman' ? 'F' : 'χ²';
+  const name = ['reset', 'hausman', 'endogeneity'].includes(view.test) ? 'F' : 'χ²';
   return `${name}${df ? `(${df})` : ''} = ${value(statistic)}`;
 }
 

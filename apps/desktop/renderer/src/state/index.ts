@@ -1142,7 +1142,9 @@ export const actions = {
 
   noteRun: (runId: string, note: string): Promise<void> => edit((project) => domain.noteRun(project, { runId, note })),
 
-  setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
+  /** change: from the cards as they are once every edit before it is in, so two quick answers never undo each other. */
+  setCard: (threadId: string, change: (cards: CardState[]) => CardState): Promise<void> =>
+    edit((project) => domain.setCard(project, { threadId, card: change(domain.threadOf(project, threadId).cards) })),
 
   /**
    * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why

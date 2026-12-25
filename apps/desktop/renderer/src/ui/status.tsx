@@ -3,7 +3,7 @@ import type { CardState } from '@ceteris/contracts';
 import { Tip } from './buttons';
 import { Icon, type IconName } from './icons';
 
-/** handled: on fixed and random effects, the SEs clustered by unit allow for a failure, which nothing has tested (P2.2). */
+/** handled: the model's SEs allow for a failure, which nothing has tested (P2.2, P2.3). */
 export type Status = CardState['status'] | 'handled';
 
 export const STATUS: Record<Status, { icon: IconName; label: string }> = {
@@ -26,7 +26,7 @@ export function StatusSymbol({ status }: { status: Status }) {
   );
 }
 
-/** The legend on Check and in Help. handled: with the status only fixed and random effects models have. */
+/** The legend on Check and in Help. handled: with the status OLS models never have. */
 export function StatusLegend({ handled = false }: { handled?: boolean }) {
   return (
     <ul className="legend" aria-label="Assumption statuses">

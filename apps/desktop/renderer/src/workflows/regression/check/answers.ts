@@ -10,11 +10,31 @@ export function debatableOf({ debatable }: CardState['answers']): VariableRef[] 
   return parsed.success ? parsed.data : [];
 }
 
-/** Those marked in the card the model's estimator asks: fixed and random effects have their own (P2.2). */
-export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, estimator === 'ols' ? 'mlr4-bad' : 'fe4-bad'));
+const said = z.enum(['yes', 'no', 'unsure']);
+const instrumentAnswer = z.object({
+  instrument: variableRef,
+  /** The regressor it stands in for: the questions name both. */
+  endogenous: variableRef,
+  only: said.optional(),
+  onlyWhy: z.string().optional(),
+  unrelated: said.optional(),
+  unrelatedWhy: z.string().optional(),
+  reasoned: z.boolean(),
+});
+/** What the 2SLS.4 card holds of one instrument (P2.3). */
+export type InstrumentAnswer = z.infer<typeof instrumentAnswer>;
 
-/** The grouping column the MLR.2 card names (5.6), or null when it names none. */
-export function groupingColumn(cards: CardState[]): string | null {
-  const { groups } = answersOf(cards, 'mlr2');
+/** Every instrument the estimand's 2SLS.4 card was answered for, those no longer in the model too. */
+export function instrumentAnswers(cards: CardState[]): InstrumentAnswer[] {
+  const parsed = z.array(instrumentAnswer).safeParse(answersOf(cards, 'iv4').instruments);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Those marked in the card the model's estimator asks: fixed and random effects have their own (P2.2). 2SLS asks none, so what was answered under OLS stands. */
+export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, estimator === 'fe' || estimator === 're' ? 'fe4-bad' : 'mlr4-bad'));
+
+/** The grouping column the random sampling card of the model's estimator names (5.6), or null when it names none. */
+export function groupingColumn(cards: CardState[], estimator: Estimator['kind']): string | null {
+  const { groups } = answersOf(cards, estimator === '2sls' ? 'iv2' : 'mlr2');
   return typeof groups === 'string' && groups !== '' ? groups : null;
 }

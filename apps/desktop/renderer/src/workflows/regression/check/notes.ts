@@ -3,7 +3,7 @@
 import type { SeType } from '@ceteris/contracts';
 import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
-import type { CardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
+import type { CardId, IvCardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
 
 type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
@@ -170,6 +170,36 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
           're4-unit': [['Why it matters', `Random effects compares units with each other too, so anything fixed about ${oneUnit} that is related to a regressor biases it.`]],
         } satisfies Partial<Record<PanelReasoningId, Note[]>>
       )[tab as 'fe4-omitted'];
+  }
+}
+
+/** The notes beside a 2SLS model's card (P2.3). */
+export function ivNotes(card: IvCardId, { focus, outcome, endogenous }: Names & { endogenous: string }): Note[] {
+  switch (card) {
+    case 'iv1':
+      return [
+        ['What it assumes', 'The outcome is a sum of your terms, each times a coefficient, plus an error, as in OLS.'],
+        ['No RESET', "It isn't established for 2SLS, so nothing here tests the shape. Its best status is reasoned through."],
+      ];
+    case 'iv2':
+      return cardNotes('mlr2', 'mlr4-omitted', { focus, outcome });
+    case 'iv3':
+      return [
+        ['What it assumes', `Once the other regressors are held fixed, the instruments still move ${endogenous}. This is the one part of a good instrument the data can show.`],
+        ['Why 10', `With weak instruments 2SLS leans toward OLS's estimate and its standard error is too small, even with many rows. An F of 10 keeps that lean small.`],
+      ];
+    case 'iv4':
+      return [
+        ['Two questions', `An instrument has to reach ${outcome} only through ${endogenous}, and be unrelated to everything else that drives ${outcome}. A parent's schooling fails the first if educated parents also help their children find better jobs.`],
+        ['What the test can say', `Each instrument alone gives an estimate. The overidentification test asks whether they agree. Two that are wrong in the same way agree too, so agreement is never proof.`],
+      ];
+    case 'iv5':
+      return [['What it assumes', 'The unexplained part of the outcome varies by the same amount at every level of the instruments. Robust SEs allow for a failure.']];
+    case 'endogeneity':
+      return [
+        ['What it compares', `If nothing left out drives both ${endogenous} and ${outcome}, OLS and 2SLS estimate the same thing and OLS is more precise. The test adds the first stage's residual to the OLS equation and asks whether it matters.`],
+        ['Before the lock', 'It shows as an F and a p value: whether the estimates differ, never either one or its sign.'],
+      ];
   }
 }
 

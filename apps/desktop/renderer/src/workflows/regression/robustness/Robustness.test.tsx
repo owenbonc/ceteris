@@ -270,7 +270,7 @@ describe('Robustness', () => {
     view.unmount();
     // An emptied grouping answer names no column.
     const fail = vi.spyOn(kit.store.actions, 'fail');
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: '' } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: '' } }));
     const emptied = await filled(threadId, 5);
     await waitFor(() => {
       expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
@@ -281,8 +281,8 @@ describe('Robustness', () => {
     expect(fail).not.toHaveBeenCalled();
     emptied.unmount();
 
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
-    await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } }));
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } }));
     await filled(threadId, 7);
     expect(rowText(/^SE: clustered by female/)).toContain('0.432');
     expect(rowText(/^Without tenure/)).toContain('−0.123');

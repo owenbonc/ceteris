@@ -102,3 +102,64 @@ test('the estimate is 2SLS, with educ’s result hidden (P2-15)', async () => {
   await expect(page.locator('body')).not.toContainText('0.061');
   await shoot('2-results');
 });
+
+const card = (name: RegExp) => page.getByRole('region', { name });
+
+test('the first stage shows beside the results before the lock, and nothing of the reduced form does (P2-16)', async () => {
+  const first = card(/^First stage · F = 49\.53$/);
+  await expect(first).toContainText('Do the instruments move educ? motheduc and fatheduc together');
+  await expect(first).toContainText('F(2, 423) = 49.53');
+  await expect(first).toContainText('F(2, 423) = 55.40');
+  await expect(first).toContainText('Partial R-squared0.2076');
+  await expect(page.getByText('Reduced form')).toHaveCount(0);
+  await first.scrollIntoViewIfNeeded();
+  await shoot('2-first-stage');
+  // The whole header folds it.
+  await first.locator('.card-head').click({ position: { x: 60, y: 20 } });
+  await expect(first.getByRole('table')).toHaveCount(0);
+  await first.locator('.card-head').click({ position: { x: 60, y: 20 } });
+  await expect(first.getByRole('table').first()).toBeVisible();
+});
+
+const item = (name: RegExp) => page.locator('.check-item').filter({ hasText: name });
+const peek = () => page.locator('.check-peek');
+
+test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => {
+  await press('Next: Check');
+  await expect(item(/^2SLS\.3/)).toContainText('First-stage F 49.53', { timeout: 60_000 });
+  await expect(item(/^OLS or 2SLS/)).toContainText('No evidence they differ', { timeout: 60_000 });
+  await expect(item(/^2SLS\.4/)).toContainText('0 of 2 reasoned');
+  await expect(page.locator('.check-list')).not.toContainText('MLR');
+  await expect(page.locator('.check-list')).not.toContainText("didn't finish");
+  await shoot('3-list');
+  await item(/^OLS or 2SLS/).click();
+  await expect(peek()).toContainText('F(1, 423) = 2.55');
+  await expect(peek()).toContainText('0.111');
+  await expect(peek()).toContainText('F(1, 423) = 2.79');
+  await shoot('3-endogeneity');
+  for (let i = 0; i < 2; i++) await page.keyboard.press('ArrowDown');
+  await expect(peek()).toContainText('Strong enough by the rule of thumb of 10. The instruments move educ.');
+  await shoot('3-relevance');
+  await page.keyboard.press('ArrowDown');
+  await expect(peek()).toContainText('χ²(1) = 0.44');
+  await expect(peek()).toContainText('0.505');
+  await shoot('3-exclusion');
+  await peek().getByRole('radiogroup', { name: 'Does motheduc affect lwage only through educ?' }).getByRole('radio', { name: 'Unsure' }).click();
+  await press('Mark as reasoned through');
+  await expect(item(/^2SLS\.4/)).toContainText('2 of 2 reasoned');
+  await page.keyboard.press('Escape');
+});
+
+test('the lock names the open cards, and Result shows the first stage and the reduced form under the table', async () => {
+  await press('Lock and see result');
+  await expect(page.getByRole('alertdialog')).toContainText('2SLS.1 Linear in parameters');
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.result-headline')).toHaveText('+6.33% wage per one more educ · not significant at 5% (p = 0.066)', { timeout: 60_000 });
+  await expect(page.locator('.result-spec')).toContainText('lwage on educ, exper, expersq · instruments: motheduc, fatheduc');
+  await expect(page.locator('.result-spec .chip')).toHaveText(['2SLS', 'HC1', 'Pre-specified']);
+  await shoot('4-result');
+  await expect(card(/^First stage · F = 49\.53$/).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeVisible();
+  await expect(card(/^Reduced form · F = \d+\.\d\d$/)).toBeVisible();
+  await card(/^First stage/).getByText('Partial R-squared').scrollIntoViewIfNeeded();
+  await shoot('4-stages');
+});

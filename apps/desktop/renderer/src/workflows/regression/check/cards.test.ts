@@ -10,8 +10,12 @@ import {
   DIAGNOSTICS,
   firstLook,
   hausmanVerdict,
+  IV_GROUPS,
+  ivCardStatus,
+  ivTests,
   labelIfLocked,
   openCards,
+  openIvCards,
   openPanelCards,
   ORDER,
   PANEL_CARDS,
@@ -23,6 +27,7 @@ import {
   verdictsOf,
   type CardId,
   type Diagnosed,
+  type IvContext,
   type PanelCardId,
   type PanelContext,
   type PanelKind,
@@ -302,6 +307,60 @@ describe('the cards a lock leaves open', () => {
   test('a Hausman card with nothing to compare is not left open: no reasoning could close it', () => {
     expect(openPanelCards(panelContext({ jarqueBera: false, hausman: 'nothing-to-compare' }))).not.toContain('hausman');
     expect(openPanelCards(panelContext({ jarqueBera: false }))).toContain('hausman');
+  });
+});
+
+describe('a 2SLS model’s cards (P2.3)', () => {
+  const iv = (change: Partial<IvContext> = {}): IvContext => ({ cards: [], se: 'HC1', estimated: true, weak: false, reasoned: [false, false], overid: false, endogeneity: false, ...change });
+
+  test('they sit in Wooldridge’s groups, and one instrument asks for no overidentification test', () => {
+    expect(IV_GROUPS.map((g) => [g.name, g.cards])).toEqual([
+      ['Specification', ['iv1', 'endogeneity']],
+      ['Sample', ['iv2']],
+      ['Exogeneity', ['iv3', 'iv4']],
+      ['Inference', ['iv5']],
+    ]);
+    expect(ivTests(1)).toEqual(['endogeneity']);
+    expect(ivTests(2)).toEqual(['overid', 'endogeneity']);
+  });
+
+  test('rule 7: 2SLS.1, 2SLS.2 and 2SLS.4 never look fine, whatever is stored and whatever the tests found', () => {
+    for (const card of ['iv1', 'iv2', 'iv4'] as const)
+      for (const status of ['looks-fine', 'reasoned', 'cant-test'] as const)
+        for (const overid of [false, true, 'cant-test', undefined] as const)
+          for (const reasoned of [[true, true], [false, true], [true], [false]])
+            expect(ivCardStatus(card, iv({ cards: [{ card, status, answers: {} }], overid, reasoned }))).not.toBe('looks-fine');
+  });
+
+  test('2SLS.3 follows the engine’s word on weakness, and can’t be tested without an F', () => {
+    expect(ivCardStatus('iv3', iv())).toBe('looks-fine');
+    expect(ivCardStatus('iv3', iv({ weak: true }))).toBe('violated');
+    expect(ivCardStatus('iv3', iv({ weak: undefined }))).toBe('cant-test');
+    expect(ivCardStatus('iv3', iv({ estimated: false, weak: undefined }))).toBe('not-checked');
+  });
+
+  test('2SLS.4 needs every instrument’s mark; a rejection is violated whatever was marked, and a waiting test isn’t passed over', () => {
+    expect(ivCardStatus('iv4', iv({ reasoned: [true, false] }))).toBe('cant-test');
+    expect(ivCardStatus('iv4', iv({ reasoned: [true, true] }))).toBe('reasoned');
+    expect(ivCardStatus('iv4', iv({ reasoned: [true, true], overid: 'cant-test' }))).toBe('reasoned');
+    expect(ivCardStatus('iv4', iv({ reasoned: [true, true], overid: undefined }))).toBe('not-checked');
+    expect(ivCardStatus('iv4', iv({ reasoned: [true], overid: undefined }))).toBe('reasoned');
+    expect(ivCardStatus('iv4', iv({ reasoned: [true, true], overid: true }))).toBe('violated');
+  });
+
+  test('OLS or 2SLS is never violated, and 2SLS.5 is handled except under classical SEs', () => {
+    for (const endogeneity of [true, false]) expect(ivCardStatus('endogeneity', iv({ endogeneity }))).toBe('looks-fine');
+    expect(ivCardStatus('endogeneity', iv({ endogeneity: 'cant-test' }))).toBe('cant-test');
+    expect(ivCardStatus('endogeneity', iv({ endogeneity: undefined }))).toBe('not-checked');
+    expect(ivCardStatus('iv5', iv())).toBe('handled');
+    expect(ivCardStatus('iv5', iv({ se: 'cluster' }))).toBe('handled');
+    expect(ivCardStatus('iv5', iv({ se: 'classical' }))).toBe('not-checked');
+  });
+
+  test('a lock leaves open what isn’t checked or reasoned through, the instruments a test rejects among them until they are marked', () => {
+    expect(openIvCards(iv())).toEqual(['iv1', 'iv2', 'iv4']);
+    expect(openIvCards(iv({ overid: true, weak: true, se: 'classical' }))).toEqual(['iv1', 'iv2', 'iv4', 'iv5']);
+    expect(openIvCards(iv({ overid: true, reasoned: [true, true] }))).toEqual(['iv1', 'iv2']);
   });
 });
 
