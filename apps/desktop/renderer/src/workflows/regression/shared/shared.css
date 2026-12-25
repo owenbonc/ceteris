@@ -505,7 +505,7 @@
   inset: 0;
 }
 /* Shrinking on a press would pull the target from under the pointer. */
-.stage .panel-fold:active {
+.card.stage .panel-fold:active {
   scale: none;
 }
 .stage .card-actions > :not(.panel-fold) {
@@ -533,6 +533,9 @@
 @container (max-width: 360px) {
   .stage-table .res-table :is(td, th):first-child {
     min-width: 64px;
+  }
+  .stage-strength .tl-stats :is(th, td) {
+    padding-right: 0;
   }
   .stage-strength .tl-stats :is(th, td):not(:first-child) {
     padding-left: var(--space-3);

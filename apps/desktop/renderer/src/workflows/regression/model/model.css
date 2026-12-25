@@ -483,8 +483,10 @@
 .model-results:has(.stage) {
   flex: none;
 }
-.model-results:has(.stage):not([data-stacked]) {
-  align-items: flex-start;
+@container not (max-width: 860px) {
+  .model-results:has(.stage):not([data-stacked]) {
+    align-items: flex-start;
+  }
 }
 .model-results:has(.stage) > :first-child {
   height: auto;

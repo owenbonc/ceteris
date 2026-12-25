@@ -18,6 +18,15 @@ async function shoot(name: string) {
     await page.waitForTimeout(300);
     await page.screenshot({ path: path.join(shots, `iv-${name}-${String(width)}.png`) });
     expect(await page.evaluate<number>('document.documentElement.scrollWidth - innerWidth')).toBeLessThanOrEqual(0);
+    // Each stage's tables stay inside its card, which under the results is as wide as they are.
+    expect(await page.evaluate<string[]>(`[...document.querySelectorAll('.stage')].flatMap((stage) => {
+      const edge = stage.getBoundingClientRect().right - 17;
+      return [...stage.querySelectorAll('table')].filter((table) => table.getBoundingClientRect().right > edge).map((table) => table.textContent);
+    })`)).toEqual([]);
+    expect(await page.evaluate<boolean>(`(() => {
+      const [results, side] = document.querySelector('.model-results')?.children ?? [];
+      return !side || side.offsetTop === results.offsetTop || side.offsetWidth === results.offsetWidth;
+    })()`)).toBe(true);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 }
