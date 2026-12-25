@@ -94,11 +94,11 @@ const Plus = () => (
   </span>
 );
 
-function GroupChip({ group, open, onToggle, count }: { group: Group; open: boolean; onToggle: () => void; count?: number }) {
+function GroupChip({ group, names, open, onToggle, count }: { group: Group; names: string[]; open: boolean; onToggle: () => void; count?: number }) {
   return (
-    <button type="button" className="chip chip-button chip-choice eq-group" data-checked={open || undefined} aria-expanded={open} onClick={onToggle}>
-      <span className="nm">{group.label}</span>
-      <span className="muted tn">{count ?? group.terms.length}</span>
+    <button type="button" className="chip chip-button chip-choice eq-group" data-checked={open || undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
+      <Cut className="nm" name={group.label} among={names} />
+      {count !== undefined && <span className="muted tn">{count}</span>}
       <Icon name={open ? 'chevu' : 'chevd'} small />
     </button>
   );
@@ -108,6 +108,7 @@ export function Equation(props: EquationProps) {
   const { outcome, terms, recipes, focusTerms } = props;
   const { pinned, groups } = groupsOf(terms, recipes, focusTerms);
   const names = [outcome, ...terms];
+  const labels = [outcome, ...pinned, ...groups.map((g) => g.label)];
   const flat = terms.filter((t) => !focusTerms.has(t));
   const [layout, setLayout] = useState<Fold>({ kind: 'flat', scale: 1 });
   const [open, setOpen] = useState<string[]>([]);
@@ -203,8 +204,9 @@ export function Equation(props: EquationProps) {
                 <Plus />
                 <GroupChip
                   group={group}
+                  names={labels}
                   open={open.includes(group.id)}
-                  count={group.id === 'more' ? folded.length : undefined}
+                  count={group === more ? undefined : group.terms.length}
                   onToggle={() => {
                     toggle(group.id);
                   }}
@@ -248,7 +250,7 @@ export function Equation(props: EquationProps) {
             <span key={group.id} data-m="group" className="eq-item">
               <Plus />
               <span className="chip eq-group">
-                <span className="nm">{group.label}</span>
+                <Cut className="nm" name={group.label} among={labels} />
                 <span className="tn">{group.terms.length}</span>
                 <Icon name="chevd" small />
               </span>
