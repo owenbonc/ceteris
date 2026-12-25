@@ -760,14 +760,14 @@ def test_a_column_keeps_the_type_the_file_gives_it_whatever_the_user_calls_it(tm
             "se": "cluster",
             "clusterBy": "firm",
         },
-        terms=[dummies(["code"], [0], two=[2]), dummies(["answer"], ["."], none=["None"]) | {"id": "e"}],
+        terms=[dummies(["code"], ["00"], two=["02"]), dummies(["answer"], ["."], none=["None"]) | {"id": "e"}],
     )
     for column in f.project["datasets"][0]["meta"]["columns"]:
         if column["name"] in {"code", "firm", "union"}:
             column["kind"] = "categorical"
     _, stata = check(f)
     loaded = stata.frames["dataset_1"].data
-    assert {name for name in loaded if loaded[name].dtype == object} == {"sales", "region", "answer"}
+    assert {name for name in loaded if loaded[name].dtype == object} == {"sales", "region", "answer", "code"}
     assert set(loaded.union) == {0, 1}
 
 
@@ -954,11 +954,10 @@ def test_a_step_that_is_off_or_marks_a_number_doesnt_change_how_an_excel_column_
     [
         ([True, "False", "True"], "False"),
         ([False, "true"], "true"),
-        ([20000000000000000000, 1, 2, 3, 4, 5], "3"),
         ([date(2020, 1, 2), 1, 2, 3], "2020-01-02"),
         ([date(2020, 1, 2), 1, 2, "03"], "2020-01-02"),
     ],
-    ids=["true cells and text", "a false cell and text", "past 2^64", "a date among numbers", "and among their text"],
+    ids=["true cells and text", "a false cell and text", "a date among numbers", "and among their text"],
 )
 def test_excel_cells_the_app_reads_as_text_and_stata_as_numbers_stop_a_comparison(tmp_path, cells, marked):
     clean = [block("markMissing", columns=["x"], values=[marked]), block("dropMissing", columns=["x"])]
@@ -1037,7 +1036,9 @@ def test_a_column_loads_with_the_type_and_the_different_values_it_has_in_the_app
         assert pd.factorize(there)[0].tolist() == pd.factorize(app)[0].tolist()
     if not unsure:
         assert (
-            there.tolist() == pytest.approx(app.tolist(), nan_ok=True) if there.dtype == float else (there == app).all()
+            there.tolist() == pytest.approx(app.tolist(), nan_ok=True)
+            if there.dtype == float
+            else (there == app)[app.notna()].all()
         )
 
 
@@ -1303,7 +1304,31 @@ def test_a_number_too_large_for_stata_stops_the_file(tmp_path):
     )
 
 
-def test_a_long_whole_number_beside_a_missing_one_is_a_double_as_in_the_app(tmp_path):
+def test_infinity_among_an_excel_file_s_text_numbers_keeps_them_text_as_in_the_app(tmp_path):
+    f = excel_run(tmp_path, ["inf", "5", 7] * 20, AGE, [])
+    _, stata = check(f)
+    assert stata.frames["dataset_1"].data.x.tolist() == ["inf", "5", "7"] * 20
+
+
+def test_a_run_on_text_read_as_numbers_or_on_a_later_first_row_is_left_out_with_the_reason(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["paid"] = [f"${i},5" for i in range(len(frame))]
+    style = {"columns": ["paid"], "decimal": ",", "thousands": None, "currency": True, "percent": False}
+    f = one_run(tmp_path, frame, AGE | {"regressors": ["age", "paid"]}, clean=[block("readNumber", **style)])
+    script = export_stata(f.project)
+    assert "* This run isn't in the do-file: one of its steps reads text as numbers." in script
+    assert "\nregress" not in script
+    f = Fixture(tmp_path / "titled")
+    data = f.dataset(
+        "t.csv", "csv", b"Table 1,\n" + synthetic()[["wage", "age"]].to_csv(index=False).encode(), first_row=3
+    )
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
+    script = export_stata(f.project)
+    assert "* This run isn't in the do-file: its file's data don't start on row 2." in script
+    assert "\nregress" not in script and "import delimited" not in script
+
+
+def test_a_long_whole_number_beside_a_missing_one_is_text_as_in_the_app(tmp_path):
     frame = synthetic()[["wage", "age"]]
     frame["home"] = [str(10**16 + 7 + i % 40) if i % 9 else "" for i in range(len(frame))]
     spec = {
@@ -1314,19 +1339,18 @@ def test_a_long_whole_number_beside_a_missing_one_is_a_double_as_in_the_app(tmp_
         "clusterBy": "home",
     }
     _, stata = check(one_run(tmp_path, frame, spec))
-    assert stata.data.home.dtype == float and stata.data.home.nunique() < 40
+    assert stata.data.home.dtype == object and stata.data.home.nunique() == 41
 
 
 START = 10**17
 WAYS = {
-    "zeros": lambda i: ("0" if i % 2 else "") + str(START + i % 40),
     "signs": lambda i: ("+" if i % 2 else "") + str(START + i % 40),
     "numbers and text": lambda i: 7 if i % 2 else str(START + i % 40),
     "blanks": lambda i: str(START + i % 40) if i % 9 else None,
 }
 
 
-@pytest.mark.parametrize(("way", "fmt"), [("zeros", "csv"), ("signs", "csv"), *((way, "xlsx") for way in WAYS)])
+@pytest.mark.parametrize(("way", "fmt"), [("signs", "csv"), *((way, "xlsx") for way in WAYS)])
 def test_long_whole_numbers_that_may_not_be_the_apps_stop_only_the_step_or_run_that_uses_them(tmp_path, way, fmt):
     """The app may make one identifier of two, or two of one, where the text here doesn't."""
     frame = synthetic()[["wage", "age"]]
@@ -1383,7 +1407,7 @@ def test_a_comparison_with_long_whole_numbers_stops(tmp_path, digits, fmt):
             Stata(tmp_path).run(loaded + "\n".join(step))
 
 
-def test_long_whole_numbers_left_by_marking_the_text_among_them_are_doubles_as_in_the_app(tmp_path):
+def test_long_whole_numbers_left_by_marking_the_text_among_them_are_text_as_in_the_app(tmp_path):
     frame = synthetic()[["wage", "age"]]
     frame["home"] = [str(START + i % 40) if i % 5 else "unknown" for i in range(len(frame))]
     clean = [block("markMissing", columns=["home"], values=["unknown"])]
@@ -1395,26 +1419,22 @@ def test_long_whole_numbers_left_by_marking_the_text_among_them_are_doubles_as_i
         "clusterBy": "home",
     }
     _, stata = check(one_run(tmp_path, frame, spec, clean=clean))
-    assert stata.data.home.dtype == float and stata.data.home.nunique() < 32
+    assert stata.data.home.dtype == object and stata.data.home.nunique() == 33
 
 
-@pytest.mark.parametrize("odd", [str(2**63), "0" + str(START)])
-def test_one_long_whole_number_in_doubt_is_enough_to_stop(tmp_path, odd):
+def test_one_long_whole_number_in_doubt_is_enough_to_stop(tmp_path):
     frame = synthetic()[["wage", "age"]]
-    frame["home"] = [odd, *(str(3 + i % 40) for i in range(1, len(frame)))]
+    frame["home"] = [str(2**63), *(str(3 + i % 40) for i in range(1, len(frame)))]
     clean = [block("filter", column="home", op="!=", value=5)]
     stops(one_run(tmp_path / "compared", frame, AGE, clean=clean), UNSURE)
-    if odd[0] == "0":
-        stops(one_run(tmp_path / "used", frame, AGE | {"se": "cluster", "clusterBy": "home"}), UNSURE)
-    else:
-        frame.loc[1, "home"] = "2.5"
-        stops(one_run(tmp_path / "decimal", frame, AGE, clean=clean), UNSURE)
+    frame.loc[1, "home"] = "2.5"
+    stops(one_run(tmp_path / "decimal", frame, AGE, clean=clean), UNSURE)
 
 
-def test_numbers_past_2_64_are_in_doubt_only_as_the_whole_number_cells_of_an_excel_file(tmp_path):
+def test_numbers_past_2_64_are_numbers_as_in_the_app(tmp_path):
     by_x = AGE | {"se": "cluster", "clusterBy": "x"}
     one = [20000000000000000000, *(i % 9 for i in range(59))]
-    stops(excel_run(tmp_path / "one", one, by_x, []), UNSURE)
+    check(excel_run(tmp_path / "one", one, by_x, []))
     text = [["unknown", "20000000000000000000", "3", "4"][i % 4] for i in range(60)]
     check(excel_run(tmp_path / "marked", text, by_x, [block("markMissing", columns=["x"], values=["unknown"])]))
     frame = synthetic()[["wage", "age"]]
@@ -1579,7 +1599,7 @@ def test_every_excel_error_among_numbers_is_missing(tmp_path, error):
     stops(f, UNSURE)
 
 
-def test_excel_text_that_reads_as_numbers_is_numbers_and_a_retyped_number_stays_one(tmp_path):
+def test_excel_text_with_leading_zeros_stays_text_and_a_retyped_number_stays_one(tmp_path):
     rng = np.random.default_rng(10)
     rows = [["wage", "age", "firm", "score", "hired"]]
     for i in range(80):
@@ -1600,7 +1620,7 @@ def test_excel_text_that_reads_as_numbers_is_numbers_and_a_retyped_number_stays_
         f.run(thread, "age", spec, clean=clean)
     retype(f, score="categorical")
     _, stata = check(f)
-    assert stata.data.firm.nunique() == 8
+    assert stata.data.firm.nunique() == 16
     assert stata.frame.formats["hired"] == "%td" and "ceteris_typed" not in stata.frames
     f.run(
         thread,
@@ -1821,16 +1841,15 @@ def test_a_csv_that_no_separator_gives_the_first_name_or_with_values_past_its_na
         Stata(tmp_path).run(script)
 
 
-@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
 @pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
 @pytest.mark.parametrize("words", [("inf", "-inf"), ("Infinity", "-INF"), ("+inf", "-infinity")])
-def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_term(tmp_path, fmt, words):
+def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_term(tmp_path, words):
     frame = synthetic()[["wage", "age", "tenure"]].astype(object)
     frame.loc[::9, "age"], frame.loc[4::9, "age"], frame.loc[2::9, "age"] = *words, -99
-    rows = [["wage", "age", "tenure"], *frame.to_numpy().tolist()]
-    data = frame.to_csv(index=False).encode() if fmt == "csv" else xlsx(rows)
     f = Fixture(tmp_path)
-    thread = f.thread(f.dataset(f"d.{fmt}", fmt, data), {"column": "age"}, small_sample=False)
+    thread = f.thread(
+        f.dataset("d.csv", "csv", frame.to_csv(index=False).encode()), {"column": "age"}, small_sample=False
+    )
     both = block("markMissing", columns=["age"], values=["inf", -99, "-inf"])
     square = [{"id": "p", "name": "age2", "kind": "power", "inputs": ["age"], "params": {"power": 2}}]
     f.run(thread, "age", AGE | {"regressors": ["age", "age2"]}, clean=[both], terms=square)
@@ -2801,7 +2820,7 @@ def test_a_regressor_xtreg_leaves_out_stops_the_file(tmp_path):
 def test_a_unit_stata_cant_be_sure_of_stops_a_panel_model_and_a_time_column_its_hausman_test(tmp_path):
     frame = small_panel(6)
     for name in ("nr", "year"):
-        odd = [f"{'0' * (i == 0)}{10**18 + value}" for i, value in enumerate(frame[name])]
+        odd = [f"{'+' * (i == 0)}{10**18 + value}" for i, value in enumerate(frame[name])]
         f = hausman_run(tmp_path / name, frame.assign(**{name: odd}), ["x", "z"])
         stops(f, UNSURE)
 

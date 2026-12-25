@@ -436,7 +436,7 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
     )
     inch = "wage,age,size\n" + "".join(f'{w},{a},{n % 9}" pipe\n' for n, w, a in zip(i, wage, age, strict=True))
     header = ["wage", "age", "code", "sales", "union", "firm"]
-    codes, firms = [5, "5", "none", "x"], ["1", "2", "01"]
+    codes, firms = [5, "5", "none", "x"], ["1", "2", "3"]
     sales = ["n/a" if n % 9 == 0 else 100 + n / 7 for n in range(60)]
     typed = [[float(wage[n]), int(age[n]), codes[n % 4], sales[n], 0, firms[n % 3]] for n in range(60)]
     cells = {f"E{n + 2}": ("b", str(n // 3 % 2)) for n in range(60)} | {"B4": ("e", "#N/A"), "B9": ("e", "#DIV/0!")}

@@ -1,4 +1,5 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
 import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, promote, recordRun, threadOf, unlock, type Change } from './index';
 
@@ -11,6 +12,7 @@ export const wage1: Dataset = {
     format: 'csv',
     rows: 526,
     hash: hash('a'),
+    reading: READING,
     columns: ['wage', 'lwage', 'educ', 'exper', 'tenure', 'female', 'married'].map((name) => ({ name, kind: 'numeric' as const })),
   },
   clean: [],

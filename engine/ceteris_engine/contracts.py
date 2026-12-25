@@ -30,6 +30,8 @@ type BuiltColumn = dict[str, Any]  # {name, inputs}: a recipe a loaded column ha
 # {built, releasable}: the frame's other columns built from the focus row by row after the releases, and those only
 # the releasable rule hides (5.1)
 type BuiltFromFocusResult = dict[str, Any]
+# {firstRow, textAbove, renamed, textNumbers, keptText, suggested}: what reading the file decided (5.1), by loaded names
+type Reading = dict[str, Any]
 type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]
 type Panel = dict[str, Any]  # {unit, time}, time None when no column names the period (P2.2)
@@ -52,7 +54,8 @@ type EstimateResult = dict[str, Any]
 # other, {statistic, df, p} or {unavailable}
 type TestResult = dict[str, Any]
 # Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give. A
-# quadratic with no turning point has {unavailable} in its place, and no sharePast (5.5)
+# combination of coefficients has t and p beside each se, and a conclusion as a coefficient does. A quadratic with no
+# turning point has {unavailable} in its place, and no sharePast (5.5)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 
@@ -63,3 +66,4 @@ class Table(NamedTuple):
     frame: pd.DataFrame
     # Column name to plain-English description, from a .dta file's variable labels or a sample's notes.
     descriptions: dict[str, str]
+    reading: Reading

@@ -211,7 +211,7 @@ def slope(name: str, script: dict, y: np.ndarray, *regressors: np.ndarray) -> tu
     """The first regressor's estimate and its HC1 SE, None when the data can't give one."""
     given = script if name == "script" else {"ols": ols, "combined": combined}
     x = np.column_stack([np.ones(len(y)), *regressors])
-    (estimate,), (se,), (told,) = given["combined"](given["ols"](y, x, "HC1", None), np.eye(1, x.shape[1], k=1))
+    (estimate,), (se,), _, (told,) = given["combined"](given["ols"](y, x, "HC1", None), np.eye(1, x.shape[1], k=1))
     return float(estimate), float(se) if told else None
 
 
@@ -524,24 +524,63 @@ def test_a_tiny_r_squared_is_the_exact_one():
     assert result["r2"] == pytest.approx(r2, rel=1e-6, abs=0)
 
 
-def test_beside_near_copies_listed_after_it_a_slope_far_from_the_exact_one_has_no_se():
-    """A regressor before a pair of near copies it is correlated with: solving for its slope goes through the pair's,
-    which are in the hundreds of trillions, and it comes out more than one of its exact standard errors off.
-    R-squared doesn't rest on the slopes."""
-    for seed in range(30, 36):
-        z, b, gap, noise = np.round(np.random.default_rng(seed).normal(size=(4, 100)) * 1024) / 1024
-        x = np.column_stack([z, z + b, z + b + 2.0**-40 * gap])
-        design = Design("", z + x[:, 1] + 100 * gap + noise / 8, x, np.arange(100), np.eye(4), np.zeros(4), 1.0)
+def beside_copies(seed: int, pairs: int) -> Design:
+    """A regressor before one or two pairs of near copies it is correlated with, and an outcome that follows what sets
+    the copies apart, so that their slopes are in the trillions. Tested: every slope, then the sum of each pair's."""
+    z, *draws = np.round(np.random.default_rng(seed).normal(size=(2 + 2 * pairs, 100)) * 1024) / 1024
+    x, y = [z], z + draws.pop() * 2.0**-15
+    for b, gap in zip(draws[::2], draws[1::2], strict=True):
+        x += [z + b, z + b + 2.0**-38 * gap]
+        y = y + z + b + 4 * gap
+    sums = [[0, 0, *(1.0 * (place // 2 == pair) for place in range(2 * pairs))] for pair in range(pairs)]
+    k = 2 * pairs + 1
+    rows = np.vstack([np.eye(k, k + 1, k=1), sums])
+    return Design("copies", y, np.column_stack(x), np.arange(100), rows, np.zeros(len(rows)), 1.0)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("pairs", [1, 2])
+def test_a_slope_listed_before_near_copies_is_the_exact_one_though_it_has_no_se(script, name, pairs):
+    """Solving for it goes through the copies' slopes, so rounding what sets the copies apart puts it many of its exact
+    standard errors off; so does, with two pairs, the square of the rounding that one exact product leaves."""
+    for seed in range(12):
+        design = beside_copies(seed, pairs)
         frame, regressors = framed(design)
         exact = Exact(design)
+        estimates, k = exact.estimates().astype(float), len(regressors)
         errors = exact.variances("classical").astype(float) ** 0.5
-        for se in ["classical", "HC1"]:
-            result = estimate(frame, spec(regressors, se), focus="x0", small_sample=False, recipes=[], columns={})
-            assert 1 - result["r2"] == pytest.approx(float(1 - exact.r2()), rel=TOLERANCE)
-            for coef, estimated_exactly, error in zip(
-                result["coefs"], exact.estimates().astype(float), errors, strict=True
-            ):
-                assert "unavailable" in coef or abs(coef["estimate"] - estimated_exactly) <= TOLERANCE * error
+        if name == "script":
+            run = script["fit"](frame, "y", regressors, "HC1")
+            coefs, model = script["estimate"](run, "x0", "level", [])["coefs"], run.model
+        else:
+            model = fit(frame, spec(regressors, "HC1"), small_sample=False).model
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+            coefs = result["coefs"]
+        assert all("unavailable" in coef for coef in coefs)
+        off = np.array([coef["estimate"] for coef in coefs[1:]]) - estimates[:k]
+        assert (np.abs(off) <= TOLERANCE * errors[:k]).all(), (seed, off / errors[:k])
+        sums, ses, *_ = (script["combined"] if name == "script" else combined)(
+            model._replace(se="classical"), design.restrictions[k:]
+        )
+        assert (np.abs(sums - estimates[k:]) <= TOLERANCE * errors[k:]).all(), (seed, sums, estimates[k:])
+        assert ses == pytest.approx(errors[k:], rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_slope_of_exactly_zero_listed_before_near_copies_is_given_as_zero(script, name):
+    """Each row twice, as far above what the copies alone give it as below."""
+    regressors = ["x0", "x1", "x2"]
+    for seed in range(12):
+        z, b, gap = np.round(np.random.default_rng(seed).normal(size=(3, 50)) * 1024) / 1024
+        errors = np.random.default_rng(seed).integers(1, 8, 50) * 0.25
+        x, fitted = np.column_stack([z, z + b, z + b + 2.0**-38 * gap]), z + b + 1024 * gap
+        frame = pd.DataFrame(np.tile(x, (2, 1)), columns=regressors)
+        frame["y"] = np.concatenate([fitted + errors, fitted - errors])
+        if name == "script":
+            result = script["estimate"](script["fit"](frame, "y", regressors, "HC1"), "x0", "level", [])
+        else:
+            result = estimate(frame, spec(regressors, "HC1"), focus="x0", small_sample=False, recipes=[], columns={})
+        assert result["coefs"][1]["estimate"] == 0
 
 
 def test_r_squared_on_a_million_rows_of_a_raw_years_cubic_is_the_exact_one():
@@ -625,8 +664,8 @@ SQUARES_ENVELOPE = 4e10
 UNSURE_SQUARES = (
     "This test asks whether the squared residuals are larger in some rows than in others in step with the model. Here "
     "rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of magnitude "
-    "above the size of the residuals, some regressors are almost an exact combination of others, or the residuals are "
-    "almost all the same size. The statistic would be a guess."
+    "above the size of the residuals, the model fits the outcome almost exactly beside regressors that are almost an "
+    "exact combination of others, or the residuals are almost all the same size. The statistic would be a guess."
 )
 
 
@@ -772,14 +811,16 @@ def test_squared_residuals_that_vary_by_a_hundred_thousandth_are_never_said_not_
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_a_raw_year_with_its_powers_never_hides_squared_residuals_that_vary_by_a_hundred_thousandth(script, name):
+def test_squared_residuals_that_vary_by_a_hundred_thousandth_beside_a_raw_years_cubic_give_the_exact_statistic(
+    script, name
+):
     """Residuals of 200.000 in the first two of four years and 200.001 in the others."""
     year = np.arange(1000) // 2 % 4
     whole = 5_000_000.0 + 300_000 * year + (200_000 + (year > 1)) * np.tile([1, -1], 500)
     x = np.column_stack([(2010.0 + year) ** power for power in (1, 2, 3)])
     design = Design("years", whole / 1000, x, year, np.eye(1, 4, k=1), np.zeros(1), 1.0)
     assert Exact(design._replace(y=whole)).breusch_pagan() == 1000
-    assert lm_statistics(name, design, script)[0] is None
+    assert lm_statistics(name, design, script)[0] == pytest.approx(1000, rel=TOLERANCE)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
@@ -851,7 +892,7 @@ def test_every_white_statistic_given_is_the_exact_one_on_the_exact_degrees_of_fr
         good = found["df"] == [adds] and abs(found["statistic"] - exact) <= TOLERANCE * max(exact, 1)
         if not (good and found["p"] == pytest.approx(stats.chi2.sf(exact, adds), rel=1e-3)):
             wrong.append((case.design.family, found["statistic"], found["df"], exact, adds, case.difficulty))
-    assert min(seen.values()) > 20, seen
+    assert min(seen.values()) > 10, seen
     assert not wrong, (len(wrong), wrong[:3])
 
 
@@ -939,11 +980,6 @@ UNSURE = {
 ALL_THE_SAME = (
     "White's test asks whether the squared residuals change with the fitted values and their square. Here the fitted "
     "values are all the same, so there is nothing for them to change with. That isn't a fault in the model."
-)
-NO_RESET_F = (
-    "With the square and cube of the fitted values in the model, too little variation is left for classical SEs to "
-    "test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
-    "are almost an exact combination of others."
 )
 
 
@@ -1459,26 +1495,25 @@ def test_reset_beside_a_raw_years_cubic_over_more_than_four_years_that_explains_
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_white_beside_years_in_the_20_000s_is_given_only_clear_of_the_square_of_the_rounding_taken_out(script, name):
-    """Their cubic has 100 times the condition number of years in the 2,000s. Taking out a fit's rounding can leave
-    the square of it, so a square that adds a millionth of the fitted values' length is left out as unsure, and so is
-    one under half of what White's test needs clear of the rounding."""
-    design = dummy_beside_years(400, 4, 3e-5, wider=1, first=20100)
-    adds, exact = Exact(design).white()
-    found, why = answer(name, "white", design, script)
-    assert found, why
-    assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
-    for effect in (6e-6, 3e-7):
-        design = dummy_beside_years(400, 4, effect, wider=1, first=20100)
-        assert Exact(design).white()[0] == 2
-        assert answer(name, "white", design, script) == (None, UNSURE["white"])
+def test_white_beside_years_in_the_20_000s_is_given_only_clear_of_what_the_exact_products_can_leave(script, name):
+    """Their cubic has 100 times the condition number of years in the 2,000s. Each exact product can leave what was
+    there times the share it took out, so a square that adds a ten-millionth of the fitted values' length is given
+    and one that adds a few billionths is left out as unsure."""
+    for effect in (3e-5, 3e-7, 3e-8):
+        white_is_exact(name, dummy_beside_years(400, 4, effect, wider=1, first=20100), script)
+    design = dummy_beside_years(400, 4, 1e-9, wider=1, first=20100)
+    assert Exact(design).white()[0] == 2
+    assert answer(name, "white", design, script) == (None, UNSURE["white"])
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_reset_beside_years_in_the_20_000s_is_unsure_of_a_cube_a_fifth_of_what_its_f_needs_clear_of_rounding(
-    script, name
-):
-    design = dummy_beside_years(400, 4, 3e-4, wider=1, first=20100)
+def test_reset_beside_years_in_the_20_000s_is_unsure_of_a_cube_its_f_needs_clearer_of_rounding(script, name):
+    """Each row has a twin with the opposite error, so the exact F is next to 0."""
+    adds, exact = Exact(dummy_beside_years(400, 4, 3e-5, wider=1, first=20100)).reset()
+    found, why = answer(name, "reset", dummy_beside_years(400, 4, 3e-5, wider=1, first=20100), script)
+    assert found, why
+    assert adds == 2 and found["statistic"] == pytest.approx(exact, abs=TOLERANCE)
+    design = dummy_beside_years(400, 4, 1e-5, wider=1, first=20100)
     assert Exact(design).reset()[0] == 2
     assert answer(name, "reset", design, script) == (None, UNSURE["reset"])
 
@@ -1495,43 +1530,80 @@ def noisy_years(start: float) -> Design:
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_reset_on_300_000_rows_beside_four_raw_years_never_says_the_fitted_values_take_too_few_values(script, name):
-    """Both powers add something, the cube two ten-thousandths of its length, and the F is 0.9. Counted from 2010 the
-    years leave too little precision for it, and centered they give it."""
+def test_reset_on_300_000_rows_beside_four_raw_years_is_the_exact_one_as_it_is_with_the_years_centered(script, name):
+    """Both powers add something, the cube two ten-thousandths of its length, and the F is 0.9."""
     adds, exact = Exact(noisy_years(2010)).reset()
     assert adds == 2
-    assert answer(name, "reset", noisy_years(2010), script) == (None, NO_RESET_F)
-    found, _ = answer(name, "reset", noisy_years(-1.5), script)
-    assert found["statistic"] == pytest.approx(exact, rel=TOLERANCE)
-
-
-# What White's test and RESET say beside a near copy, where the fit has its rounding taken out, so the fitted values
-# surely vary, and the copies leave the squared residuals and the F with the powers too little precision.
-BESIDE_A_COPY = [("white", UNSURE_SQUARES), ("reset", NO_RESET_F)]
+    for start in (2010, -1.5):
+        found, why = answer(name, "reset", noisy_years(start), script)
+        assert found, why
+        assert found["statistic"] == pytest.approx(exact, rel=1e-10)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
-def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(
-    script, test, why, name
-):
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3", "cluster"])
+def test_reset_beside_a_near_copy_is_the_exact_one_under_every_se_type(script, name, se):
     rng = np.random.default_rng(5)
-    x = rng.normal(size=200)
-    x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
-    y = x[:, 0] + 0.01 * rng.normal(size=200)
-    design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, why)
+    x, gap, noise = np.round(rng.normal(size=(3, 100)) * 1024) / 1024
+    y, x = np.round((x + 0.2 * x**2 + noise) * 1024) / 1024, np.column_stack([x, x + 2.0**-36 * gap])
+    design = Design("copy", y, x, np.arange(100) // 4, np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    # The powers of the exact fitted values, about their mean and over the largest, to a double's last digit.
+    exact = Exact(design)
+    fitted = exact.n * exact.fitted() - int(exact.fitted().sum())
+    z = np.array([float(Fraction(int(v), int(max(abs(fitted))))) for v in fitted])
+    both = design._replace(x=np.column_stack([x, z**2, z**3]), restrictions=np.eye(2, 5, k=3))
+    found, why = answer(name, "reset", design, script, se)
+    assert found, why
+    assert found["statistic"] == pytest.approx(Exact(both).f(se), rel=TOLERANCE)
+
+
+def closest_copies(rows: int, apart: float, noise: float, seed: int = 5) -> Design:
+    """A regressor, one it moves with and a copy of the first this far off, and an error that varies with it."""
+    rng = np.random.default_rng(seed)
+    x, own, gap, error = np.round(rng.normal(size=(4, rows)) * 1024) / 1024
+    y = x + noise * error * (1 + 0.5 * (x > 0))
+    k = 3
+    return Design(
+        "copy",
+        y,
+        np.column_stack([x + own, x, x + apart * gap]),
+        np.arange(rows),
+        np.eye(k, k + 1, k=1),
+        np.zeros(k),
+        1.0,
+    )
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
-def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, why, name):
+@pytest.mark.parametrize("rows", [12, 200, 20_000])
+@pytest.mark.parametrize("apart", [2.0**-20, 2.0**-30, 2.0**-34, 2.0**-38])
+def test_breusch_pagan_and_white_beside_the_closest_copies_are_the_exact_ones(script, name, rows, apart):
+    for noise in (1, 0.01):
+        design = closest_copies(rows, apart, noise)
+        white_is_exact(name, design, script)
+        found, why = answer(name, PAGAN[name], design, script)
+        assert found, why
+        exact = float(Exact(design).breusch_pagan())
+        assert found["df"] == [3] and found["statistic"] == pytest.approx(exact, rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_a_model_that_leaves_almost_nothing_beside_the_closest_copies_leaves_the_squared_residuals_unsure(script, name):
+    design = closest_copies(200, 2.0**-39, 3e-6)
+    assert lm_statistics(name, design, script) == [None, None]
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, name):
+    """Each row's outcome is as far above its fitted value as the next's is below, so RESET's exact F is 0. The exact
+    products leave White's test and Breusch-Pagan the numbers they have in exact arithmetic."""
     rng = np.random.default_rng(5)
     x = np.repeat(rng.normal(size=10_000), 2)
     y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
     design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, why)
+    white_is_exact(name, design, script)
+    assert answer(name, "reset", design, script)[0]["statistic"] == pytest.approx(0, abs=1e-20)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { addDataset, createProject } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -17,6 +18,7 @@ const wage1: Dataset = {
     format: 'sample',
     rows: 526,
     hash,
+    reading: READING,
     columns: [
       { name: 'educ', kind: 'numeric', description: 'years of education' },
       { name: 'tenure', kind: 'numeric' },

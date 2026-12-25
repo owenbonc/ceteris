@@ -29,7 +29,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
   const [time, setTime] = useDraft<string | null>(place, 'panel-time', null);
   const [refused, setRefused] = useState<string | null>(null);
   const suggestion = useRequest('suggestPanel', panel || choosing ? null : { dataset: hash });
-  const cleaned = usePipeline(hash, dataset.clean, NO_TERMS);
+  const cleaned = usePipeline(dataset.meta, dataset.clean, NO_TERMS);
   const now = panelNow(dataset);
   const shape = useRequest('panelShape', cleaned.data && now && { key: cleaned.data.key, panel: now });
   const over = panel !== null || choosing;

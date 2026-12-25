@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.formula.api as smf
+from scipy import stats
 
 # Wooldridge Examples 7.6 and 8.1 (SPEC Phase 1 criterion 6).
 EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "tenure", "tenursq"]
@@ -74,6 +75,11 @@ def term(name: str) -> str:
 def close(value, expected):
     """Equal to a relative 1e-8 (SPEC Phase 1 criteria 6, 10, 11 and 24)."""
     assert value == pytest.approx(expected, rel=1e-8, abs=0)
+
+
+def detectable(df: float) -> float:
+    """How many SEs a two-sided t test at 5 percent finds 80 percent of the time."""
+    return stats.t.ppf(0.975, df) + stats.t.ppf(0.8, df)
 
 
 def printed(value: float, text: str):

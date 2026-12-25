@@ -14,7 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Name } from '../../../ui/name';
+import { Cut, Name, Sentence } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
@@ -36,6 +36,7 @@ import {
   isRestrictionTest,
   levelOf,
   listed,
+  namesOf,
   seName,
   termsOf,
   testsUnderWideTable,
@@ -337,6 +338,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       return;
     }
     setRefused(stillRefused);
+    setFailure(null);
     changed({ ...next, regressors });
   };
   // A drop's refusal answers that drop alone.
@@ -347,6 +349,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     latestRow.current = held;
     setRow(held);
     setRefused(stillRefused);
+    setFailure(null);
     if (held === 'none') setToRow(false);
     const to = estimatorWith(latestTerms.current, held);
     const other = kindOf(to) !== kindOf(estimator);
@@ -438,6 +441,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setBusy(true);
+    const asked = { terms: latestTerms.current, row: latestRow.current };
     try {
       const result = await actions.estimate(thread.id, { outcome, ...to }, run?.id);
       const moved = locked && changedFrom(locked, to);
@@ -458,8 +462,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     } catch (error) {
       top.current = null;
       const why = await refusedBy(error, to);
+      const edited = asked.row !== latestRow.current || asked.terms.length !== latestTerms.current.length || asked.terms.some((t) => !latestTerms.current.includes(t));
       setRefused(why);
-      setFailure(!why && error instanceof EngineError ? error.failure : null);
+      setFailure(!why && !edited && error instanceof EngineError ? error.failure : null);
       toRefusal.current = why !== null;
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (kindOf(to.estimator) !== runNow?.estimator.kind) setChosen(panel && withoutInstruments(to.estimator));
@@ -750,7 +755,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     notice = (
       <CardNote>
         {since.equation && since.data ? 'Equation and data' : since.data ? 'Data' : 'Equation'} changed since Run {number(run)}
-        {since.equation && change && ` (${change})`}. Showing Run {number(run)}.
+        {since.equation && change && <> (<Sentence text={change} names={namesOf(project)} />)</>}. Showing Run {number(run)}.
       </CardNote>
     );
   else if (shown?.visibility === 'estimate')
@@ -769,11 +774,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const results = run && runNow && (
     <Card
       className="res-card"
+      name="Results"
       title={
         <>
           Results{' '}
           <span className="res-run muted nm" title={`Run ${String(number(run))}: ${runName(project, run)}`}>
-            Run {number(run)}: {runName(project, run)}
+            Run {number(run)}: <Sentence text={runName(project, run)} names={namesOf(project)} />
           </span>
           {run.lookedAt && (
             <span className="res-looked muted tn">
@@ -824,6 +830,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               helpers={helpers}
               seType={shown.seType}
               binary={binary}
+              gap={shown.gap}
               level={levelName}
               onAt={(request, next) => {
                 attempt(
@@ -966,7 +973,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         <Margin>
           <Teach title="The equation in words">
             {outcome} is explained by {focus}
-            {terms.length > 1 && <>, holding {listed(terms.filter((t) => t !== focus))} fixed</>}, plus an error for everything the equation leaves out.
+            {terms.length > 1 && <>, holding <Sentence text={listed(terms.filter((t) => t !== focus))} names={terms} /> fixed</>}, plus an error for everything the equation leaves out.
             The coefficient on {focus} is its effect with the others held fixed.
           </Teach>
           {!estimated && (
@@ -976,8 +983,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           )}
           {terms.some((t) => dataset.terms.some((r) => r.kind === 'power' && r.name === t)) && (
             <Teach title="Squares">
-              With a square, the effect of a variable changes as it grows, so one coefficient no longer tells the whole story. The helper under the table
-              reads the effect at the mean and where it turns.
+              With a square, the effect of a variable changes as it grows, so one coefficient no longer tells the whole story.
+              {helperRequests({ outcome, regressors: terms }, dataset.terms, columnRecipes(dataset.meta.columns, dataset.clean), focus).some((r) => r.kind === 'quadratic') &&
+                ' The helper under the table reads the effect at the mean and where it turns.'}
             </Teach>
           )}
           {(logged.has(outcome) || terms.some((t) => logged.has(t))) && (
@@ -1124,7 +1132,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (
@@ -1232,7 +1240,7 @@ function EngineFailureNotice({
         )
       }
     >
-      {failure.message}
+      <Sentence text={failure.message} names={terms} />
     </CardNote>
   );
 }

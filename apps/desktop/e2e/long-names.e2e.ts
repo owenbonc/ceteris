@@ -1,5 +1,6 @@
-// Long names on Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
-// alike up to their last word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+// Long names on Data, Clean, the Estimand page, Model, Result and Robustness: WAGE1's rows under descriptive column names, many
+// alike up to their last word, with a one-letter, two capitalised and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -40,8 +41,8 @@ const NAMES: Record<string, string> = {
   trade: 'works_in_the_industry_classified_as_trade',
   services: 'works_in_the_industry_classified_as_services',
   profserv: 'works_in_the_industry_classified_as_professional_services',
-  profocc: 'works_in_the_occupation_classified_as_professional',
-  clerocc: 'works_in_the_occupation_classified_as_clerical',
+  profocc: 'HOUSEHOLDNO1',
+  clerocc: 'HOUSEHOLDNO2',
   wage: 'average_hourly_earnings_in_1976_dollars',
   servocc: 'works_in_the_occupation_classified_as_service',
 };
@@ -96,7 +97,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, reading: READING, columns }, clean: [], terms: sets, overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 't1',
@@ -223,6 +224,8 @@ const openGroup = async () => {
 };
 const headlineLines = () => page.locator('.result-headline').evaluate((el: { offsetHeight: number }) => Math.round(el.offsetHeight / (18 * 1.5)));
 
+const detailed = () => page.getByRole('button', { name: 'Detailed explanations' }).click();
+
 for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
   test(`${name}: no two names read alike on Result and Model, and Robustness fits`, async () => {
     await openResult(await seed(name.slice(0, 3), 'HC1', size));
@@ -233,6 +236,9 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
       await expectTellable(`.result-table ${rows}`, CONTROLS.length + 2);
       expect.soft(await sideways()).toEqual([]);
     });
+    await detailed();
+    await expect(page.getByRole('complementary', { name: 'Notes' })).toBeVisible();
+    await atEach(`${name.slice(0, 3)}-result-detailed`, async () => { expect.soft(await sideways()).toEqual([]); });
 
     await step('Robustness').click();
     await page.getByRole('button', { name: 'Add row' }).click();
@@ -249,7 +255,12 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
         return Math.round(range.getClientRects()[0].left);
       })`);
       expect.soft(indent, 'a refusal starts where the table does').toEqual(indent.map(() => indent[0]));
+      const table = await page.locator('.rob-scroll').evaluate((el: { clientHeight: number; scrollHeight: number }) => [el.clientHeight, el.scrollHeight]);
+      expect.soft(table[0], 'the table shows several rows').toBeGreaterThanOrEqual(Math.min(150, table[1] ?? 0));
     });
+    await detailed();
+    await atEach(`${name.slice(0, 3)}-robustness-concise`, async () => { expect.soft(await sideways()).toEqual([]); });
+    await detailed();
     if (size < 250) await expect(page.locator('.rob-refused')).toHaveCount(1);
 
     await step('Model').click();
@@ -257,6 +268,11 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     await toggle().click();
     await expect(page.locator('.res-card thead').first()).toContainText('classical');
     await atEach(`${name.slice(0, 3)}-model`, async () => {
+      await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      expect.soft(await sideways()).toEqual([]);
+    });
+    await detailed();
+    await atEach(`${name.slice(0, 3)}-model-concise`, async () => {
       await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
       expect.soft(await sideways()).toEqual([]);
       expect.soft(await page.locator('.eq-group').first().innerText()).toMatch(/^(controls\s+\d+|\+1 more)$/);
@@ -270,6 +286,15 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
     await atEach(`${name.slice(0, 3)}-tray`, () => expectTellable('.tray .var .nm', CONTROLS.length + 1));
   });
 
+test('the data grid’s headings tell every column apart, each under its whole name', async () => {
+  await openResult(await seed('grid', 'classical', 526));
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
+  const heads = '.grid thead th[title]';
+  await expect(page.locator(heads)).toHaveCount(Object.keys(NAMES).length, { timeout: 60_000 });
+  await expect(page.getByRole('columnheader', { name: X, exact: true })).toHaveAttribute('title', X);
+  await atEach('data', () => expectTellable(heads, Object.keys(NAMES).length));
+});
+
 test('a model with classical SEs has no toggle for them on Result or Model', async () => {
   await openResult(await seed('classical', 'classical', 526));
   await expect(toggle()).toHaveCount(0);
@@ -280,7 +305,8 @@ test('a model with classical SEs has no toggle for them on Result or Model', asy
 });
 
 for (const [name, lines, shown, product] of [
-  ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
+  // Each effect has its own verdict, said at its own value.
+  ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa'), named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
   ['gap', 4, [named('trade'), named('trade'), Y, named('smsa'), named('smsa')], { of: ['smsa', 'trade'], name: 'metropolitan_by_trade', focus: 'metropolitan_by_trade' }],
 ] as const)
   test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {
@@ -425,4 +451,167 @@ test('instruments with long names stay inside the row, the first stage, 2SLS.4 a
   await step('Robustness').click();
   await expect(page.locator('.rob-table tbody tr')).toHaveCount(3, { timeout: 60_000 });
   await atEach('iv-robustness', fits);
+});
+
+/** Of each table in Check's panel, or in its expanded card, its rows shown whole and its rows cut. */
+const rowsShown = (within = '.check-peek') =>
+  page.evaluate<number[][]>(`[...document.querySelectorAll('${within} .scroll-rows')].map((box) => {
+    const port = box.getBoundingClientRect();
+    const top = box.querySelector('thead th').getBoundingClientRect().bottom;
+    const rows = [...box.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect());
+    const cut = rows.filter((r) => (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1));
+    return [rows.filter((r) => r.top >= top - 1 && r.bottom <= port.bottom + 1).length, cut.length];
+  })`);
+
+test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR.3 keeps both its tables in view without scrolling as a whole', async () => {
+  await openResult(await seed('check', 'HC1', 200));
+  await step('Check').click();
+  const card = (name: string) => page.locator('.check-item').filter({ hasText: name });
+  await expect(card('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  type Box = { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number };
+  const over = (selector: string, side: 'Width' | 'Height') => page.locator(selector).evaluateAll((all: Box[], s) => all.map((el) => el[`scroll${s}`] - el[`client${s}`]), side);
+  for (const view of ['concise', 'detailed']) {
+    if (view === 'detailed') await detailed();
+    for (const [name, tables] of [['MLR.5 Homo', 1], ['MLR.3 No perfect', 2]] as const) {
+      await card(name).click();
+      await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables);
+      for (const [width, height] of [[1024, 640], [1024, 700], [1280, 800], [1024, 640]] as const) {
+        await size(width, height);
+        const where = `${name}, ${view}, at ${String(width)} × ${String(height)}`;
+        expect.soft(await over('.check-peek .scroll-rows', 'Width'), where).toEqual(Array(tables).fill(0));
+        expect.soft((await over('.peek-main', 'Height'))[0], where).toBeLessThanOrEqual(1);
+        for (const [whole, cut] of await rowsShown()) {
+          expect.soft(whole, `${where}: whole rows`).toBeGreaterThan(0);
+          expect.soft(cut, `${where}: rows cut`).toBe(0);
+        }
+      }
+      await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  }
+});
+
+test('at a display scale of 150% a table in Check’s panel that fits its room shows its last row', async () => {
+  await ceteris.close();
+  ({ ceteris, page } = await support.launch(path.join(dir, 'scaled'), {}, ['--force-device-scale-factor=1.5']));
+  expect(await page.evaluate('devicePixelRatio')).toBe(1.5);
+  await openResult(await seed('scaled', 'HC1', 526, undefined, SETS));
+  await step('Check').click();
+  await detailed();
+  await page.locator('.check-item').filter({ hasText: 'Influential' }).click({ timeout: 60_000 });
+  await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(1, { timeout: 60_000 });
+  const rows = await page.locator('.check-peek .scroll-rows tbody tr').count();
+  for (const height of [945, 980]) {
+    await size(1512, height);
+    expect.soft(await rowsShown(), `at 1512 × ${String(height)}`).toEqual([[rows, 0]]);
+  }
+});
+
+test('several rows the engine refuses never squeeze Robustness’s table', async () => {
+  const file = await seed('refused', 'HC1', 200);
+  await page.evaluate(() => {
+    type Message = { id: string; type?: string; payload?: { spec?: { se: string; excludeRows?: number[] } } };
+    const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: Message) => void } } };
+    const post = scope.Worker.prototype.postMessage;
+    scope.Worker.prototype.postMessage = function (this: { onmessage: (event: { data: string }) => void }, message) {
+      const spec = message.payload?.spec;
+      if (message.type !== 'estimate' || !spec || (spec.se === 'HC1' && !spec.excludeRows)) { post.call(this as never, message); return; }
+      const error = { kind: 'bad-request', message: 'The engine ran out of memory while it estimated this model. Close other projects and try again.' };
+      setTimeout(() => { this.onmessage({ data: JSON.stringify({ id: message.id, ok: false, error }) }); });
+    };
+  });
+  await openResult(file);
+  await step('Robustness').click();
+  await expect(page.locator('.rob-refused')).toHaveCount(4, { timeout: 60_000 });
+  for (const [width, height] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(width, height);
+    const hidden = await page.locator('.rob-scroll').evaluate((el: { clientHeight: number; scrollHeight: number }) => el.scrollHeight - el.clientHeight);
+    expect.soft(hidden, `at ${String(width)} × ${String(height)}`).toBeLessThanOrEqual(0);
+    await page.locator('.rob-foot').scrollIntoViewIfNeeded();
+    await expect(page.locator('.rob-foot')).toBeInViewport({ ratio: 1 });
+  }
+});
+
+async function zoomed() {
+  await openResult(await seed('zoom', 'HC1', 200));
+  await size(1280, 800);
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
+  await expect.poll(() => page.evaluate('innerWidth')).toBe(640);
+}
+type Sized = { clientWidth: number; scrollWidth: number; clientHeight: number; scrollHeight: number };
+const beyond = (selector: string, side: 'Width' | 'Height') =>
+  page.locator(selector).evaluateAll((all: Sized[], s) => Math.max(...all.map((el) => el[`scroll${s}`] - el[`client${s}`])), side);
+
+test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {
+  await zoomed();
+  for (const name of ['Result', 'Model', 'Check']) {
+    await step(name).click();
+    await expect(page.locator('.top-title')).toHaveText(name);
+    for (const button of await page.locator('.decision-bar button').all()) await expect.soft(button, name).toBeInViewport({ ratio: 1 });
+    expect.soft(await page.locator('main').evaluate((el: { scrollWidth: number; clientWidth: number }) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
+  }
+  for (const [name, tables] of [['MLR.3 No perfect', 2], ['MLR.5 Homo', 1], ['Influential', 1]] as const) {
+    await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });
+    await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables, { timeout: 60_000 });
+    for (const [whole] of await rowsShown()) expect.soft(whole, name).toBeGreaterThan(0);
+    await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  // Cards that share a row at this width would be too narrow to read.
+  const cards = (selector: string) => page.locator(selector).evaluateAll((all: { getBoundingClientRect: () => { width: number } }[]) => all.map((el) => el.getBoundingClientRect().width));
+  await step('Estimand').click();
+  const card = await page.locator('.est-card').boundingBox();
+  const question = await page.locator('.est-card textarea, .est-card input').first().boundingBox();
+  expect.soft((question?.x ?? 0) + (question?.width ?? 0), 'Estimand').toBeLessThanOrEqual((card?.x ?? 0) + (card?.width ?? 0));
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
+  for (const [name, selector] of [['Clean', '.cl-step > *'], ['Summary', '.su-grid > *']] as const) {
+    await page.getByRole('button', { name: `Next: ${name}`, exact: true }).click();
+    await expect(page.locator(selector).first()).toBeVisible();
+    for (const width of await cards(selector)) expect.soft(width, name).toBeGreaterThan(280);
+  }
+});
+
+test('at 200% zoom Result’s tables stay in their cards, its terms in place, and Data’s variables and Clean’s preview are in view', async () => {
+  await zoomed();
+  expect.soft(await beyond('.step-body', 'Width'), 'Result’s step').toBeLessThanOrEqual(0);
+  expect.soft(await beyond('.res-scroll', 'Height'), 'the full table’s rows').toBeLessThanOrEqual(0);
+  const table = page.locator('.res-scroll');
+  await table.evaluate((el: { scrollLeft: number; scrollWidth: number }) => { el.scrollLeft = el.scrollWidth; });
+  expect.soft(await beyond('.res-scroll', 'Width'), 'the full table scrolls sideways').toBeGreaterThan(0);
+  const [box, term] = [await table.boundingBox(), await table.locator('tbody').getByRole('rowheader').first().boundingBox()];
+  expect.soft((term?.x ?? 0) - (box?.x ?? 0), 'the terms stay beside the numbers').toBeGreaterThanOrEqual(0);
+
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
+  await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
+  expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'Data’s variables').toBeLessThanOrEqual(0);
+  expect.soft((await page.getByRole('textbox', { name: /^Where is this data from/ }).boundingBox())?.width, 'the source').toBeGreaterThan(250);
+  const description = page.getByRole('group', { name: 'Variables', exact: true }).getByRole('textbox', { name: /^Description of/ }).first();
+  await description.scrollIntoViewIfNeeded();
+  await expect.soft(description).toBeInViewport({ ratio: 1 });
+
+  await page.getByRole('button', { name: 'Next: Clean', exact: true }).click();
+  await page.getByRole('button', { name: 'Add a block' }).click();
+  await page.getByRole('menuitem', { name: /^Filter/ }).click();
+  expect.soft((await page.locator('.cl-editor .grid-scroll').boundingBox())?.height, 'the block editor’s preview').toBeGreaterThan(200);
+});
+
+test('at 200% zoom an expanded Check card never cuts anything off', async () => {
+  await zoomed();
+  await step('Check').click();
+  await detailed();
+  for (const name of ['MLR.1 Linear', 'MLR.3 No perfect', 'MLR.5 Homo', 'MLR.6 Normality', 'Influential']) {
+    await page.locator('.check-item').filter({ hasText: name }).click({ timeout: 60_000 });
+    await page.locator('.check-peek').getByRole('button', { name: /^Expand/ }).click({ timeout: 60_000 });
+    await expect(page.locator('.check-x-body')).toBeVisible();
+    expect.soft(await beyond('.check-x .xcard-body', 'Height'), name).toBeLessThanOrEqual(0);
+    for (const [whole] of await rowsShown('.check-x')) expect.soft(whole, `${name}: whole rows`).toBeGreaterThan(0);
+    if (name.startsWith('MLR.3')) {
+      const [first, second] = await page.locator('.check-x .check-two > *').evaluateAll((all: { getBoundingClientRect: () => { top: number; bottom: number } }[]) => all.map((el) => el.getBoundingClientRect()));
+      expect.soft(second?.top, 'MLR.3’s tables stack').toBeGreaterThanOrEqual(first?.bottom ?? Infinity);
+    }
+    await page.locator('.check-x').getByRole('button', { name: 'Close' }).click();
+    await expect(page.locator('.check-x')).toHaveCount(0);
+    await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
 });

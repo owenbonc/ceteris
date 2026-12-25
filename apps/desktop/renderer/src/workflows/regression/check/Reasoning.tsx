@@ -13,6 +13,7 @@ import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { Sentence } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { debatableOf } from './answers';
@@ -427,7 +428,7 @@ export function Omitted({ saved, focus, outcome, over, onInstrument }: { saved: 
         <Table className="sign">
           <thead>
             <tr>
-              <Th />
+              <Th aria-label={`Effect on ${outcome}`} />
               <Th>moves with {focus}</Th>
               <Th>moves against {focus}</Th>
             </tr>
@@ -653,7 +654,7 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>
       ) : (
-        <div className="scroll">
+        <div className="scroll" role="group" aria-label="Bad controls">
           <Table className="bad">
             <thead>
               <tr>
@@ -711,7 +712,7 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
             <b>
               {doubtful.length === 1 ? 'One control' : `${formatCount(doubtful.length)} controls`} to think about:
             </b>{' '}
-            {doubtful.map(name).join('; ')}.
+            <Sentence text={doubtful.map(name).join('; ')} names={doubtful.flatMap((row) => row.terms)} />.
           </>
         ) : controls.length > 0 && controls.every((row) => answer(row, 'channel') === 'no' && answer(row, 'caused') === 'no') ? (
           <>

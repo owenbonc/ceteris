@@ -2,6 +2,7 @@
 // Check over the real store and bridge, with the engine's far side faked: rule 5 on the step (criterion 7), statuses
 // following the current run's tests (criterion 10), the lock and Why switch (criterion 8, 4.3), the reasoning cards'
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
 import { confirmCard, draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -86,10 +87,10 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'init':
       return { versions: { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' }, loadMs: 1 };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
       // Each recipe list hashes apart, as the engine's does.
-      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
+      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
@@ -317,7 +318,7 @@ function page(): string {
 }
 
 // hidden: rows stay readable while the peek is open over them.
-const row = (name: string) => screen.getByRole('button', { name: new RegExp(name), hidden: true });
+const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^(?!Expand ).*${name}`), hidden: true });
 const statusOf = (name: string) => within(row(name)).getAllByRole('img', { hidden: true })[0]?.getAttribute('aria-label');
 
 async function settled() {
@@ -373,7 +374,7 @@ describe('Check', () => {
     };
     await act(() => store.actions.setSettings({ explanations }));
     clean();
-    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    await user.click(screen.getByRole('button', { name: 'Expand Assumptions' }));
     await waitFor(() => {
       expect(expanded()?.textContent).toContain('MLR.6 Normality');
     });
@@ -396,7 +397,7 @@ describe('Check', () => {
         await user.click(tab);
         clean();
       }
-      const expand = within(peek).queryByRole('button', { name: 'Expand' });
+      const expand = within(peek).queryByRole('button', { name: /^Expand MLR|^Expand Influential/ });
       if (expand) {
         await user.click(expand);
         await waitFor(() => {
@@ -457,6 +458,21 @@ describe('Check', () => {
       expect(expanded()?.textContent).toContain('about 2.0723456% of wage per one more educ, at the average educ (12.563400)');
     });
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
+  });
+
+  test('a right-to-left name in the detectable effect is isolated, in the bar and expanded, so the numbers beside it keep their order', async () => {
+    const threadId = await ready();
+    mde = { value: 0.5, se: 0.0074, unit: 'level', at: { عمر: 17.0234, دخل: 3 } };
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
+    show(threadId);
+    await settled();
+    const isolated = (rows: string) => [...document.querySelectorAll(`${rows} dd bdi`)].map((name) => name.textContent);
+    expect(bar()).toContain('at the average عمر (17.023) and the average دخل (3.000)');
+    expect(isolated('.decision-bar')).toEqual(['عمر', 'دخل']);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(isolated('.check-mde-full')).toEqual(['عمر', 'دخل']);
+    });
   });
 
   test('5.5: with no SE to make it from, the detectable effect gives the engine’s reason in its place, before the lock and in the expanded view (section 8)', async () => {
@@ -724,7 +740,7 @@ describe('Check', () => {
     expect(cell?.textContent).toBe('years_of_schooling');
     expect(cell?.innerHTML).toBe('years_<wbr>of_<wbr>schooling');
     // Expanded, the two-column view keeps the VIF bars.
-    await user.click(within(mlr3).getByRole('button', { name: 'Expand' }));
+    await user.click(within(mlr3).getByRole('button', { name: 'Expand MLR.3 No perfect collinearity' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
@@ -1139,7 +1155,7 @@ describe('Check', () => {
     await waitFor(() => {
       expect(card.querySelector('svg.plot')).not.toBeNull();
     });
-    await user.click(within(card).getByRole('button', { name: 'Expand' }));
+    await user.click(within(card).getByRole('button', { name: /^Expand / }));
     await waitFor(() => {
       expect(expanded()?.querySelector('.read')?.textContent).toBe(`${lead}. ${why}`);
     });
@@ -1254,7 +1270,7 @@ describe('Check', () => {
       expect(card.querySelector('[aria-busy], .skeleton'), name).toBeNull();
       expect(card.querySelector('svg.plot'), name).toBeNull();
       if (name === 'MLR.3 No perfect') {
-        await user.click(within(card).getByRole('button', { name: 'Expand' }));
+        await user.click(within(card).getByRole('button', { name: /^Expand / }));
         await waitFor(() => {
           expect(expanded()?.querySelector('.read')?.textContent).toBe(said);
         });
@@ -1280,7 +1296,7 @@ describe('Check', () => {
       const card = await screen.findByRole('dialog');
       expect(messages(card), name).toEqual(said);
       expect(card.querySelector('[aria-busy], .skeleton, table, svg.plot'), name).toBeNull();
-      await user.click(within(card).getByRole('button', { name: 'Expand' }));
+      await user.click(within(card).getByRole('button', { name: /^Expand / }));
       await waitFor(() => {
         expect(messages(expanded())[0], name).toBe(said[0]);
       });
@@ -1554,13 +1570,34 @@ describe('Check', () => {
     expect(peekTitle()).toContain('MLR.1 Linear in parametersfunctional form (RESET)');
   });
 
+  test('the up and down keys leave the card alone while a part that scrolls has focus, and move on from anywhere else', async () => {
+    show(await ready());
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.3 No perfect'));
+    const card = await screen.findByRole('dialog');
+    const table = await within(card).findByRole('group', { name: 'Variance inflation, by term' });
+    // jsdom lays nothing out; a browser focuses a box because it scrolls.
+    table.style.overflowY = 'auto';
+    table.tabIndex = 0;
+    const height = vi.spyOn(table, 'scrollHeight', 'get').mockReturnValue(400);
+    table.focus();
+    await user.keyboard('{ArrowDown}{ArrowUp}{ArrowDown}');
+    expect(peekTitle()).toContain('MLR.3');
+    height.mockReturnValue(0);
+    await user.keyboard('{ArrowDown}');
+    expect(peekTitle()).toContain('MLR.2');
+    await user.keyboard('{ArrowUp}');
+    expect(peekTitle()).toContain('MLR.3');
+  });
+
   test('the up and down keys leave the cards alone while an expanded view is open on top', async () => {
     const threadId = await ready();
     show(threadId);
     await settled();
     const user = userEvent.setup();
     await user.click(row('MLR.1 Linear'));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Expand' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Expand MLR.1 Linear in parameters' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
@@ -1670,6 +1707,7 @@ describe('Check', () => {
 
     // Bad controls: channels (mediators) and controls caused by the outcome, for each control, with the path diagram.
     await user.click(within(peek).getByRole('tab', { name: 'Bad controls' }));
+    expect(within(peek).getByRole('group', { name: 'Bad controls' }).querySelector('table')).toBeTruthy();
     expect(within(peek).getByRole('combobox', { name: 'Is exper a channel of educ?' })).toBeTruthy();
     expect(within(peek).getByRole('combobox', { name: 'Is tenure caused by lwage?' })).toBeTruthy();
     expect(within(peek).getByRole('img', { name: /a channel/ })).toBeTruthy();

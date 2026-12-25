@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard, threadOf } from '@ceteris/project';
@@ -75,7 +76,7 @@ async function seed(file: string, small = false): Promise<void> {
   const numeric = new Set(['y', 'x', 'z', 'wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
   const created = createProject({ id: small ? 'report-small' : 'report-e2e', name: small ? 'Small sample' : 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: small ? 'y' : 'lwage' }, focus: { column: small ? 'x' : 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
@@ -236,7 +237,10 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   await expect(history).toContainText('not looked at');
   await shoot('history');
 
-  await history.getByRole('checkbox', { name: 'Compare Run 1' }).check();
+  // A tick box answers in 24 px, not only in the 13 it is drawn in.
+  const tick = history.getByRole('checkbox', { name: 'Compare Run 1' });
+  await support.pressNear(page, tick);
+  await expect(tick).toBeChecked();
   await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
   await history.getByRole('button', { name: 'Compare' }).click();
   const compare = page.locator('.cmp-card');

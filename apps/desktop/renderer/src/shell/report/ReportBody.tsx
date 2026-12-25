@@ -2,20 +2,22 @@
 // question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
-import type { Dataset, LogEntry, ModelSpec } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
+import type { Dataset, LogEntry, ModelSpec, Thread } from '@ceteris/contracts';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, refusedRows, renameLine, runName, sameSpec, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { cardName } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, equationLine, estimatorLabel, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, equationLine, estimatorLabel, formats, judgingHc3, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { rowInputs, stillAsked } from '../../workflows/regression/robustness/rowInputs';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
-import type { EstimandData, PanelData, ReportData, RunData } from './load';
+import { readsIn, type EstimandData, type PanelData, type ReportData, type RunData } from './load';
 
 const PanelLine = ({ panel }: { panel: PanelData | undefined }) =>
   panel && (
@@ -40,11 +42,14 @@ export function Context({ data }: { data: ReportData }) {
       <ul className="rep-list small">
         {project.datasets.map((d) => (
           <li key={d.meta.hash}>
-            <b>{d.meta.name}</b> · {formatCount(d.meta.rows)} rows
+            <b>
+              <Name>{d.meta.name}</Name>
+            </b>{' '}
+            · {formatCount(d.meta.rows)} rows
             {d.overlap.map((o) => (
               <span key={o.with}>
                 {' · '}
-                {o.share === null ? `its rows couldn’t be compared with ${name(o.with)}` : `shares ${formatPercent(o.share)} of its rows with ${name(o.with)}`}
+                {o.share === null ? 'its rows couldn’t be compared with' : `shares ${formatPercent(o.share)} of its rows with`} <Name>{name(o.with)}</Name>
               </span>
             ))}
             <br />
@@ -56,7 +61,7 @@ export function Context({ data }: { data: ReportData }) {
       </ul>
       {chance.map((c) => (
         <p key={`${c.outcome}:${c.focus}`} className="small">
-          Exploratory estimands of {c.focus} on {c.outcome}: {c.line}
+          <Sentence text={`Exploratory estimands of ${c.focus} on ${c.outcome}: ${c.line}`} names={[c.focus, c.outcome]} />
         </p>
       ))}
     </section>
@@ -66,16 +71,18 @@ export function Context({ data }: { data: ReportData }) {
 const nameIn = (dataset: Dataset | undefined, ref: Parameters<typeof variableName>[0] | null) =>
   (ref && dataset && variableName(ref, dataset.clean, dataset.terms)) ?? (ref && 'column' in ref ? ref.column : null) ?? 'not chosen';
 
+const questionOf = (thread: Thread | undefined) => thread?.estimand.text || 'No question yet';
+
 function Question({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { project, log } = data;
   const { thread } = estimand;
   const { estimand: e } = thread;
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const question = (id: string) => project.threads.find((t) => t.id === id)?.estimand.text ?? id;
+  const question = (id: string) => questionOf(project.threads.find((t) => t.id === id));
   return (
     <section className="rep-sec">
       <h3>Estimand</h3>
-      <p>{e.text}</p>
+      <p>{questionOf(thread)}</p>
       <p className="small muted">
         Asked on {dataset?.meta.name ?? 'no dataset yet'} · outcome {nameIn(dataset, e.outcome)} · variable of interest {nameIn(dataset, e.focus)}
         {e.unit && ` · unit ${e.unit}`}
@@ -139,6 +146,8 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
   if (!locked) return null;
   const focus = focusName(data.project, thread, locked.run);
   const coef = locked.view.coefs.find((c) => c.term === focus);
+  const reads = coef?.state === 'shown' ? readsIn(coef, estimand) : [];
+  const names = namesOf(data.project);
   const expected = thread.estimand.expected;
   return (
     <section className="rep-sec" data-copy>
@@ -146,14 +155,19 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Result</h3>
         <CopyTableButton />
       </div>
-      {coef?.state === 'shown' && expected && (
+      {reads.length > 0 && expected && (
         <p className="small">
-          Expected {SIGNS[expected.sign]}, found {coef.estimate > 0 ? 'positive' : coef.estimate < 0 ? 'negative' : 'zero'}
+          Expected {SIGNS[expected.sign]}, found <Sentence text={saidOf(reads, ({ effect: { estimate } }) => (estimate > 0 ? 'positive' : estimate < 0 ? 'negative' : 'zero'))} names={names} />
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
+      {reads.some(({ where }) => where !== '') && (
+        <div className="rep-table">
+          <CoefTable run={locked.view} focus={focus} only={reads} precision={precision} />
+        </div>
+      )}
       {refused.map(({ term, why }, i) => (
         <p key={i} className="small muted">
           Couldn’t give a reading of {term}: {why}
@@ -174,6 +188,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const { thread, runs } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
+  const names = namesOf(data.project);
   const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
   const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
   const main = coefOf(locked);
@@ -181,7 +196,12 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const coef = coefOf(row);
     return coef ? [{ coef, se: row.run.spec.se }] : [];
   });
-  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
+  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null);
+  const refused = inputs
+    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
+    : [];
+  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged, dataset && readBeyondCoefficient(data.project, dataset, locked.run, main.term)) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (coef: ShownCoef | undefined) => {
@@ -202,6 +222,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
       const [coef, hc3] = [coefOf(row), hc3Of(row)];
       return { name: label, ses: [coef && seIn(coef), hc3 && seIn(hc3)] };
     }),
+    names,
   );
   const line = (row: RunData, label: string, i: number) => {
     const coef = coefOf(row);
@@ -209,7 +230,9 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const hc3 = hc3Of(row);
     return (
       <tr key={row.run.id}>
-        <th scope="row">{label}</th>
+        <th scope="row">
+          <Sentence text={label} names={names} />
+        </th>
         <Td>{runSe(row)}</Td>
         {cells(coef).map((cell, at) => (
           // The SE follows the estimate.
@@ -280,6 +303,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
           {reasons}
         </>
       )}
+      {refused.map(({ spec, reason }, i) => (
+        <p key={i} className="small">
+          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: {reason}
+        </p>
+      ))}
     </section>
   );
 }
@@ -287,6 +315,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
 function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread } = estimand;
   const changes = sampleChanges(data.log, thread.id);
+  const names = namesOf(data.project);
   const releases = data.log.filter((e): e is Extract<LogEntry, { type: 'release' }> => e.type === 'release' && e.threadId === thread.id);
   const nameIn = (hash: string, column: string) => {
     const clean = data.project.datasets.find((d) => d.meta.hash === hash)?.clean;
@@ -309,12 +338,12 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
         {list(
           changes.map((c, i) => (
             <li key={i}>
-              {blockLine(c.block)} · {c.change} at {dateAndTime(c.at)}
+              <Sentence text={blockLine(c.block)} names={names} /> · {c.change} at {dateAndTime(c.at)}
             </li>
           )),
         )}
         <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
-        {renamed && <p className="small">{renamed}</p>}
+        {renamed && <p className="small"><Sentence text={renamed} names={names} /></p>}
       </section>
       {releases.length > 0 && (
         <section className="rep-sec">
@@ -339,6 +368,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
   const estimatorOf = estimatorIn(data, estimand);
   const named = runs.some((r) => estimatorOf(r.run.spec) !== 'OLS');
+  const names = namesOf(data.project);
   return (
     <section className="rep-sec rep-models" data-copy>
       <div className="rep-head">
@@ -362,12 +392,14 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
             <tr key={row.run.id}>
               <th scope="row">Run {row.number}</th>
               <Td className="rep-names">
-                {runName(data.project, row.run)}
+                <Sentence text={runName(data.project, row.run)} names={names} />
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
               {named && <Td>{estimatorOf(row.run.spec)}</Td>}
               <Td>{runSe(row)}</Td>
-              <Td className="rep-names">{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
+              <Td className="rep-names">
+                <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
+              </Td>
               <Td className="tn">
                 {row.run.lookedAt ? (
                   <>
@@ -388,7 +420,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           <div key={row.run.id} className="rep-run" data-copy>
             <div className="rep-head">
               <h4>
-                Run {row.number}: {runName(data.project, row.run)}
+                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
               </h4>
               <CopyTableButton />
             </div>
@@ -422,7 +454,7 @@ export function ReportBody({ data, precision }: { data: ReportData; precision: P
       <Context data={data} />
       {data.estimands.map((estimand) => (
         <article key={estimand.thread.id} className="rep-estimand">
-          <h2>{estimand.thread.estimand.text}</h2>
+          <h2>{questionOf(estimand.thread)}</h2>
           <EstimandReport data={data} estimand={estimand} precision={precision} />
         </article>
       ))}

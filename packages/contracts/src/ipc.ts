@@ -19,6 +19,9 @@ const document = z.string().max(2 ** 25);
 export const pickedFile = z.strictObject({ name: id, format: fileFormat, bytes: z.instanceof(Uint8Array) });
 export type PickedFile = z.infer<typeof pickedFile>;
 
+/** A dataset's file as loaded, which the project keeps under its hash. */
+const dataFile = z.strictObject({ hash: sha256, name: id, bytes: z.instanceof(Uint8Array) });
+
 /** How far a project has got, by its furthest reached step (4.2): its sidebar row shows the stage's icon. */
 export const projectStage = z.enum(['datasets', 'specify', 'conclude']);
 export type ProjectStage = z.infer<typeof projectStage>;
@@ -143,8 +146,9 @@ export const channels = {
   'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
   // groupId null: out of every group. A project is in at most one group.
   'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
-  // Starts a new project's working copy, filed in a group from the start when groupId is set.
-  'project:create': { input: z.strictObject({ project, groupId: id.nullable() }), output: done },
+  // Starts a new project's working copy, filed in a group from the start when groupId is set. data: the dataset it starts
+  // on, its bytes as loaded; one that can't be written leaves no project.
+  'project:create': { input: z.strictObject({ project, groupId: id.nullable(), data: dataFile.optional() }), output: done },
   // Import project's open dialog for a .ctrs file; null when cancelled.
   'project:pick': { input: none, output: id.nullable() },
   // groupId files it there; null keeps its group.
@@ -165,7 +169,7 @@ export const channels = {
   // Autosaves the project to its working copy.
   'project:write': { input: z.strictObject({ project }), output: done },
   // Keeps a dataset's bytes exactly as loaded, under its hash, in the working copy's data/.
-  'project:addData': { input: projectId.extend({ hash: sha256, name: id, bytes: z.instanceof(Uint8Array) }), output: done },
+  'project:addData': { input: projectId.extend(dataFile.shape), output: done },
   'project:readData': { input: projectId.extend({ hash: sha256 }), output: z.instanceof(Uint8Array) },
   // Appends, then fsyncs, before resolving: the bridge's reveal waits on it.
   'project:appendLog': { input: projectId.extend({ entries: z.array(logEntry).min(1) }), output: done },

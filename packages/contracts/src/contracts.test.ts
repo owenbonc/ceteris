@@ -1,6 +1,7 @@
+import { READING } from './reading.test-util';
 import { describe, expect, it } from 'vitest';
 import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { channels, cleanBlock, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -47,6 +48,7 @@ const wage1Project = {
         format: 'sample',
         rows: 526,
         hash: hash('a'),
+        reading: READING,
         columns: [
           { name: 'wage', kind: 'numeric', description: 'average hourly earnings' },
           { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
@@ -268,8 +270,8 @@ describe('engine messages', () => {
         recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} }, expersq: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
       }).success,
     ).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([97]) }).success).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', firstRow: 3, bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'], released: ['size'] }).success).toBe(true);
     expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'], releasable: [] }).success).toBe(true);
@@ -277,10 +279,19 @@ describe('engine messages', () => {
     expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'] }).success).toBe(false);
   });
 
+  it('refuses a Read as number whose decimal mark is also its thousands separator', () => {
+    const style = (decimal: string, thousands: string | null) =>
+      cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: ['pay'], decimal, thousands, currency: true, percent: false } }).success;
+    expect([style(',', '.'), style('.', null), style('.', ' ')]).toEqual([true, true, true]);
+    expect([style(',', ','), style('.', '.'), style(' ', null)]).toEqual([false, false, false]);
+    expect(cleanBlock.safeParse({ id: 'b', enabled: true, kind: 'readNumber', params: { columns: [], decimal: '.', thousands: null, currency: true, percent: false } }).success).toBe(false);
+  });
+
   it('rejects payloads with the wrong shape', () => {
     expect(requests.loadSample.payload.safeParse({ name: 'wage3' }).success).toBe(false);
-    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', bytes: new Uint8Array() }).success).toBe(false);
-    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a') }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', firstRow: null, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'csv', firstRow: 1, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a'), firstRows: [2, null] }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
   });
 
@@ -317,7 +328,7 @@ describe('engine messages', () => {
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {
     const bytes = new Uint8Array([0, 255, 128, 10, 44]);
-    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), columns: [] };
+    const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), reading: READING, columns: [] };
     expect(requests.loadSample.result.parse({ meta, bytes: 'AP+ACiw=' })).toEqual({ meta, bytes });
     expect(requests.loadSample.result.safeParse({ meta, bytes: 'not base64!' }).success).toBe(false);
   });
@@ -335,7 +346,7 @@ describe('engine messages', () => {
     adjR2: 0.4525,
     f: { stat: 55.25, p: 1e-60, df: [5, 520], robust: true },
     seType: 'HC1',
-    mde: { value: 2.8 * 0.00741, se: 0.0074, unit: 'level' },
+    mde: { value: 0.0208, se: 0.0074, unit: 'level' },
   };
 
   it('accepts a full estimate and rejects one with a missing number', () => {
@@ -489,11 +500,17 @@ describe('engine messages', () => {
 
   it('takes a helper’s reading with its estimate alone when its SE can’t be given', () => {
     const none = { unavailable: 'The data can’t give this SE.' };
-    const errors = { se: 0.004, ci: [0.01, 0.03] };
+    const errors = { se: 0.004, t: 5, p: 0.0001, ci: [0.01, 0.03] };
+    const conclusion = { significant: true, borderline: false };
     const takes = (effect: unknown) => helperResult.safeParse({ kind: 'logs', form: 'log-level', effect }).success;
-    expect(takes({ estimate: 0.02, ...errors })).toBe(true);
-    expect(takes({ estimate: 0.02, ...errors, hc3: errors })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, conclusion })).toBe(true);
+    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: errors })).toBe(true);
     expect(takes({ estimate: 0.02, ...errors, hc3: none })).toBe(true);
+    // A combination of coefficients has a conclusion exactly when every SE it rests on is given (rule 10).
+    expect(takes({ estimate: 0.02, ...errors })).toBe(false);
+    expect(takes({ estimate: 0.02, ...errors, conclusion, hc3: none })).toBe(false);
+    expect(takes({ estimate: 0.02, ...none, conclusion })).toBe(false);
+    expect(takes({ estimate: 0.02, se: 0.004, ci: [0.01, 0.03], conclusion })).toBe(false);
     expect(takes({ estimate: 0.02, ...none })).toBe(true);
     expect(takes({ estimate: 0.02, ...none, hc3: none })).toBe(true);
     expect(takes({ estimate: 0.02, ...errors, ...none })).toBe(false);
@@ -506,7 +523,8 @@ describe('engine messages', () => {
   it('takes a quadratic’s turning point with the share of rows past it, or why there is none, and its marginal effect either way', () => {
     const reading = { estimate: 0.02, se: 0.004, ci: [0.01, 0.03] };
     const none = { unavailable: 'The coefficient on expersq is 0.' };
-    const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal: reading, ...rest }).success;
+    const marginal = { ...reading, t: 5, p: 0.0001, conclusion: { significant: true, borderline: false } };
+    const takes = (rest: object) => helperResult.safeParse({ kind: 'quadratic', form: 'level', at: 17.02, marginal, ...rest }).success;
     expect(takes({ turningPoint: reading, sharePast: 0.4 })).toBe(true);
     expect(takes({ turningPoint: { estimate: 24.4, ...none }, sharePast: 0.4 })).toBe(true);
     expect(takes({ turningPoint: none })).toBe(true);

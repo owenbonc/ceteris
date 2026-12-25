@@ -104,7 +104,7 @@ export function FirstStageCard(props: Props) {
   );
   return (
     <>
-      <Panel id="first-stage" className="stage" title={headed('First stage', first)} actions={<ExpandButton onExpand={() => { setExpanded(true); }} />}>
+      <Panel id="first-stage" className="stage" title={headed('First stage', first)} actions={<ExpandButton name="First stage" onExpand={() => { setExpanded(true); }} />}>
         {body()}
       </Panel>
       <ExpandView open={expanded} onOpenChange={setExpanded} title="First stage">
@@ -126,7 +126,7 @@ export function ReducedFormCard({ run, instruments, classical = false }: Omit<Pr
   );
   return (
     <>
-      <Panel id="reduced-form" className="stage" title={headed('Reduced form', reduced)} actions={<ExpandButton onExpand={() => { setExpanded(true); }} />}>
+      <Panel id="reduced-form" className="stage" title={headed('Reduced form', reduced)} actions={<ExpandButton name="Reduced form" onExpand={() => { setExpanded(true); }} />}>
         {body()}
       </Panel>
       <ExpandView open={expanded} onOpenChange={setExpanded} title="Reduced form">

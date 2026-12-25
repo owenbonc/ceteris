@@ -16,6 +16,7 @@ from reference import (
     PLAIN,
     YEARS,
     close,
+    detectable,
     panel_spec,
     printed,
     regions,
@@ -123,11 +124,13 @@ def test_fixed_effects_clusters_by_unit_as_xtreg_does(workers):
     for name in WITHIN:
         close(result["by"][name]["classicalSe"], classical.bse[name])
     assert (result["seType"], result["clusterBy"], result["f"]["robust"]) == ("cluster", "nr", True)
-    # 2.8 times the clustered SE, as a percentage since the outcome is a log.
+    # A multiple of the clustered SE, as a percentage since the outcome is a log.
     spec = panel_spec("fe", WITHIN)
     logged = {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
     mde = estimated(workers, spec, columns=logged)["mde"]
-    close(mde["value"], 100 * np.expm1(2.8 * np.sqrt(covariance.loc["union", "union"])))
+    close(
+        mde["value"], 100 * np.expm1(detectable(workers.nr.nunique() - 1) * np.sqrt(covariance.loc["union", "union"]))
+    )
 
 
 def test_a_fixed_effects_fit_block_counts_its_units_and_gives_the_within_r_squared(workers):
@@ -1313,7 +1316,7 @@ def test_a_product_of_two_0_1_variables_is_the_extra_gap_though_fixed_effects_le
     for spec in (panel_spec("fe", ["both", "union"]), panel_spec("re", ["both", "union", "black"])):
         result = estimated(frame, spec, **of_both)
         assert (result.get("gap"), result["mde"]["unit"]) == (gap, "level")
-        close(result["mde"]["value"], 2.8 * result["by"]["both"]["se"])
+        close(result["mde"]["value"], detectable(result["df"]) * result["by"]["both"]["se"])
         read = panel.helper(frame, spec, {"kind": "gap", "term": "both"}, **known)
         close(read["effect"]["estimate"], result["by"]["both"]["estimate"])
     # The unit effects don't hold union, which changes, and random effects has none to hold black.
@@ -1335,7 +1338,7 @@ def test_a_percentage_too_large_for_a_number_reads_in_log_points(few, kind):
     frame, spec = few.assign(tiny=few.hours * 1e-9), panel_spec(kind, ["tiny", "union"])
     result = estimated(frame, spec, focus="tiny", columns=LOGGED)
     assert (result["mde"]["unit"], result["mde"]["percentTooLarge"]) == ("level", True)
-    close(result["mde"]["value"], 2.8 * result["by"]["tiny"]["se"])
+    close(result["mde"]["value"], detectable(result["df"]) * result["by"]["tiny"]["se"])
     read = panel.helper(frame, spec, {"kind": "logs", "term": "tiny"}, recipes=[], columns=LOGGED)
     assert "exact" not in read and read["percentTooLarge"] is True
 

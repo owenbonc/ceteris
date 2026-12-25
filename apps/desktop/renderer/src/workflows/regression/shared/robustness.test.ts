@@ -22,6 +22,13 @@ describe('the robustness summary (criterion 14)', () => {
     expect(robustnessSummary(zero, [coef(0, 1, false), coef(0.02, 0.4, false)])).toMatchObject({ rest: 'zero too, not significant at 5%', holds: [true, false] });
   });
 
+  test('where the reading is of another size than the coefficient, the line says it counts by the coefficient alone', () => {
+    const main = coef(0.03, 0.3, false);
+    expect(robustnessSummary(main, [coef(0.02, 0.4, false)], true)?.lead).toBe('The coefficient alone holds in 1 of 1 alternative:');
+    const untested: Judged = { se: 'HC1', coef: { state: 'shown', term: 'educ', estimate: 0.03, classicalSe: 0.01, unavailable: 'why' } };
+    expect(robustnessSummary(untested, [main], true)?.lead).toBe('The main result’s coefficient alone can’t be tested,');
+  });
+
   test('an insignificant main result holds where a row stays insignificant with the same sign', () => {
     const main = coef(0.03, 0.3, false);
     expect(robustnessSummary(main, [coef(0.02, 0.4, false), coef(0.04, 0.01, true)])).toEqual({

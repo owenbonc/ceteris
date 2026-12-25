@@ -18,6 +18,7 @@ import {
 } from '@ceteris/contracts';
 import { datasetLabel, estimandMarking, openSteps } from '@ceteris/project';
 import type { Route } from '../state';
+import { stepScreen } from '../ui/place';
 
 export { datasetLabel };
 
@@ -273,7 +274,7 @@ export const screenKey = (route: Route): string => {
     case 'settings':
       return `settings/${route.page}`;
     case 'dataset':
-      return `dataset/${route.dataset}/${route.step}`;
+      return stepScreen(route.dataset, route.step);
     case 'estimand':
       return `estimand/${route.threadId}/${route.step}`;
   }

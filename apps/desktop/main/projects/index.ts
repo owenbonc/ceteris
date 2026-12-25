@@ -31,6 +31,10 @@ const why = (error: unknown): string => {
   const code = error instanceof Error && 'code' in error ? String(error.code) : '';
   return WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
 };
+/** Fails a change to the open project's copy with only why: the renderer says what wasn't saved. */
+const plainly = (error: unknown): never => {
+  throw new Error(why(error), { cause: error });
+};
 
 /** Ceteris's own records of a project couldn't be written; wrote: the project file already written, null when it has none. */
 const unrecorded = (wrote: string | null, error: unknown, next: string) =>
@@ -254,19 +258,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'groups:delete': ({ groupId }) => library.deleteGroup(groupId),
     'groups:move': ({ projectId, groupId }) => library.move(projectId, groupId),
 
-    async 'project:create'({ project, groupId }) {
+    async 'project:create'({ project, groupId, data }) {
       await inCopy(project.id, async () => {
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
-        if (groupId !== null) await library.move(project.id, groupId);
-        await working.create(project);
         try {
+          await working.create(project, data);
+          if (groupId !== null) await library.move(project.id, groupId);
           await library.opened(project, null, now());
         } catch (error) {
           await working.remove(project.id).catch(() => undefined);
           throw error;
         }
         current = project.id;
-      });
+      }).catch(plainly);
     },
 
     'project:pick': pickProject,
@@ -318,8 +322,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       }),
 
     async 'project:write'({ project }) {
-      await inCopy(opened(project.id), () => working.write(project));
-      await library.wrote(project);
+      await inCopy(opened(project.id), () => working.write(project)).catch(plainly);
+      // The project is saved: the list, which is behind until the next write or the close, is no reason to say it isn't.
+      await library.wrote(project).catch((error: unknown) => {
+        console.error('Ceteris couldn’t update the projects list:', error);
+      });
     },
 
     'project:rename': ({ projectId, name }) =>
@@ -344,11 +351,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         await library.wrote(next);
       }),
 
-    'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, hash, name, bytes)),
+    'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, { hash, name, bytes })).catch(plainly),
     'project:readData': async ({ projectId, hash }) => (await inCopy(opened(projectId), () => working.readData(projectId, hash))).bytes,
-    'project:appendLog': ({ projectId, entries }) => inCopy(opened(projectId), () => working.appendLog(projectId, entries)),
+    'project:appendLog': ({ projectId, entries }) => inCopy(opened(projectId), () => working.appendLog(projectId, entries)).catch(plainly),
     'project:recordResults': ({ projectId, runId, results }) =>
-      inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
+      inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)).catch(plainly),
 
     // Which project is open moves last, once nothing can fail, so a rejected save leaves open the one the renderer holds.
     'project:save': ({ projectId, as, analysis, versions }) =>
@@ -400,6 +407,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       await inCopy(projectId, async () => {
         if (current !== projectId) return;
         const { project, path: linked } = await working.read(projectId);
+        // Only now is no run still on its way to the project. An entry that stays is unused, so it never holds the close.
+        await working.dropUnusedResults(project).catch(() => undefined);
         if (linked !== null) {
           if (file === null) throw new Error(`Ceteris didn’t write ${path.basename(linked)}: the close came without its script. Use File › Save, then close it again.`);
           await writeLinked(projectId, linked, file.analysis, file.versions);

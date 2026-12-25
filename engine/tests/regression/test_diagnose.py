@@ -236,8 +236,8 @@ def test_a_reset_whose_powers_one_row_decides_names_the_hc3_ses_it_lacks(se):
     frame["y"] = frame.x + rng.normal(size=80)
     assert refusal(frame, ["x"], se, small_sample=True) == (
         "With the square and cube of the fitted values in the model, too little variation is left for HC3 SEs to test "
-        "the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
-        "are almost an exact combination of others."
+        "the two, as when one row alone decides a term, the model then fits the outcome exactly, or the two are "
+        "almost an exact combination of the regressors."
     )
     if se != "HC3":
         model = {"outcome": "y", "regressors": ["x"], "se": se}

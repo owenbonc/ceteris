@@ -7,7 +7,6 @@ import numpy as np
 import pandas as pd
 import statsmodels.api as sm
 from scipy import stats
-from scipy.linalg import solve_triangular
 from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
@@ -44,7 +43,20 @@ from .estimate import (
     zero_one,
 )
 from .refine import nested_test_of, reading_of, test_of
-from .wald import ALONE, Ols, between_ols, combined, mean, panel_ols, unit_averages
+from .wald import (
+    ALONE,
+    Ols,
+    between_ols,
+    by_term,
+    directions,
+    fixed_spread,
+    mean,
+    panel_ols,
+    scaled,
+    shares_kept,
+    unit_averages,
+    unit_spread,
+)
 
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
@@ -54,8 +66,12 @@ class _Model(NamedTuple):
     """A fit whose sample is the data as they are and whose results are OLS on the estimator's transform of them."""
 
     fit: Fit
-    row_variance: float  # of the error that changes from row to row
-    unit_variance: float  # of what is fixed about a unit
+    spread: float  # the SD of what is fixed about a unit over that of the error that changes from row to row
+
+
+def scaled_frame(columns: pd.DataFrame) -> pd.DataFrame:
+    """The columns as scaled gives them, so that none leaves a double's range when it is averaged or squared."""
+    return pd.DataFrame(scaled(columns.to_numpy())[0], columns.index, columns.columns)
 
 
 def _averages[T: (pd.Series, pd.DataFrame)](data: T, units: np.ndarray) -> T:
@@ -221,8 +237,9 @@ def within_ols(endog: pd.Series, slopes: pd.DataFrame, units: np.ndarray) -> Ols
 
 def between_units(endog: pd.Series, exog: pd.DataFrame, units: np.ndarray) -> Ols:
     """OLS of endog's unit averages on those of exog, the constant first, that aren't collinear."""
-    averages = pd.DataFrame(unit_averages(exog.to_numpy(), units)[0], columns=exog.columns)
-    lengths = pd.Series(np.linalg.norm(exog, axis=0), exog.columns)
+    values = scaled_frame(exog)
+    averages = pd.DataFrame(unit_averages(values.to_numpy(), units)[0], columns=exog.columns)
+    lengths = pd.Series(np.linalg.norm(values, axis=0), exog.columns)
     held, _ = independent(list(exog.columns), lambda terms: collinear_sets(averages[terms], lengths[terms].to_numpy()))
     return between_ols(endog.to_numpy(), exog[held].to_numpy(), units)
 
@@ -247,9 +264,8 @@ def _within_fit(s: Sample, spec: ModelSpec) -> Ols:
     return fit
 
 
-def _unit_variance(s: Sample, row_variance: float, unit: str) -> float:
-    """Stata's default for xtreg, re: the variance of an unweighted regression on the unit averages less the row
-    variance over the harmonic mean of the rows per unit, and 0 where that is negative."""
+def _random_spread(s: Sample, within: Ols, unit: str) -> float:
+    """unit_spread of s. Refuses fewer units than random effects needs."""
     between = between_units(s.endog, s.exog, s.units)
     if between.left < 1:
         raise EngineError(
@@ -257,12 +273,7 @@ def _unit_variance(s: Sample, row_variance: float, unit: str) -> float:
             f"Random effects needs more units than coefficients to tell the units' own variance from the rows': {unit} "
             f"has {len(between.x)} here. Leave some regressors out.",
         )
-    return max(0.0, between.variance - row_variance * float(np.mean(1 / np.bincount(s.units))))
-
-
-def _keep(units: np.ndarray, row_variance: float, unit_variance: float) -> np.ndarray:
-    """The share of its unit's average each row keeps, 1 less theta, which makes GLS of random effects OLS."""
-    return np.sqrt(row_variance / (row_variance + np.bincount(units) * unit_variance))[units]
+    return unit_spread(within, between, s.units)
 
 
 def _results(s: Sample, keep: np.ndarray) -> Ols:
@@ -289,7 +300,7 @@ def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     else:
         sets = collinear_sets(rest.exog)
     identified = {term for terms in sets for term in terms}
-    slopes = _slopes(s.exog)
+    slopes = scaled_frame(_slopes(s.exog))
     changes = slopes - _averages(slopes, s.units) if fit.estimator == "fe" else slopes
     # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
     terms = [term for term in slopes if term in identified] or [farthest(changes, exact)]
@@ -306,20 +317,14 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     s = _sample(frame, spec)
     unit = spec["estimator"]["unit"]
     classical = _within_fit(s, spec)
-    row_variance = classical.variance
     if spec["estimator"]["kind"] == "re":
-        unit_variance = _unit_variance(s, row_variance, unit)
-        classical = _results(s, _keep(s.units, row_variance, unit_variance))
+        spread = _random_spread(s, classical, unit)
+        classical = _results(s, shares_kept(s.units, spread))
     _refuse_lone_rows(s, classical)
     if spec["estimator"]["kind"] == "fe":
-        effects = (s.endog - s.exog @ _coefficients(s, classical)).groupby(s.units).mean()
-        unit_variance = float(effects.var())
+        spread = fixed_spread(classical, s.endog.to_numpy(), s.exog.to_numpy(), s.units)
     model = classical if s.groups is None else classical._replace(se="cluster", groups=s.groups)
-    return _Model(Fit(s, model, classical, None), row_variance, unit_variance)
-
-
-def _coefficients(s: Sample, fit: Ols) -> pd.Series:
-    return pd.Series(combined(fit, np.eye(s.exog.shape[1]))[0], s.exog.columns)
+    return _Model(Fit(s, model, classical, None), spread)
 
 
 def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
@@ -328,24 +333,24 @@ def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
 
 def _squared_correlation(a: pd.Series, b: pd.Series) -> float:
     """0 where either is constant, within rounding."""
+    a, b = scaled(np.column_stack([a, b]))[0].T
     if min(np.ptp(x) - 1e-12 * np.abs(x).max() for x in (a, b)) <= 0:
         return 0.0
     return float(np.corrcoef(a, b)[0, 1] ** 2)
 
 
-def _r_squareds(s: Sample, params: pd.Series) -> dict[str, float]:
+def _r_squareds(s: Sample, fit: Ols) -> dict[str, float]:
     """Random effects' three as Stata reports them: the squared correlation of the outcome and its prediction from the
     slopes, of their changes within a unit, of their unit averages (one a unit) and of their values."""
-    slopes = _slopes(s.exog)
-    changes = changes_within(slopes, s.units)
-    moving = slopes.loc[:, changes]
+    slopes = _slopes(pd.DataFrame(by_term(fit, s.exog.to_numpy()), s.exog.index, s.exog.columns))
+    changes = changes_within(_slopes(s.exog), s.units)
     # A regressor that never changes adds only rounding to the changes within a unit.
-    within = moving @ params[moving.columns]
-    predicted = slopes @ params[slopes.columns]
+    within, predicted = slopes.loc[:, changes].sum(axis=1), slopes.sum(axis=1)
+    endog = pd.Series(scaled(s.endog.to_numpy())[0], s.endog.index)
     return {
-        "within": _squared_correlation(within - _averages(within, s.units), s.endog - _averages(s.endog, s.units)),
-        "between": _squared_correlation(predicted.groupby(s.units).mean(), s.endog.groupby(s.units).mean()),
-        "overall": _squared_correlation(predicted, s.endog),
+        "within": _squared_correlation(within - _averages(within, s.units), endog - _averages(endog, s.units)),
+        "between": _squared_correlation(predicted.groupby(s.units).mean(), endog.groupby(s.units).mean()),
+        "overall": _squared_correlation(predicted, endog),
     }
 
 
@@ -375,7 +380,7 @@ def estimate(
     if kind == "fe":
         r2, own = f.classical.r2, {"absorbed": len(counts)}
     else:
-        three = _r_squareds(s, _coefficients(s, f.model))
+        three = _r_squareds(s, f.model)
         r2, own = three["overall"], {"r2": three}
     return {
         "estimator": kind,
@@ -387,7 +392,7 @@ def estimate(
             "belowMost": int((counts < counts.max()).sum()),
             "singletons": int((counts == 1).sum()),
             **own,
-            "unitShare": model.unit_variance / (model.unit_variance + model.row_variance),
+            "unitShare": float((model.spread / np.hypot(1, model.spread)) ** 2),
         },
     }
 
@@ -447,10 +452,11 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     if time is not None:
         same = _same_each_period(s.exog[comparable], periods_of(column(frame, time)).loc[s.exog.index])
         comparable = [term for term in comparable if term not in same]
-    averages = _averages(s.exog[comparable], s.units).add_suffix(" average")
-    exog, compared = pd.concat([s.exog, averages], axis=1), comparable
+    regressors = scaled_frame(s.exog)  # whose units no F depends on
+    averages = _averages(regressors[comparable], s.units).add_suffix(" average")
+    exog, compared = pd.concat([regressors, averages], axis=1), comparable
     if collinear_sets(exog):
-        exog, compared = s.exog, []
+        exog, compared = regressors, []
         for term in comparable:
             added = pd.concat([exog, averages[f"{term} average"]], axis=1)
             if not collinear_sets(added):
@@ -469,8 +475,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
-    keep = _keep(s.units, model.row_variance, model.unit_variance)
-    robust = _results(s._replace(exog=exog), keep)._replace(se="cluster", groups=clusters)
+    robust = _results(s._replace(exog=exog), shares_kept(s.units, model.spread))._replace(se="cluster", groups=clusters)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
     # Not a fixed effects model of its own, which a term not compared here could stop.
@@ -502,16 +507,18 @@ def _same_each_period(columns: pd.DataFrame, periods: pd.Series) -> set[str]:
     return {name for name in columns.columns if not changes[name]}
 
 
-def _estimates(f: Fit, terms: list[str]) -> tuple[np.ndarray, np.ndarray]:
-    """The classical estimates of terms, and their covariance."""
+def _estimates(f: Fit, terms: list[str], powers: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The classical estimates of terms, each over 2 to its power in powers, and their covariance."""
     fit, rows = f.classical, f.sample.exog.columns.get_indexer(terms)
-    turned = solve_triangular(fit.triangle, np.eye(len(fit.triangle))[rows].T, trans="T")
+    turned = np.ldexp(directions(fit, np.eye(len(fit.triangle))[rows]), fit.unit - fit.powers[rows] - powers)
     return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
 
 def _textbook_hausman(fixed: Fit, random: Fit, terms: list[str]) -> dict:
     """d'(V_fe - V_re)^-1 d of the classical estimates, chi-squared, when the difference is positive definite."""
-    (within, variance), (both, smaller) = (_estimates(f, terms) for f in (fixed, random))
+    # Of the powers of two the data were taken by, only those the two fits don't share count.
+    powers = fixed.classical.unit - fixed.classical.powers[fixed.sample.exog.columns.get_indexer(terms)]
+    (within, variance), (both, smaller) = (_estimates(f, terms, powers) for f in (fixed, random))
     d = within - both
     # In units of fixed effects' SEs, so no regressor's scale decides what is rounding.
     sizes = np.sqrt(np.diag(variance))
@@ -560,14 +567,14 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    exog = pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
+    exog = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     if "const" not in exog:
         exog.insert(0, "const", 1.0)
     # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
     net = _slopes(exog - np.outer(exog["const"], mean(exog.to_numpy(), exog["const"].to_numpy())))
-    scaled = net / np.linalg.norm(net, axis=0)
+    correlated = net / np.linalg.norm(net, axis=0)
     return {
-        **residual_plots(f.sample.exog.index, f.model.fitted, f.model.residuals, f.model.left),
+        **residual_plots(f.sample.exog.index, np.ldexp(f.model.fitted, f.model.unit), f.model),
         "vif": vif_table(list(net.columns), inflation(exog.to_numpy())),
-        "pairs": closest_pairs(scaled.T @ scaled),
+        "pairs": closest_pairs(correlated.T @ correlated),
     }

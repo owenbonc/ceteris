@@ -14,7 +14,7 @@ export const LIST_NOTES: Note[] = [
   ],
   [
     'Minimum detectable effect',
-    'The smallest effect this model could reliably detect: 2.8 times the standard error of your variable of interest, for a 5 percent two-sided test with 80 percent power. With a square or an interaction, it is the standard error of its effect at the averages the line names. Neither number shows the estimate or its sign.',
+    'The smallest effect this model could reliably detect: the standard error of your variable of interest times the sum of two t values, for a 5 percent two-sided test with 80 percent power. The sum is 2.8 in large samples and more with few degrees of freedom (3.11 at 10), and it is the standard approximation, not the exact noncentral t answer. With a square, a log or an interaction beside the variable, it is the standard error of its effect at the averages the line names. Neither number shows the estimate or its sign.',
   ],
   ['Locking', 'marks this model as your answer and shows its result. It is never blocked; the report lists what was still open.'],
 ];

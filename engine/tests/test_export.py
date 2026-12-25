@@ -2,9 +2,14 @@
 estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no text from the project runs as code."""
 
 import base64
+import contextlib
+import csv
+import io
 import json
+import os
 import platform
 import re
+import runpy
 import subprocess
 import sys
 import unicodedata
@@ -17,10 +22,12 @@ import pytest
 import scipy
 import statsmodels
 from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, trended, unbalanced
-from test_io import XLS, dta, xlsx
+from test_io import READINGS, XLS, dta, xlsx
 
 from ceteris_engine import EngineError, export, protocol
+from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
+from ceteris_engine.io import read_file
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 from ceteris_engine.regression.wald import ALONE
 
@@ -30,22 +37,26 @@ WORDS = {"estimator", "reading", "hypothesis", "terms"}
 # creates the sentinel file.
 TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
-# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the small-sample
-# rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
-# the conclusion's 5 percent level, the leverage that is 1 within rounding, the rows to a block of its QR, the rounding
-# a fit is settled from, the leverage that counts in it and the rows to a block of its exact product, the most an F may
-# carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows and terms, the
-# envelopes it is always given in, how far above rounding a power adds something, up to where squared residuals vary by
-# rounding alone, how small a share of them that must be and the level it is refused from, the columns that are
-# collinear or never vary within rounding, the rows to a block of their correlations and the terms they take seconds
-# for, a missing-value code, the significant digits a double is sure of, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000", "2.8"}
-GENERATOR |= {"0.05"}
-GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
+# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the
+# small-sample rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's quantiles, their
+# tails, power, size and percent, an effect per 1 percent, the conclusion's 5 percent level, the leverage that is 1
+# within rounding, the rows to a block of its QR, the rounding a fit is settled from, the leverage that counts in it
+# and the rows to a block of its exact product, the most an F may carry (HC2 and HC3 have their own), how close that
+# keeps it, up to how much of it and on how many rows and terms, the envelopes it is always given in, how far above
+# rounding a power adds something, up to where squared residuals vary by rounding alone, how small a share of them
+# that must be and the level it is refused from, the columns that are collinear or never vary within rounding, the rows
+# to a block of their correlations and the terms they take seconds for, a missing-value code, the significant digits a
+# double is sure of, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000"}
+GENERATOR |= {"0.05", "0.975", "0.025", "0.80", "0.2", "0.01"}
+GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "150", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
 GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
+# The sections the reading rules cite, their code points and digits, the rows read at a time, and the sizes of the whole
+# numbers csv and an integer column take.
+GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -81,8 +92,8 @@ class Fixture:
         }
         self.expected: dict[str, dict] = {}
 
-    def dataset(self, name: str, fmt: str, data: bytes) -> str:
-        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt}, data))
+    def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None) -> str:
+        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt, "firstRow": first_row}, data))
 
     def sample(self, name: str) -> str:
         loaded = ask("loadSample", {"name": name})
@@ -106,7 +117,16 @@ class Fixture:
     def run(self, thread: str, focus: str, spec: dict, *, clean=(), terms=(), tests=(), note=None) -> dict:
         dataset = next(t for t in self.project["threads"] if t["id"] == thread)
         small_sample = dataset["smallSample"]
-        built = ask("applyPipeline", {"dataset": dataset["dataset"], "clean": list(clean), "terms": list(terms)})
+        meta = next(d["meta"] for d in self.project["datasets"] if d["meta"]["hash"] == dataset["dataset"])
+        built = ask(
+            "applyPipeline",
+            {
+                "dataset": dataset["dataset"],
+                "firstRow": meta["reading"]["firstRow"],
+                "clean": list(clean),
+                "terms": list(terms),
+            },
+        )
         self.project["pipelines"][built["pipelineHash"]] = list(clean)
         self.project["recipes"][built["recipeHash"]] = list(terms)
         run = {
@@ -364,7 +384,7 @@ def test_the_script_calls_an_f_of_exactly_the_rule_strong_as_the_engine_does(tmp
     """The rule moved to where the model's F is, since no data promise an F of exactly 10."""
     f = Fixture(tmp_path)
     thread = f.thread(f.sample("mroz"), {"column": "educ"}, small_sample=False)
-    spec = {"outcome": "lwage", "regressors": ["educ"], "se": "HC1"}
+    spec = {"outcome": "lwage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["fatheduc"]}
     run = f.run(thread, "educ", spec)
     first = f.expected[run["id"]]["result"]["firstStage"]
@@ -385,7 +405,13 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     made |= {"four": frame.index % 4, "dead": noise[0], "still": left + 1e-11 * noise[0]}
     made["one"] = (frame.index % 40 == 3) * frame.motheduc
     whole = f.dataset("few.csv", "csv", frame.assign(**made).to_csv(index=False).encode())
-    spec = {"outcome": "lwage", "regressors": ["educ"], "se": "cluster", "clusterBy": "firm"}
+    spec = {
+        "outcome": "lwage",
+        "regressors": ["educ"],
+        "estimator": {"kind": "ols"},
+        "se": "cluster",
+        "clusterBy": "firm",
+    }
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["a", "b", "c"]}
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec)
     assert "weak" not in f.expected[run["id"]]["result"]["firstStage"]
@@ -393,7 +419,7 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     f.run(
         f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec | {"clusterBy": "four", "estimator": four}
     )
-    dead = {"outcome": "lwage", "regressors": ["still"], "se": "HC1"}
+    dead = {"outcome": "lwage", "regressors": ["still"], "estimator": {"kind": "ols"}, "se": "HC1"}
     dead["estimator"] = {"kind": "2sls", "endogenous": "still", "instruments": ["dead"]}
     tested = {"kind": "linear", "combination": [{"term": "still", "weight": 1}], "value": 1}
     f.run(f.thread(whole, {"column": "still"}, small_sample=False), "still", dead, tests=[tested])
@@ -401,7 +427,7 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", alone)
     assert "one cluster alone" in f.expected[run["id"]]["result"]["coefs"][1]["unavailable"]
     rows = f.dataset("rows.csv", "csv", wooldridge_data("mroz").iloc[20:24].to_csv(index=False).encode())
-    spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
+    spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": "classical"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
     f.run(f.thread(rows, {"column": "educ"}, small_sample=True), "educ", spec, tests=[{"kind": "endogeneity"}])
     twin = frame.assign(twin=frame.motheduc + 1e-9 * noise[0])
@@ -713,8 +739,8 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
 
 
 def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
-    """Restrictions that repeat or cancel, a weight too close to zero, a value whose F no number holds, and residuals
-    whose fourth powers none does."""
+    """Restrictions that repeat or cancel, a weight too close to zero, and a value whose F no number holds. Residuals
+    whose fourth powers none does refuse nothing."""
     f = Fixture(tmp_path)
     a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
     frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
@@ -752,12 +778,17 @@ def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tm
     check(f)
     first, second = printed(f).split("\nRun ")[1:]
     assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 4
-    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 3
+    assert (
+        first.count(
+            "restrictions: The answer holds a number too large, too close to zero or undefined to state. Rescale"
+        )
+        == 3
+    )
     assert (
         first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
     )
     assert first.count("joint: statistic ") == 1
-    assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
+    assert "jarqueBera: statistic " in second
     assert not re.search(r"\b(nan|inf)\b", first + second)
 
 
@@ -970,6 +1001,79 @@ def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(t
     check(f)
 
 
+WORST = [
+    ["code", None, "pay", "long", "pay", "y"],
+    ["Code", "Region", "Pay", "Long", "Share", "Outcome"],
+    *(
+        [
+            f"{i % 7:03d}",
+            "north" if i % 2 else "south",
+            f"-${i},200" if i % 5 else "0",
+            str(2**53 + i),
+            f"{i}%",
+            i * i % 11,
+        ]
+        for i in range(30)
+    ),
+    ["007", "north", "$1,234", None, "45%", 3],
+]
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_a_file_whose_reading_takes_every_rule_reruns_as_the_engine_reads_it(tmp_path, fmt):
+    f = Fixture(tmp_path)
+    if fmt == "csv":
+        text = io.StringIO()
+        csv.writer(text).writerows([["" if cell is None else cell for cell in row] for row in WORST])
+        data = text.getvalue().encode()
+    else:
+        data = xlsx(WORST)
+    dataset = f.dataset(f"worst.{fmt}", fmt, data, 3)
+    meta = f.project["datasets"][0]["meta"]
+    assert [c["name"] for c in meta["columns"]] == ["Code", "Region", "Pay", "Long", "Share", "Outcome"]
+    styles = [
+        (["Pay"], ".", ",", True, False),
+        (["Share"], ".", None, False, True),
+        (["Code"], ".", None, False, False),
+    ]
+    clean = [
+        {
+            "id": f"n{i}",
+            "enabled": True,
+            "kind": "readNumber",
+            "params": dict(zip(("columns", "decimal", "thousands", "currency", "percent"), style, strict=True)),
+        }
+        for i, style in enumerate(styles)
+    ]
+    thread = f.thread(dataset, {"column": "Pay"}, small_sample=False)
+    kept = {"id": "k", "enabled": True, "kind": "filter", "params": {"column": "Long", "op": "!=", "value": str(2**53)}}
+    f.run(
+        thread,
+        "Pay",
+        {"outcome": "Outcome", "regressors": ["Pay", "Share", "Code"], "estimator": {"kind": "ols"}, "se": "HC1"},
+        clean=[*clean, kept],
+    )
+    check(f)
+
+
+@pytest.mark.parametrize(("data", "fmt", "first_row"), READINGS)
+def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, monkeypatch, data, fmt, first_row):
+    monkeypatch.setitem(script, "DATA", tmp_path)
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "f").write_bytes(data)
+    pd.testing.assert_frame_equal(
+        script["load"]("h", "f", fmt, first_row), read_file(data, fmt, first_row=first_row).frame
+    )
+
+
+@pytest.mark.parametrize("values", [[1e20, None], ["1,200", None], [None, None], []])
+def test_the_script_reads_a_column_as_numbers_exactly_as_the_app_does(script, values):
+    style = {"decimal": ".", "thousands": ",", "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": pd.Series(values, dtype=float if values[:1] == [1e20] else "str")})
+    blocks = [{"id": "n", "enabled": True, "kind": "readNumber", "params": {"columns": ["x"], **style}}]
+    pd.testing.assert_frame_equal(script["read_as_numbers"](frame, ["x"], **style), apply_pipeline(frame, blocks)[0])
+
+
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):
     f = Fixture(tmp_path)
     thread = f.thread(f.dataset("synthetic.xls", "xls", XLS.read_bytes()), {"column": "educ"}, small_sample=True)
@@ -1018,6 +1122,78 @@ def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tm
     check(f)
     _, rerun = f.rerun()
     assert ["gap" in rerun[run["id"]]["result"] for run in f.project["runs"]] == [True, False, True, False, False, True]
+
+
+def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it(tmp_path, wooldridge_data):
+    """Beside a square, at 0 and at 1 of a 0/1 variable, at the averages of several terms, and alone (5.7)."""
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    terms = [
+        {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}},
+        {"id": "f", "name": "educ_female", "kind": "interaction", "inputs": ["educ", "female"], "params": {}},
+        {"id": "t", "name": "educ_tenure", "kind": "interaction", "inputs": ["educ", "tenure"], "params": {}},
+        {"id": "u", "name": "tenuresq", "kind": "power", "inputs": ["tenure"], "params": {"power": 2}},
+        {"id": "v", "name": "educ_tenuresq", "kind": "interaction", "inputs": ["educ", "tenuresq"], "params": {}},
+        {"id": "l", "name": "lexper", "kind": "log", "inputs": ["exper"], "params": {"dropNonPositive": False}},
+    ]
+    square = {"kind": "quadratic", "term": "educ", "square": "educsq"}
+    dummy = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "educ_female", "at": [0, 1]}
+    asked = {}
+    for built, request in (
+        (["educsq"], square),
+        (["educ_female"], dummy),
+        (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
+        (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
+        ([], None),
+    ):
+        for outcome in ("wage", "lwage"):
+            spec = {
+                "outcome": outcome,
+                "regressors": ["educ", "female", "tenure", *built],
+                "estimator": {"kind": "ols"},
+                "se": "HC1",
+            }
+            run = f.run(thread, "educ", spec, terms=terms)
+            key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
+            payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
+            asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+    # A log beside its level: what moves with it is a column of the data, built from nothing.
+    spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
+    check(f)
+    _, rerun = f.rerun()
+    assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
+    for run_id, app in asked.items():
+        effects = app.get("effects", [app.get("marginal", app.get("effect"))])
+        assert len(rerun[run_id]["effects"]) == len(effects)
+        for script, effect in zip(rerun[run_id]["effects"], effects, strict=True):
+            same(script, {key: value for key, value in effect.items() if key not in ("at", "exact")}, run_id)
+    shown = printed(f)
+    assert "educ's effect at female = 1: " in shown and "educ's effect at educ = " in shown
+    assert "Smallest detectable effect of educ: " in shown
+
+
+def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
+    """Python writes to a file or a pipe on Windows in the system's own encoding, which has no letters for this name."""
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"y": [1.0, 2.5, 2.0, 4.5, 4.0, 6.5], "عمر": [1, 2, 3, 4, 5, 6]})
+    data = f.dataset("ages.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "عمر"}, small_sample=False)
+    f.run(thread, "عمر", {"outcome": "y", "regressors": ["عمر"], "estimator": {"kind": "ols"}, "se": "HC1"})
+    f.rerun()
+    done = subprocess.run(
+        [sys.executable, "analysis.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        env=os.environ | {"PYTHONIOENCODING": "cp1252"},
+    )
+    assert done.returncode == 0, done.stderr.decode()
+    assert "\\u0639\\u0645\\u0631" in done.stdout.decode("cp1252")
+    # A notebook's output is no TextIOWrapper.
+    with contextlib.redirect_stdout(io.StringIO()) as shown:
+        runpy.run_path(str(tmp_path / "analysis.py"))
+    assert "عمر" in shown.getvalue()
 
 
 def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):

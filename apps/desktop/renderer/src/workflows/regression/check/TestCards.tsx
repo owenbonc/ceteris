@@ -8,6 +8,7 @@ import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
+import { Name } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
 import { cardOf, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type AnyCardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
@@ -192,7 +193,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, v
   const vif = (
     <section className="check-sec shrink">
       <h3 className="check-lab">Variance inflation, by term{unit !== undefined && ', on the transformed regressors'}</h3>
-      <RowScroll>
+      <RowScroll label="Variance inflation, by term">
         <Table className="vif">
           <thead>
             <tr>
@@ -224,9 +225,9 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, v
   const reasons = diagnose.pairs.map(({ terms: [a, b] }) => related(a, b));
   const why = reasons.some((reason) => reason !== '');
   const pairs = diagnose.pairs.length > 0 && (
-    <section className="check-sec">
+    <section className="check-sec shrink">
       <h3 className="check-lab">Closest pairs</h3>
-      <RowScroll>
+      <RowScroll label="Closest pairs">
         <Table>
           <thead>
             <tr>
@@ -239,7 +240,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, v
             {diagnose.pairs.map(({ terms: [a, b], correlation }, i) => (
               <tr key={`${a}\u0000${b}`}>
                 <Td>
-                  {a}, {b}
+                  <Name>{a}</Name>, <Name>{b}</Name>
                 </Td>
                 <Td num>{f.value(correlation)}</Td>
                 {why && <Td className="muted">{reasons[i]}</Td>}
@@ -304,7 +305,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
           </div>
           <section className="check-sec shrink">
             <h3 className="check-lab">Standard errors</h3>
-            <RowScroll beside={diagnose}>
+            <RowScroll label="Standard errors" beside={diagnose}>
               <Table>
                 <thead>
                   <tr>
@@ -435,7 +436,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
       {rows.length > 0 && (
         <section className="check-sec shrink">
           <h3 className="check-lab">{rows.length > MOST_FLAGGED ? `The ${String(MOST_FLAGGED)} largest` : 'Above the cut-off'}</h3>
-          <RowScroll>
+          <RowScroll label="Points above the cut-off">
             <Table>
               <thead>
                 <tr>
@@ -478,7 +479,7 @@ const heightOf = (part: Element | null) => (part ? parseFloat(getComputedStyle(p
  * half (C11). It refits when the panel, the table or what is beside it changes.
  * beside: what shares the panel with the table and can arrive after it, changing the room left.
  */
-function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode }) {
+function RowScroll({ label, beside, children }: { label: string; beside?: unknown; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = ref.current;
@@ -489,7 +490,8 @@ function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode
       let used = head;
       for (const row of box.querySelectorAll('tbody tr')) {
         const height = heightOf(row);
-        if (used + height > box.clientHeight) break;
+        // clientHeight is rounded, the rows are not: at a fractional display scale a table that fits measures up to 1 px over.
+        if (used + height > box.clientHeight + 1) break;
         used += height;
       }
       box.style.scrollPaddingTop = `${String(head)}px`;
@@ -498,12 +500,14 @@ function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode
     };
     const observer = new ResizeObserver(fit);
     observer.observe(box.closest('.peek-wrap, .xcard') ?? box);
+    // Another table in the panel may take or give room.
+    if (box.parentElement) observer.observe(box.parentElement);
     const table = box.querySelector('table');
     if (table) observer.observe(table);
     return () => { observer.disconnect(); };
   }, [beside]);
   return (
-    <div ref={ref} className="scroll scroll-rows">
+    <div ref={ref} className="scroll scroll-rows" role="group" aria-label={label}>
       {children}
     </div>
   );

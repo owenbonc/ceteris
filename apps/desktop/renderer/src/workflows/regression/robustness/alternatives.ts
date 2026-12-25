@@ -14,7 +14,7 @@ export type Alternative = { spec: ModelSpec; standard: boolean };
 const SE_TYPES = ['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const;
 const IV_SE_TYPES = ['classical', 'HC1'] as const;
 
-type Inputs = {
+export type Inputs = {
   main: ModelSpec;
   /** HC3's column already sits beside the main model (rule 10). */
   hc3Shown: boolean;

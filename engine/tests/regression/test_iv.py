@@ -10,7 +10,7 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from linearmodels.iv import IV2SLS
-from reference import PLAIN, close, native, printed
+from reference import PLAIN, close, detectable, native, printed
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
@@ -186,8 +186,8 @@ def test_every_se_type_is_linearmodels_with_statas_small_factors(model, se):
     for name in order:
         close(result["by"][name]["classicalSe"], classical.std_errors[name])
     assert "r2" not in result and "adjR2" not in result and "panel" not in result
-    # 2.8 times the SE, as a percentage since the outcome is a log.
-    close(result["mde"]["value"], 100 * np.expm1(2.8 * theirs.std_errors["educ"]))
+    # A multiple of the SE, as a percentage since the outcome is a log.
+    close(result["mde"]["value"], 100 * np.expm1(detectable(df) * theirs.std_errors["educ"]))
 
 
 def test_rows_missing_an_instrument_are_left_out_and_counted(mroz):

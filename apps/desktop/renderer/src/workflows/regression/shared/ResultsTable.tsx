@@ -3,16 +3,17 @@
 // p, the interval and F wait (rule 10). A standard error the data can't give is marked in its cell, with its t, p and
 // interval empty and the reason under the rows (section 8). Stata's layout: the interval as two columns, the fit as a
 // labelled block, several runs as etable's estimate over its SE. No stars.
-import type { CoefView, RunView } from '@ceteris/contracts';
+import type { CoefView, Effect, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
-import { Cut } from '../../../ui/name';
+import { Cut, Sentence } from '../../../ui/name';
 import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { estimatorLabel } from './EstimatorChip';
 import { oncePerSe, seName } from './hypothesis';
 import { noSeReasons, seCell, seIn, termLabel } from './noSe';
+import type { Read } from './verdict';
 import './shared.css';
 
 /** On screen, the expanded view, or the exported report's Full precision. */
@@ -93,7 +94,9 @@ const constLast = <T,>(items: T[], term: (item: T) => string) => [...items.filte
 function Sample({ run, controls }: { run: RunView; controls?: ReactNode }) {
   return (
     <p className="res-sample small">
-      <span className="tn">{rowsLostLine(run)}</span>
+      <span className="tn">
+        <Sentence text={rowsLostLine(run)} names={Object.keys(run.rowsLost)} />
+      </span>
       {controls}
       <span className="res-why">
         <span className="muted">{seReason(run)}</span>
@@ -232,22 +235,24 @@ export type CoefTableProps = {
   focus: string | null;
   /** The unit column of a fixed or random effects model; the unit effects fixed effects absorbs take the constant's row. */
   unit?: string | null;
-  /** Only the variable of interest's row, under the headings: Result's line under its reading (5.7). */
-  only?: boolean;
+  /** Only these rows, under the headings: the effects the result's reading gives (5.7). */
+  only?: Read[];
   /** Only the estimates and their SEs, in a card too narrow for every column. */
   brief?: boolean;
   classical?: boolean;
   precision?: Precision;
 };
 
+type Drawn = CoefView | ({ state: 'shown'; term: string } & Effect);
+
 /** The coefficients under their headings, the interval as two columns under one heading (section 10). */
-export function CoefTable({ run, focus, unit = null, only = false, brief = false, classical = false, precision }: CoefTableProps) {
+export function CoefTable({ run, focus, unit = null, only, brief = false, classical = false, precision }: CoefTableProps) {
   const f = formats(precision);
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
   const waitsId = useId();
-  const sesOf = (coef: CoefView) => [seIn(coef), ...(small ? [coef.hc3 && seIn(coef.hc3)] : []), ...(showClassical ? [coef.classicalSe] : [])];
-  // Alone under its reading, the row's reason is the reading's own.
+  const sesOf = (coef: Drawn) => [seIn(coef), ...(small ? [coef.hc3 && seIn(coef.hc3)] : []), ...(showClassical && 'classicalSe' in coef ? [coef.classicalSe] : [])];
+  // Alone under its reading, a row's reason is the reading's own.
   const { reasons, whyOf } = noSeReasons(useId(), only ? [] : run.coefs.map((c) => ({ name: termLabel(c.term), ses: sesOf(c) })));
   const names = run.coefs.map((c) => termLabel(c.term));
   const heads: { head: string; span?: number }[] = [
@@ -259,7 +264,7 @@ export function CoefTable({ run, focus, unit = null, only = false, brief = false
       ? [{ head: `p (${seName(run.seType)})` }, { head: 'p (HC3)' }, { head: '[95% conf. interval, HC3]', span: 2 }]
       : [{ head: 't' }, { head: 'p' }, { head: '[95% conf. interval]', span: 2 }]),
   ];
-  const row = (coef: CoefView) => {
+  const row = (coef: Drawn, label?: string) => {
     const shown = coef.state === 'shown' ? coef : null;
     const own = shown && !('unavailable' in shown) ? shown : null;
     const hc3 = shown?.hc3 && !('unavailable' in shown.hc3) ? shown.hc3 : null;
@@ -280,9 +285,17 @@ export function CoefTable({ run, focus, unit = null, only = false, brief = false
       ...(brief ? [] : [...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]), num(ci?.[0], f.value), num(ci?.[1], f.value)]),
     ];
     return (
-      <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={termLabel(coef.term)} aria-label={termLabel(coef.term)}>
-          {isFocus ? <FocusName name={termLabel(coef.term)} among={names} /> : <Cut name={termLabel(coef.term)} among={names} />}
+      <tr key={label ?? coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
+        <th scope="row" className="nm" title={label ?? termLabel(coef.term)} aria-label={label ?? termLabel(coef.term)}>
+          {label !== undefined && label !== coef.term ? (
+            <span className="res-focus-name">
+              <Sentence text={label} names={names} />
+            </span>
+          ) : isFocus ? (
+            <FocusName name={termLabel(coef.term)} among={names} />
+          ) : (
+            <Cut name={termLabel(coef.term)} among={names} />
+          )}
         </th>
         {cells.map((cell, i) => (
           // The SE columns follow the estimate's.
@@ -314,7 +327,7 @@ export function CoefTable({ run, focus, unit = null, only = false, brief = false
           {!only && focusCoef && row(focusCoef)}
         </thead>
         <tbody>
-          {only ? focusCoef && row(focusCoef) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}
+          {only ? only.map(({ effect, label }) => row({ state: 'shown', term: focus ?? '', ...effect }, label)) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map((c) => row(c))}
           {!only && run.panel?.absorbed !== undefined && (
             <tr>
               <th scope="row" className="muted">
@@ -336,7 +349,7 @@ function OneRun({ run, focus: [focus = null], units: [unit = null] = [], classic
   return (
     <div className="res">
       <Sample run={run} controls={controls} />
-      <div className="res-scroll">
+      <div className="res-scroll" role="group" aria-label="Results table">
         <CoefTable run={run} focus={focus} unit={unit} classical={classical} precision={precision} />
       </div>
       <div className="res-foot small">
@@ -399,7 +412,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const r2 = (x: number | undefined) => x !== undefined && <Num x={x} format={f.r2} />;
   return (
     <div className="res">
-      <div className="res-scroll">
+      <div className="res-scroll" role="group" aria-label="Results table">
         <Table className="res-table res-compare">
           <thead>
             <tr>

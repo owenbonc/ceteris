@@ -1,7 +1,8 @@
-import type { FixedEffectsTerms, ModelSpec } from '@ceteris/contracts';
+import type { Dataset, FixedEffectsTerms, ModelSpec, Project, Run, TermRecipe, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { EngineError } from '@ceteris/engine-bridge';
 import { askPanel, automaticRows, leftOutLines, rowsLeftOut } from './alternatives';
+import { rowInputs, stillAsked } from './rowInputs';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
@@ -43,6 +44,34 @@ describe('the rows the app fills in (5.8)', () => {
   test('rows already in the table are not filled in again', () => {
     const all = automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main]);
     expect(automaticRows({ ...inputs, influential: [3], debatable: [['tenure']] }, [main, ...all.map((r) => r.spec)])).toEqual([]);
+  });
+
+  test('a control marked debatable is read by the locked model’s own recipes, a set of dummies by each of its dummies', () => {
+    const dummies: TermRecipe = {
+      id: 'r1', name: 'region', kind: 'dummies', inputs: ['region'],
+      params: { base: ['west'], dummies: [{ id: 'd1', name: 'north', values: ['north'] }, { id: 'd2', name: 'south', values: ['south'] }] },
+    };
+    const renamed: TermRecipe = { ...dummies, params: { base: ['west'], dummies: [{ id: 'd1', name: 'n', values: ['north'] }, { id: 'd2', name: 's', values: ['south'] }] } };
+    const locked: Run = { id: 'A', threadId: 't1', createdAt: '', spec: { ...main, regressors: ['educ', 'north', 'south'] }, pipelineHash: 'p', recipeHash: 'r', tests: [] };
+    const read = rowInputs(
+      { pipelines: { p: [] }, recipes: { r: [dummies] } } as unknown as Project,
+      { cards: [{ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ term: 'r1' }] } }] } as unknown as Thread,
+      { meta: { columns: [] }, clean: [], terms: [renamed], recipeHistory: [] } as unknown as Dataset,
+      locked, 'educ', null,
+    );
+    expect(read.debatable).toEqual([['north', 'south']]);
+    expect(automaticRows({ ...read, influential: [] }, []).filter((row) => !row.standard).map((r) => r.spec.regressors)).toEqual([['educ']]);
+  });
+
+  test('a row under another panel estimator, or clustered by the unit, is asked for while the panel is declared, whatever terms the engine let it keep (5.8, P2.2)', () => {
+    const fixed: ModelSpec = { ...main, regressors: ['educ'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' };
+    const byUnit: ModelSpec = { ...main, se: 'cluster', clusterBy: 'nr' };
+    const asked = (unit: string | null, of = main) => [fixed, byUnit, { ...main, se: 'HC2' as const }].map((spec) => stillAsked({ ...inputs, main: of, grouping: null, unit }, spec));
+    expect(asked('nr')).toEqual([true, true, true]);
+    expect(asked('firm')).toEqual([false, false, true]);
+    expect(asked(null)).toEqual([false, false, true]);
+    expect(stillAsked({ ...inputs, main: fixed, unit: 'nr' }, byUnit)).toBe(true);
+    expect(stillAsked({ ...inputs, main: { ...main, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } }, unit: null }, main)).toBe(true);
   });
 });
 

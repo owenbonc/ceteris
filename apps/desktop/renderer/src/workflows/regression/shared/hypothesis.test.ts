@@ -167,21 +167,15 @@ describe('helperRequests', () => {
     },
   ];
 
-  test('reads quadratics, interactions with the variable of interest first, and with a logged outcome every regressor not read through them nor the other variable of an interaction', () => {
-    const spec = {
-      outcome: 'lwage',
-      regressors: ['educ', 'educsq', 'expercu', 'female', 'female_educ', 'lsales', 'exper'],
-    };
-    expect(helperRequests(spec, recipes, { lwage: { kind: 'log', inputs: ['wage'], params: {} } }, 'educ')).toEqual([
+  test('reads a square or an interaction with the variable of interest first, and with a logged outcome every regressor nothing else is built from', () => {
+    const loaded = { lwage: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
+    expect(helperRequests({ outcome: 'lwage', regressors: ['educ', 'educsq', 'expercu', 'lsales', 'exper'] }, recipes, loaded, 'educ')).toEqual([
       { kind: 'logs', term: 'lsales' },
-      { kind: 'logs', term: 'exper' },
       { kind: 'quadratic', term: 'educ', square: 'educsq' },
-      {
-        kind: 'interaction',
-        term: 'educ',
-        by: 'female',
-        interaction: 'female_educ',
-      },
+    ]);
+    expect(helperRequests({ outcome: 'lwage', regressors: ['educ', 'female', 'female_educ', 'exper'] }, recipes, loaded, 'educ')).toEqual([
+      { kind: 'logs', term: 'exper' },
+      { kind: 'interaction', term: 'educ', by: 'female', interaction: 'female_educ' },
     ]);
   });
 
