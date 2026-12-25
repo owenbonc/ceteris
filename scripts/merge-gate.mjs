@@ -9,14 +9,15 @@ import { execFileSync } from 'node:child_process';
  */
 
 const REVIEW_STEPS = ['deslop', 'no-comments', 'ponytail-review'];
-const PLACEHOLDERS = ['', 'todo', 'tbd', 'tbc', 'wip', 'na'];
+const PLACEHOLDERS = ['', 'todo', 'tbd', 'tbc', 'tba', 'wip', 'fixme', 'na'];
 const REMOVED_JOBS = '## Removed CI jobs';
 
 /**
  * @param {string | null} body
  * @param {string} heading
  */
-const section = (body, heading) => new RegExp(`^${heading}\\s*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(body ?? '')?.[1] ?? '';
+const section = (body, heading) =>
+  new RegExp(`^${heading}\\s*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec((body ?? '').replace(/<!--[\s\S]*?-->/g, ''))?.[1] ?? '';
 
 /**
  * The name of each check a workflow file's jobs report. Throws on a job it can't read, so none goes unrequired.
@@ -25,7 +26,7 @@ const section = (body, heading) => new RegExp(`^${heading}\\s*$([\\s\\S]*?)(?=^#
 export function jobNames(workflow) {
   const jobs = (workflow.split(/^jobs:.*\n/m)[1] ?? '').split(/^ {2}(?=[^\s#])/m).slice(1);
   if (jobs.length === 0) throw new Error('the workflow has no jobs');
-  return jobs.flatMap((job) => {
+  const names = jobs.flatMap((job) => {
     const id = job.slice(0, job.indexOf(':'));
     const name = /^ {4}name: (.+)$/m.exec(job)?.[1] ?? id;
     if (!name.includes('${{') && !/^ {4}strategy:/m.test(job)) return [name];
@@ -35,6 +36,8 @@ export function jobNames(workflow) {
     if (!key || !list || !/^( {10}- .+\n)+$/.test(list)) throw new Error(`cannot read the names of the workflow's job ${id}`);
     return list.trimEnd().split('\n').map((line) => line.slice(12));
   });
+  if (new Set(names).size < names.length) throw new Error('two jobs of the workflow share a name');
+  return names;
 }
 
 /**
@@ -51,7 +54,7 @@ export function problems(pr, jobs) {
     const line = new RegExp(`^- ${step}:(.*)$`, 'm').exec(review);
     const words = (line?.[1] ?? '').replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
     if (!line || PLACEHOLDERS.includes(words)) found.push(`"## Review" has no filled "- ${step}:" line`);
-    else if (/\bpending\b/i.test(line[0])) found.push(`"## Review" says "- ${step}:" is pending`);
+    else if (/(?<!\p{L})pending(?!\p{L})/iu.test(line[0])) found.push(`"## Review" says "- ${step}:" is pending`);
   }
   const checks = pr.statusCheckRollup ?? [];
   if (checks.length === 0) found.push('no CI check ran on the head commit');
@@ -66,11 +69,15 @@ export function problems(pr, jobs) {
     }
   }
   /** @param {Check} check */
+  const started = (check) => Date.parse(check.startedAt ?? '');
+  /** @param {Check} check */
   const superseded = (check) =>
     check.status === 'COMPLETED' &&
-    checks.some((c) => c.name === check.name && c.workflowName === check.workflowName && Date.parse(c.startedAt ?? '') > Date.parse(check.startedAt ?? ''));
+    // gh gives a run with no start time the year 1.
+    started(check) > 0 &&
+    checks.some((c) => c.name === check.name && c.workflowName === check.workflowName && started(c) > started(check));
   for (const check of checks) {
-    // A retargeted PR leaves a cancelled run beside the one that replaced it.
+    // GitHub can start CI twice on one head and cancel the first run, which stays in the list.
     if (superseded(check)) continue;
     const result = check.conclusion || check.status || check.state;
     if (result !== 'SUCCESS') found.push(`CI "${check.name ?? check.context}" is ${String(result).toLowerCase()}`);
