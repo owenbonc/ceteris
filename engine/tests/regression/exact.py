@@ -810,6 +810,24 @@ def mixed_designs(each: int) -> Iterator[Design]:
         yield design._replace(restrictions=weights, values=values)
 
 
+def mixed_panels(each: int, kind: str) -> Iterator[Design]:
+    """As mixed_designs, on panels: two or three restrictions that weigh together regressors whose SDs are up to 1e18
+    apart. What random effects keeps of a unit's average is the engine's to say, so every row's is left at 0."""
+    rng = np.random.default_rng(14)
+    for _ in range(each):
+        units, _ = _uneven(rng, rng.integers(9, 15))
+        k = rng.integers(2, 5)
+        moving = _moving(rng, units, k)
+        weights = rng.integers(-3, 4, (rng.integers(2, min(k, 3) + 1), k + 1)) * 1.0
+        weights[:, 0] = 0
+        if np.linalg.matrix_rank(weights) < len(weights):
+            continue
+        x = moving * 10.0 ** rng.choice([rng.uniform(-9, 9, k), rng.choice([-9, 9], k)])
+        y = _outcome(rng, units, moving @ rng.normal(size=k), 1)
+        values = rng.integers(-3, 4, len(weights)) * float(rng.integers(0, 2))
+        yield Design(kind, y, x, units, weights, values, 1.0, np.zeros(len(y)))
+
+
 def decimal_designs(each: int) -> Iterator[tuple[Design, int]]:
     """Two to five restrictions on four to six regressors, whose SDs are as often as not up to 1e18 apart, and the 10 or
     100 that divides their whole numbers into the decimals of one or two places a user types. In turn the restrictions

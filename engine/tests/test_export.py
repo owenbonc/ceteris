@@ -298,6 +298,38 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
     assert "fixed effects by" in script and "linearmodels" not in script
 
 
+def test_units_the_file_writes_in_other_ways_stay_apart_and_rerun(tmp_path, wooldridge_data):
+    """Workers known by whole numbers too long for a double, past an int64's too, by dates, and with one of them a code
+    that Clean marks missing give the numbers of the same workers counted from 0."""
+    frame = unbalanced(wooldridge_data("wagepan"))[["nr", "year", "lwage", *CHANGING]]
+    frame = frame[frame.nr.isin(frame.nr.unique()[:80])]
+    count = pd.Series(pd.factorize(frame.nr)[0], frame.index)
+    days = pd.Timestamp("2020-01-01") + pd.to_timedelta(count, "D")
+    written = {
+        "long": 2**53 + count,
+        "longer": (10**20 + count.astype(object)).astype(str),
+        "date": days.dt.strftime("%Y-%m-%d"),
+        "code": count.where(count > 0, -99),
+    }
+    f = Fixture(tmp_path)
+    data = f.dataset("units.csv", "csv", frame.assign(count=count, **written).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    clean = [{"id": "c", "enabled": True, "kind": "markMissing", "params": {"columns": ["code"], "values": [-99]}}]
+    clean += [{"id": "m", "enabled": True, "kind": "dropMissing", "params": {"columns": ["code"]}}]
+    for kind in ("fe", "re"):
+        tests = [{"kind": "hausman", "time": "year"}]
+        for steps, units in (([], ["count", "long", "longer", "date"]), (clean, ["count", "code"])):
+            runs = []
+            for unit in units:
+                spec = panel_spec(kind, CHANGING) | {"estimator": {"kind": kind, "unit": unit}, "clusterBy": unit}
+                runs.append(f.expected[f.run(thread, "union", spec, clean=steps, tests=tests)["id"]])
+            for run in runs[1:]:
+                assert run["result"]["panel"]["units"] == 80 - len(steps) // 2
+                same(run["result"]["coefs"], runs[0]["result"]["coefs"])
+                assert run["tests"][0]["statistic"] == pytest.approx(runs[0]["tests"][0]["statistic"], rel=1e-8)
+    check(f)
+
+
 def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp_path, wooldridge_data):
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")

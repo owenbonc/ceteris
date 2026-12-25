@@ -20,11 +20,13 @@ from exact import (
     framed,
     leaning_designs,
     mixed_designs,
+    mixed_panels,
     panel_designs,
     still_designs,
 )
 
 from ceteris_engine import EngineError
+from ceteris_engine.regression import panel
 from ceteris_engine.regression.estimate import estimate, ols, sample, wald
 from ceteris_engine.regression.refine import restriction_test
 from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, panel_ols, wald_f
@@ -196,18 +198,25 @@ def together(request) -> Callable[..., float | str]:
     def typed(design: Design, se: str, places: int = 1) -> float | str:
         frame, regressors = framed(design)
         names, cluster = ["const", *regressors], "firm" if se == "cluster" else None
+        effects = design.family if design.keep is not None else None
         rows = [
             ([(name, float(w / places)) for name, w in zip(names, weights, strict=True) if w], float(value / places))
             for weights, value in zip(design.restrictions, design.values, strict=True)
         ]
         try:
             if script:
-                run = script["fit"](frame, "y", regressors, se, cluster=cluster)
+                if effects:
+                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se)
+                else:
+                    run = script["fit"](frame, "y", regressors, se, cluster=cluster)
                 found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
                 return found.get("statistic", found.get("unavailable"))
             spec = {"outcome": "y", "regressors": regressors, "se": se, "clusterBy": cluster}
             test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
             asked = {"kind": "restrictions", "restrictions": test}
+            if effects:
+                spec |= {"estimator": {"kind": effects, "unit": "firm"}}
+                return panel.run_test(frame, spec, asked, smaller=None)["statistic"]
             return restriction_test(frame, spec, asked, small_sample=False)["statistic"]
         except EngineError as refused:
             return refused.message
@@ -231,6 +240,26 @@ def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(togethe
     assert not wrong, (len(wrong), wrong[:3])
 
 
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_restrictions_that_mix_a_panels_regressors_of_any_scales_have_the_exact_f(together, kind):
+    wrong, apart, given = [], 0, 0
+    for design in mixed_panels(100, kind):
+        frame, regressors = framed(design)
+        if kind == "re":
+            spec = {"outcome": "y", "regressors": regressors, "se": "classical"}
+            model = panel._model(frame, spec | {"estimator": {"kind": "re", "unit": "firm"}})
+            design = design._replace(keep=panel._keep(design.groups, model.row_variance, model.unit_variance))
+        sds = design.x.std(axis=0)
+        apart += sds.max() > 1e12 * sds.min()
+        for se in ("classical", "cluster"):
+            f, exact_f = together(design, se), Exact(design).f(se)
+            given += 1
+            if isinstance(f, str) or abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+                wrong.append((se, f, exact_f, sds, design.restrictions, design.values))
+    assert apart > 40 and given > 150, (apart, given)
+    assert not wrong, (len(wrong), wrong[:3])
+
+
 REPEATS = "one repeats or contradicts another"
 
 
@@ -250,6 +279,15 @@ def test_restrictions_typed_as_decimals_have_the_f_of_the_same_ones_in_whole_num
             wrong.append((f, places, design.family, design.x.std(axis=0), design.restrictions, design.values))
     assert min(seen.values()) > 300, seen
     assert not wrong, (len(wrong), wrong[:3])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_panels_repeated_restrictions_typed_as_decimals_are_refused(together, kind):
+    """Seven times the first is the second as typed, but not in doubles."""
+    design = next(d for d in mixed_panels(100, kind) if d.x.shape[1] == 2)
+    twice = design._replace(restrictions=np.array([[0, 23, 27], [0, 161, 189]]), values=np.zeros(2))
+    f = together(twice, "cluster", 10)
+    assert isinstance(f, str) and REPEATS in f
 
 
 def test_the_exact_f_of_restrictions_in_decimals_is_that_of_the_same_ones_in_whole_numbers():
