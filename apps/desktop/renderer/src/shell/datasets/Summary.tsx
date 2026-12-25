@@ -20,6 +20,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { Histogram, Scatter } from './charts';
 import { frameKinds, isNumberKind, leadingPair } from './logic';
 import { usePipeline, useRequest } from './requests';
+import { TryAgain } from './TryAgain';
 import './datasets.css';
 
 type Format = (x: number) => string;
@@ -61,7 +62,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
           Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
           effect a regression estimates.
         </Teach>
-        {error && <p className="grid-error" role="alert">{error}</p>}
+        {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
         <div className={shownPair ? 'su-grid su-paired' : 'su-grid'}>
           {shownPair && (
             <PairCard

@@ -48,7 +48,7 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
         // The same file would stop the next engine too, so its answer blames the file before this one ends (5.1).
         const message = `The engine stopped while reading ${rest.name}, which is probably too large for it, or damaged. Try a file with fewer rows or columns.`;
         reply(JSON.stringify({ id: envelope.id, ok: false, error: { kind: 'unreadable-file', message } } satisfies ResponseEnvelope));
-        // Its kind alone: Python's text can quote the file, and the browser puts this in the console.
+        // eslint-disable-next-line preserve-caught-error -- the browser puts this in the console, and Python's text can quote the file
         throw new Error(`Reading a file stopped the engine: ${error instanceof Error ? error.name : 'unknown'}`);
       }
       reply(response);

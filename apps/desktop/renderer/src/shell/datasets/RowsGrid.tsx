@@ -2,9 +2,11 @@
 // of the engine (5.1).
 import type { Cell, FrameKey } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { engine, plainMessage } from '../../state';
+import { engine } from '../../state';
 import { Skeleton } from '../../ui/card';
 import { formatCount } from '../../ui/format';
+import { failureOf, useAskedAgain, type Failure } from './requests';
+import { TryAgain } from './TryAgain';
 
 const ROW = 35;
 const PAGE = 200;
@@ -17,7 +19,8 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
+  const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
   // Wide enough for the last row's number.
@@ -64,12 +67,16 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
         (failure: unknown) => {
           if (shownFrame.current !== asking) return;
           asked.current.delete(page);
-          setError(plainMessage(failure));
+          setError(failureOf(failure));
         },
       );
     }
     // frameId stands for the frame.
-  }, [first, last, frameId]);
+  }, [first, last, frameId, asks]);
+  useAskedAgain(error, () => {
+    setError(null);
+    setAsks((n) => n + 1);
+  });
 
   const rows: { index: number; position: number | null; values: (Cell | null)[] | null }[] = [];
   for (let index = first; index < last; index++) {
@@ -80,7 +87,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
 
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
-      {error && <p className="grid-error" role="alert">{error}</p>}
+      {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
       <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
         <colgroup>
           <col style={{ width: rowWidth }} />

@@ -58,7 +58,7 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   }, [id]);
   if (!dataset || focus === undefined) return { terms: null, error: null, pending: true };
   const recorded = builtFrom(focus, dataset.terms, columns);
-  const error = frame.error ?? (found?.id === id && 'error' in found ? found.error : null);
+  const error = frame.error?.message ?? (found?.id === id && 'error' in found ? found.error : null);
   if (error !== null) return { terms: builtTerms(dataset, focus, recorded), error, pending: false };
   if (found && 'hidden' in found && found.id === id) return { terms: builtTerms(dataset, focus, found.hidden, found.releasable), error: null, pending: false };
   const staleForFocus = found && 'hidden' in found && found.focus === focus ? found : null;

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // The Datasets steps over a stand-in store: the Log picker stores loaded-file names, a Clean change after a look asks
 // first (rule 3), and Summary leads with the estimand's pair before any look.
+import { EngineError } from '@ceteris/engine-bridge';
 import type { CleanBlock, ColumnMeta, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -32,11 +33,12 @@ vi.mock('../../state', () => ({
   useSettings: () => ({ explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }),
   useTipsDone: () => [],
   actions: store.actions,
-  plainMessage: (error: unknown) => String(error),
+  plainMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),
   onProjectClosed: () => undefined,
   engine: {
     request(type: string, payload: Record<string, unknown>) {
       store.requests.push({ type, payload });
+      if (said.unanswered.includes(type)) return Promise.reject(new EngineError({ kind: 'stopped', message: `No answer to ${type}.` }));
       return Promise.resolve(answer(type, payload));
     },
   },
@@ -53,7 +55,7 @@ const WAGE = ['wage', 'lwage', 'educ'];
 let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, and how many categories each column has.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[] };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -133,6 +135,7 @@ beforeEach(() => {
   said.health = null;
   said.categories = 0;
   said.text = [];
+  said.unanswered = [];
   columns = WAGE;
   for (const action of Object.values(store.actions)) action.mockReset();
   for (const action of [store.actions.setColumnType, store.actions.setColumnRecipe, store.actions.changeClean, store.actions.reach, store.actions.setSource, store.actions.describeColumn, store.actions.newEstimand, store.actions.retireTip, store.actions.setSettings]) {
@@ -140,6 +143,33 @@ beforeEach(() => {
   }
 });
 afterEach(cleanup);
+
+describe('a step whose engine gave no answer (section 8)', () => {
+  test.each([
+    ['Data', 'applyPipeline', Data],
+    ['Data', 'summarize', Data],
+    ['Data', 'rows', Data],
+    ['Clean', 'applyPipeline', Clean],
+    ['Clean', 'healthCheck', Clean],
+    ['Clean', 'rows', Clean],
+    ['Summary', 'applyPipeline', Summary],
+    ['Summary', 'summarize', Summary],
+  ] as const)('%s says so and asks again in place (%s)', async (_, type, Step) => {
+    open([]);
+    said.unanswered = [type];
+    show(<Step dataset={hash} />);
+    const [again] = await screen.findAllByRole('button', { name: 'Try again' });
+    expect(screen.getAllByText(`No answer to ${type}.`)).not.toHaveLength(0);
+    said.unanswered = [];
+    if (again) fireEvent.click(again);
+    await waitFor(() => {
+      expect(screen.queryByText(`No answer to ${type}.`)).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    });
+    if (Step === Clean) expect(await screen.findByText(/0 duplicate rows/)).toBeTruthy();
+    if (Step !== Summary) await waitFor(() => { expect(screen.getAllByText('3.24')).not.toHaveLength(0); });
+  });
+});
 
 describe('Data', () => {
   test('every cell of the rows grid keeps its whole value in a tooltip, as its headers keep their names, for a cell cut short', async () => {

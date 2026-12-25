@@ -371,13 +371,13 @@ const types = (log: LogEntry[]) => log.map((e) => e.type);
 
 describe('an engine that gives no answer', () => {
   const isInit = (type: string) => type === 'init';
-  const failing = (kind: 'internal' | 'cancelled') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
+  const failing = (kind: 'internal' | 'cancelled' | 'stopped') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
   const answering = () => {
     engine.intercept(() => false, () => Promise.resolve());
   };
 
   it('that couldn’t start says so until the next thing that needs it starts it again, and a save then works', async () => {
-    engine.intercept(isInit, failing('internal'));
+    engine.intercept(isInit, failing('stopped'));
     store.engine.start();
     await vi.waitFor(() => {
       expect(store.useEngineStatus()).toEqual({ state: 'failed' });
@@ -406,7 +406,7 @@ describe('an engine that gives no answer', () => {
 
   it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
-    for (const kind of ['cancelled', 'internal'] as const) {
+    for (const kind of ['cancelled', 'stopped'] as const) {
       let ends = 1;
       engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
       await store.actions.saveProject(false);
@@ -416,6 +416,15 @@ describe('an engine that gives no answer', () => {
     engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
     await store.actions.saveProject(false);
     expect(asked).toBe(2);
+    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+  });
+
+  it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    let asked = 0;
+    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('internal'));
+    await store.actions.saveProject(false);
+    expect(asked).toBe(1);
     expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
   });
 
@@ -429,7 +438,10 @@ describe('an engine that gives no answer', () => {
     const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } };
     expect(sent).toEqual([again, again]);
     expect(session().project.datasets).toHaveLength(2);
+    // Once added, the project's own copy is what it is sent, and the bytes aren't kept twice.
+    expect(main.sent('project:readData')).toEqual([]);
     expect(await restore.dataset(file)).toEqual(again);
+    expect(main.sent('project:readData')).toHaveLength(1);
   });
 
   it('is waited on while the client says so', () => {
