@@ -22,16 +22,62 @@ const question = 'What is the effect of education on wages?';
 const LONG = 'tenure_squared_in_years_with_the_current_employer_since_the_hire_date';
 const invoke = <C extends Channel>(channel: C, input?: ChannelInput<C>) => support.invoke(page, channel, input);
 
-async function seed(file: string): Promise<void> {
-  const bytes = await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+// 40 made-up rows of y, x and z, whose spread grows with x: under HC1 x is significant at 5 percent, under HC3 it isn't. y is in the tens of
+// thousands, so the report's table is as wide as one of house prices.
+const SMALL = `y,x,z
+-71600,4.18,-0.34
+-54400,1.62,0.05
+-58000,1.06,0.5
+-6000,0.54,1.25
+-94400,2.69,-0.04
+-61200,0.67,-0.13
+-17600,0.24,-0.7
+-51200,0.69,0.57
+-64400,0.17,1.81
+-61600,1.89,1.19
+-76400,0.93,-0.1
+15600,3.59,-0.15
+-38000,0.62,0.7
+-36000,1.19,0.95
+-209600,2.39,0.76
+-168800,3.66,0.91
+-78800,0.88,0.15
+-88000,0.7,-1.24
+-62400,1.59,-1.09
+-47600,0.33,-1.01
+-46000,0.98,-0.87
+-63600,1.78,-1.18
+-111200,1.45,-0.27
+-60400,0.28,1.19
+-37200,1.47,1.62
+-2000,1.08,0.3
+-54400,1.37,-2.15
+-34000,1.18,-0.88
+-24000,1.84,0.49
+-209200,2.97,-2.77
+-54000,1.46,1.85
+-102000,1.77,1.05
+-52400,0.27,-0.88
+-65600,0.92,-1.71
+-4400,1.29,-1.87
+-34800,1.58,-0.34
+-163600,3.58,0.56
+-113200,1.46,1.89
+-53200,1.32,-1.14
+-53600,0.35,0.88
+`;
+
+async function seed(file: string, small = false): Promise<void> {
+  const bytes = small ? Buffer.from(SMALL) : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+  const rows = small ? 40 : 526;
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
-  const numeric = new Set(['wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
+  const numeric = new Set(['y', 'x', 'z', 'wage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
   const columns = names.map((name): ColumnMeta => (name === 'lwage' ? { name, kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } } : { name, kind: numeric.has(name) ? 'numeric' : 'binary' }));
-  const created = createProject({ id: 'report-e2e', name: 'Returns to education', track: 'data-first', now: at(0) });
-  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns }, clean: [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
+  const created = createProject({ id: small ? 'report-small' : 'report-e2e', name: small ? 'Small sample' : 'Returns to education', track: 'data-first', now: at(0) });
+  const added = addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: small ? [] : [{ id: 'long', enabled: true, kind: 'rename', params: { from: 'tenursq', to: LONG } }], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
-  const estimand = { text: question, outcome: { column: 'lwage' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
+  const estimand = { text: question, outcome: { column: small ? 'y' : 'lwage' }, focus: { column: small ? 'x' : 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
   const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
   const project: Project = reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' });
@@ -135,6 +181,42 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await ceteris.close();
   await rm(dir, { recursive: true, force: true });
+});
+
+test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
+  const file = path.join(dir, 'small.ctrs');
+  await seed(file, true);
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
+  await addByKeyboard('z');
+  await estimate();
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await page.getByRole('button', { name: /Next: Robustness/ }).click({ timeout: 60_000 });
+  await expect(page.locator('.rob-summary')).toHaveText('Holds in 2 of 4 alternatives: same sign, not significant at 5%', { timeout: 120_000 });
+  const beside = await page.locator('.rob-table tbody tr').evaluateAll((rows: { cells: Iterable<{ textContent: string }> }[]) => rows.map((row) => [...row.cells].map((c) => c.textContent)));
+  await page.getByRole('button', { name: 'Next: Report' }).click();
+  const robustness = page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: 'Robustness' }) });
+  await expect(robustness).toContainText('Holds in 2 of 4 alternatives: same sign, not significant at 5%', { timeout: 60_000 });
+  const rows = await robustness.locator('tbody tr').evaluateAll((all: { cells: Iterable<{ textContent: string }> }[]) => all.map((row) => [...row.cells].map((c) => c.textContent)));
+  // SE type, its p, HC3's p and the verdict; statsmodels gives the same p values for these rows (OLS, use_t).
+  const printed = rows.map((row) => [row[1], row[4], row[7], row[9]]);
+  expect(printed).toEqual([
+    ['HC1', '0.044', '0.076', ''],
+    ...rows.slice(1).map((row) => ({ HC1: ['HC1', '0.010', '0.059', 'Holds'], classical: ['classical', '0.004', '', 'Doesn’t hold'], HC0: ['HC0', '0.036', '', 'Doesn’t hold'], HC2: ['HC2', '0.053', '', 'Holds'] })[row[1] ?? '']),
+  ]);
+  expect(rows.slice(1).map((row) => row[1] ?? '').sort()).toEqual(['HC0', 'HC1', 'HC2', 'classical']);
+  // Robustness has HC3's p in the column before n.
+  expect(rows.map((row, i) => row[7] === '' || row[7] === beside[i]?.[8])).toEqual(rows.map(() => true));
+  for (const [w, h] of [[1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await robustness.scrollIntoViewIfNeeded();
+    expect(await robustness.locator('.rep-table').evaluate((box: { scrollWidth: number; clientWidth: number }) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: path.join(shots, `report-small-${String(w)}.png`) });
+  }
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
 });
 
 test('two runs, compare with Test the difference, lock, the report and its HTML export', async () => {

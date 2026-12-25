@@ -513,8 +513,9 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await lastReasonShows();
     await page.keyboard.press('Escape');
     await expect(page.locator('.xcard')).toHaveCount(0);
-    // Focus is back on Expand, whose tooltip would take a second Escape.
-    await peek().getByRole('button', { name: 'Close' }).click();
+    // Focus is back on Expand, which shows its tooltip; the next press closes the panel all the same.
+    await expect(page.locator('.tip')).toHaveText('Expand');
+    await page.keyboard.press('Escape');
     await expect(peek()).toHaveCount(0);
   }
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
@@ -590,6 +591,8 @@ test('MLR.5 keeps why White’s test can’t be run clear of its standard errors
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
   await expect(row('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
   await row('MLR.5 Homo').click();
+  // The lead is what Breusch-Pagan found, though White's test has nothing to add to it.
+  await expect(peek().locator('.peek-main > .read').first()).toHaveText('Breusch-Pagan rejects equal spread. Handled by robust SEs.');
   await expect(peek().locator('.check-said')).toHaveText(/^White \(special form\) can't be run on this model\. .{30,}/);
   await expect(peek().locator('.no-se p')).toHaveCount(2);
   await expect(peek().locator('svg.plot')).toBeVisible();
@@ -613,16 +616,31 @@ test('MLR.5 keeps why White’s test can’t be run clear of its standard errors
   await expect(peek().locator('.no-se p').last()).toBeInViewport({ ratio: 1 });
 });
 
-test('expanded, a very long reason a test has no numbers scrolls to its end', async () => {
+test('a very long reason a test has no numbers scrolls to its end inside its own box, in the panel and expanded', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
   await expect(row('MLR.1 Linear').getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
   await row('MLR.1 Linear').click();
+  // No fixture makes the engine fail at this length, so the reason is lengthened in place.
+  const lengthen = (said: Locator) => said.evaluate((node: { append: (...text: string[]) => void }) => { node.append(' The engine stopped before it finished.'.repeat(200), ' The end.'); });
+  const inPanel = peek().locator('.check-said');
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  await lengthen(inPanel);
+  for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await neverScrollsAsAWhole();
+    await expect(peek().locator('svg.plot')).toBeInViewport({ ratio: 1 });
+    // At least three lines of it to read.
+    expect((await inPanel.boundingBox())?.height).toBeGreaterThan(50);
+  }
+  await inPanel.focus();
+  await page.keyboard.press('End');
+  await expect.poll(() => inPanel.evaluate((node: { scrollHeight: number; clientHeight: number; scrollTop: number }) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
+
   await peek().getByRole('button', { name: /^Expand/ }).click();
   const said = page.locator('.xcard .check-said');
   await expect(said).toBeVisible();
-  // No fixture makes the engine fail at this length, so the reason is lengthened in place.
-  await said.evaluate((node: { append: (...text: string[]) => void }) => { node.append(' The engine stopped before it finished.'.repeat(200), ' The end.'); });
+  await lengthen(said);
   await said.focus();
   await page.keyboard.press('End');
   await page.waitForTimeout(400);

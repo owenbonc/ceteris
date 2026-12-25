@@ -387,10 +387,14 @@
   min-height: 0;
   flex: 0 1 auto;
 }
-.check-x-body > .check-said {
+/* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
+:is(.peek-main, .check-x-body) > .check-said {
   flex: 0 1 auto;
-  min-height: 0;
+  min-height: calc-size(max-content, min(size, 4lh));
   overflow: auto;
+}
+.check-said:focus-visible {
+  outline-offset: -2px;
 }
 .check-x-notes {
   max-height: 9lh;
