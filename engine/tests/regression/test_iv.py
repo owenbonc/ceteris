@@ -649,16 +649,24 @@ def schools() -> pd.DataFrame:
 
 
 def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not_for_the_endogenous_regressor():
-    """A school's distance and size sit inside a school-level treatment's groups, or a school-level outcome's."""
+    """A school's distance and size sit inside a school-level treatment's groups, or a school-level outcome's, which
+    itself sits inside its region's."""
     frame = schools()
     spec = iv_spec(["treated", "size"], ["distance"], endogenous="treated", outcome="own")
-    assert estimated(frame, spec, "treated", {}, [])["n"] == 1200
-    spec = iv_spec(["pupil", "treated"], ["distance"], endogenous="pupil", outcome="level")
-    error = refused(estimated, frame, spec, "pupil", {}, [])
-    assert (error.kind, error.fields) == ("bad-instrument", {"terms": ["distance"]})
-    # The outcome inside a control's groups is no form of it: every school-level outcome is inside its region's.
-    spec = iv_spec(["pupil", "region"], ["treated"], endogenous="pupil", outcome="place")
-    assert estimated(frame.assign(treated=frame.own), spec, "pupil", {}, [])["n"] == 1200
+    assert allowed(frame, spec, "treated", {}, [])["n"] == 1200
+    for outcome, name in (("level", "distance"), ("place", "region")):
+        for regressors, instruments in ((["pupil", "treated"], [name]), (["pupil", name], ["own"])):
+            spec = iv_spec(regressors, instruments, endogenous="pupil", outcome=outcome)
+            error = refused(estimated, frame, spec, "pupil", {}, [])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+
+
+def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
+    frame = mroz[mroz.hours > 0].assign(band=lambda rows: rows.hours // 500)
+    spec = iv_spec(["educ"], ["motheduc", "band"], outcome="hours")
+    error = refused(estimated, frame, spec, columns={}, recorded=[])
+    assert (error.kind, error.fields) == ("bad-instrument", {"terms": ["band"]})
+    assert "the first stage would show the result that waits for the lock" in error.message
 
 
 def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_it_is_the_same_variable(mroz):

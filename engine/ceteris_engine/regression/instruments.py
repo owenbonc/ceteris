@@ -98,14 +98,10 @@ def refuse_bad_instruments(
     sources = _ancestors(outcome, inputs)
     holding = _built(shown_by, {outcome, *sources}, inputs, releasable=True)
 
-    def shows_outcome(name: str) -> bool:
-        found = shown_by([name])
-        return outcome in found["built"] and outcome not in found["releasable"]
-
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
             return f"It is the outcome, {_HIDDEN}"
-        if name in holding or shows_outcome(name):
+        if name in holding or outcome in shown_by([name])["built"]:
             return f"{related(name, outcome)}, {_HIDDEN}"
         return None
 
