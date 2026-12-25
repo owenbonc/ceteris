@@ -328,7 +328,7 @@ test('in a small-sample estimand the report prints HC3’s p beside each verdict
     ['HC1', '0.044', '0.076', ''],
     ...rows.slice(1).map((row) => ({ HC1: ['HC1', '0.010', '0.059', 'Holds'], classical: ['classical', '0.004', '', 'Doesn’t hold'], HC0: ['HC0', '0.036', '', 'Doesn’t hold'], HC2: ['HC2', '0.053', '', 'Holds'], HC3: ['HC3', '0.076', '', 'Holds'] })[row[1] ?? '']),
   ]);
-  expect(rows).toHaveLength(6);
+  expect(rows.slice(1).map((row) => row[1] ?? '').sort()).toEqual(['HC0', 'HC1', 'HC2', 'HC3', 'classical']);
   // Robustness has HC3's p in the column before n.
   expect(rows.map((row, i) => row[7] === '' || row[7] === beside[i]?.[8])).toEqual(rows.map(() => true));
   for (const [w, h] of [[1024, 700], [1280, 800]] as const) {

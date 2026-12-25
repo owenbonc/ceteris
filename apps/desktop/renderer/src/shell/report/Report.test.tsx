@@ -36,6 +36,8 @@ const SE_ROWS: Partial<Record<string, { se: number; p: number; ci: [number, numb
   HC2: { se: 0.0073, p: 0.0633, ci: [0.0333, 0.0433], significant: false },
 };
 const HC3 = { se: 0.0099, t: 3.3, p: 0.0444, ci: [0.0511, 0.0611] as [number, number] };
+// HC3's p in the model of educ alone, too small for three decimals.
+const ALONE = 0.0000321;
 
 let small = false;
 let written: Project | undefined;
@@ -83,7 +85,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
       const coefs = [...spec.regressors, 'const'].map((term) => {
-        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(payload.smallSample === true && small3 && { hc3: { unavailable: small3 } }) };
+        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(payload.smallSample === true && { hc3: small3 ? { unavailable: small3 } : HC3 }) };
         const ownSignificant = term !== 'educ' || (own?.significant ?? true);
         // HC3 leads the conclusion only in a small-sample estimand (rule 10).
         const significant = payload.smallSample === true || ownSignificant;
@@ -93,7 +95,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
             : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
           ownSignificant,
           ...(!(payload.smallSample === true && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
-          ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : HC3 }),
+          ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : { ...HC3, p: k === 1 ? ALONE : HC3.p } }),
         };
       });
       return {
@@ -664,10 +666,23 @@ describe('Report', () => {
     const cells = within(section).getAllByRole('row').slice(1).map((r) => [...r.querySelectorAll('td')].map((c) => c.textContent));
     expect(cells.map((c) => [c[0], c[3], c[at], c.at(-1)])).toEqual([
       ['HC2', formatP(0.0633), formatP(HC3.p), ''],
-      ['HC2', formatP(0.0633), formatP(HC3.p), 'Holds'],
+      ['HC2', formatP(0.0633), '< 0.001', 'Holds'],
       ['HC0', formatP(0.0222), '', 'Holds'],
     ]);
     expect(within(section).getByText('HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.')).toBeTruthy();
+  });
+
+  test('with no SE of its own a row HC3 would judge can’t be tested, so it prints no HC3 p as if one were behind a verdict', async () => {
+    small = true;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    noSe = { HC1: 'no HC1 SE here' };
+    await store.actions.promote(threadId, main, await run(threadId, ['educ'], main));
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const cells = [...(within(section).getAllByRole('row').at(-1)?.querySelectorAll('td') ?? [])].map((c) => c.textContent);
+    expect([cells[2], cells[6], cells.at(-1)]).toEqual(['can’t be given', '', 'Can’t be tested']);
   });
 
   test.each([

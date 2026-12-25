@@ -7,7 +7,7 @@ export const cx = (...names: (string | false | null | undefined)[]) => names.fil
 
 type Side = 'top' | 'bottom' | 'left' | 'right';
 
-/** Escape closes a tooltip and still reaches the dialog it shows in, which closes in the same press (5.6). */
+/** Escape closes a tooltip and still reaches the side peek or centred view it shows in, which closes in the same press (5.6). */
 const letEscapeThrough = (_: boolean, details: Tooltip.Root.ChangeEventDetails) => {
   if (details.reason === 'escape-key') details.allowPropagation();
 };
