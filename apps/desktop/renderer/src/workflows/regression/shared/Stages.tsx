@@ -29,7 +29,7 @@ type Props = {
   brief?: boolean;
 };
 
-const headed = (name: string, { f }: Stage) => ('stat' in f ? `${name} · F = ${formats().stat(f.stat)}` : name);
+const headed = (name: string, { f }: Stage) => `${name} · ${'stat' in f ? `F = ${formats().stat(f.stat)}` : 'F can’t be given'}`;
 
 function StageTable({ run, stage, instruments, classical, brief, precision }: Omit<Props, 'endogenous'> & { stage: Stage; precision?: Precision }) {
   const coefs = [...stage.coefs.filter((c) => instruments.includes(c.term)), ...stage.coefs.filter((c) => !instruments.includes(c.term))];

@@ -430,8 +430,8 @@ describe('a 2SLS model (P2.3)', () => {
     state.firstF = 'The F can’t be given here.';
     await lockedOn(['tenure']);
     expect(document.querySelector('.result-read')?.textContent).not.toContain('Weak');
-    expect(card(/^First stage/).textContent).toMatch(/^First stageDoes|The F can’t be given here\./);
-    expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage');
+    expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage · F can’t be given');
+    expect(within(card(/^First stage/)).getByText('The F can’t be given here.')).toBeTruthy();
   });
 
   test('rule 10: in a small-sample estimand the reading says the sample is small, with no HC3 to follow', async () => {
