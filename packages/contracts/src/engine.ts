@@ -390,6 +390,7 @@ export const requests = {
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
   exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
+  exportStata: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
 } satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;
 
 export type Requests = typeof requests;

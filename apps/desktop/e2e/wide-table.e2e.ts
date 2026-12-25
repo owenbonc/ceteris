@@ -67,8 +67,8 @@ async function seed(): Promise<string> {
   await invoke('project:write', { project });
   const file = path.join(dir, 'wide.ctrs');
   await support.saveTo(ceteris, file);
-  await invoke('project:save', { projectId: created.id, as: false, analysis: '', versions });
-  await invoke('project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  await invoke('project:save', { projectId: created.id, as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: created.id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
   return file;
 }
 
