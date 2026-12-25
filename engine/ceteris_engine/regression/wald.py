@@ -249,7 +249,7 @@ def combined(
     return np.where(np.abs(estimates) < least, 0, estimates), ses, given
 
 
-# shortcut: 300 terms tested together take 0.2 s; skip restrictions that share no term if models grow past that.
+# shortcut: 300 terms tested together take 0.1 s; skip restrictions that share no term if models grow past that.
 def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """That restrictions @ coefficients equal values, solved in exact arithmetic so that each restriction has a
     coefficient no other weighs, the one that counts most in units of the regressors' SDs: in those units, two that mix
