@@ -19,7 +19,7 @@ import statsmodels
 from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, trended, unbalanced
 from test_io import XLS, dta, xlsx
 
-from ceteris_engine import EngineError, protocol
+from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 from ceteris_engine.regression.wald import ALONE
@@ -360,20 +360,43 @@ def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
     assert "endogeneity: statistic " in out
 
 
+def test_the_script_calls_an_f_of_exactly_the_rule_strong_as_the_engine_does(tmp_path, monkeypatch):
+    """The rule moved to where the model's F is, since no data promise an F of exactly 10."""
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("mroz"), {"column": "educ"}, small_sample=False)
+    spec = {"outcome": "lwage", "regressors": ["educ"], "se": "HC1"}
+    spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["fatheduc"]}
+    run = f.run(thread, "educ", spec)
+    first = f.expected[run["id"]]["result"]["firstStage"]
+    monkeypatch.setitem(export._CONSTANTS, "WEAK", first["f"]["stat"])
+    rerun = f.rerun()[1][run["id"]]["result"]["firstStage"]
+    assert (first["weak"], rerun["weak"]) == (False, False)
+
+
 def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path, wooldridge_data):
-    """Three instruments that vary in the same two clusters only, and too few rows for the endogeneity
-    test, and an instrument beside a near copy of itself."""
+    """Three instruments that vary in the same two clusters only, four with four clusters, too few rows for the
+    endogeneity test, an instrument beside a near copy of itself, and one that hardly moves the regressor."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("mroz").dropna(subset=["lwage"]).reset_index(drop=True)
     noise = np.random.default_rng(8).normal(size=(2, len(frame)))
     here = frame.index % 40 < 2
     made = {"a": here * noise[0], "b": here * noise[1], "c": here * noise[0] * noise[1], "firm": frame.index % 40}
+    left = noise[1] - np.polyval(np.polyfit(noise[0], noise[1], 1), noise[0])
+    made |= {"four": frame.index % 4, "dead": noise[0], "still": left + 1e-11 * noise[0]}
     made["one"] = (frame.index % 40 == 3) * frame.motheduc
     whole = f.dataset("few.csv", "csv", frame.assign(**made).to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ"], "se": "cluster", "clusterBy": "firm"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["a", "b", "c"]}
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec)
     assert "weak" not in f.expected[run["id"]]["result"]["firstStage"]
+    four = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc", "fatheduc", "huseduc", "city"]}
+    f.run(
+        f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec | {"clusterBy": "four", "estimator": four}
+    )
+    dead = {"outcome": "lwage", "regressors": ["still"], "se": "HC1"}
+    dead["estimator"] = {"kind": "2sls", "endogenous": "still", "instruments": ["dead"]}
+    tested = {"kind": "linear", "combination": [{"term": "still", "weight": 1}], "value": 1}
+    f.run(f.thread(whole, {"column": "still"}, small_sample=False), "still", dead, tests=[tested])
     alone = spec | {"estimator": spec["estimator"] | {"instruments": ["one"]}}
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", alone)
     assert "one cluster alone" in f.expected[run["id"]]["result"]["coefs"][1]["unavailable"]
@@ -388,6 +411,11 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     check(f)
     out = printed(f)
     assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
+    assert "as when one instrument is almost an exact combination of others, or the instruments hardly move" in out
+    assert "First stage: Clustered SEs can only test fewer terms together than there are clusters. Here" in out
+    assert "const, still: There is no HC1 SE, because " in out
+    assert "or the instruments hardly move the regressor they are for." in out
+    assert "linear: There is no HC1 SE, because " in out
     assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them, as when" in out
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 
