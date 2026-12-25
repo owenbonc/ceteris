@@ -233,6 +233,13 @@ export function workingCopies(userData: string) {
       await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { result: value.result, tests: [...kept, ...value.tests] } }));
     },
 
+    /** Drops the results of a run the project doesn't hold, such as the second fit of one model asked for twice at once. */
+    async dropUnusedResults({ id, runs }: Project): Promise<void> {
+      const all = Object.entries(parseJson(results, (await readText(file(id, 'results.json'))) ?? '{}', 'results.json'));
+      const used = all.filter(([runId]) => runs.some((run) => run.id === runId));
+      if (used.length < all.length) await writeAtomic(file(id, 'results.json'), JSON.stringify(Object.fromEntries(used)));
+    },
+
     /** recipe.json goes first, so a removal stopped midway leaves no copy that could be offered or restored. */
     async remove(projectId: string): Promise<void> {
       await rm(file(projectId, 'recipe.json'), { force: true });
