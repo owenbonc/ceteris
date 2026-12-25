@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
+import { EngineError } from '@ceteris/engine-bridge';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
@@ -331,6 +332,23 @@ describe('other terms built from the variable of interest', () => {
     expect(await within(section()).findByText(/Couldn’t check the data, so only recorded recipes are listed: The engine stopped\./)).toBeTruthy();
     expect(await rows()).toEqual(['singfem: built from female']);
     expect(await screen.findByRole('button', { name: 'No others' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  });
+
+  test.each(['applyPipeline', 'builtFromFocus'])('when the engine gave no answer to %s, Try again asks again in place, and keyboard focus stays in the section (section 8)', async (unanswered) => {
+    store.answer((type) => {
+      if (type === unanswered) throw new EngineError({ kind: 'stopped', message: 'No answer.' });
+      return { meta: wage1.meta, pipelineHash: 'd'.repeat(64), recipeHash: 'c'.repeat(64), effects: [], warnings: [] };
+    });
+    const user = page(ready({ column: 'female' }));
+    const again = await within(section()).findByRole('button', { name: 'Try again' });
+    engine({ female: ['marrfem'] });
+    again.focus();
+    await user.keyboard('{Enter}');
+    expect(document.activeElement).toBe(section());
+    await waitFor(async () => { expect(await rows()).toHaveLength(2); });
+    expect(screen.queryByText(/Couldn’t check the data/)).toBeNull();
+    expect(document.activeElement).toBe(section());
   });
 
   test('a row found only by nesting carries a tick: unticked it is released and stays listed, ticked back it hides again, and No others holds', async () => {
