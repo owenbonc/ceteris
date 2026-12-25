@@ -2695,6 +2695,22 @@ def test_a_first_stage_with_as_many_instruments_as_clusters_has_no_f(tmp_path):
     check(f)
 
 
+def test_a_model_with_no_standard_error_at_all_has_no_table(tmp_path):
+    """An instrument that is 1 in one cluster only identifies every 2SLS coefficient."""
+    frame = iv_frame(2)
+    frame["only"] = (frame.g == 3) * np.random.default_rng(2).normal(size=len(frame))
+    frame["educ"] += frame.only
+    f = one_run(tmp_path, frame, iv_spec(["exper"], ["only"], "cluster", "g"))
+    coefs = f.expected["run-0"]["result"]["coefs"]
+    assert all(one_alone(coef) for coef in coefs)
+    printed = Stata(f.folder).run(export_stata(f.project)).runs[1]
+    first = next(i for i, e in enumerate(printed) if "alone" in e)
+    assert not any("coefs" in e for e in printed[:first])
+    shown = {name: value for e in printed[first : first + 3] for name, value in e["alone"].items()}
+    names = {"const": "_cons"}
+    assert shown == pytest.approx({names.get(c["term"], c["term"]): c["estimate"] for c in coefs}, rel=1e-9)
+
+
 def test_no_endogeneity_test_where_one_cluster_alone_tells_the_first_stages_residual_from_educ(tmp_path):
     """The instrument and the control give educ exactly in every other cluster, so its residual there is theirs."""
     frame = iv_frame(9)
