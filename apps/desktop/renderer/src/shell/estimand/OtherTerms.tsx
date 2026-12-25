@@ -10,7 +10,7 @@ import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
-import { Name, Said, plain } from '../../ui/name';
+import { Cut, Line, Name, plain } from '../../ui/name';
 import { useRequest } from '../datasets/requests';
 import { builtTerms, parents, type BuiltTerm, type Releasable } from './estimand';
 
@@ -68,8 +68,8 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
 
 const loadedName = (t: BuiltTerm) => ('column' in t.ref ? t.ref.column : t.name);
 
-/** The section under the variable of interest. asks: No others is still to press for this variable on this dataset. */
-export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; built: Built; asks: boolean }) {
+/** The section under the variable of interest. names: every variable's, which a cut one must not read like. asks: No others is still to press for this variable on this dataset. */
+export function OtherTerms({ dataset, thread, focus, focusRef, names, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; names: string[]; built: Built; asks: boolean }) {
   const { terms, error } = built;
   const listed = new Set(terms?.map((t) => t.name));
   // A column is named by its loaded-file name, a built term by its name in the frame, as 5.1's recipes are.
@@ -92,10 +92,10 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
   return (
     <section className="est-built" aria-labelledby={heading}>
       <h2 id={heading} className="est-built-title">
-        Are there other terms built from <span className="nm">{focus}</span>?
+        Are there other terms built from <Name among={names}>{focus}</Name>?
       </h2>
       <p className="est-built-why small muted">
-        Their results stay hidden with <Name>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />
+        Their results stay hidden with <Name among={names}>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />
       </p>
       {error !== null && (
         <p className="est-built-error small" role="note">
@@ -127,10 +127,10 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
                 />
               )}
               <span className="nm" title={t.name}>
-                {t.name}
+                <Cut name={t.name} among={names} />
               </span>
               <span className="muted small nm" title={plain(t.reason)}>
-                <Said words={t.reason} />
+                <Line words={t.reason} among={names} />
               </span>
             </li>
           ))}

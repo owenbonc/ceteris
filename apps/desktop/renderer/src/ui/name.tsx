@@ -8,12 +8,25 @@ export type Words = (string | { name: string })[];
 
 export const plain = (words: Words): string => words.map((w) => (typeof w === 'string' ? w : w.name)).join('');
 
-export function Name({ children }: { children: string }) {
-  return <bdi>{children}</bdi>;
+/** among: the names it could be read as, where the place may be too narrow for it, so it is cut with its whole text in a tooltip. */
+export function Name({ children, among }: { children: string; among?: readonly string[] }) {
+  if (!among) return <bdi>{children}</bdi>;
+  return (
+    <span title={children}>
+      <Cut name={children} among={among} />
+    </span>
+  );
 }
 
 export function Said({ words }: { words: Words }) {
   return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
+}
+
+/** Words on one line in a narrow place, their names cut before what is said of them. The element around it carries the whole text as its tooltip. */
+export function Line({ words, among }: { words: Words; among: readonly string[] }) {
+  // More than two names can't each keep a readable part, so the line ends in an ellipsis.
+  const list = words.filter((w) => typeof w !== 'string').length > 2;
+  return <span className={cx('line', list && 'line-list')}>{words.map((w, i) => (typeof w === 'string' ? <span key={i}>{w}</span> : <Cut key={i} name={w.name} among={among} />))}</span>;
 }
 
 /** Names that begin with the same letters, this many, could be cut to the same text. */

@@ -272,7 +272,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
       title={
         <span className="su-pairhead">
           Distribution
-          {column && <Select label="Column to show" title={column.name} value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
+          {column && <Select label="Column to show" value={column.name} options={shown.map((c) => ({ value: c.name, label: c.name }))} onChange={setPicked} />}
         </span>
       }
       onExpand={column ? () => { setOpen(true); } : undefined}

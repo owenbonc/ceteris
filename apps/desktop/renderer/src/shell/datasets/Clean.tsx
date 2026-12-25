@@ -14,7 +14,7 @@ import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Menu, MenuItem } from '../../ui/menu';
-import { Name, Said, plain, type Words } from '../../ui/name';
+import { Cut, Line, Name, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
@@ -29,6 +29,8 @@ const newId = () => crypto.randomUUID();
 /** A pipeline change: the block to open once it lands, or the block moved from the keyboard, to keep its focus. */
 type Pending = { update: (clean: CleanBlock[]) => CleanBlock[]; select?: string; move?: string };
 const NO_TERMS: never[] = [];
+/** Every name a column has in the pipeline, which a cut one must not read like. */
+const namesIn = ({ meta, clean }: Dataset) => [...meta.columns.map((c) => c.name), ...clean.flatMap((b) => (b.kind === 'rename' ? [b.params.to] : []))];
 
 type WithRows = Exclude<Finding, { kind: 'constant' }>;
 
@@ -124,7 +126,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
           </Card>
         </div>
         {shown ? (
-          <FindingRows finding={shown} frame={loaded} onClose={() => { setPicked(false); }} />
+          <FindingRows finding={shown} names={namesIn(dataset)} frame={loaded} onClose={() => { setPicked(false); }} />
         ) : (
         <Editor
           key={editing === null ? 'none' : 'id' in editing ? editing.id : `fresh-${editing.fresh}`}
@@ -186,6 +188,7 @@ function Health({
   onSelect: (finding: Finding) => void;
   onAdd: (block: CleanBlock) => void;
 }) {
+  const names = namesIn(dataset);
   if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error.message} <TryAgain failure={error} /></p></Card>;
   if (!found) {
     return (
@@ -227,10 +230,10 @@ function Health({
           <li key={findingKey(finding)} className={cx('cl-finding', findingKey(finding) === selected && 'cl-selected')}>
             <Icon name={finding.kind === 'constant' ? 'info' : finding.handled ? 'check' : 'flag'} small />
             {finding.kind === 'constant' ? (
-              <span className="cl-finding-text">{describe(finding, dataset.meta.rows)}</span>
+              <span className="cl-finding-text">{describe(finding, dataset.meta.rows, names)}</span>
             ) : (
               <button type="button" className="cl-finding-text cl-open" aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
-                {describe(finding, dataset.meta.rows)}
+                {describe(finding, dataset.meta.rows, names)}
               </button>
             )}
             {finding.kind === 'constant' ? (
@@ -251,13 +254,13 @@ function Health({
   );
 }
 
-function describe(finding: Finding, rows: number): ReactNode {
+function describe(finding: Finding, rows: number, names: string[]): ReactNode {
   switch (finding.kind) {
     case 'missing':
       return (
         <>
           <b>
-            <Name>{finding.column}</Name>: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
+            <Name among={names}>{finding.column}</Name>: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · of {formatCount(rows)} rows
         </>
@@ -266,7 +269,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            <Name>{finding.column}</Name>: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
+            <Name among={names}>{finding.column}</Name>: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
           </b>{' '}
           · by Mark as missing
         </>
@@ -275,7 +278,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            <Name>{finding.column}</Name>: {shown(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
+            <Name among={names}>{finding.column}</Name>: {shown(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
           </b>{' '}
           · likely a missing code
         </>
@@ -293,7 +296,7 @@ function describe(finding: Finding, rows: number): ReactNode {
       return (
         <>
           <b>
-            <Name>{finding.column}</Name> never varies
+            <Name among={names}>{finding.column}</Name> never varies
           </b> · can’t enter a model
         </>
       );
@@ -303,10 +306,12 @@ function describe(finding: Finding, rows: number): ReactNode {
 /** A finding's rows from the data as loaded, the first of them in a grid, so the user can judge it before adding its block. */
 function FindingRows({
   finding,
+  names,
   frame,
   onClose,
 }: {
   finding: WithRows;
+  names: string[];
   frame: ReturnType<typeof useAsLoaded>;
   onClose: () => void;
 }) {
@@ -318,7 +323,9 @@ function FindingRows({
       aria-label="The selected finding’s rows"
       title={
         <>
-          <Said words={title} />
+          <span className="cl-title" title={plain(title)}>
+            <Line words={title} among={names} />
+          </span>
           <span className="sub">
             {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
             {finding.kind === 'code' && finding.nearest !== null && ` · nearest other value ${formatValue(finding.nearest)}`}
@@ -389,6 +396,7 @@ function Pipeline({
   const [over, setOver] = useState<number | null>(null);
   const list = useRef<HTMLOListElement>(null);
   const { clean, meta } = dataset;
+  const names = namesIn(dataset);
   useEffect(() => {
     if (moved === null) return;
     list.current?.querySelector<HTMLElement>(`[data-block="${moved}"] .cl-grip`)?.focus();
@@ -418,7 +426,8 @@ function Pipeline({
         const effect = effects?.find((e) => e.block === block.id);
         const name = KIND_NAMES[block.kind];
         const outcome = session ? filtersOutcome(session.project, meta.hash, block, i) : false;
-        const detail: Words = [...blockWords(block), ` · ${block.enabled ? effectText(block, effect) : 'off'}`];
+        const words: Words = [...blockWords(block), ' ·'];
+        const does = block.enabled ? effectText(block, effect) : 'off';
         // Two blocks of one kind differ by their detail, so each control names it.
         const label = `${name}: ${plain(blockWords(block))}`;
         return (
@@ -477,8 +486,9 @@ function Pipeline({
             </Tip>
             <button type="button" className="cl-row-text cl-open" onClick={() => { onSelect(block.id); }} aria-current={block.id === selected ? 'true' : undefined}>
               <b>{name}</b>
-              <span className="small muted nm" title={plain(detail)}>
-                <Said words={detail} />
+              <span className="small muted cl-detail" title={`${plain(words)} ${does}`}>
+                <Line words={words} among={names} />{' '}
+                <span>{does}</span>
               </span>
               {outcome && (
                 <span className="small cl-warn">
@@ -644,7 +654,7 @@ function Editor({
     >
       <div className="sec cl-settings">
         {(draft.kind === 'dropMissing' || draft.kind === 'markMissing') && (
-          <Picks label="Columns" items={draft.columns} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
+          <Picks label="Columns" items={draft.columns} names={names} options={options.filter((o) => !draft.columns.includes(o.value))} onChange={(columns) => { set({ columns }); }} />
         )}
         {draft.kind === 'markMissing' && <Codes codes={draft.codes} numbers={draft.columns.map((c) => numbers.has(c))} onChange={(codes) => { set({ codes }); }} />}
         {draft.kind === 'filter' && (
@@ -688,14 +698,14 @@ function Editor({
 }
 
 /** Chosen columns as chips, each removable, and a picker to add another. */
-function Picks({ label, items, options, onChange }: { label: string; items: string[]; options: { value: string; label: string }[]; onChange: (items: string[]) => void }) {
+function Picks({ label, items, names, options, onChange }: { label: string; items: string[]; names: string[]; options: { value: string; label: string }[]; onChange: (items: string[]) => void }) {
   return (
     <span className="cl-line">
       <span className="small cl-label">{label}</span>
       {items.map((item) => (
         <span key={item} className="chip">
           <span className="nm" title={item}>
-            {item}
+            <Cut name={item} among={names} />
           </span>
           <IconButton icon="x" size="sm" label={`Remove ${item}`} onClick={() => { onChange(items.filter((i) => i !== item)); }} />
         </span>

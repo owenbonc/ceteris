@@ -6,13 +6,14 @@ import { Select as Base } from '@base-ui/react/select';
 import { useId, type ComponentProps, type ReactNode } from 'react';
 import { cx } from './buttons';
 import { Icon } from './icons';
+import { Cut } from './name';
 
 type Option<T extends string> = { value: T; label: string; hint?: string };
 
 /**
  * A compact picker, such as the outcome's "lwage ⌄": the chosen label and a chevron, opening a list with a tick on the
- * current choice. label: its accessible name, for when the words beside it say what it picks. title: the full choice, where
- * a narrow place cuts it short.
+ * current choice. label: its accessible name, for when the words beside it say what it picks. A choice too long
+ * for its place is cut, its whole text in a tooltip.
  */
 export function Select<T extends string>({
   label,
@@ -21,7 +22,6 @@ export function Select<T extends string>({
   options,
   placeholder = 'Choose',
   disabled,
-  title,
 }: {
   label: string;
   value: T | null;
@@ -29,8 +29,8 @@ export function Select<T extends string>({
   options: Option<T>[];
   placeholder?: string;
   disabled?: boolean;
-  title?: string;
 }) {
+  const chosen = options.find((option) => option.value === value)?.label;
   return (
     <Base.Root
       items={options}
@@ -40,8 +40,10 @@ export function Select<T extends string>({
         if (next !== null) onChange(next);
       }}
     >
-      <Base.Trigger className="select" aria-label={label} title={title}>
-        <Base.Value className="nm" placeholder={placeholder} />
+      <Base.Trigger className="select" aria-label={label} title={chosen}>
+        <Base.Value className="nm" placeholder={placeholder}>
+          {chosen !== undefined && <Cut name={chosen} among={options.map((option) => option.label)} />}
+        </Base.Value>
         <Icon name="chevd" small />
       </Base.Trigger>
       <Base.Portal>

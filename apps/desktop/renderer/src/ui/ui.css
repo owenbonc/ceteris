@@ -139,6 +139,7 @@
   padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   max-width: 320px;
+  overflow-wrap: anywhere;
   transform-origin: var(--transform-origin);
   transition:
     opacity var(--dur-press) var(--ease-out),
@@ -788,6 +789,29 @@ dl.rule dd {
   display: inline-block;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+/* words on one line: a name gives up its letters first, and long words still leave it some room */
+.line {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre;
+}
+.line > span {
+  flex: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line:has(.cut) > span {
+  max-width: 60%;
+}
+.line.line-list {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.line-list > .cut {
+  max-width: 70%;
 }
 .tbl .num {
   text-align: right;
