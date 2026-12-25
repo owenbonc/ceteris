@@ -39,8 +39,8 @@ export const WHY: HelpEntry[] = [
   {
     id: 'se',
     title: "Standard errors",
-    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. The one exception is a robustness row under another SE type, which is judged by its own p. When observations come in groups (students in schools, workers in firms, repeated years of one unit), cluster-robust SEs by the grouping column are one of the types: name that column in Check's MLR.2 card and it suggests them, with a link to set them in Model, and Robustness adds a cluster-robust row. No test picks the type.",
-    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Rows in one group share shocks, so SEs that treat them as independent come out too small; cluster-robust SEs allow any correlation within a group. Choosing by a pretest distorts the final test.",
+    rule: "HC1 robust standard errors are the headline. Once any model in an estimand has under 250 rows, an HC3 column sits beside them for every model in that estimand and the conclusion follows HC3. Once on, it never switches off for that estimand. The one exception is a robustness row under another SE type, which is judged by its own p. When observations come in groups (students in schools, workers in firms, repeated years of one unit), cluster-robust SEs by the grouping column are one of the types: name that column in Check's MLR.2 card and it suggests them, with a link to set them in Model, and Robustness adds a cluster-robust row. On a dataset declared as a panel every model starts with SEs clustered by the unit, and fixed and random effects offer those and classical ones. No test picks the type.",
+    why: "HC1 is what Stata and most published work report, so you can check numbers. HC3 behaves better in small samples. Rows in one group share shocks, so SEs that treat them as independent come out too small; cluster-robust SEs allow any correlation within a group. With few groups, under about 40, they still tend to be too small. Choosing by a pretest distorts the final test.",
     means: "If the model's own SEs and HC3 disagree at the 5 percent level, the reading calls the result borderline. A clustered model's conclusion and minimum detectable effect follow its cluster-robust SE, with the number of clusters minus 1 degrees of freedom, and the HC3 column shows only beside models that aren't clustered. Changing only the SE type after a look keeps the estimate and R-squared you already saw; the new t, p, confidence interval and F wait for the next lock. Clustering uses only the rows that have the grouping column, so a change into, out of or between cluster columns starts a new hidden result.",
     source: "Long and Ervin (2000).",
   },
@@ -67,6 +67,22 @@ export const WHY: HelpEntry[] = [
     why: "With no variation, or with an exact combination, the data can't tell the terms' effects apart, so there is no single set of estimates.",
     means: "Leave the column out, or drop one term of the combination; with dummies, the base group is left out for you. Terms that move closely together without being exact are a different matter: they cost precision, show as a VIF on Check, and are not a violation.",
     source: "Wooldridge, Introductory Econometrics, assumption MLR.3.",
+  },
+  {
+    id: 'estimator',
+    title: "Choosing the estimator on a panel",
+    rule: "On a dataset declared as a panel you choose between pooled OLS, fixed effects and random effects, and the app chooses none: there is no default, and no test changes your choice. Changing the estimator makes a new model, whose result waits for the lock.",
+    why: "The three rest on different assumptions about what is fixed about each unit. Fixed effects compares a unit with itself over time, so anything about it that doesn't change drops out. Random effects also compares units with each other, which is more precise, and is biased if what is fixed about a unit is related to your regressors; so is pooled OLS. Choosing whichever estimator a test prefers distorts the final result, as choosing standard errors by a test does.",
+    means: "Decide by reasoning about what is fixed about a unit (ability, management, geography) and whether it is related to your regressors. The card Fixed or random effects on Check tests whether the two sets of estimates differ (the Hausman test, and a version of it that holds under clustered standard errors). It shows before the lock as a statistic, its degrees of freedom and its p value: that says whether the two differ, never either estimate or a sign.",
+    source: "Wooldridge, Introductory Econometrics, chapter 14; Hausman (1978); Mundlak (1978).",
+  },
+  {
+    id: 'within',
+    title: "What fixed effects can't estimate",
+    rule: "Fixed effects can't take a variable that never changes within a unit, or variables the unit effects make exact combinations of each other. The estimate stops and names each one with the reason.",
+    why: "Fixed effects uses only how a unit changes over time. A person's years of schooling that never change leave nothing to use. Experience that grows by one each year is, within a person, the same as the passing of time, so beside a dummy for every period it adds nothing they don't already hold.",
+    means: "Leave the variable out: its effect, together with everything else fixed about the unit, is already held constant. Or use random effects, which can estimate it but assumes that what is fixed about a unit is unrelated to your regressors. When your variable of interest is the one that never changes, fixed effects is off.",
+    source: "Wooldridge, Introductory Econometrics, chapter 14, assumption FE.3.",
   },
   {
     id: 'label',
@@ -134,7 +150,7 @@ export function RuleEntry({ entry }: { entry: HelpEntry }) {
 }
 
 /** The statuses entry carries the legend above its rule. */
-export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend /> : null);
+export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend handled /> : null);
 
 /** A small link beside a rule's effect that opens its entry in Help (section 10). */
 export function InfoLink({ entry }: { entry: string }) {
@@ -151,7 +167,7 @@ export function InfoLink({ entry }: { entry: string }) {
 }
 
 const STEPS: [string, string, string][] = [
-  ['Datasets', 'Data', "Load a file or a sample, say where it came from, and check each column's type. The plus on the Datasets heading loads another."],
+  ['Datasets', 'Data', "Load a file or a sample, say where it came from, check each column's type, and say whether its rows are the same units over time. The plus on the Datasets heading loads another."],
   ['', 'Clean', 'Read the health check, then add blocks that drop or mark rows. The original data never changes.'],
   ['', 'Summary', 'Look at summary statistics, distributions and correlations.'],
   [
@@ -322,7 +338,7 @@ export function About({ version, engine, update }: { version: string | null; eng
       </p>
       <p className="measure">
         Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section
-        data.
+        and panel data.
       </p>
       <dl className="rule">
         <dt>Version</dt>

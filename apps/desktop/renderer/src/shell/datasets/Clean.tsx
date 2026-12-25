@@ -17,7 +17,7 @@ import { Menu, MenuItem } from '../../ui/menu';
 import { Cut, Line, Name, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, article, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 import { RowsGrid } from './RowsGrid';
@@ -81,7 +81,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
 
   const selected = editing && 'id' in editing ? clean.findIndex((b) => b.id === editing.id) : -1;
   const effects = current.data?.effects ?? null;
-  const found = health.data && findings(health.data, clean, newId);
+  const found = health.data && findings(health.data, dataset, newId);
   const withRows = found?.filter((f): f is WithRows => f.kind !== 'constant') ?? [];
   const shown = editing === null && picked !== false ? (withRows.find((f) => findingKey(f) === picked) ?? withRows[0]) : undefined;
   return (
@@ -245,6 +245,12 @@ function Health({
               )}
               {finding.kind === 'constant' ? (
                 <InfoLink entry="collinear" />
+              ) : finding.kind === 'repeats' ? (
+                finding.handled && (
+                  <span className="small muted cl-added">
+                    <Icon name="check" small /> None left
+                  </span>
+                )
               ) : finding.handled ? (
                 <span className="small muted cl-added">
                   <Icon name="check" small /> {KIND_NAMES[finding.block.kind]} added
@@ -274,6 +280,8 @@ function describe(finding: Finding, rows: number): { what: Words; note: string }
       return { what: [{ name: finding.column }, `: ${shown(finding.value)} on ${counted('row')}`], note: 'likely a missing code' };
     case 'duplicates':
       return { what: [counted('duplicate row')], note: 'exact repeats' };
+    case 'repeats':
+      return { what: [`${counted('row')} ${finding.count === 1 ? 'repeats' : 'repeat'} ${article(finding.unit)} `, { name: finding.unit }, ' and ', { name: finding.time }], note: 'one row expected for each' };
     case 'constant':
       return { what: [{ name: finding.column }, ' never varies'], note: 'can’t enter a model' };
   }
@@ -334,6 +342,8 @@ function findingTitle(finding: WithRows): Words {
       return [{ name: finding.column }, ` = ${shown(finding.value)}`];
     case 'duplicates':
       return ['Duplicate rows'];
+    case 'repeats':
+      return ['Rows that repeat ', { name: finding.unit }, ' and ', { name: finding.time }];
   }
 }
 

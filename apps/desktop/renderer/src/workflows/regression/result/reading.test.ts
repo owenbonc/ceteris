@@ -264,3 +264,23 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(read('level-log', 'lexper')).toBe('+0.012 wage per 1% more lexper');
   });
 });
+
+describe('a fixed effects reading (P2.2)', () => {
+  const read = (over: Partial<Parameters<typeof sizeOf>[0]>) =>
+    sizeOf({ coef: coef(0.08, 0.0001, significant), helpers: [], focus: 'union', outcome: 'lwage', level: 'wage', focusLevel: 'union', binary: true, unit: 'nr', ...over });
+  const exact = { request: { kind: 'logs' as const, term: 'union' }, view: { state: 'shown' as const, kind: 'logs' as const, form: 'log-level' as const, effect: { estimate: 8, ...ci }, exact: { estimate: 8.33, ...ci } } };
+
+  test('names the comparison of a unit with itself before what is held fixed', () => {
+    expect(read({ helpers: [exact] })).toBe('+8.33% wage for union = 1 against union = 0, for the same nr over time, other things equal');
+    expect(read({ helpers: [exact], unit: null })).toBe('+8.33% wage for union = 1 against union = 0, other things equal');
+    expect(read({ focus: 'hours', binary: false })).toBe('+0.080 lwage per one more hours, for the same nr over time');
+    expect(read({ gap: { term: 'union', of: 'married', at: 'union' } })).toBe('The gap between married = 1 and married = 0 is 0.080 lwage higher at union = 1 than at union = 0, for the same nr over time, other things equal');
+  });
+
+  test('says it last where the reading names the value it is read at, or a 1 percent change', () => {
+    const at = { state: 'shown' as const, kind: 'quadratic' as const, form: 'level' as const, at: 6.5, marginal: { estimate: 0.05, ...ci }, turningPoint: { estimate: 20, ...ci }, sharePast: 0 };
+    expect(read({ focus: 'exper', binary: false, helpers: [{ request: { kind: 'quadratic', term: 'exper', square: 'expersq' }, view: at }] })).toMatch(/^\+0\.050 lwage per one more exper at exper = 6\.5\S* \(its mean\), for the same nr over time$/);
+    const elastic = { ...exact.view, form: 'log-log' as const, effect: { estimate: 0.3, ...ci } };
+    expect(read({ focus: 'lhours', focusLevel: 'hours', binary: false, helpers: [{ request: { kind: 'logs', term: 'lhours' }, view: elastic }] })).toMatch(/ wage per 1% more hours, for the same nr over time$/);
+  });
+});

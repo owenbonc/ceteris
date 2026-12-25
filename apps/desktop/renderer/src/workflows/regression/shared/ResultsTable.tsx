@@ -8,8 +8,9 @@ import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { Cut } from '../../../ui/name';
-import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
+import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
+import { estimatorLabel } from './EstimatorChip';
 import { oncePerSe, seName } from './hypothesis';
 import { noSeReasons, seCell, seIn, termLabel } from './noSe';
 import './shared.css';
@@ -42,6 +43,8 @@ export type ResultsTableProps = {
    * headings. null for a run whose snapshots name none, which pins no row.
    */
   focus: (string | null)[];
+  /** Each run's unit column in its own frame for a fixed or random effects model, null for OLS (P2.2); left out when every run is OLS. */
+  units?: (string | null)[];
   /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
   titles?: ReactNode[];
   /** One run: the classical SEs for comparison. */
@@ -100,36 +103,57 @@ function Sample({ run, controls }: { run: RunView; controls?: ReactNode }) {
   );
 }
 
-/** The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. */
-function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
+type Pair = [string, string];
+
+/**
+ * The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. A
+ * fixed or random effects model's sits in two named groups, Sample, and Fit once rule 5 shows it (P2.2).
+ */
+function Fit({ run, unit, precision }: { run: RunView; unit: string | null; precision?: Precision }) {
   const f = formats(precision);
-  const pairs: [string, string][] = [
+  const { panel } = run;
+  const [fewest, average, most] = panel?.rowsPerUnit ?? [];
+  const sample: Pair[] = [
     ['Number of obs', formatCount(run.n)],
-    ['Residual df', formatCount(run.df)],
+    ...(panel && fewest !== undefined && average !== undefined && most !== undefined
+      ? ([
+          [`Units (${unit ?? ''})`, formatCount(panel.units)],
+          ['Rows per unit: fewest', formatCount(fewest)],
+          ['average', formatAverage(average)],
+          ['most', formatCount(most)],
+        ] satisfies Pair[])
+      : []),
+    [panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
   ];
+  const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
-    if (run.fit.r2 !== undefined) pairs.push(['R-squared', f.r2(run.fit.r2)]);
+    const three = run.fit.panel?.r2;
+    if (three) for (const [name, r2] of Object.entries(three)) pairs.push([`R-squared (${name})`, f.r2(r2)]);
+    else if (run.fit.r2 !== undefined) pairs.push([run.estimator === 'fe' ? 'R-squared (within)' : 'R-squared', f.r2(run.fit.r2)]);
     if (run.fit.adjR2 !== undefined) pairs.push(['Adj R-squared', f.r2(run.fit.adjR2)]);
+    if (run.fit.panel?.unitShare !== undefined) pairs.push(['Error variance from units', f.r2(run.fit.panel.unitShare)]);
   }
   const F = run.fit.state === 'shown' && 'stat' in run.fit.f ? run.fit.f : null;
-  const beside = [
+  // A fixed or random effects model's F is the model's own SE type's alone (P2.2).
+  const others = panel ? [] : [
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
-  ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
+  ];
+  const beside = others.flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
   const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
-  const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
+  const noF = run.fit.state === 'shown' ? [run.fit.f, ...others.map((other) => other.f)].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
   const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (
     <div className="res-fit tn">
-      <dl className="res-pairs">
-        {pairs.map(([name, value]) => (
-          <div key={name}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </div>
-        ))}
-      </dl>
+      {panel ? (
+        <>
+          <Group name="Sample" pairs={sample} />
+          {pairs.length > 0 && <Group name="Fit" pairs={pairs} />}
+        </>
+      ) : (
+        <Pairs pairs={[...sample, ...pairs]} />
+      )}
       {noF.map((why) => (
         <p key={why} className="small muted">
           {why}
@@ -171,10 +195,30 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
   );
 }
 
+const Pairs = ({ pairs }: { pairs: Pair[] }) => (
+  <dl className="res-pairs">
+    {pairs.map(([name, value]) => (
+      <div key={name}>
+        <dt>{name}</dt>
+        <dd>{value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
+const Group = ({ name, pairs }: { name: string; pairs: Pair[] }) => (
+  <div className="res-group" role="group" aria-label={name}>
+    <b>{name}</b>
+    <Pairs pairs={pairs} />
+  </div>
+);
+
 export type CoefTableProps = {
   run: RunView;
   /** The variable of interest under its name in the run's frame: its row is lit, and pinned under the headings. */
   focus: string | null;
+  /** The unit column of a fixed or random effects model; the unit effects fixed effects absorbs take the constant's row. */
+  unit?: string | null;
   /** Only the variable of interest's row, under the headings: Result's line under its reading (5.7). */
   only?: boolean;
   classical?: boolean;
@@ -182,7 +226,7 @@ export type CoefTableProps = {
 };
 
 /** The coefficients under their headings, the interval as two columns under one heading (section 10). */
-export function CoefTable({ run, focus, only = false, classical = false, precision }: CoefTableProps) {
+export function CoefTable({ run, focus, unit = null, only = false, classical = false, precision }: CoefTableProps) {
   const f = formats(precision);
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
@@ -256,22 +300,34 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
           </tr>
           {!only && focusCoef && row(focusCoef)}
         </thead>
-        <tbody>{only ? focusCoef && row(focusCoef) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}</tbody>
+        <tbody>
+          {only ? focusCoef && row(focusCoef) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map(row)}
+          {!only && run.panel?.absorbed !== undefined && (
+            <tr>
+              <th scope="row" className="muted">
+                unit effects (<Cut name={unit ?? ''} among={names} />)
+              </th>
+              <Td num className="muted" colSpan={heads.reduce((columns, { span = 1 }) => columns + span, 0)}>
+                {formatCount(run.panel.absorbed)} absorbed, no constant
+              </Td>
+            </tr>
+          )}
+        </tbody>
       </Table>
       {reasons}
     </>
   );
 }
 
-function OneRun({ run, focus: [focus = null], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
+function OneRun({ run, focus: [focus = null], units: [unit = null] = [], classical = false, precision, controls, footer }: ResultsTableProps & { run: RunView }) {
   return (
     <div className="res">
       <Sample run={run} controls={controls} />
       <div className="res-scroll">
-        <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
+        <CoefTable run={run} focus={focus} unit={unit} classical={classical} precision={precision} />
       </div>
       <div className="res-foot small">
-        <Fit run={run} precision={precision} />
+        <Fit run={run} unit={unit} precision={precision} />
         {footer}
       </div>
     </div>
@@ -327,6 +383,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
     </tr>
   );
   const f = formats(precision);
+  const r2 = (x: number | undefined) => x !== undefined && <Num x={x} format={f.r2} />;
   return (
     <div className="res">
       <div className="res-scroll">
@@ -355,7 +412,10 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {summaryRow('R-squared', (run) => run.fit.state !== 'hidden' && run.fit.r2 !== undefined && <Num x={run.fit.r2} format={f.r2} />)}
+            {runs.some((run) => run.panel) && summaryRow('Estimator', (run) => estimatorLabel(run.estimator))}
+            {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
+            {runs.some((run) => run.panel) &&
+              summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
             {summaryRow('SE type', (run) => (run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType))}
           </tfoot>
         </Table>

@@ -68,13 +68,13 @@ export function existingVariable(recipe: TermRecipe, dataset: Dataset): { name: 
 /** Whether a variable can be a term of a model: a number, never a categorical, text or date column (5.5). */
 export const isNumber = (v: Variable) => v.kind === 'numeric' || v.kind === 'log' || v.kind === 'binary' || v.kind === 'built';
 
-/** The variables each build kind takes: logs, powers and rescales of numbers; interactions of numbers and dummies; dummies from categorical or binary columns. */
-export function inputsFor(kind: Kind, variables: Variable[]): Variable[] {
+/** The variables each build kind takes: logs, powers and rescales of numbers; interactions of numbers and dummies; dummies from categorical or binary columns, and from a panel's time column (P2.2). */
+export function inputsFor(kind: Kind, variables: Variable[], time: string | null = null): Variable[] {
   switch (kind) {
     case 'interaction':
       return variables.filter(isNumber);
     case 'dummies':
-      return variables.filter((v) => v.kind === 'categorical' || v.kind === 'binary');
+      return variables.filter((v) => v.kind === 'categorical' || v.kind === 'binary' || v.name === time);
     default:
       return variables.filter((v) => isNumber(v) && !v.dummy);
   }
@@ -236,7 +236,7 @@ export function singleRecipe(draft: Exclude<Draft, { kind: 'dummies' }>, id: str
 
 export const groupKey = (values: readonly Cell[]) => JSON.stringify(values);
 
-const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true }));
+export const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true }));
 
 /** Every combination of the inputs' categories, in order, so 0/1 columns put all zeros (single men) first. */
 export function groupsOf(categories: readonly (readonly Cell[])[]): Cell[][] {
