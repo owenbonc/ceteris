@@ -14,24 +14,33 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
-import { useAsLoaded, useRequest } from './requests';
+import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
 import { EngineWait } from '../EngineWait';
 import { datasetLabel } from '../tree';
 import './datasets.css';
 
+const NO_TERMS: never[] = [];
+
 export function Data({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const loaded = useAsLoaded(hash);
+  const cleaned = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
   const missing = useRequest(
     'summarize',
     loaded.data && { key: loaded.data.key, columns: loaded.data.meta.columns.map(({ name }) => ({ name, kind: 'text' as const })), correlate: [], scatter: [] },
   );
   if (!session || !dataset) return null;
   const counts = new Map(missing.data?.columns.map((c) => [c.name, c.missing]));
-  const loadedKinds = new Map(loaded.data?.meta.columns.map((c) => [c.name, c.kind]));
+  const cleanedKinds = new Map(cleaned.data?.meta.columns.map((c) => [c.name, c.kind]));
+  const heldKinds = new Map(
+    loaded.data?.meta.columns.map((c) => {
+      const after = cleanedKinds.get(columnName(c.name, dataset.clean));
+      return [c.name, after ? [c.kind, after] : [c.kind]];
+    }),
+  );
   const { meta } = dataset;
   const overlaps = overlapLines(session.project, hash);
   return (
@@ -69,7 +78,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
             </div>
           )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
-          <Variables dataset={dataset} counts={counts} loadedKinds={loaded.data ? loadedKinds : null} />
+          <Variables dataset={dataset} counts={counts} heldKinds={loaded.data ? heldKinds : null} />
         </Card>
         <Card
           className="ds-card ds-preview"
@@ -152,7 +161,8 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
   );
 }
 
-function Variables({ dataset, counts, loadedKinds }: { dataset: Dataset; counts: Map<string, number>; loadedKinds: Map<string, ColumnKind> | null }) {
+/** heldKinds: each column's kind as loaded and after Clean, by its loaded name. */
+function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: Map<string, number>; heldKinds: Map<string, ColumnKind[]> | null }) {
   const [search, setSearch] = useState<string | null>(null);
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
@@ -199,7 +209,7 @@ function Variables({ dataset, counts, loadedKinds }: { dataset: Dataset; counts:
               </Td>
               <Td>
                 <span className="ds-typecell">
-                  <TypePicker dataset={dataset} column={column} loadedKind={loadedKinds?.get(column.name) ?? null} />
+                  <TypePicker dataset={dataset} column={column} heldKinds={heldKinds?.get(column.name) ?? null} />
                   {column.kind !== 'log' && <BuiltFrom key={JSON.stringify(column.recipe ?? null)} dataset={dataset} column={column} />}
                 </span>
               </Td>
@@ -222,7 +232,7 @@ const OTHER = '\u0000other';
  * The column's type; Log asks which variable it is the log of, from the dataset's columns under their loaded-file names,
  * with free text only for a variable the file doesn't hold (5.1). Only a complete choice is saved.
  */
-function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column: ColumnMeta; loadedKind: ColumnKind | null }) {
+function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: ColumnMeta; heldKinds: ColumnKind[] | null }) {
   const [choosingLog, setChoosingLog] = useState(false);
   const [typing, setTyping] = useState<string | null>(null);
   const hash = dataset.meta.hash;
@@ -230,7 +240,7 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
   const logOf = column.kind === 'log' ? column.recipe.inputs[0] : null;
   const others = dataset.meta.columns.filter((c) => c.name !== column.name);
   const inFile = logOf !== null && others.some((c) => c.name === logOf);
-  const options = typeOptions(loadedKind ?? (column.kind === 'log' ? 'numeric' : column.kind)).map((value) => ({ value, label: value }));
+  const options = typeOptions(column.kind, ...(heldKinds ?? [])).map((value) => ({ value, label: value }));
   const setLog = (of: string) => {
     setChoosingLog(false);
     setTyping(null);
@@ -238,7 +248,7 @@ function TypePicker({ dataset, column, loadedKind }: { dataset: Dataset; column:
   };
   return (
     <span className="ds-type">
-      {loadedKind === null ? (
+      {heldKinds === null ? (
         <Skeleton width={84} height={28} />
       ) : (
         <Select
