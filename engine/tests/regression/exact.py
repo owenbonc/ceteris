@@ -636,9 +636,9 @@ def mixed_designs(each: int) -> Iterator[Design]:
     rng = np.random.default_rng(12)
     for _ in range(each):
         n, k = rng.integers(12, 61), rng.integers(2, 5)
-        x = rng.normal(size=(n, k)) * 10.0 ** rng.uniform(0, 18, k)
+        x = rng.normal(size=(n, k)) * 10.0 ** rng.uniform(-9, 9, k)
         far = rng.random() < 0.5
-        x += far * 10.0 ** rng.uniform(0, 6, k) * x.std(axis=0)
+        x += far * 10.0 ** rng.uniform(0, 9, k) * x.std(axis=0)
         design = _regress(rng, "mixed", x, 1, 0)
         weights = rng.integers(-3, 4, (rng.integers(2, min(k, 3) + 1), k + 1)) * 1.0
         weights[:, 0] *= far

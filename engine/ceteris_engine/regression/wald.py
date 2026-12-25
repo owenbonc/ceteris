@@ -250,32 +250,26 @@ def combined(
 
 
 # shortcut: 300 terms tested together take 0.2 s; skip restrictions that share no term if models grow past that.
-def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
+def solved(fit: Ols, restrictions: np.ndarray, values: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """That restrictions @ coefficients equal values, solved in exact arithmetic so that each restriction has a
-    coefficient no other weighs: in units of the regressors' SDs, two that mix regressors of very different scales can
-    differ by less than rounding. The first coefficient is then the outcome at the regressors' means less its own mean,
-    and the triangle that takes these coefficients to the basis comes with them. None when a restriction repeats or
+    coefficient no other weighs, the one that counts most in units of the regressors' SDs: in those units, two that mix
+    regressors of very different scales can differ by less than rounding. None when a restriction repeats or
     contradicts others, or its weights cancel."""
-    centers, triangle = np.append(fit.triangle[0] / fit.triangle[0, 0], fit.level), fit.triangle.copy()
-    centers[0], triangle[0, 1:] = 0, 0
-    sizes = np.linalg.norm(triangle, axis=0)
+    sizes = np.append(abs(fit.triangle[0, 0]), np.linalg.norm(fit.triangle[1:, 1:], axis=0))
     given = np.column_stack([restrictions, values])
     rows, reach = np.array([[Fraction(v) for v in row] for row in given.tolist()]), np.abs(given)
-    # As given, where a difference within the last digits of the numbers it is made from is none, then centered.
-    for digits in (4 * np.finfo(float).eps, 0):
-        for i in range(len(rows)):
-            own = np.argmax(np.abs(rows[i, :-1]).astype(float) / sizes)
-            if not rows[i, own]:
-                return None
-            for other in np.flatnonzero(rows[:, own]):
-                if other != i:
-                    share = rows[other, own] / rows[i, own]
-                    rows[other] -= share * rows[i]
-                    reach[other] += float(abs(share)) * reach[i]
-                    rows[other, np.abs(rows[other]) <= digits * reach[other]] = Fraction(0)
-        if digits:
-            rows -= np.outer(rows[:, 0], [Fraction(v) for v in centers.tolist()])
-    return rows[:, :-1].astype(float), rows[:, -1].astype(float), triangle
+    for i in range(len(rows)):
+        own = np.argmax(np.abs(rows[i, :-1]).astype(float) / sizes)
+        if not rows[i, own]:
+            return None
+        for other in np.flatnonzero(rows[:, own]):
+            if other != i:
+                share = rows[other, own] / rows[i, own]
+                rows[other] -= share * rows[i]
+                reach[other] += float(abs(share)) * reach[i]
+                # A difference within the last digits of the numbers it is made from is none.
+                rows[other, np.abs(rows[other]) <= 4 * np.finfo(float).eps * reach[other]] = Fraction(0)
+    return rows[:, :-1].astype(float), rows[:, -1].astype(float)
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
@@ -285,9 +279,9 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     apart = solved(fit, restrictions, np.zeros(q) if values is None else values)
     if apart is None:
         return None
-    rows, target, triangle = apart
-    turned, mix = np.linalg.qr(solve_triangular(triangle, rows.T, trans="T"))
-    gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
+    rows, target = apart
+    turned, mix = np.linalg.qr(solve_triangular(fit.triangle, rows.T, trans="T"))
+    gap = turned.T @ fit.effects - solve_triangular(mix, target - rows[:, 0] * fit.level, trans="T")
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
     smallest = np.linalg.svd(root, compute_uv=False)[-1]

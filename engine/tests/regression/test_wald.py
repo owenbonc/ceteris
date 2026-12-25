@@ -153,9 +153,13 @@ def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(script,
 @pytest.mark.parametrize("name", ["engine", "script"])
 def test_restrictions_that_repeat_one_another_have_no_f(script, name):
     given = script if name == "script" else {"ols": ols, "wald_f": wald_f}
-    x, y = np.random.default_rng(1).normal(size=(2, 40))
-    fit = given["ols"](y, np.column_stack([np.ones(40), x]), "HC1", None)
-    assert given["wald_f"](fit, np.array([[0.0, 1.0], [0.0, 3.0]])) is None
+    *x, y = np.random.default_rng(1).normal(size=(4, 40))
+    fit = given["ols"](y, np.column_stack([np.ones(40), *x]), "HC1", None)
+    assert given["wald_f"](fit, np.array([[0, 1, 0, 0], [0, 3, 0, 0]])) is None
+    # The third is three times the first less a hundred times the second, whose own last digits are large beside it.
+    three = np.array([[0, 0.1, 12345.6, 0], [0, 0, 370.367, 0.1], [0, 0.3, 0.1, -10]])
+    assert given["wald_f"](fit, three) is None
+    assert given["wald_f"](fit, three + np.eye(3, 4, k=1) / 1000) is not None
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
