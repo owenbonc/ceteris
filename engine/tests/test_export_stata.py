@@ -447,6 +447,7 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     for line in script.splitlines():
         assert not line.startswith("*") or not re.search(r"/[/*]|\*/|`|\$\S", line), line
     assert _text("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
+    assert _text("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
 def test_a_column_keeps_the_type_the_file_gives_it_whatever_the_user_calls_it(tmp_path):
@@ -546,6 +547,19 @@ def test_excels_true_false_and_error_cells(tmp_path):
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
     _, stata = check(f)
     assert stata.runs[1][0]["n"] == 58
+    # A true cell among numbers is 1, and among text it can't be told from the text.
+    f = Fixture(tmp_path / "among")
+    for name, cell in (("C", "union"), ("D", "side")):
+        some = {f"{name}{i + 2}": ("b", "1") for i in range(0, 60, 3)}
+        numbers = [[*row[:3], row[1] if name == "C" else row[3]] for row in rows]
+        for i in range(0, 60, 3):
+            numbers[i][3] = 1
+            numbers[i][2] = 1
+        data = f.dataset(f"{cell}.xlsx", "xlsx", special(some, xlsx([["wage", "age", "union", "side"], *numbers])))
+        f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+        if name == "C":
+            check(f)
+    stops(f)
     rows[5][3] = "#N/A"
     f = Fixture(tmp_path / "text")
     data = f.dataset("cells.xlsx", "xlsx", xlsx([["wage", "age", "union", "side"], *rows]))
@@ -749,6 +763,37 @@ def test_runs_that_take_turns_each_use_their_own_dataset_steps_terms_and_estiman
     check(f)
 
 
+def test_a_rename_in_one_run_leaves_the_next_runs_columns_alone(tmp_path):
+    f = one_run(
+        tmp_path,
+        synthetic(),
+        {"outcome": "wage", "regressors": ["years"], "se": "HC1"},
+        clean=[block("rename", **{"from": "tenure", "to": "years"}), block("dropDuplicates")],
+    )
+    spec = {"outcome": "wage", "regressors": ["tenure"], "se": "HC1"}
+    f.run(f.project["threads"][0]["id"], "tenure", spec, clean=[block("dropDuplicates")])
+    check(f)
+
+
+def test_a_labelled_file_keeps_its_first_duplicate_and_so_its_row_numbers(tmp_path):
+    rng = np.random.default_rng(11)
+    frame = pd.DataFrame({"wage": rng.normal(10, 2, 30), "side": rng.choice(np.array([1, 2], "int8"), 30)})
+    frame = pd.concat([frame, frame], ignore_index=True)
+    f = Fixture(tmp_path)
+    data = f.dataset("d.dta", "dta", stored(frame, value_labels={"side": {1: "east", 2: "west"}}))
+    spec = {"outcome": "wage", "regressors": ["west"], "se": "HC1", "excludeRows": [0, 4, 31]}
+    terms = [dummies(["side"], ["east"], west=["west"])]
+    f.run(
+        f.thread(data, {"column": "west"}, small_sample=False),
+        "west",
+        spec,
+        clean=[block("dropDuplicates")],
+        terms=terms,
+    )
+    _, stata = check(f)
+    assert stata.runs[1][0]["n"] == 28
+
+
 def test_steps_on_several_columns_and_values_reach_each(tmp_path):
     frame = synthetic()[["wage", "age", "tenure"]].round(0)
     frame["one"], frame["two"] = (np.where(np.arange(len(frame)) % n, frame.age % 9, -n) for n in (7, 5))
@@ -813,6 +858,11 @@ def test_a_long_whole_number_stops_the_file_where_text_would_differ(tmp_path):
     spec = {"outcome": "wage", "regressors": ["age"], "se": "HC1"}
     stops(one_run(tmp_path / "zeros", frame, spec))
     frame["home"] = [str(10**17 + i % 40) if i % 5 else "-99" for i in range(len(frame))]
+    f = Fixture(tmp_path / "excel")
+    cells = [[*row[:2], [str(10**17 + i % 40), 7][i % 2]] for i, row in enumerate(frame.to_numpy().tolist())]
+    data = f.dataset("d.xlsx", "xlsx", xlsx([["wage", "age", "home"], *cells]))
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+    stops(f)
     stops(one_run(tmp_path / "mark", frame, spec, clean=[block("markMissing", columns=["home"], values=[-99])]))
 
 
@@ -848,12 +898,16 @@ def test_a_label_two_codes_share_makes_the_whole_dta_file_codes(tmp_path, repeat
     rng = np.random.default_rng(7)
     frame = pd.DataFrame({"wage": rng.normal(10, 2, 200), "age": rng.normal(40, 9, 200)})
     frame["region"] = rng.choice(np.array([1, 2, 9], "int8"), 200)
-    frame["job"] = rng.choice(np.array([1, 2, 3], "int8"), 200)
+    frame["job"] = rng.choice(np.array([1, 2, 3, 5], "int8"), 200)
     frame["ceteris_city"] = np.where(np.arange(200) % 9, frame.region.astype(float), np.nan)
     region = {1: "north", 2: "south", 9: "refused"}
     labels = {"region": region, "ceteris_city": region, "job": {1: "clerk", 2: "cook"}}
     # A label that repeats only in a code no row uses changes nothing.
-    labels["job"] |= {4: "clerk"} | ({3: "clerk" if repeated else "driver"} if every_row else {})
+    labels["job"] |= (
+        {4: "clerk"}
+        | ({5: "guard"} if every_row else {})
+        | ({3: "clerk" if repeated else "driver"} if every_row else {})
+    )
     if repeated and not every_row:
         labels["job"][2] = "clerk"
     f = Fixture(tmp_path)

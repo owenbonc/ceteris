@@ -323,13 +323,16 @@ class Stata:
         name, new = re.fullmatch(r"(\w+), generate\((\w+)\)", rest).groups()
         if name not in self.frame.labels:
             raise StataError(f"{name} isn't labelled")
+        if new in self.data.columns:
+            raise StataError(f"{new} is already defined")
         labels = self.frame.labels[name]
         self.data[new] = pd.Series([labels.get(v, "") for v in self.data[name]], dtype=object)
 
     def do_bysort(self, rest: str) -> None:
         by, made = re.fullmatch(r"(.*): generate (.*)", rest).groups()
         group, name = re.fullmatch(r"(\w+) \((\w+)\)", by).groups()
-        self.frame.data = self.data.sort_values([group, name]).reset_index(drop=True)
+        # Stata leaves ties in any order; here, never the one they came in.
+        self.frame.data = self.data.iloc[::-1].sort_values([group, name], kind="stable").reset_index(drop=True)
         assert made == f"byte ceteris_same = {name} == {name}[1]"
         # A missing number equals another, unlike in pandas.
         values = self.data[name].fillna(np.inf)
