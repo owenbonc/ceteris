@@ -2,10 +2,13 @@
 estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no text from the project runs as code."""
 
 import base64
+import contextlib
+import io
 import json
 import os
 import platform
 import re
+import runpy
 import subprocess
 import sys
 import unicodedata
@@ -625,6 +628,10 @@ def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
     )
     assert done.returncode == 0, done.stderr.decode()
     assert "\\u0639\\u0645\\u0631" in done.stdout.decode("cp1252")
+    # A notebook's output is no TextIOWrapper.
+    with contextlib.redirect_stdout(io.StringIO()) as shown:
+        runpy.run_path(str(tmp_path / "analysis.py"))
+    assert "عمر" in shown.getvalue()
 
 
 def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):

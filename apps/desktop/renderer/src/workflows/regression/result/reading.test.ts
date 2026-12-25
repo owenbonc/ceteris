@@ -179,7 +179,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
     expect(read('educ', false, ['exper', 'female'])).toBe('+0.083 lwage per one more educ at exper = 0 and female = 0');
     expect(read('female', true, ['educ', 'exper'])).toBe('+0.083 lwage for female = 1 against female = 0 at educ = 0 and exper = 0');
     expect(read('fm', true, ['educ', 'exper'], { term: 'fm', of: 'married', at: 'female' })).toBe(
-      'The gap between married = 1 and married = 0 is 0.083 lwage higher at female = 1 than at female = 0 and at educ = 0 and exper = 0, other things equal',
+      'The gap between married = 1 and married = 0 is 0.083 lwage higher at female = 1 than at female = 0, at educ = 0 and exper = 0, other things equal',
     );
   });
 

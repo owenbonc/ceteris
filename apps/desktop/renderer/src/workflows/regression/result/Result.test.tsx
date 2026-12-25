@@ -143,6 +143,29 @@ describe('Result', () => {
       expect(document.querySelector('.result-headline')?.textContent).toContain('per one more عمر · p = 0.032');
     });
     expect(document.querySelector('.result-headline bdi')?.textContent).toBe('عمر');
+    await userEvent.setup().click(screen.getAllByRole('button', { name: 'Expand' })[0] as HTMLElement);
+    expect(within(await screen.findByRole('dialog')).getByText('عمر', { selector: '.result-headline bdi' })).toBeTruthy();
+  });
+
+  test('5.7: a variable named only for where the coefficient holds is isolated, and cut, like the model’s own', async () => {
+    const threadId = await ready(kit);
+    const long = 'years_of_tenure_at_the_current_employer';
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'tenure', to: long } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'exper', to: 'عمر' } },
+    ]);
+    const product = (by: string) => ({ id: by, name: `educ_${by}`, kind: 'interaction' as const, inputs: ['educ', by] as [string, string], params: {} });
+    await kit.store.actions.changeTerms(hash, () => [product(long), product('عمر')]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', `educ_${long}`, 'educ_عمر'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at ${long} = 0 and عمر = 0`);
+    });
+    const names = [...document.querySelectorAll('.result-headline bdi')].map((name) => name.textContent);
+    expect(names).toHaveLength(2);
+    expect(names[0]?.length).toBeLessThanOrEqual(24);
+    expect(names[1]).toBe('عمر');
   });
 
   test('5.7: the reading shows as loading until the engine gives the size, never the coefficient alone', async () => {
@@ -250,6 +273,20 @@ describe('Result', () => {
     showResult(threadId);
     expect(await screen.findByText('The difference between female = 1 and female = 0 is exactly 0, other things equal.')).toBeTruthy();
     expect(page()).not.toContain('one more unit of female');
+  });
+
+  test('in Detailed a right-to-left name is isolated in the notes on a helper and on a test', async () => {
+    Object.assign(state, { explanations: 'detailed', focus: 'عمر' });
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['عمر'] });
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: 0 });
+    showResult(threadId);
+    await waitFor(() => {
+      const notes = [...document.querySelectorAll('.readings ~ .teach, .tl-item .teach')];
+      expect(notes.map((note) => note.querySelector('bdi')?.textContent)).toEqual(['عمر', 'عمر']);
+    });
   });
 
   test('5.7: a column typed binary but coded 1 and 2 reads per one more of it, as the engine finds its values', async () => {

@@ -98,7 +98,7 @@ export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binar
     const sizes =
       helper?.view.kind === 'interaction' && helper.request.kind === 'interaction'
         ? atEach(helper.view.effects, helper.request, (e) => extra(e.estimate))
-        : `${extra(coef.estimate)}${whereZero && ` and${whereZero}`}, other things equal`;
+        : `${extra(coef.estimate)}${whereZero && `,${whereZero}`}, other things equal`;
     return `The gap ${gapBetween(gap.of)} is ${sizes}`;
   }
   if (!helper) return `${signed(coef.estimate)} ${outcome} ${held}`;

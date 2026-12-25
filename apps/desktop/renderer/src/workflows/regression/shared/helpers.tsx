@@ -8,10 +8,11 @@ import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
 import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
-import { Sentence } from '../../../ui/name';
+import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, describedBy, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
+import { Beta } from './tests';
 import './shared.css';
 
 export type HelperItem = { request: HelperRequest; view: HelperView };
@@ -102,8 +103,8 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
         key,
         text: (
           <>
-            With a square, the effect of {request.term} changes with {request.term}: it is β<sub>{request.term}</sub> + 2β<sub>{request.square}</sub> ×{' '}
-            {request.term}.{'sharePast' in view && ' Past the turning point the effect changes sign.'}
+            With a square, the effect of <Name>{request.term}</Name> changes with <Name>{request.term}</Name>: it is <Beta term={request.term} /> + 2
+            <Beta term={request.square} /> × <Name>{request.term}</Name>.{'sharePast' in view && ' Past the turning point the effect changes sign.'}
           </>
         ),
       });
@@ -112,7 +113,9 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
       readings.push({ key, name: say(`Gap ${gapBetween(view.of)}, at ${stepOf(view.at, true)}`), x: view.effect });
       teach.push({
         key,
-        text: `The coefficient of ${request.term} is how much the gap ${gapBetween(view.of)} differs between ${view.at}’s two groups, in the outcome’s own units: the difference between two percentage gaps is not one percentage.`,
+        text: say(
+          `The coefficient of ${request.term} is how much the gap ${gapBetween(view.of)} differs between ${view.at}’s two groups, in the outcome’s own units: the difference between two percentage gaps is not one percentage.`,
+        ),
       });
     }
     if (view.kind === 'logs' && request.kind === 'logs') {
@@ -131,12 +134,13 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
       if (view.exact) readings.push({ key: `${key}:exact`, name: say(`${lead}: exact % change`), x: view.exact, percent: true });
       teach.push({
         key,
-        text:
+        text: say(
           view.form === 'log-level'
             ? `With a logged outcome, 100 × β is close to the percent change for ${step}; the exact change is 100(e^β − 1), which matters once β is large.`
             : view.form === 'log-log'
               ? `With both logged, a 1% change in ${level(request.term)} goes with a β% change in the outcome.`
               : `With only ${request.term} logged, a 1% change in ${level(request.term)} goes with a change of β/100 in the outcome, in the outcome's units.`,
+        ),
       });
     }
     if (view.kind === 'interaction' && request.kind === 'interaction') {
@@ -155,8 +159,8 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
         key,
         text: (
           <>
-            With an interaction, the effect of {request.term} depends on {request.by}: it is β<sub>{request.term}</sub> + β<sub>{request.interaction}</sub> ×{' '}
-            {request.by}.
+            With an interaction, the effect of <Name>{request.term}</Name> depends on <Name>{request.by}</Name>: it is <Beta term={request.term} /> +{' '}
+            <Beta term={request.interaction} /> × <Name>{request.by}</Name>.
           </>
         ),
       });

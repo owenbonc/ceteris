@@ -1015,6 +1015,36 @@ describe('Model', () => {
     expect(screen.queryByText(FAILS.message)).toBeNull();
   });
 
+  test('why a model couldn’t be estimated never shows on an equation changed while it was estimated', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('Cluster by', 'wage');
+    await add('tenure');
+    gate.resolve(undefined);
+    held = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    });
+    expect(screen.queryByText(FAILS.message)).toBeNull();
+  });
+
+  test('the note on squares names a helper only where the equation has one', async () => {
+    explanations = 'detailed';
+    const threadId = await ready();
+    const power = (power: 2 | 3) => ({ id: `p${String(power)}`, name: `exper${String(power)}`, kind: 'power' as const, inputs: ['exper'] as [string], params: { power } });
+    await act(() => store.actions.changeTerms(hash, () => [power(2), power(3)]));
+    show(threadId);
+    await add('exper');
+    await add('exper2');
+    const note = () => screen.getByText('Squares').parentElement?.textContent;
+    expect(note()).toContain('The helper under the table');
+    await add('exper3');
+    expect(note()).not.toContain('The helper under the table');
+  });
+
   test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
     show(await ready());
     await add('exper');

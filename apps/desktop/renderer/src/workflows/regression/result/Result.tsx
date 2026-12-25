@@ -104,6 +104,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const read = shown && sizes?.visibility === shown.visibility ? sizes : null;
   const helpers = read?.helpers ?? [];
   const direction = thread.estimand.expected?.sign;
+  const zero = readWhereZero(focus, locked.spec.regressors, recipes, loaded);
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
 
   useEffect(() => {
@@ -166,10 +167,10 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
       <Reading
         run={shown}
         coef={coef}
-        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, zero: readWhereZero(focus, locked.spec.regressors, recipes, loaded) })}
+        size={sizeOf({ coef, helpers, focus, outcome, level: levelName(outcome), focusLevel: levelName(focus), binary: binary.has(focus), gap: shown.gap, zero })}
         rescale={percentTooLarge(helpers, focus)}
         focus={focus}
-        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
+        names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...zero]}
         se={locked.spec.se}
         expected={direction}
         precision={precision}

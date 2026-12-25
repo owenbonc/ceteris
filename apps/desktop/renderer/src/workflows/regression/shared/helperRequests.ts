@@ -6,20 +6,25 @@ import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
   recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
 
-/** The variables a term multiplies together, name kept whole: its powers, products and rescales opened down (5.5, "At the average"). */
-function factorsOf(term: string, name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, within: string[] = []): string[] {
+/** The variables a term multiplies together: its powers, products and rescales opened down (5.5, "At the average"). */
+function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, within: string[] = []): string[] {
   const recipe = recipeIn(term, recipes, loaded);
-  if (term === name || !recipe || within.includes(term) || !['power', 'interaction', 'rescale'].includes(recipe.kind)) return [term];
-  const factors = recipe.inputs.flatMap((input) => factorsOf(input, name, recipes, loaded, [...within, term]));
+  if (!recipe || within.includes(term) || !['power', 'interaction', 'rescale'].includes(recipe.kind)) return [term];
+  const factors = recipe.inputs.flatMap((input) => factorsOf(input, recipes, loaded, [...within, term]));
   return recipe.kind === 'power' ? Array.from({ length: recipe.params.power }, () => factors).flat() : factors;
 }
 
-/** The model's other terms built from name, each with what it multiplies name by. */
+/** The model's other terms that multiply all name is made of, each with what it multiplies it by. */
 const builtOn = (name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>) =>
   regressors.flatMap((term) => {
-    const factors = term === name ? [] : factorsOf(term, name, recipes, loaded);
-    const at = factors.indexOf(name);
-    return at < 0 ? [] : [{ term, times: factors.toSpliced(at, 1) }];
+    if (term === name) return [];
+    const times = factorsOf(term, recipes, loaded);
+    for (const factor of factorsOf(name, recipes, loaded)) {
+      const at = times.indexOf(factor);
+      if (at < 0) return [];
+      times.splice(at, 1);
+    }
+    return [{ term, times }];
   });
 
 /** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */
@@ -59,13 +64,13 @@ export function helperRequests(
     if (input === undefined || !inModel.has(input)) continue;
     if (recipe?.kind === 'power' && reads(input, name)) requests.push({ kind: 'quadratic', term: input, square: name });
     if (recipe?.kind === 'interaction' && other !== undefined) {
-      const [term, by] = name === gap?.term ? [gap.of, gap.at] : other === focus ? [other, input] : [input, other];
-      if (reads(term, name)) requests.push({ kind: 'interaction', term, by, interaction: name });
+      const [first, second] = name === gap?.term ? [gap.of, gap.at] : other === focus ? [other, input] : [input, other];
+      if (reads(first, name)) requests.push({ kind: 'interaction', term: first, by: second, interaction: name });
+      else if (reads(second, name)) requests.push({ kind: 'interaction', term: second, by: first, interaction: name });
     }
   }
-  // A term others are built from has no change of one unit: its coefficient is its effect where they are 0. Nor has a
-  // square or a product, unless it is the variable of interest and nothing else is built from it.
-  const compound = (name: string) => ['power', 'interaction'].includes(recipeOf(name)?.kind ?? '');
+  // One more of a term means nothing while another moves with it, or for a square or a product that isn't of interest.
+  const compound = (name: string) => factorsOf(name, recipes, loaded).length > 1;
   const logs = spec.regressors.filter(
     (term) => (isLog(term) || isLog(spec.outcome)) && builtOn(term, spec.regressors, recipes, loaded).length === 0 && (!compound(term) || term === focus) && term !== gap?.term,
   );

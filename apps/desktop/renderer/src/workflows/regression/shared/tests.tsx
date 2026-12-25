@@ -14,7 +14,7 @@ import { ASKS, blankDraft, formulaOf, isRestrictionTest, nullOf, oncePerSe, ques
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
-const Beta = ({ term }: { term: string }) => (
+export const Beta = ({ term }: { term: string }) => (
   <span className="beta">
     β
     <sub>

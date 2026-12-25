@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cutOf, shortened } from './name';
+import { cutOf, shortened, wordsWith } from './name';
 
 /** The least a name shows: one letter of its head, or the whole name where it wraps. */
 const least = (name: string, among: string[]) => {
@@ -77,4 +77,8 @@ test('a shortened name marks a cut only where letters went', () => {
         from = at + part.length;
       }
     }
+});
+
+test('a name that holds another is kept whole in a sentence', () => {
+  expect(wordsWith('عمر الأب and عمر', ['عمر', 'عمر الأب'])).toEqual(['', { name: 'عمر الأب' }, ' and ', { name: 'عمر' }, '']);
 });
