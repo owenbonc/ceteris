@@ -574,7 +574,7 @@ describe('results.json', () => {
     const kept = async () => Object.keys(JSON.parse(text((await unzipped(file))['results.json'])) as object);
     await started();
     await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results });
-    await saveTo(file);
+    saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
     expect(await kept()).toEqual(['A', 'B']);
     await invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });

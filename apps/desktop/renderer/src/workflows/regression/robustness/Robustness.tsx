@@ -9,6 +9,7 @@ import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
+import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
@@ -38,7 +39,8 @@ type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run }
 type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | undefined };
 type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
-const filling = new Map<string, Promise<void>>();
+/** The rows still being filled in, by locked run, and the work that ends with the last of them. */
+const filling = new Map<string, { rows: Alternative[]; work: Promise<void> }>();
 /** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
 const refused = new Map<string, Refusal[]>();
 /** run: the one the user picked from History, which Retry adds; none for a row the app fills in. */
@@ -49,6 +51,7 @@ const picking = new Map<string, Promise<void>>();
 let closes = 0;
 onProjectClosed(() => {
   closes++;
+  filling.clear();
   refused.clear();
   picking.clear();
 });
@@ -60,27 +63,33 @@ function refuse(lockedId: string, refusal: Refusal): void {
 }
 
 /**
- * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. The same
- * rows asked for again while they are being filled in (a remount) wait on the same work.
+ * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. Asked for
+ * more while rows are being filled in (a remount, a card answered), it adds those not among them after them.
  */
 function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
   const opened = closes;
-  const key = JSON.stringify([opened, threadId, lockedId, rows]);
-  const running =
-    filling.get(key) ??
-    (async () => {
-      for (const { spec, standard } of rows) {
-        try {
-          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
-          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
-        } catch (error) {
-          if (opened !== closes) return;
-          refuse(lockedId, { spec, reason: plainMessage(error) });
-        }
+  const under = filling.get(lockedId);
+  if (under) {
+    under.rows.push(...rows.filter((row) => !under.rows.some((r) => sameValue(r.spec, row.spec))));
+    return under.work;
+  }
+  const left = [...rows];
+  const work = (async () => {
+    for (let row = left[0]; row; row = left[0]) {
+      const { spec, standard } = row;
+      try {
+        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+      } catch (error) {
+        if (opened === closes) refuse(lockedId, { spec, reason: plainMessage(error) });
       }
-    })().finally(() => filling.delete(key));
-  filling.set(key, running);
-  return running;
+      if (opened !== closes) return;
+      left.shift();
+    }
+    filling.delete(lockedId);
+  })();
+  if (left.length > 0) filling.set(lockedId, { rows: left, work });
+  return work;
 }
 
 /** Adds the run picked from History; one that fails is kept with its reason, also once the user has left the step. */
@@ -194,7 +203,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
   const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameValue(r.spec, refusal.spec)));
-  const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
+  // The choice behind a row the app fills in may have gone since: its grouping column cleared, its control unmarked (5.8).
+  const asked = ({ spec, run }: Refusal) =>
+    run !== undefined || automaticRows({ ...model, hc3Shown: main.coef?.hc3 !== undefined, grouping, influential: spec.excludeRows ?? [], debatable }, []).some((row) => sameValue(row.spec, spec));
+  const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && asked(r)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -294,7 +306,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     aria-label={`Retry ${label}`}
                     // Rows still being added were asked for before the refusal, so they wouldn't include it.
                     disabled={pending > 0}
-                    onClick={() => {
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
                       if (run) {
                         void adding(pick(thread.id, locked.id, run));
                         return;
