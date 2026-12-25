@@ -250,8 +250,10 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
 
     await step('Model').click();
     await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+    await toggle().click();
     await atEach(`${name.slice(0, 3)}-model`, async () => {
       await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      expect.soft(await sideways()).toEqual([]);
       expect.soft(await page.locator('.eq-group').first().innerText()).toMatch(/^(controls\s+\d+|\+1 more)$/);
       await openGroup();
       await expectTellable('.eq-panel .term', CONTROLS.length);

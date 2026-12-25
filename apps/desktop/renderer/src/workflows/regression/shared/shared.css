@@ -79,7 +79,7 @@
     white-space: normal;
   }
 }
-/* As narrow as Robustness's table gets at 1,024 px: the HC3 and classical columns both fit (5.5). */
+/* The card in a window 1,024 px wide: the HC3 and classical columns both fit (5.5). */
 @container (max-width: 780px) {
   .res-table :is(td, th):not(:first-child) {
     padding-inline: var(--space-1);

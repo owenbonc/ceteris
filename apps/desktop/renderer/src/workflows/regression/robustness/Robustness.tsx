@@ -16,7 +16,7 @@ import { Cut } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, useFail, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -74,7 +74,6 @@ function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Datase
 }
 
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
-  const fail = useFail();
   const [views, setViews] = useState<Record<string, RunView>>({});
   const [pending, setPending] = useState(0);
   const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
@@ -86,14 +85,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
   const rowRuns = rowIds.flatMap((id) => runs.filter((r) => r.id === id));
 
-  const read = (ids: string[]) =>
-    Promise.all(ids.map((id) => actions.runView(id))).then((read) => {
-      setViews((current) => {
-        const next = { ...current };
-        for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
-        return next;
-      });
-    }, fail);
   const adding = (work: Promise<unknown>) => {
     setPending((n) => n + 1);
     return work.finally(() => {
@@ -103,7 +94,20 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    void read([locked.id, ...rowIds]);
+    let live = true;
+    // An answer is kept though a row was added since, so the rows show as they are filled in.
+    Promise.all([locked.id, ...rowIds].map((id) => actions.runView(id))).then((read) => {
+      setViews((current) => {
+        const next = { ...current };
+        for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
+        return next;
+      });
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
+    return () => {
+      live = false;
+    };
   }, [looked]);
 
   // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.

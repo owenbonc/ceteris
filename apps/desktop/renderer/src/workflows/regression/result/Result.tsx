@@ -33,7 +33,6 @@ import {
   seName,
   termsOf,
   testsUnderWideTable,
-  useFail,
   useHidden,
   useRunTests,
   type Ask,
@@ -82,7 +81,6 @@ type Props = {
 
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
-  const fail = useFail();
   const [view, setView] = useState<RunView | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [builder, setBuilder] = useState<Ask | null>(null);
@@ -105,7 +103,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     let live = true;
     actions.runView(locked.id).then((next) => {
       if (live) setView(next);
-    }, fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };
