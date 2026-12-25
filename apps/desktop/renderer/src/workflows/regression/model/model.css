@@ -285,6 +285,10 @@
   outline-offset: -3px;
   border-radius: var(--r-card) var(--r-card) 0 0;
 }
+/* A button's words around a name are spaced as words. */
+.eq-refusal .btn {
+  gap: 0.3em;
+}
 .eq-act {
   display: flex;
   align-items: center;
