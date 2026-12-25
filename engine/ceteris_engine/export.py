@@ -42,6 +42,7 @@ from .regression.wald import (
     exactly_added,
     in_blocks,
     lm_statistic,
+    many_valued,
     missed,
     no_f,
     no_se,
@@ -75,8 +76,8 @@ _RULE = [
     wald_f,
     clear_powers,
 ]
-_RULE += [whole, exact_sum, pivots, exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic]
-_RULE += [no_f, no_se]
+_RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
+_RULE += [lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 

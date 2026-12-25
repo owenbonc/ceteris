@@ -36,7 +36,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # envelopes it is always given in, how far above rounding a power adds something, up to where squared residuals vary by
 # rounding alone, how small a share of them that must be and the level it is refused from, a missing-value code, and the
 # 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "40", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "25", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")

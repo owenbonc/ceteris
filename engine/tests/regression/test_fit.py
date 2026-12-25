@@ -895,7 +895,8 @@ def test_every_reset_given_is_the_exact_one_and_a_refusal_says_truly_what_the_po
             good = said in ("unsure", None) or said == {0: "neither", 1: "only one"}.get(adds)
             if adds < 2 and case.difficulty < ENVELOPE:
                 # That a power adds nothing is said by exact arithmetic alone, on few distinct rows.
-                few = len(np.unique(case.design.x, axis=0)) <= CELLS and case.design.x.shape[1] < TERMS
+                many_valued = (~np.isin(case.design.x, (0, 1))).any(axis=0).sum()
+                few = len(np.unique(case.design.x, axis=0)) <= CELLS and many_valued <= TERMS
                 good = said == (("neither", "only one")[adds] if few else "unsure")
         if not good:
             wrong.append((case.design.family, found and found["statistic"], why, adds, exact, case.difficulty))
@@ -1322,22 +1323,78 @@ def test_the_exact_fit_is_made_only_for_powers_that_are_unsure_on_at_most_100_di
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_the_exact_fit_is_made_only_for_models_of_at_most_40_terms(script, name, monkeypatch):
-    """It takes half a minute on 90 that aren't dummies. A dummy of a real effect beside a category of exactly none."""
+def test_the_exact_fit_is_made_only_beside_at_most_25_terms_that_are_not_0_or_1(script, name, monkeypatch):
+    """The digits of such terms are what it costs. A dummy of a real effect beside a category of exactly none, whose
+    columns are 0/1 or 0/2, which is no dummy."""
 
-    def beside_groups(groups: int) -> Design:
+    def beside_groups(twos: int, others: int) -> Design:
+        groups = 1 + twos + others
         d, group = np.tile([0, 1], groups), np.arange(groups).repeat(2)
-        x = np.column_stack([d, group[:, None] == np.arange(1, groups)])
+        x = np.column_stack([d, (group[:, None] == np.arange(1, groups)) * np.repeat([2.0, 1.0], [twos, others])])
         errors = 1 + group % 3
         return cells(x, np.column_stack([d - errors, d + errors]).tolist())
 
     calls = exact_fits(name, script, monkeypatch)
-    white_is_exact(name, beside_groups(39), script)
-    assert calls == [(156, 40)]
-    assert Exact(beside_groups(40)).white()[0] == 1
-    assert answer(name, "white", beside_groups(40), script) == (None, UNSURE["white"])
-    assert answer(name, "reset", beside_groups(40), script) == (None, UNSURE["reset"])
-    assert calls == [(156, 40)]
+    white_is_exact(name, beside_groups(25, 5), script)
+    white_is_exact(name, beside_groups(0, 45), script)
+    assert calls == [(124, 32), (184, 47)]
+    assert Exact(beside_groups(26, 0)).white()[0] == 1
+    assert answer(name, "white", beside_groups(26, 0), script) == (None, UNSURE["white"])
+    assert answer(name, "reset", beside_groups(26, 0), script) == (None, UNSURE["reset"])
+    assert len(calls) == 2
+
+
+@pytest.fixture(scope="module")
+def rare() -> list[Judged]:
+    """One category of 41 to 100 groups, whose 0/1 outcome is 1 in about one row of 100."""
+    cases = []
+    for groups, rows in ((41, 10), (41, 30), (50, 10), (50, 20), (60, 20), (77, 5), (100, 5)):
+        counts = np.random.default_rng([1, groups]).binomial(rows, 0.01, groups)
+        design = cells((np.arange(groups)[:, None] == np.arange(1, groups)) * 1.0, successes(rows, *counts))
+        cases.append(Judged(design, Exact(design)))
+    return cases
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_one_category_of_up_to_100_groups_with_a_rare_outcome_keeps_whites_exact_answer(rare, script, name):
+    """The groups' means often take only two values, and are never unsure. RESET's powers add nothing to the dummies."""
+    seen = {1: 0, 2: 0}
+    for design, exact in rare:
+        adds, statistic = exact.white()
+        seen[adds] += 1
+        found, why = answer(name, "white", design, script)
+        assert found, why
+        assert found["df"] == [adds] and found["statistic"] == pytest.approx(float(statistic), rel=TOLERANCE)
+        assert exact.reset()[0] == 0
+        reset, why = answer(name, "reset", design, script)
+        assert reset is None and "neither adds anything new" in why
+    fifty_by_ten = rare[2].exact
+    assert fifty_by_ten.white()[0] == 1 and min(seen.values()) > 1, seen
+
+
+def test_the_exact_count_is_the_same_in_any_order_of_the_columns():
+    """Dummies, a 0/2 column and regressors of many digits, the constant anywhere among them."""
+    rng, seen = np.random.default_rng(14), set()
+    for number in range(40):
+        distinct, dummies = rng.integers(9, 14), rng.integers(1, 4)
+        x = np.column_stack(
+            [rng.random((distinct, dummies)) < 0.5, 2 * (rng.random(distinct) < 0.5), rng.normal(size=(distinct, 2))]
+        )
+        middle = [x[:, 0], np.zeros(distinct), x[:, -1], x[:, 0] + x[:, -3]][number % 4]
+        design = cells(x, np.column_stack([middle - 1, middle + 1]).tolist())
+        columns = np.column_stack([np.ones(len(design.y)), design.x])
+        if np.linalg.matrix_rank(columns) < columns.shape[1]:
+            continue
+        exact = Exact(design)
+        counts = exact.white()[0], exact.reset()[0]
+        seen.add(counts)
+        for _ in range(4):
+            shuffled = columns[:, rng.permutation(columns.shape[1])]
+            found = [
+                wald_module.exactly_added(shuffled, design.y, *powers) for powers in (([1, 2], True), ([2, 3], False))
+            ]
+            assert found == list(counts)
+    assert len(seen) > 3, seen
 
 
 def test_regressors_that_are_exactly_collinear_leave_white_and_reset_unsure():

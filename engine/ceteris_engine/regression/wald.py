@@ -27,9 +27,9 @@ LEFT = 8
 # With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
 # 0.05 s on a million rows of three arms.
 CELLS = 100
-# And with at most this many terms, the constant among them: 100 rows take up to 3 s with 40 terms, and with 90 half a
-# minute.
-TERMS = 40
+# And with at most this many terms that take a value other than 0 and 1, whose digits are what costs: beside dummies,
+# 100 rows take up to 3 s with 30 of them and 8 with 40.
+TERMS = 25
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -329,13 +329,20 @@ def pivots(rows: list[list[int]]) -> tuple[list[int], list[list[int]]]:
     return found, rows
 
 
+def many_valued(x: np.ndarray) -> np.ndarray:
+    """Which columns take a value other than 0 and 1."""
+    return ~((x == 0) | (x == 1)).all(axis=0)
+
+
 def exactly_added(x: np.ndarray, y: np.ndarray, exponents: list[int], beside_constant: bool) -> int | None:
     """How many of the fitted values of y on x raised to these exponents add something to the constant, or else to x,
     in exact arithmetic on x's distinct rows. None when x is exactly collinear."""
     codes = pd.DataFrame(x).groupby(list(range(x.shape[1])), sort=False).ngroup().to_numpy()
     _, firsts, counts = np.unique(codes, return_index=True, return_counts=True)
-    # A column's scale, or the outcome's, scales the fitted values or nothing, and either leaves the count as it is.
-    columns = [whole(column) for column in x[firsts].T.tolist()]
+    distinct = x[firsts]
+    # The columns' order leaves the count as it is, and the numbers stay short for longer with the dummies eliminated
+    # first. A column's scale, or the outcome's, scales the fitted values or nothing, and either leaves it too.
+    columns = [whole(column) for column in distinct[:, np.argsort(many_valued(distinct), kind="stable")].T.tolist()]
     cells = list(zip(*columns, strict=True))
     sums = whole([exact_sum(part.tolist()) for part in np.split(y[np.argsort(codes)], np.cumsum(counts)[:-1])])
     weighed = [[count * v for count, v in zip(counts.tolist(), column, strict=True)] for column in columns]
@@ -360,15 +367,15 @@ def powers_of_fitted(
     That one adds nothing is said only by exact arithmetic, since a column that adds less than rounding shows can't be
     told from none: the fitted values take at most one value per distinct row of x, so once the basis has as many
     columns as there are such rows less one, at most one more adds something, and with as many as the rows none does,
-    whatever rounding makes of them. Where those rows and the terms are few, exactly_added counts the powers that do. A
-    fit that keeps more rounding than corrected leaves is judged again with it taken out, where that could change the
-    answer."""
+    whatever rounding makes of them. Where those rows and the many-valued terms are few, exactly_added counts the powers
+    that do. A fit that keeps more rounding than corrected leaves is judged again with it taken out, where that could
+    change the answer."""
     powers, sure = clear_powers(fit, exponents, beside, enough)
     cells = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum()
     room = cells - (fit.basis if beside is None else beside).shape[1]
     if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
         powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
-    if not all(sure[:room]) and cells <= CELLS and fit.x.shape[1] <= TERMS:
+    if not all(sure[:room]) and cells <= CELLS and many_valued(fit.x).sum() <= TERMS:
         added = exactly_added(fit.x, y, exponents, beside is not None)
         room = room if added is None else added
     return powers, [(found or None) if i < room else False for i, found in enumerate(sure)]
