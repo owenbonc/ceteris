@@ -807,10 +807,12 @@ def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
         ([5, 10, 10, 10, 5], 1, True),
         ([15, 9, 10, 10, 15], 1, False),
         ([15, 9, 10, 10, 15], 2, False),
-        ([15, 10, 10, 10, 10, 15], 1, False),
+        ([15, 10, 10, 10, 10, 15], 1, True),
+        ([1, *[10] * 12, 1], 1, True),
+        ([15, 10, 10, 10, 9, 10, 15], 1, False),
     ],
 )
-def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_and_few_stretches_alone(stretches, rows, banded):
+def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_stretches_alone(stretches, rows, banded):
     """stretches: how many values of the outcome lie between the dummy's changes, each value on so many rows."""
     turns = np.repeat(np.arange(len(stretches)) % 2, stretches).repeat(rows) * 1.0
     y = np.arange(sum(stretches)).repeat(rows) * 1.0
@@ -832,11 +834,34 @@ def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz)
         for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
             error = refused(estimated, frame, spec | {"outcome": "hours"}, recipes=[recipe], recorded=recorded)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+            assert f"{name} is built from inlf, which reads as a form of hours, so the first stage" in error.message
 
 
 def test_a_control_built_from_a_column_gone_from_the_data_stays(mroz):
     recorded = [{"name": "age", "inputs": ["born"]}]
     assert allowed(mroz, iv_spec(["educ", "age"], ["motheduc"]), recorded=recorded)["n"] == 428
+
+
+def test_any_number_of_ranges_and_a_number_that_turns_with_the_outcome_are_refused_with_no_recipe_recorded(mroz):
+    hours = mroz.hours
+    made = {"three": (hours // 300).isin([1, 3, 5]) * 1.0, "turns": (hours // 300 % 3).where(hours < 1800, 0) * 1.0}
+    made |= {"distance": (hours - hours.mean()) ** 2, "wave": np.sin(hours / 700)}
+    frame = mroz.assign(**made)
+    for name in made:
+        for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "hours"}, recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+
+
+def test_a_number_that_only_rises_with_the_outcome_or_turns_too_soon_for_chance_is_no_form_of_it(wooldridge_data):
+    """consump's population and consumption both rise in every one of its 37 years."""
+    series = wooldridge_data("consump")
+    spec = iv_spec(["i3", "pop"], ["inf"], endogenous="i3", outcome="rcons")
+    assert allowed(series, spec, "i3", {}, [])["n"] == 37
+    y, z, noise = np.random.default_rng(7).normal(size=(3, 60))
+    late = np.abs(np.argsort(np.argsort(y)) - 53.0)
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "late": late})
+    assert allowed(frame, iv_spec(["x", "late"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
 
 
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
