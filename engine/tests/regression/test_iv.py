@@ -69,6 +69,14 @@ def estimated(frame, spec, focus="educ", columns=LWAGE, recorded=RECORDED, recip
     return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
 
 
+def allowed(*arguments, **keywords) -> dict:
+    """estimated, for a model whose refusal is the fault a test looks for."""
+    try:
+        return estimated(*arguments, **keywords)
+    except EngineError as error:
+        pytest.fail(f"refused: {error.message}")
+
+
 def ran(frame, spec, kind, **test) -> dict:
     return iv.run_test(frame, spec, {"kind": kind, **test}, smaller=None)
 
@@ -659,14 +667,36 @@ def test_instruments_that_do_not_move_the_regressor_or_fit_it_exactly_are_refuse
     assert error.kind == "bad-request" and "there is no first stage to show" in error.message
 
 
-def test_too_few_rows_or_clusters_for_the_first_stage_are_refused(mroz):
+def test_too_few_rows_for_the_first_stage_are_refused_by_its_own_count(mroz):
+    """The equation has 4 coefficients, so its 5 rows would do; the first stage has 5."""
     spec = iv_spec(["educ", *CONTROLS], PARENTS)
-    assert "5 coefficients but only 5 complete rows" in refused(estimated, mroz.head(5), spec).message
+    message = refused(estimated, mroz.head(5), spec).message
+    assert message.startswith("The first stage, educ on motheduc, fatheduc, exper and expersq, has 5 coefficients and")
     assert estimated(mroz.iloc[20:26], spec)["n"] == 6
-    few = mroz.assign(age=mroz.index % 4)
-    assert (
-        "more clusters than slopes" in refused(estimated, few, iv_spec(["educ", *CONTROLS], PARENTS, "cluster")).message
-    )
+
+
+def test_clusters_are_counted_against_the_equations_slopes_and_not_the_first_stages(mroz):
+    """4 clusters: enough for the equation's 3 slopes or 1, whatever the first stage's 4 can and can't be tested on."""
+    frame = mroz.assign(age=mroz.index % 4, few=mroz.index % 3)
+    for regressors, instruments in ((["educ", *CONTROLS], PARENTS), (["educ"], [*PARENTS, "huseduc", "city"])):
+        rows, theirs = reference(frame, regressors, instruments, "cluster")
+        result = allowed(frame, iv_spec(regressors, instruments, "cluster"))
+        order = in_order(regressors)
+        check_coefs(result["coefs"], theirs.params[order], theirs.cov.loc[order, order], 3)
+        check_f(result["f"], theirs.params, theirs.cov, regressors, 3)
+        terms = [*regressors[1:], *instruments]
+        for part, outcome in (("firstStage", "educ"), ("reducedForm", "lwage")):
+            on = native(rows, outcome, terms, "cluster", rows.age)
+            named = {"Intercept": "const"}
+            params, covariance = on.params.rename(named), on.cov_params().rename(index=named, columns=named)
+            check_coefs(result[part]["coefs"], params, covariance, 3)
+            if len(instruments) == 2:
+                check_f(result[part]["f"], params, covariance, instruments, 3)
+            else:
+                assert result[part]["f"]["kind"] == "too-few-clusters"
+        assert ("weak" in result["firstStage"]) == (len(instruments) == 2)
+    error = refused(estimated, frame, iv_spec(["educ", *CONTROLS], PARENTS, "cluster", by="few"))
+    assert error.kind == "bad-request" and "few has 3 here and the model has 3." in error.message
 
 
 def test_a_model_that_fits_the_outcome_exactly_is_refused(mroz):

@@ -115,13 +115,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     collinear = collinear_sets(exog)
     if collinear:
         raise collinear_error(collinear)
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
-    if groups is not None and groups.max() + 1 <= exog.shape[1] - 1:
-        raise EngineError(
-            "bad-request",
-            f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
-            f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
-        )
+    groups = clusters(rows, cluster, len(regressors)) if cluster else None
     y = endog.to_numpy()
     first = ols(y, exog.to_numpy(), "classical", None)
     # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
@@ -142,6 +136,18 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     if perfect(classical):
         raise exact_fit_error(outcome)
     return Sample(endog, exog, groups, lost, classical)
+
+
+def clusters(rows: pd.DataFrame, by: str, slopes: int) -> np.ndarray:
+    """Each row's cluster, numbered from 0. Refuses no more clusters than the model's slopes."""
+    groups = pd.factorize(rows[by])[0]
+    if groups.max() + 1 <= slopes:
+        raise EngineError(
+            "bad-request",
+            f"Cluster-robust SEs need more clusters than slopes: {by} has {groups.max() + 1} here and the model has "
+            f"{slopes}. Cluster by a column with more groups or pick another SE type.",
+        )
+    return groups
 
 
 def exact_fit_error(outcome: str) -> EngineError:
