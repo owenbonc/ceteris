@@ -36,6 +36,9 @@ const refuseIntrusion = (ceteris: ElectronApplication) =>
  */
 export async function start(userData: string, env: Record<string, string> = {}, files: string[] = []): Promise<ElectronApplication> {
   const ceteris = await electron.launch({ executablePath: packaged, args: ['--test-hooks', ...files], env: { ...process.env, CETERIS_USER_DATA: userData, CETERIS_INACTIVE: '1', ...env } });
+  // Playwright's evaluate reads main's performance global, which stays undefined, and every page request fails, if it is
+  // read while Node loads it for main's first request: so nothing evaluates in main until main has served its page.
+  await (await ceteris.firstWindow()).waitForURL('app://ceteris/index.html', { waitUntil: 'commit' });
   if (!intrusive) await refuseIntrusion(ceteris);
   return ceteris;
 }
