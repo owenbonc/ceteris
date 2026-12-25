@@ -832,6 +832,7 @@ Settled with Owen on December 25, 2026. With an Anthropic key of the user's own,
 | `omitted` | The omitted-variable card (MLR.4, and its tab on FE.4 and RE.4) | A button | Candidates the model leaves out, each with a guessed sign of $\beta_2$ and of $\operatorname{Cov}(x_1,x_2)$ | Meaning |
 | `badControls` | The bad-control card and its tab on FE.4 and RE.4 | A button | For each control, whether it may be a channel or may be caused by the outcome | Meaning |
 | `points` | The measurement-error, proxy and selection cards (MLR.2, FE.2), the feedback, lagged-outcome and unit-effect tabs of FE.4 and RE.4, and 2SLS.4 | A button | Up to five points to consider on that card, for this question and this data | Meaning |
+| `review` | Check, once the model has been estimated | A button, Review my design | Up to eight things a referee would question in the question, the model and the user's reasoning, each pointing to where it can be looked at | Meaning, and the reasoning cards' answers |
 | `values` | Clean | A button, with every value shown first (P3.8) | Recode values and Mark as missing blocks, and types | Meaning, and the values of the columns the user sends |
 
 Every suggestion comes with a reason of one or two sentences and a confidence (low, medium or high).
@@ -857,7 +858,7 @@ Every ask is built on the device from two things only: the project as the interf
 
 - the dataset's row count, its source line (5.1), and its unit and time columns when it is declared a panel (P2.2);
 - for each column: its name, type, description and what it is built from, and, for a categorical, text or binary column, the labels of the categories held by 10 rows or more, the most common first, 50 at most;
-- what the job is about: the question; the estimand's outcome, variable of interest, unit and reading; the estimator and the equation's terms with their recipes; a 2SLS model's endogenous regressor and instruments; and for `points`, the card's name and its questions as the app words them.
+- what the job is about: the question; the estimand's outcome, variable of interest, unit and reading; the estimator and the equation's terms with their recipes; a 2SLS model's endogenous regressor and instruments; for `points`, the card's name and its questions as the app words them; and for `review`, the SE type and the cluster column, and each reasoning card's questions with the user's answers and "Why?" lines, never a testable card's status or anything else a test gave.
 
 **Summaries**, added in `columns` and `findings` only:
 
@@ -867,9 +868,9 @@ Every ask is built on the device from two things only: the project as the interf
 
 **Values**, in `values` only (P3.8).
 
-**Never sent, in any job:** a row, or two columns' values side by side; a minimum, a maximum or a quartile; a label, a code or a count that stands for fewer than 10 rows, other than "fewer than 10 rows" itself and what Read values shows the user first; a correlation or any other number made from two columns; anything estimated (P3.0); the expected sign and its reason; a card's answers, "Why?" lines and notes; other estimands, runs and the history; and the project's name, the file's name or path, and the user's name.
+**Never sent, in any job:** a row, or two columns' values side by side; a minimum, a maximum or a quartile; a label, a code or a count that stands for fewer than 10 rows, other than "fewer than 10 rows" itself and what Read values shows the user first; a correlation or any other number made from two columns; anything estimated (P3.0); the expected sign and its reason; a card's notes, and its answers and "Why?" lines in any job but `review`; other estimands, runs and the history; and the project's name, the file's name or path, and the user's name.
 
-- **Meaning for modelling, numbers for cleaning** (rule 4). `estimand`, `questions`, `terms`, `omitted`, `badControls` and `points` carry no number from the data but the row count, so no suggested control, candidate or point leans on what the data hold.
+- **Meaning for modelling, numbers for cleaning** (rule 4). `estimand`, `questions`, `terms`, `omitted`, `badControls`, `points` and `review` carry no number from the data but the row count, so no suggested control, candidate or point leans on what the data hold.
 - **A name that may be data.** A file with no header row turns its first row of values into column names, so a name that reads as a number or a date is sent as "column 3", by its place in the file.
 - **Lengths.** A name or a label is cut at 80 characters, a description or the source line at 300, the question at 500, and What was sent shows each as cut. An ask carries 500 columns at most: a wider dataset sends the model's own columns and then the file's first ones up to 500, and the suggestion's mark says so.
 - **Ids.** The ask numbers the columns it carries (`c1`, `c2`, …) and Claude's answer names columns only by those ids (P3.10).
@@ -880,7 +881,7 @@ A suggestion is not a value. Until the user accepts it, nothing reads it: not a 
 
 - **In a field.** A suggestion for an empty field shows in the field as gray text. With the field focused, **Tab** accepts it and focus stays, so the next Tab moves on as usual; in a field with no suggestion Tab only moves. Typing replaces it with what the user types. **Escape** dismisses it, after closing any view that is open (5.6). A field with a menu shows the suggested option in gray the same way, and its open menu lists that option first with the mark.
 - **Never over the user's own.** A field the user has filled shows no suggestion, and filling a field by hand drops the one that waited there.
-- **In a list.** Suggested blocks, terms, candidates and points show as gray rows or chips, each with accept and dismiss, by pointer and by keyboard. Clean's suggested blocks also have **Accept all**.
+- **In a list.** Suggested blocks, terms, candidates, points and a review's concerns show as gray rows or chips, each with accept and dismiss, by pointer and by keyboard. Clean's suggested blocks also have **Accept all**.
 - **The mark.** Every suggestion carries a small mark, "Claude's guess" to screen readers and in its tooltip (rule 8). It opens the suggestion's reason and confidence, Accept and Dismiss, and **What was sent** for its ask (P3.9).
 - **Accepted means the user's.** Accepting does exactly what doing the same thing by hand does, with the same log entries and the same consequences under rules 2, 3 and 5, and the mark goes: the value is then the user's (rule 8).
 - **Asking again.** Each automatic job has a quiet **Ask again**, and each button can be pressed again. A new answer replaces the suggestions still waiting from the earlier ask of the same job in the same place; what was accepted stays. When what an answer was about has changed since (a retyped question, controls added or removed, a renamed column), its waiting suggestions are marked out of date, with Ask again beside them.
@@ -931,7 +932,9 @@ A project makes 30 automatic asks a day at most, by the device's own date; after
 
 **Points to consider.** On the other reasoning cards the answer is up to five short points, each under the question it bears on.
 
-A point can be kept, which pins it to the card, or dismissed. Keeping one answers no question, writes no "Why?" line and changes no status: the card's answers and the status that follows from them are the user's alone (rule 7). Marking a control as debatable (5.6) stays the user's.
+**Review my design.** One button on Check, beside Fix in Model, asks what a referee would question before any result is in view: a control that may be a channel, standard errors clustered at the wrong level, a causal reading the design can't carry, a question a card answered too easily. The checking runs both ways: the user checks what Claude suggests, and here Claude checks the user. The answer is up to eight concerns in a panel of Check, each one or two sentences with its reason, and each links to the card, to Model, to the Estimand page or to Clean, wherever it can be looked at. It reads the design only: it is sent no result, says nothing about what the result will be, and can be asked before the lock or after it. After the lock, a change it prompts is a change after a look like any other, and the report's label counts it (5.10).
+
+A point or a concern can be kept, which pins it where it shows, or dismissed. Keeping one answers no question, writes no "Why?" line and changes no status: the card's answers and the status that follows from them are the user's alone (rule 7). The lock is never blocked by one, and the lock dialog doesn't list them. Marking a control as debatable (5.6) stays the user's.
 
 #### P3.8 Read values and Recode values
 
@@ -948,7 +951,7 @@ A point can be kept, which pins it to the card, or dismissed. Keeping one answer
 - **`asks.jsonl`** (5.11) holds every ask of the project: its job, when, the model, whether it went by itself, exactly what was sent, how it ended, the answer as validated and the tokens Anthropic counted. What is sent is written there before it goes, so nothing leaves the device unrecorded; how it ended is a second line.
 - **`log.jsonl`** records each ask (its id, job and how it ended) and what became of each suggestion: accepted, replaced by the user's own, or dismissed. The report's label and the planned or exploratory marking (5.4, 5.10) read the same entries as before: an ask or an accepted suggestion changes neither.
 - **What was sent** opens from any suggestion's mark, for its ask, and from Settings, as the list of every ask in the open project. Each shows the app's fixed instructions for the job, the content as sent, the answer, the tokens in and out, and the approximate cost.
-- **The report** says Claude was used and marks no item (Owen, December 25: what is accepted is the user's own). When any ask in the project was answered, the project's context (5.10) carries one line naming the models and the kinds of suggestion accepted, for example "AI assistance: Claude Sonnet 5.6 suggested column descriptions, cleaning steps and controls, each accepted by the author. Every ask is in the project file." With none accepted it reads "Claude was asked; no suggestion was accepted." A project that never asked has no such line. The exported report carries the same line, and the replication package and the project file hold `asks.jsonl`.
+- **The report** says Claude was used and marks no item (Owen, December 25: what is accepted is the user's own). When any ask in the project was answered, the project's context (5.10) carries one line naming the models and the kinds of suggestion accepted, for example "AI assistance: Claude Sonnet 5.6 suggested column descriptions, cleaning steps and controls, each accepted by the author, and reviewed the design. Every ask is in the project file." With none accepted it reads "Claude was asked; no suggestion was accepted." A project that never asked has no such line. The exported report carries the same line, and the replication package and the project file hold `asks.jsonl`.
 - **Cost.** Each ask shows the tokens Anthropic counted and an approximate cost at the list prices of P3.1, worded as approximate: Anthropic's bill is the figure that counts. Settings shows the open project's total and today's across projects.
 
 #### P3.10 Requests, answers and failures
@@ -981,7 +984,7 @@ The changes to section 9, in its notation:
 ```ts
 type Project = { /* as before */ ai: boolean; suggestions: Suggestion[] };  // ai: this project's switch (P3.1), true until the user turns it off; suggestions: those waiting
 type CleanBlock = { /* as before */ kind: /* as before */ | "recode" };       // recode's params: { column: string; map: { from: string | number; to: string | number }[] }
-type AskJob = "columns" | "findings" | "estimand" | "questions" | "terms" | "omitted" | "badControls" | "points" | "values";
+type AskJob = "columns" | "findings" | "estimand" | "questions" | "terms" | "omitted" | "badControls" | "points" | "review" | "values";
 type Ask = {
   id: string; at: string; job: AskJob; automatic: boolean; model: string;
   dataset: string;                       // its hash
@@ -989,13 +992,14 @@ type Ask = {
   sent: unknown;                         // the job's request exactly as it went; each job's schema is in packages/contracts
   ended?: { at: string; how: "answered" | "declined" | "unreadable" | "failed" | "stopped"; reason?: string; answer?: unknown; tokens?: { in: number; out: number } };
 };
-type Suggestion = { id: string; askId: string; target: SuggestionTarget; value: unknown; reason: string; confidence: "low" | "medium" | "high"; kept?: true };  // kept: a point pinned to its card. Accepting, replacing or dismissing any other removes it and writes the log
+type Suggestion = { id: string; askId: string; target: SuggestionTarget; value: unknown; reason: string; confidence: "low" | "medium" | "high"; kept?: true };  // kept: a point or a concern pinned where it shows. Accepting, replacing or dismissing any other removes it and writes the log
 type SuggestionTarget =
   | { kind: "description" | "type" | "builtFrom"; dataset: string; column: string }
   | { kind: "finding" | "block"; dataset: string; finding?: string }
   | { kind: "estimandField"; threadId: string; field: "outcome" | "focus" | "unit" | "reading" | "builtFromFocus" }
   | { kind: "question" | "term"; threadId: string }
-  | { kind: "candidate" | "point"; threadId: string; card: string; control?: string; question?: string };
+  | { kind: "candidate" | "point"; threadId: string; card: string; control?: string; question?: string }
+  | { kind: "concern"; threadId: string; about: { card: string } | { step: "model" | "estimand" | "clean" } };
 ```
 
 The app's settings (section 7) hold the encrypted key, the AI autofill switch and the model. The engine contract (section 8) has `agentSummary` and `columnValues`, and `applyPipeline` takes the recode block. All of P3.2's and P3.8's arithmetic, its thresholds of 10 rows included, is in `engine/`.
@@ -1043,26 +1047,27 @@ Slice 3e, Model and Check:
 - P3-18. `terms` shows gray chips in the tray; only the user's Enter or click adds one, and the equation never changes otherwise. An answer naming the outcome, the variable of interest, a term built from it or an instrument has that suggestion dropped. A suggested log of a column with zeros meets the builder's usual refusal.
 - P3-19. An accepted `omitted` candidate is the card's own row with Claude's two signs set and editable, and the bias direction is the app's. A candidate naming a loaded column offers Add to model, one naming a stand-in offers Add as a proxy and opens the proxy card, and one with neither keeps its bias direction, which the report prints with the result.
 - P3-20. `badControls` and `points` show beside the rows and questions of every card P3.0 lists, for each estimator. Keeping every point on a card answers no question, writes no "Why?" line and leaves the card's status as it was (rule 7).
+- P3-21. Review my design shows once the model has been estimated, before the lock and after it. Its ask carries the design and the reasoning cards' answers and nothing a test gave (P3-2). Each concern links to where it can be looked at; keeping or dismissing one changes no answer and no status, and the lock dialog is the same with concerns kept as without.
 
 Slice 3f, the record:
 
-- P3-21. Settings lists every ask of the open project with its instructions, the content sent, the answer, the tokens and the approximate cost, and shows the project's total and today's.
-- P3-22. A project with an answered ask carries the report's one line, naming the models used and the kinds accepted, on screen and in the exported report; a project never asked carries none. The project file and the replication package hold `asks.jsonl`, and the README names it.
-- P3-23. `log.jsonl` has each ask and what became of each suggestion. A test shows that asks and accepted suggestions change neither the report's label nor a planned or exploratory marking.
-- P3-24. Help (5.13) has its entries: what Claude is sent and what it never is, how a suggestion works and whose decision it is, the key and what it costs, and Read values.
+- P3-22. Settings lists every ask of the open project with its instructions, the content sent, the answer, the tokens and the approximate cost, and shows the project's total and today's.
+- P3-23. A project with an answered ask carries the report's one line, naming the models used and the kinds accepted, on screen and in the exported report; a project never asked carries none. The project file and the replication package hold `asks.jsonl`, and the README names it.
+- P3-24. `log.jsonl` has each ask and what became of each suggestion. A test shows that asks and accepted suggestions change neither the report's label nor a planned or exploratory marking.
+- P3-25. Help (5.13) has its entries: what Claude is sent and what it never is, how a suggestion works and whose decision it is, the key and what it costs, and Read values.
 
 Slice 3g, Read values and Recode values:
 
-- P3-25. Recode values equals pandas' `replace` on a fixture, shows how many values changed, never drops a row, turns a text column left with only numbers into a number column, and counts as a data change. `analysis.py` reproduces it, and Owen ran the Stata check pack with a recode block in it (P2-25).
-- P3-26. Read values shows every value that will go before Send, and what Anthropic receives is exactly the ticked columns' lists. A column with more than 500 different values is left out and named. A count under 10 goes as "fewer than 10". Shuffling the dataset's rows changes nothing in the ask, so no two columns can be paired (rule 1). Above 150,000 tokens Send waits.
-- P3-27. Its answer readies only Recode values and Mark as missing blocks and type suggestions, each outside the pipeline until accepted.
+- P3-26. Recode values equals pandas' `replace` on a fixture, shows how many values changed, never drops a row, turns a text column left with only numbers into a number column, and counts as a data change. `analysis.py` reproduces it, and Owen ran the Stata check pack with a recode block in it (P2-25).
+- P3-27. Read values shows every value that will go before Send, and what Anthropic receives is exactly the ticked columns' lists. A column with more than 500 different values is left out and named. A count under 10 goes as "fewer than 10". Shuffling the dataset's rows changes nothing in the ask, so no two columns can be paired (rule 1). Above 150,000 tokens Send waits.
+- P3-28. Its answer readies only Recode values and Mark as missing blocks and type suggestions, each outside the pipeline until accepted.
 
 Every slice:
 
-- P3-28. Owen approved the slice's wireframes before its UI code was written, and the `impeccable` audit reports no critical or high-severity issue.
-- P3-29. `scripts/verify.sh` prints READY. Its end-to-end suite, on recorded answers, takes WAGE1 from adding the dataset to the report with AI autofill on and again with it off, and the request log shows that nothing left the app but the update check. The opt-in intrusive run passed once before the slice's PR into `main`.
-- P3-30. The review's mutation check broke each guard of rules 1, 5 and 9 (the 10-row rule, the strict request schema, the column-id check, the switches, the key's storage) and a test caught each break.
-- P3-31. Before Phase 3's PR into `main`, the live check ran on Owen's key and Owen exercised the real keychain on macOS and on Windows (P3.12).
+- P3-29. Owen approved the slice's wireframes before its UI code was written, and the `impeccable` audit reports no critical or high-severity issue.
+- P3-30. `scripts/verify.sh` prints READY. Its end-to-end suite, on recorded answers, takes WAGE1 from adding the dataset to the report with AI autofill on and again with it off, and the request log shows that nothing left the app but the update check. The opt-in intrusive run passed once before the slice's PR into `main`.
+- P3-31. The review's mutation check broke each guard of rules 1, 5 and 9 (the 10-row rule, the strict request schema, the column-id check, the switches, the key's storage) and a test caught each break.
+- P3-32. Before Phase 3's PR into `main`, the live check ran on Owen's key and Owen exercised the real keychain on macOS and on Windows (P3.12).
 
 ### Phase 4: dataset agent
 
@@ -1088,7 +1093,12 @@ The long-term aim is one tool for research economists, industrial economists, co
 11. **Causal diagram builder:** the user draws their assumed causal diagram and the app derives which controls are needed and flags mediators and colliders.
 12. **Agent autopilot** (Owen, December 12): an agent that does what a careful econometrician would, from question to locked model, under the user's own rules. It proposes the model from the question and economic reasoning, with a reason for each choice, before any result. The bridge withholds the hidden result from it until the model is locked (rule 5), while it runs and acts on the diagnostics as the user would on Check. Every model it tries is kept and disclosed, and the report says the model was specified by the agent and approved by the user, with the usual label (5.10). It selects variables from the data only with methods whose inference accounts for the selection, such as post-double-selection lasso (Belloni, Chernozhukov and Hansen 2014) or double machine learning, which needs a carve-out in rule 4; it never searches specifications for significance or fit. The user approves each decision and can override it, since a named economist answers for the specification. It runs as a tool-using loop that calls the local engine, so data still never leaves the device (rule 1). It needs Phases 3 and 4 and the causal diagram builder.
 13. **Method-recommending agent** (Owen, December 12; out of scope for the foreseeable future): an agent that proposes newer or better-suited econometric techniques for the user's setting (for example a staggered-adoption DiD estimator in place of two-way fixed effects), justified by the design before any result and never by which answer a method gives (rules 4 and 5). It needs the method library and the autopilot's guardrails.
-14. **Deferred from Phase 3** (December 25): a chat with Claude; asks that go by themselves on the reasoning cards; whole rows sent to Claude for checks across columns (an age that disagrees with a birth year, an end date before its start), which needs rule 1 and file size grilled first; instruments proposed by Claude; sample filters the question implies; and a spending limit in money.
+14. **Deferred from Phase 3** (December 25), the first of them to be grilled next:
+    - **Checks that Claude writes and the engine runs.** Claude writes a check from what the columns mean ("age is between 0 and 120", "the end date is not before the start", "one row for each person and year"), the engine runs it on every row on the device, and the user sees the rows that fail. The same for fixes: Claude proposes the step, the engine applies it, and the user sees how many rows changed before accepting. It reaches every row of a file of any size, and checks across columns, with no row leaving (rule 1). It needs a small language of rules in the engine.
+    - **Documents in:** a codebook the user gives, read to fill descriptions, units and missing codes; a Stata do-file rebuilt as Clean blocks and a model for the user to confirm.
+    - **Documents out:** a dated pre-analysis plan written from the estimand, the model and the cards before the lock; a first draft of the methods and limitations sections from the user's own card answers.
+    - **A claims check after the lock:** whether the write-up says more than the result supports. Claude would have to receive the locked result, which P3.0 forbids, so it needs its own decision on rule 5.
+    - a chat with Claude; asks that go by themselves on the reasoning cards; whole rows sent to Claude, which the engine-run checks may make unnecessary and which needs rule 1 and file size grilled first; instruments proposed by Claude; sample filters the question implies; and a spending limit in money.
 15. **Other:** a web demo with sample datasets only; integrations, starting with exporting an analysis to Notion (the user's own Notion connection, as applyr does, or a small server, decided then); a local model through Ollama.
 
 ## 12. Open items
