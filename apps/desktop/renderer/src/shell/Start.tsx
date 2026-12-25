@@ -258,7 +258,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
               if (event.key === 'Enter' && event.currentTarget.value.trim()) {
                 const text = event.currentTarget.value.trim();
                 stopEditing();
-                attempt(actions.editEstimand(thread.id, { ...thread.estimand, text }));
+                attempt(actions.editEstimand(thread.id, { text }));
               }
             }}
             onBlur={() => { setEditing(false); }}
