@@ -85,6 +85,14 @@ export const WHY: HelpEntry[] = [
     source: "Wooldridge, Introductory Econometrics, chapter 14, assumption FE.3.",
   },
   {
+    id: 'instruments',
+    title: "What can be an instrument",
+    rule: "One regressor at a time can have instruments, and the model is then estimated by two-stage least squares (2SLS). A variable can't be an instrument when it is in the equation, when it is the outcome, is built from it or is what it is built from, when it is built from the regressor it stands in for, or when it is an exact combination of the other instruments and regressors. A term built from that regressor can't stay beside it either.",
+    why: "An instrument has to move the regressor and reach the outcome only through it. A variable that is another form of the regressor is as endogenous as the regressor is. One that holds the outcome would put it in the first stage, which shows before the lock, and give the result away.",
+    means: "Look for something that shifts the regressor for reasons that have nothing to do with the outcome, and say why on Check. Two endogenous regressors, or instruments with fixed or random effects, come later. SEs are HC1, classical or clustered, with the small-sample t and F of Stata's ivregress 2sls, small.",
+    source: "Wooldridge, Introductory Econometrics, chapter 15; SPEC rule 5.",
+  },
+  {
     id: 'label',
     title: "The report's label",
     rule: "The report labels the model you report \"Pre-specified\" when it was the locked model at the moment of this estimand's first look. Otherwise it says \"Chosen after looking at M of N models\": M is the runs you had seen before the reported model was last locked, N the runs made before that lock, the reported model included.",

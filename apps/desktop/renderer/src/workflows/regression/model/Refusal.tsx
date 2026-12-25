@@ -1,6 +1,7 @@
 // Why a panel estimator can't take the equation (P2.2), as a line at the top of its card with the ways out as buttons:
 // regressors that never change within a unit, sets the unit effects make collinear, or rows that repeat a unit and period.
-import type { FixedEffectsTerms } from '@ceteris/contracts';
+// Here too is why a variable can't be an instrument, or stay beside one (P2.3).
+import type { Estimator, FixedEffectsTerms } from '@ceteris/contracts';
 import type { Ref } from 'react';
 import { Button, Tip } from '../../../ui/buttons';
 import { formatCount } from '../../../ui/format';
@@ -10,7 +11,14 @@ import { Cut, Name, type Words } from '../../../ui/name';
 import { article } from '../../../shell/datasets/logic';
 import type { PeriodSet } from './panel';
 
-export type Refused = { repeats: number } | FixedEffectsTerms;
+/** A variable that can't be an instrument, or stay beside one, or a set of them that is collinear, in the engine's words (P2.3). */
+export type RefusedInstrument = {
+  message: string;
+  terms: string[];
+  /** A term of the equation dropped on the row, which stayed as it was: there is nothing to take out. */
+  dropped?: true;
+};
+export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
 
 /** The reasons that still stand: a term taken out resolves its own, and any term of a set resolves the set's. */
 export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffectsTerms {
@@ -18,6 +26,22 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
     neverChange: refused.neverChange.filter((t) => terms.includes(t)),
     collinear: refused.collinear.filter((set) => set.terms.every((t) => terms.includes(t))),
   };
+}
+
+/** The refusal while what was refused is still what the next estimate would ask for, or null. */
+export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
+  if (!refused) return null;
+  if ('repeats' in refused) return estimator === 'fe' || estimator === 're' ? refused : null;
+  if ('message' in refused) return instruments && (refused.dropped || (instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)))) ? refused : null;
+  if (estimator !== 'fe') return null;
+  const left = standing(refused, terms);
+  return left.neverChange.length + left.collinear.length > 0 ? left : null;
+}
+
+/** The terms and instruments a refusal marks where they stand. */
+export function marksOf(refused: Refused | null, focus: string): Set<string> {
+  if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped)) return new Set();
+  return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));
 }
 
 /** The terms that carry the mark in the equation: those a reason names, the period dummies apart where the app says what to leave out. */
@@ -50,8 +74,10 @@ export function Refusal({
   time,
   focus,
   periods,
+  instruments,
   ref,
   onLeaveOut,
+  onWithoutInstruments,
   onRandomEffects,
   onSeeRepeats,
 }: {
@@ -61,7 +87,10 @@ export function Refusal({
   focus: string;
   /** The period dummies in the equation, as one set. */
   periods: PeriodSet | null;
+  /** The instruments in the row; none without one. */
+  instruments: string[];
   ref: Ref<HTMLDivElement>;
+  onWithoutInstruments: () => void;
   /** name: what the button calls the terms it leaves out, a variable or the whole set of period dummies. */
   onLeaveOut: (terms: string[], name: string) => void;
   onRandomEffects: () => void;
@@ -78,6 +107,22 @@ export function Refusal({
       </Shell>
     );
   }
+  if ('message' in refused) {
+    const out = refused.dropped ? [] : refused.terms.filter((t) => t !== focus);
+    return (
+      <Shell ref={ref} id={id} sentences={[[refused.message]]}>
+        {out.map((term) => (
+          <TakeOut key={term} name={term} among={out} verb={instruments.includes(term) ? 'Take' : 'Leave'} onClick={() => { onLeaveOut([term], term); }} />
+        ))}
+        {!refused.dropped && !refused.terms.every((t) => instruments.includes(t)) && (
+          <Button onClick={onWithoutInstruments}>
+            Estimate without instruments
+          </Button>
+        )}
+        <InfoLink entry="instruments" />
+      </Shell>
+    );
+  }
   const set = new Set(periods?.dummies.map((d) => d.name));
   const marked = [...new Set(markedTerms(refused))].filter((t) => t !== focus && !set.has(t));
   const named = [...refused.neverChange, ...refused.collinear.flatMap(({ terms }) => terms)];
@@ -86,9 +131,9 @@ export function Refusal({
   return (
     <Shell ref={ref} id={id} sentences={reasons(refused, unit, set)}>
       {marked.map((term) => (
-        <LeaveOut key={term} name={term} among={marked} onClick={() => { onLeaveOut([term], term); }} />
+        <TakeOut key={term} name={term} among={marked} onClick={() => { onLeaveOut([term], term); }} />
       ))}
-      {periods && out.length > 0 && <LeaveOut name={periods.name} among={marked} onClick={() => { onLeaveOut(out, periods.name); }} />}
+      {periods && out.length > 0 && <TakeOut name={periods.name} among={marked} onClick={() => { onLeaveOut(out, periods.name); }} />}
       <Button onClick={onRandomEffects}>
         Use random effects
       </Button>
@@ -97,11 +142,11 @@ export function Refusal({
   );
 }
 
-function LeaveOut({ name, among, onClick }: { name: string; among: string[]; onClick: () => void }) {
+function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among: string[]; verb?: 'Leave' | 'Take'; onClick: () => void }) {
   return (
-    <Tip label={`Leave ${name} out`}>
-      <Button aria-label={`Leave ${name} out`} onClick={onClick}>
-        Leave <Cut className="nm card-note-name" name={name} among={among} /> out
+    <Tip label={`${verb} ${name} out`}>
+      <Button aria-label={`${verb} ${name} out`} onClick={onClick}>
+        {verb} <Cut className="nm card-note-name" name={name} among={among} /> out
       </Button>
     </Tip>
   );

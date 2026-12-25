@@ -25,6 +25,8 @@ export type VariableDetailsProps = {
   onClose: () => void;
   /** Whether Model's equation, saved or not, holds it: deleting it or changing its recipe takes it out. */
   inEquation?: boolean;
+  /** What Model adds at the card's end: instruments for one of the equation's regressors (P2.3). */
+  children?: ReactNode;
 };
 
 /** How long the pointer must rest on a variable before its card opens, and may wander off before it closes. */
@@ -72,7 +74,7 @@ export function useVariableDetails() {
 
 const withoutNote = ({ note: _note, ...recipe }: TermRecipe): TermRecipe => recipe;
 
-export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEquation = false }: VariableDetailsProps): React.ReactNode {
+export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEquation = false, children }: VariableDetailsProps): React.ReactNode {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const found = dataset && variablesOf(dataset).find((v) => sameRef(v.ref, variable));
@@ -124,7 +126,9 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
               leave.current = window.setTimeout(onClose, CLOSE_DELAY);
             }}
           >
-            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} inEquation={inEquation} onClose={onClose} />
+            <Details key={JSON.stringify(variable)} dataset={dataset} variable={found} inEquation={inEquation} onClose={onClose}>
+              {children}
+            </Details>
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>
@@ -132,7 +136,7 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
   );
 }
 
-function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset; variable: Variable; inEquation: boolean; onClose: () => void }) {
+function Details({ dataset, variable, inEquation, onClose, children }: { dataset: Dataset; variable: Variable; inEquation: boolean; onClose: () => void; children: ReactNode }) {
   const session = useSession();
   const [name, setName] = useState(variable.name);
   const [description, setDescription] = useState(variable.description ?? '');
@@ -296,6 +300,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
         </div>
       )}
       {failure && <Notice>{failure}</Notice>}
+      {children}
       {numbers && (
         <ExpandView open={expanded} onOpenChange={setExpanded} title={variable.name}>
           <dl className="vstats vstats-full tn">

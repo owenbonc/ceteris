@@ -2,7 +2,7 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, followsUnit, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -14,7 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut } from '../../../ui/name';
+import { Cut, Name } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
@@ -48,7 +48,8 @@ import {
 } from '../shared';
 import { arrange, move } from './line';
 import { Equation } from './Equation';
-import { markedTerms, Refusal, standing, type Refused } from './Refusal';
+import { InstrumentRow, instrumentsNow, type InstrumentDraft } from './InstrumentRow';
+import { marksOf, Refusal, refusalNow, type Refused } from './Refusal';
 import { periodSet, usePanelFacts, type PeriodSet } from './panel';
 import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
 import { frameOf as currentFrame } from './terms/frame';
@@ -72,6 +73,9 @@ export function Model({ threadId }: { threadId: string }) {
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
 
+type Kind = Exclude<Next['estimator'], object>;
+/** An estimator without its instruments, which the row under the equation holds. */
+const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
 const kindOf = (estimator: Next['estimator']) => (typeof estimator === 'object' ? (estimator?.kind ?? null) : estimator);
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
@@ -136,6 +140,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     (t) => refOf(t, dataset.meta.columns, project.pipelines[run.pipelineHash] ?? dataset.clean, project.recipes[run.recipeHash] ?? dataset.terms) ?? [],
   );
   const fresh = lineOfRun && current(lineOfRun) ? lineOfRun : focusRef ? [focusRef] : [];
+  // The instruments row, 'none' while it is closed (P2.3): as the shown run has it until the user changes it here.
+  const rowOf = (spec: Pick<ModelSpec, 'estimator'> | null): InstrumentDraft | 'none' => {
+    const named = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
+    const endogenous = spec?.estimator.kind === '2sls' ? named(spec.estimator.endogenous) : null;
+    return spec?.estimator.kind === '2sls' && endogenous ? { endogenous, instruments: spec.estimator.instruments.flatMap((name) => named(name) ?? []) } : 'none';
+  };
+  const [row, setRow] = useDraft<InstrumentDraft | 'none'>(key, 'instruments', lineOfRun && current(lineOfRun) ? rowOf(runNow) : 'none');
   const [line, setLine] = useDraft<VariableRef[]>(key, 'terms', fresh);
   const terms = line.flatMap((ref) => variableName(ref, dataset.clean, dataset.terms) ?? []);
   const setTerms = (names: string[]) => {
@@ -148,16 +159,27 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // Only a robustness row the user starts from brings SEs of its own; null: those the next model starts with.
   const [draftSe, setDraftSe] = useDraft<SeChoice | null>(key, 'se', null);
   // The estimator the user chose for the next model; until they do on this place, the shown run's (P2.2).
-  const [chosen, setChosen] = useDraft<Next['estimator']>(key, 'estimator', null);
+  const [chosen, setChosen] = useDraft<Kind>(key, 'estimator', null);
   const panel = panelNow(dataset);
-  const estimator = panel ? (chosen ?? start.estimator) : start.estimator;
+  const base = panel ? (chosen ?? withoutInstruments(start.estimator)) : 'ols';
+  /** The model's estimator with these terms and this row: 2SLS while the row holds an instrument, and only on a pooled model (P2.3). */
+  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => {
+    const now = base === 'ols' ? instrumentsNow(held, names, dataset) : null;
+    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : base;
+  };
+  const iv = base === 'ols' ? instrumentsNow(row, terms, dataset) : null;
+  const estimator = estimatorWith(terms, row);
   /** The SEs a model starts with: the shown run's under its own estimator, a new model's under another (P2.2). */
   const startSe = (choice: Next['estimator']): SeChoice => (choice === null || !runNow || kindOf(choice) === runNow.estimator.kind ? start.se : seStart(dataset));
-  const named = draftSe?.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : (draftSe ?? startSe(estimator));
-  // Fixed and random effects take classical SEs or SEs clustered by the unit, which is what a panel starts with.
-  const se: SeChoice = (estimator === 'fe' || estimator === 're') && named.se !== 'classical' ? seStart(dataset) : named;
+  const seFor = (to: Next['estimator']): SeChoice => {
+    const named = draftSe?.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : (draftSe ?? startSe(to));
+    // Fixed and random effects take classical SEs or SEs clustered by the unit, which is what a panel starts with.
+    return (to === 'fe' || to === 're') && named.se !== 'classical' ? seStart(dataset) : named;
+  };
+  const se = seFor(estimator);
   if (!current(line) && !sameValue(line, fresh)) {
     setLine(fresh);
+    setRow('none');
     setDraftSe(null);
     setChosen(null);
   }
@@ -178,11 +200,17 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [slot, setSlot] = useState<number | null>(null);
   const [said, setSaid] = useState('');
   const [entering, setEntering] = useState(false);
+  // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
+  const [toRow, setToRow] = useState(false);
   const card = useRef<HTMLElement>(null);
   const top = useRef<number | null>(null);
   // The terms as last set, read by a drop that lands after a keyboard change in the same moment.
   const latestTerms = useRef(terms);
   latestTerms.current = terms;
+  const latestRow = useRef(row);
+  latestRow.current = row;
+  const search = useRef<HTMLInputElement>(null);
+  const rowCard = useRef<HTMLDivElement>(null);
   const drop = useRef<number | undefined>(undefined);
   const dragged = useHintDone('model-drag');
   const built = useHintDone('model-build');
@@ -198,7 +226,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const { periods, focusNeverChanges } = usePanelFacts(dataset, focus);
   const dummies = periodSet(dataset, periods);
-  const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t)));
+  const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const estimated = runs.length > 0 && run !== null;
@@ -302,7 +330,56 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const setModel = (regressors: string[]) => {
     latestTerms.current = regressors;
     setTerms(regressors);
+    const held = latestRow.current;
+    if (held !== 'none' && !instrumentsNow(held, regressors, dataset)) {
+      setInstruments('none');
+      return;
+    }
+    setRefused(stillRefused);
     changed({ ...next, regressors });
+  };
+  // A drop's refusal answers that drop alone.
+  const stillRefused = (was: Refused | null) => (was && 'message' in was && was.dropped ? null : was);
+
+  /** The row as it becomes. A model that gains its first instrument, or loses its last, starts from a new model's SEs. */
+  const setInstruments = (held: InstrumentDraft | 'none') => {
+    latestRow.current = held;
+    setRow(held);
+    setRefused(stillRefused);
+    if (held === 'none') setToRow(false);
+    const to = estimatorWith(latestTerms.current, held);
+    const other = kindOf(to) !== kindOf(estimator);
+    if (other) setDraftSe(null);
+    changed({ regressors: latestTerms.current, estimator: to, se: other ? startSe(to) : se });
+  };
+  const openRow = (name: string) => {
+    const endogenous = refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
+    if (!endogenous) return;
+    setInstruments({ endogenous, instruments: [] });
+    setToRow(true);
+    announce(`Instruments for ${name}: Enter on a variable adds it here.`);
+    // Once the details card has closed and given its focus back.
+    requestAnimationFrame(() => requestAnimationFrame(() => rowCard.current?.querySelector<HTMLElement>('.iv-slot')?.focus()));
+  };
+  const addInstruments = (item: TrayItem) => {
+    const held = latestRow.current;
+    const now = instrumentsNow(held, latestTerms.current, dataset);
+    if (held === 'none' || !now) return;
+    const fresh = item.terms.filter((t) => !now.instruments.includes(t) && !latestTerms.current.includes(t));
+    if (fresh.length === 0) return;
+    setInstruments({ ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] });
+    dragged();
+    announce(`Added ${item.name} to the instruments for ${now.endogenous}.`);
+  };
+  const removeInstrument = (name: string) => {
+    const held = latestRow.current;
+    if (held === 'none') return;
+    setInstruments({ ...held, instruments: held.instruments.filter((ref) => variableName(ref, dataset.clean, dataset.terms) !== name) });
+    announce(`Took ${name} out of the instruments.`);
+  };
+  const stopInstruments = () => {
+    setInstruments('none');
+    announce(`Stopped using instruments. The model is ${panel ? 'pooled OLS' : 'OLS'}.`);
   };
 
   const add = (item: TrayItem, at?: number) => {
@@ -332,6 +409,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   /** What the refusal line says of a failed estimate (P2.2), or null when a panel estimator's own limits aren't why. */
   const refusedBy = async (error: unknown, to: Next): Promise<Refused | null> => {
     if (error instanceof DraftRefusedError && error.refusal.refused === 'repeated-periods') return { repeats: error.refusal.rows };
+    if (error instanceof EngineError && kindOf(to.estimator) === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
+      return { message: error.failure.message, terms: error.failure.terms };
+    }
     if (!(error instanceof EngineError) || to.estimator !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
     const made = specToEstimate(dataset, { outcome, ...to }, 0);
     if (!('spec' in made)) return null;
@@ -368,7 +448,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setFailure(null);
       setRefused(null);
       setDraftSe(null);
-      setChosen(panel && to.estimator);
+      setChosen(panel && withoutInstruments(to.estimator));
+      setToRow(false);
       if (first) setEntering(true);
       return true;
     } catch (error) {
@@ -378,7 +459,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setFailure(!why && error instanceof EngineError ? error.failure : null);
       toRefusal.current = why !== null;
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (kindOf(to.estimator) !== runNow?.estimator.kind) setChosen(panel && to.estimator);
+      if (kindOf(to.estimator) !== runNow?.estimator.kind) setChosen(panel && withoutInstruments(to.estimator));
       if (!why && !(error instanceof EngineError)) actions.fail(error);
       return false;
     } finally {
@@ -396,9 +477,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
     const from_ = startingModel(project, log, dataset, from);
-    setTerms(specNow(project, dataset, from).regressors);
+    const spec = specNow(project, dataset, from);
+    setTerms(spec.regressors);
+    setRow(rowOf(spec));
     setDraftSe(shown === from.id ? null : loaded(from_.se));
-    setChosen(panel && from_.estimator);
+    setChosen(panel && withoutInstruments(from_.estimator));
     setWarnings([]);
     setFailure(null);
     setRefused(null);
@@ -415,11 +498,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   /**
    * Another estimator, from the SEs a new model starts with, or the shown run's own with its SEs: it waits for Estimate
    * before the first run and while the equation has changed since the shown one; otherwise it estimates that run's
-   * equation at once, as an SE type does, and waits only if refused.
+   * equation at once, as an SE type does, and waits only if refused. Chosen by name, it closes the instruments row (P2.3).
    */
   const changeEstimator = async (kind: PanelChoice) => {
     const to = startSe(kind);
     setDraftSe(null);
+    setRow('none');
+    setToRow(false);
     if (!runNow || since?.equation) {
       setChosen(kind);
       changed({ regressors: terms, estimator: kind, se: to });
@@ -437,9 +522,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   }, [shown]);
 
   // The line shows while what was refused is still what the next estimate would ask for.
-  const refusedNow = !refused || (estimator !== 'fe' && !('repeats' in refused && estimator === 're')) ? null : 'repeats' in refused ? refused : standing(refused, terms);
-  const why = refusedNow && ('repeats' in refusedNow || refusedNow.neverChange.length + refusedNow.collinear.length > 0) ? refusedNow : null;
-  const marked = new Set(why && !('repeats' in why) ? markedTerms(why) : []);
+  const why = refusalNow(refused, kindOf(estimator), terms, iv && iv.instruments);
+  const marked = marksOf(why, focus);
   useEffect(() => {
     if (!toRefusal.current) return;
     toRefusal.current = false;
@@ -469,6 +553,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const to = over ? String(over.id) : null;
     const at = to?.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
     const id = String(active.id);
+    // An instrument leaves its row for the tray; the equation has no place for it.
+    if (id.startsWith('iv:')) return;
     const built = id.startsWith('eq:') ? focusTerms.has(id.slice(3)) : (items.find((i) => `tray:${i.key}` === id)?.terms.some((t) => focusTerms.has(t)) ?? false);
     // A term lands after those built from the variable of interest unless it is one of them.
     const pinned = terms.filter((t) => focusTerms.has(t)).length;
@@ -486,8 +572,22 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     // Upgrade when dnd-kit removes its blocker on unmount.
     window.clearTimeout(drop.current);
     drop.current = window.setTimeout(() => {
+      if (from.startsWith('iv:')) {
+        if (to === 'tray') removeInstrument(from.slice(3));
+        return;
+      }
+      if (to === 'iv-row' && from.startsWith('eq:')) {
+        const message = `${from.slice(3)} can’t be an instrument. It is already in the equation.`;
+        setRefused({ message, terms: [from.slice(3)], dropped: true });
+        announce(message);
+        return;
+      }
       if (from.startsWith('tray:')) {
         const item = items.find((i) => `tray:${i.key}` === from);
+        if (item && to === 'iv-row') {
+          addInstruments(item);
+          return;
+        }
         const at = target(latestTerms.current);
         if (item && at !== null) add(item, Math.max(1, at));
         return;
@@ -510,7 +610,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = runNow ? describeChange(terms, runNow.regressors, kindOf(estimator) !== runNow.estimator.kind ? kindOf(estimator) : null) : '';
+  const change = runNow ? describeChange(next, runNow) : '';
   const chipFor = (shown: ReturnType<typeof kindOf>) =>
     panel && (
       <EstimatorChip
@@ -519,6 +619,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         chosen={kindOf(estimator)}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
+        endogenous={typeof estimator === 'object' && estimator ? estimator.endogenous : null}
         busy={busy}
         onChange={(kind) => void changeEstimator(kind)}
       />
@@ -527,18 +628,40 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // The unit the shown model's SEs could be clustered by: its own, or the declared panel's.
   const unit = (runNow && unitOf(runNow)) ?? panel?.unit;
 
+  // Which it will be, beside Estimate; a panel's chip says 2SLS itself.
+  const willBe = iv && (iv.instruments.length === 0 ? `${panel ? 'Pooled OLS' : 'OLS'} until the row holds an instrument` : !panel && '2SLS');
+  const estimateAction = (
+    <>
+      {willBe && <span className="small muted">{willBe}</span>}
+      <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(next)}>
+        {busy ? 'Estimating…' : 'Estimate'}
+      </Button>
+    </>
+  );
+
+  const detailsName = details.shown && variableName(details.shown.variable, dataset.clean, dataset.terms);
+
   const equationCard = (
     <section ref={card} className="card eq-card" aria-label="Equation">
-      {why && panel && (
+      {why && (
         <Refusal
           ref={refusal}
           refused={why}
-          unit={panel.unit}
-          time={panel.time}
+          unit={panel?.unit ?? ''}
+          time={panel?.time ?? null}
           focus={focus}
           periods={dummies}
+          instruments={iv?.instruments ?? []}
+          onWithoutInstruments={() => {
+            toRefusal.current = true;
+            stopInstruments();
+          }}
           onLeaveOut={(out, name) => {
             toRefusal.current = true;
+            if (iv?.instruments.includes(name)) {
+              removeInstrument(name);
+              return;
+            }
             setModel(latestTerms.current.filter((t) => !out.includes(t)));
             announce(`Removed ${name} from the equation.`);
           }}
@@ -552,10 +675,16 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         />
       )}
       {failure && <EngineFailureNotice failure={failure} terms={terms} focus={focus} onRemove={remove} />}
-      <div className="eq-line">
+      <div
+        className="eq-line"
+        onFocus={(e) => {
+          if (!rowCard.current?.contains(e.target)) setToRow(false);
+        }}
+      >
         <Equation
           periods={dummies}
           refused={marked}
+          refusedBy={iv ? 'refused beside instruments' : 'refused by fixed effects'}
           outcome={outcome}
           focus={focus}
           terms={terms}
@@ -573,11 +702,32 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           details={detailsHandlers}
         />
-        {terms.length === 1 && <Hint id="model-drag">Drag a variable in</Hint>}
+        {terms.length === 1 && !iv && <Hint id="model-drag">Drag a variable in</Hint>}
+        {iv && (
+          <InstrumentRow
+            ref={rowCard}
+            {...iv}
+            focusTerms={focusTerms}
+            terms={terms}
+            recipes={dataset.terms}
+            periods={dummies}
+            refused={marked}
+            open={toRow || (dragging?.startsWith('tray:') ?? false)}
+            refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
+            onRemove={removeInstrument}
+            onFocus={() => {
+              setToRow(true);
+            }}
+            onSearch={() => search.current?.focus()}
+            details={detailsHandlers}
+          />
+        )}
       </div>
       <Tray
         items={items}
-        onAdd={add}
+        target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
+        search={search}
+        onAdd={iv && toRow ? addInstruments : add}
         onBuild={() => {
           setBuilding(true);
         }}
@@ -586,11 +736,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       {!estimated && (
         <div className="eq-act">
           {chipFor(kindOf(estimator))}
-          {estimator !== null && (
-            <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(next)}>
-              {busy ? 'Estimating…' : 'Estimate'}
-            </Button>
-          )}
+          {estimator !== null && estimateAction}
         </div>
       )}
     </section>
@@ -666,7 +812,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           controls={
             <>
               {chipFor(estimator === null && stale ? null : runNow.estimator.kind)}
-              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} busy={busy} onChange={(to) => void changeSe(to)} />
+              {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
+              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
           }
           footer={
@@ -833,6 +980,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               change for a 1 percent change. The helper gives the exact figure.
             </Teach>
           )}
+          {iv && (
+            <Teach title="Instruments">
+              If something the equation leaves out drives both {iv.endogenous} and {outcome}, OLS gives {iv.endogenous} the credit for it. An instrument moves {iv.endogenous} but reaches{' '}
+              {outcome} only through it. The first stage explains {iv.endogenous} by the instruments and the other regressors, and 2SLS then uses only the part of {iv.endogenous} they move.{' '}
+              <InfoLink entry="instruments" />
+            </Teach>
+          )}
           {panel && (
             <Teach title="The estimator">
               The same {panel.unit} appears in several rows. Fixed effects compares each {panel.unit} with itself, so nothing fixed about it can bias the result; random effects and pooled OLS
@@ -848,7 +1002,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
                     ? `Classical standard errors assume the errors spread the same in every row and that those of one ${unit} are unrelated. SEs clustered by ${unit} allow for both.`
                     : 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
-              {unitOf(runNow) === null && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+              {unitOf(runNow) === null && runNow.estimator.kind !== '2sls' && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
               <InfoLink entry="se" />
             </Teach>
           )}
@@ -889,11 +1043,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }
         >
           {stale ? (
-            estimator !== null && (
-              <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(next)}>
-                {busy ? 'Estimating…' : 'Estimate'}
-              </Button>
-            )
+            estimator !== null && estimateAction
           ) : (
             <Button
               variant="primary"
@@ -923,7 +1073,30 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           anchor={details.shown.anchor}
           inEquation={lineHasRecipeOf(details.shown.variable)}
           onClose={details.close}
-        />
+        >
+          {terms.includes(detailsName ?? '') && detailsName && (
+            <InstrumentsFor
+              name={detailsName}
+              outcome={outcome}
+              own={iv?.endogenous === detailsName}
+              off={
+                base !== 'ols'
+                  ? 'Choose Pooled OLS as the estimator first. Instruments with fixed or random effects come later.'
+                  : iv
+                    ? `${iv.endogenous} has the instruments, and only one regressor can.`
+                    : null
+              }
+              onUse={() => {
+                details.close();
+                openRow(detailsName);
+              }}
+              onStop={() => {
+                details.close();
+                stopInstruments();
+              }}
+            />
+          )}
+        </VariableDetails>
       )}
       {building && (
         <TermBuilder
@@ -963,11 +1136,51 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 }
 
-/** "+ nonwhite; without tenure; estimator: fixed effects": how the next model differs from the run shown. */
-function describeChange(terms: string[], before: string[], estimator: ReturnType<typeof kindOf>): string {
-  const added = terms.filter((t) => !before.includes(t));
-  const removed = before.filter((t) => !terms.includes(t));
-  return [added.length > 0 && `+ ${added.join(', ')}`, removed.length > 0 && `without ${removed.join(', ')}`, estimator && `estimator: ${estimatorName(estimator, estimator)}`].filter(Boolean).join('; ');
+/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. */
+function describeChange({ regressors, estimator }: Next, before: ModelSpec): string {
+  const kind = kindOf(estimator);
+  const then = before.estimator;
+  const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
+  const gained = (now?.instruments ?? []).filter((t) => !was?.instruments.includes(t));
+  const lost = now && was ? was.instruments.filter((t) => !now.instruments.includes(t)) : [];
+  const added = regressors.filter((t) => !before.regressors.includes(t));
+  const removed = before.regressors.filter((t) => !regressors.includes(t));
+  const instruments = (names: string[]) => `${names.length === 1 ? 'instrument' : 'instruments'}: ${names.join(', ')}`;
+  return [
+    added.length > 0 && `+ ${added.join(', ')}`,
+    removed.length > 0 && `without ${removed.join(', ')}`,
+    kind && kind !== then.kind && `estimator: ${estimatorName(kind, then.kind)}`,
+    now && was && now.endogenous !== was.endogenous && `instruments for ${now.endogenous}`,
+    gained.length > 0 && `+ ${instruments(gained)}`,
+    lost.length > 0 && `without ${instruments(lost)}`,
+  ].filter(Boolean).join('; ');
+}
+
+/** The end of a regressor's details card (P2.3): instruments for it, or why it can't have them now. */
+function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: string; outcome: string; own: boolean; off: string | null; onUse: () => void; onStop: () => void }) {
+  if (own)
+    return (
+      <div className="vcard-actions vcard-apart">
+        <Button onClick={onStop}>Stop using instruments</Button>
+      </div>
+    );
+  return (
+    <div className="vcard-iv">
+      <p className="small muted">
+        If something you can’t hold fixed drives both <Name>{name}</Name> and <Name>{outcome}</Name>:
+      </p>
+      <Tip label={`Use instruments for ${name}`}>
+        <Button aria-disabled={off !== null} aria-describedby={off === null ? undefined : 'vcard-iv-off'} aria-label={`Use instruments for ${name}`} onClick={off === null ? onUse : undefined}>
+          Use instruments for <Cut className="nm" name={name} among={[name]} />
+        </Button>
+      </Tip>
+      {off !== null && (
+        <p id="vcard-iv-off" className="small muted">
+          {off}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));

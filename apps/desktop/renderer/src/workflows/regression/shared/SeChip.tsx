@@ -33,6 +33,7 @@ export function SeChip({
   value,
   columns,
   unit = null,
+  instruments = false,
   busy = false,
   ref,
   onChange,
@@ -41,6 +42,8 @@ export function SeChip({
   columns: ClusterColumns;
   /** The unit of a fixed or random effects model, which takes only classical SEs or SEs clustered by it (P2.2). */
   unit?: string | null;
+  /** Whether the model is 2SLS, which takes HC1, classical or clustered SEs (P2.3). */
+  instruments?: boolean;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
   onChange: (next: SeChoice) => void;
@@ -79,7 +82,7 @@ export function SeChip({
           if (se !== 'cluster') onChange({ se });
           else if (unit !== null) onChange({ se, clusterBy: unit });
         }}
-        options={unit === null ? TYPES.map((t) => ({ ...t })) : [{ value: 'cluster', label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }, ...TYPES.filter((t) => t.value === 'classical')]}
+        options={unit === null ? TYPES.filter((t) => !instruments || t.value === 'HC1' || t.value === 'classical').map((t) => ({ ...t })) : [{ value: 'cluster', label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }, ...TYPES.filter((t) => t.value === 'classical')]}
       />
       {unit === null && columns.grouping.length + columns.other.length > 0 && (
         <>

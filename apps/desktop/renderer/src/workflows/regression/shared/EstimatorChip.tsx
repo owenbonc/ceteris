@@ -7,7 +7,7 @@ import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices } from '../../../ui/menu';
 
 type Kind = Estimator['kind'];
-/** The estimators the menu offers; 2SLS comes from naming instruments (P2.3). */
+/** The estimators the user can choose; 2SLS comes from naming instruments (P2.3). */
 export type PanelChoice = Exclude<Kind, '2sls'>;
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
@@ -22,13 +22,14 @@ const assumes = (unit: string): Record<PanelChoice, string> => ({
 /**
  * shown: the estimator the chip names. chosen: the one the next estimate uses, ticked in the menu. Each is null while
  * the user has yet to choose. neverChanges: the variable of interest, when it never changes within a unit, so fixed
- * effects is off.
+ * effects is off. endogenous: the regressor that has instruments, with which fixed and random effects are off too (P2.3).
  */
 export function EstimatorChip({
   shown,
   chosen,
   unit,
   neverChanges,
+  endogenous,
   busy = false,
   ref,
   onChange,
@@ -37,6 +38,7 @@ export function EstimatorChip({
   chosen: Kind | null;
   unit: string;
   neverChanges: string | null;
+  endogenous: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
   onChange: (next: PanelChoice) => void;
@@ -62,12 +64,16 @@ export function EstimatorChip({
         onChange={(next) => {
           if (next !== '2sls') onChange(next);
         }}
-        options={(['ols', 'fe', 're'] as const).map((kind) => ({
+        options={(['ols', ...(endogenous === null ? [] : (['2sls'] as const)), 'fe', 're'] as const).map((kind) => ({
           value: kind,
           label: estimatorLabel(kind),
-          ...(kind === 'fe' && neverChanges !== null
-            ? { hint: `Off: ${neverChanges}, your variable of interest, never changes within ${unit}, so fixed effects can’t estimate it.`, disabled: true }
-            : { hint: hints[kind] }),
+          ...(kind === '2sls'
+            ? { hint: `Pooled, with the instruments you named for ${endogenous ?? ''}. Choosing Pooled OLS stops using them.` }
+            : endogenous !== null && kind !== 'ols'
+              ? { hint: `Off: instruments with ${estimatorName(kind, kind)} come later.`, disabled: true }
+              : kind === 'fe' && neverChanges !== null
+                ? { hint: `Off: ${neverChanges}, your variable of interest, never changes within ${unit}, so fixed effects can’t estimate it.`, disabled: true }
+                : { hint: hints[kind] }),
         }))}
       />
     </Menu>
