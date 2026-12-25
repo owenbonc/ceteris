@@ -145,7 +145,7 @@ describe('Result', () => {
     expect(page()).not.toContain('per one more educ');
     expect(screen.queryByLabelText('Loading the result')).toBeNull();
     // There is no reading to expand; the full table still has its own.
-    expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: /^Expand/ })).toHaveLength(1);
   });
 
   test('5.7: a size of another variable the engine can’t give raises a notice and leaves the reading', async () => {
@@ -157,7 +157,7 @@ describe('Result', () => {
       expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
     });
     expect(fail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'You stopped it.' }));
-    expect(screen.getAllByRole('button', { name: 'Expand' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /^Expand/ })).toHaveLength(2);
   });
 
   test('5.7, rule 5: a locked model whose look isn’t logged points to Check; once it is, the reading waits for sizes read since', async () => {

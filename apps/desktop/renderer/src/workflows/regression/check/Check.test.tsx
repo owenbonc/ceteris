@@ -267,7 +267,7 @@ function page(): string {
 }
 
 // hidden: rows stay readable while the peek is open over them.
-const row = (name: string) => screen.getByRole('button', { name: new RegExp(name), hidden: true });
+const row = (name: string) => screen.getByRole('button', { name: new RegExp(`^(?!Expand ).*${name}`), hidden: true });
 const statusOf = (name: string) => within(row(name)).getAllByRole('img', { hidden: true })[0]?.getAttribute('aria-label');
 
 async function settled() {
@@ -323,7 +323,7 @@ describe('Check', () => {
     };
     await act(() => store.actions.setSettings({ explanations }));
     clean();
-    await user.click(screen.getByRole('button', { name: 'Expand' }));
+    await user.click(screen.getByRole('button', { name: 'Expand Assumptions' }));
     await waitFor(() => {
       expect(expanded()?.textContent).toContain('MLR.6 Normality');
     });
@@ -346,7 +346,7 @@ describe('Check', () => {
         await user.click(tab);
         clean();
       }
-      const expand = within(peek).queryByRole('button', { name: 'Expand' });
+      const expand = within(peek).queryByRole('button', { name: /^Expand MLR|^Expand Influential/ });
       if (expand) {
         await user.click(expand);
         await waitFor(() => {
@@ -674,7 +674,7 @@ describe('Check', () => {
     expect(cell?.textContent).toBe('years_of_schooling');
     expect(cell?.innerHTML).toBe('years_<wbr>of_<wbr>schooling');
     // Expanded, the two-column view keeps the VIF bars.
-    await user.click(within(mlr3).getByRole('button', { name: 'Expand' }));
+    await user.click(within(mlr3).getByRole('button', { name: 'Expand MLR.3 No perfect collinearity' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
@@ -1087,7 +1087,7 @@ describe('Check', () => {
     await waitFor(() => {
       expect(card.querySelector('svg.plot')).not.toBeNull();
     });
-    await user.click(within(card).getByRole('button', { name: 'Expand' }));
+    await user.click(within(card).getByRole('button', { name: /^Expand / }));
     await waitFor(() => {
       expect(expanded()?.querySelector('.read')?.textContent).toBe(`${lead}. ${why}`);
     });
@@ -1202,7 +1202,7 @@ describe('Check', () => {
       expect(card.querySelector('[aria-busy], .skeleton'), name).toBeNull();
       expect(card.querySelector('svg.plot'), name).toBeNull();
       if (name === 'MLR.3 No perfect') {
-        await user.click(within(card).getByRole('button', { name: 'Expand' }));
+        await user.click(within(card).getByRole('button', { name: /^Expand / }));
         await waitFor(() => {
           expect(expanded()?.querySelector('.read')?.textContent).toBe(said);
         });
@@ -1228,7 +1228,7 @@ describe('Check', () => {
       const card = await screen.findByRole('dialog');
       expect(messages(card), name).toEqual(said);
       expect(card.querySelector('[aria-busy], .skeleton, table, svg.plot'), name).toBeNull();
-      await user.click(within(card).getByRole('button', { name: 'Expand' }));
+      await user.click(within(card).getByRole('button', { name: /^Expand / }));
       await waitFor(() => {
         expect(messages(expanded())[0], name).toBe(said[0]);
       });
@@ -1502,22 +1502,25 @@ describe('Check', () => {
     expect(peekTitle()).toContain('MLR.1 Linear in parametersfunctional form (RESET)');
   });
 
-  test('the up and down keys leave the card alone while a long reason has focus, and move on from anywhere else', async () => {
-    refused = { reset: { kind: 'internal', message: 'The engine stopped.' } };
+  test('the up and down keys leave the card alone while a part that scrolls has focus, and move on from anywhere else', async () => {
     show(await ready());
     await settled();
     const user = userEvent.setup();
-    await user.click(row('MLR.1 Linear'));
+    await user.click(row('MLR.3 No perfect'));
     const card = await screen.findByRole('dialog');
-    const reason = card.querySelector<HTMLElement>('.check-said');
+    const table = await within(card).findByRole('group', { name: 'Variance inflation, by term' });
     // jsdom lays nothing out; a browser focuses a box because it scrolls.
-    reason?.setAttribute('tabindex', '0');
-    reason?.focus();
+    table.style.overflowY = 'auto';
+    table.tabIndex = 0;
+    const height = vi.spyOn(table, 'scrollHeight', 'get').mockReturnValue(400);
+    table.focus();
     await user.keyboard('{ArrowDown}{ArrowUp}{ArrowDown}');
-    expect(card.querySelector('.peek-title')?.textContent).toContain('MLR.1');
-    within(card).getByRole('button', { name: 'Done' }).focus();
+    expect(peekTitle()).toContain('MLR.3');
+    height.mockReturnValue(0);
     await user.keyboard('{ArrowDown}');
-    expect(card.querySelector('.peek-title')?.textContent).not.toContain('MLR.1');
+    expect(peekTitle()).toContain('MLR.2');
+    await user.keyboard('{ArrowUp}');
+    expect(peekTitle()).toContain('MLR.3');
   });
 
   test('the up and down keys leave the cards alone while an expanded view is open on top', async () => {
@@ -1526,7 +1529,7 @@ describe('Check', () => {
     await settled();
     const user = userEvent.setup();
     await user.click(row('MLR.1 Linear'));
-    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Expand' }));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Expand MLR.1 Linear in parameters' }));
     await waitFor(() => {
       expect(expanded()).not.toBeNull();
     });
