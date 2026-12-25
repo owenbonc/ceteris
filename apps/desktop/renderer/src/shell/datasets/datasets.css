@@ -247,6 +247,12 @@
   font-size: var(--text-sm);
   padding: var(--space-2) 0;
 }
+.grid-error .btn {
+  display: flex;
+  margin-top: var(--space-2);
+  border-color: var(--line);
+  color: var(--ink);
+}
 
 /* ---------- Summary ---------- */
 .su-grid {
