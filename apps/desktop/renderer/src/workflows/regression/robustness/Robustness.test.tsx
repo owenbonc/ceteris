@@ -2,6 +2,7 @@
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
 // the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
 // (rule 2, rule 10), and the summary counts (criterion 14).
+import type { ModelSpec } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -459,5 +460,75 @@ describe('Robustness', () => {
     expect(table().querySelectorAll('.rob-ticks, svg.rob-interval')).toHaveLength(0);
     expect(screen.getAllByText(new RegExp(why))).toHaveLength(1);
     expect(page()).not.toMatch(/undefined|NaN|Infinity/);
+  });
+});
+
+describe('on a declared panel (P2.2, P2-10)', () => {
+  /** wage1 declared a panel of nr over year, and the main equation locked under the estimator. */
+  async function lockedOn(kind: 'ols' | 'fe' | 're', se: 'classical' | 'cluster' = 'cluster') {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    const spec = { ...MAIN, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    const main = (await kit.store.actions.estimate(threadId, draftOf(spec))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    return { threadId, main };
+  }
+
+  test('a locked random effects model has its classical SEs, fixed effects naming the control it leaves out, and pooled OLS; the locked result stays as it was', async () => {
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
+    const { threadId, main } = await lockedOn('re');
+    const before = structuredClone(state.written?.runs.find((r) => r.id === main));
+    const view = await filled(threadId, 3);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Without tenure; Estimator: fixed effects', 'Estimator: pooled OLS']);
+    expect(promotions().map((e) => e.standard)).toEqual([true, true, true]);
+    const rows = state.written?.runs.filter((r) => r.id !== main);
+    expect(rows?.map((r) => [r.spec.estimator, r.spec.se])).toEqual([
+      [{ kind: 're', unit: 'nr' }, 'classical'],
+      [{ kind: 'fe', unit: 'nr' }, 'cluster'],
+      [{ kind: 'ols' }, 'cluster'],
+    ]);
+    expect(state.written?.runs.find((r) => r.id === main)).toEqual(before);
+    expect(state.written?.threads[0]?.lockedRunId).toBe(main);
+    expect(looks().filter((e) => e.runId === main)).toHaveLength(1);
+    expect(document.querySelector('.rob-refused')).toBeNull();
+    // Reopened, it fills in nothing again.
+    const logged = state.log.length;
+    view.unmount();
+    await filled(threadId, 3);
+    expect(state.log.length).toBe(logged);
+  });
+
+  test('a row that can’t exist is named under the table with why, and never tried', async () => {
+    state.unheld = { neverChange: ['educ'], collinear: [] };
+    const { threadId } = await lockedOn('re');
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: pooled OLS']);
+    expect([...document.querySelectorAll('.rob-refused')].map((p) => p.textContent)).toEqual(['No fixed effects row: educ never changes within nr, so fixed effects can’t estimate it.']);
+    expect(state.asked.filter((a) => a.type === 'estimate').some((a) => (a.payload.spec as ModelSpec).estimator.kind === 'fe')).toBe(false);
+  });
+
+  test('without the panel’s answer the other rows are filled in, it says so, and Retry adds the rest', async () => {
+    state.unheld = null;
+    const { threadId } = await lockedOn('re');
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: pooled OLS']);
+    expect(page()).toContain('Couldn’t read what the panel allows, so the rows under other panel estimators are missing. The engine stopped.');
+    state.unheld = { neverChange: [], collinear: [] };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await rowsIn(3);
+    expect(rowNames()).toContain('Estimator: fixed effects');
+    expect(page()).not.toContain('Couldn’t read what the panel allows');
+  });
+});
+
+describe('a locked 2SLS model (P2.3, P2-21)', () => {
+  test('its other SE type and OLS on the same equation, named OLS', async () => {
+    const threadId = await ready(kit);
+    const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    state.influential = [];
+    await filled(threadId, 2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
+    expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
   });
 });

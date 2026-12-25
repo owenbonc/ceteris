@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, frameOf, termNames, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, panelNow, panelOf, termNames, unitOf, variableName } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -18,7 +18,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
-import { automaticRows, leftOut, type Alternative } from './alternatives';
+import { askPanel, automaticRows, leftOut, leftOutLines, rowsLeftOut, type Alternative, type PanelAnswer } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
 import './robustness.css';
 
@@ -36,7 +36,7 @@ export function Robustness({ threadId }: { threadId: string }) {
 
 type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run };
 type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | undefined };
-type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
+type Found<T> = { state: 'finding' } | ({ state: 'found' } & T) | { state: 'failed'; message: string };
 
 const filling = new Map<string, Promise<void>>();
 /** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
@@ -83,8 +83,10 @@ function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Datase
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [views, setViews] = useState<Record<string, RunView>>({});
   const [pending, setPending] = useState(0);
-  const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
+  const [influence, setInfluence] = useState<Found<{ rows: number[] }>>({ state: 'finding' });
   const [tries, setTries] = useState(0);
+  const [panel, setPanel] = useState<Found<{ answer: PanelAnswer | undefined }>>({ state: 'finding' });
+  const [panelTries, setPanelTries] = useState(0);
   const [retries, setRetries] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
@@ -117,10 +119,29 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     };
   }, [looked]);
 
+  const key = { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash };
+  const frame = frameOf(project, dataset, locked);
+
+  // What the panel lets the estimator rows hold (P2.2); read once, again only on Retry.
+  useEffect(() => {
+    let live = true;
+    askPanel(engine, key, locked.spec, panelNow(frame)).then(
+      (answer) => {
+        if (live) setPanel({ state: 'found', answer });
+      },
+      (error: unknown) => {
+        if (live) setPanel({ state: 'failed', message: plainMessage(error) });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [locked.id, panelTries]);
+
   // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
   useEffect(() => {
     let live = true;
-    engine.request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec }).then(
+    engine.request('diagnose', { key, spec: locked.spec }).then(
       (diagnosed) => {
         if (live) setInfluence({ state: 'found', rows: diagnosed.influential?.rows ?? [] });
       },
@@ -145,21 +166,27 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
-  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const { clean, terms: recipes } = frame;
   const built = datasetColumns(dataset, clean);
   const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, built), builtFrom: (term: string) => builtFrom(term, recipes, built) };
   const debatable = debatableControls(thread.cards, locked.spec.estimator.kind).map((ref) => controlTerms(ref, clean, recipes));
   const grouping = groupingColumn(thread.cards, locked.spec.estimator.kind);
 
+  const answer = panel.state === 'found' ? panel.answer : undefined;
+  const standsOn = panelOf(frame, locked.spec);
+  const cannotExist = answer && standsOn ? leftOutLines(rowsLeftOut({ ...model, panel: answer }), standsOn) : [];
+
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
   useEffect(() => {
-    if (!main.coef || influence.state === 'finding') return;
+    if (!main.coef || influence.state === 'finding' || panel.state === 'finding') return;
     const hc3Shown = main.coef.hc3 !== undefined;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
-    const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
+    const rows = automaticRows({ ...model, hc3Shown, grouping, influential, debatable, panel: answer }, taken);
+    // Without the panel's answer, which terms another panel estimator can hold isn't known.
+    const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
-  }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
+  }, [locked.id, main.coef !== null, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
   const refusals = (refused.get(locked.id) ?? []).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
@@ -251,6 +278,28 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
+            {panel.state === 'failed' && (
+              <Notice
+                actions={
+                  <Button
+                    variant="quiet"
+                    onClick={() => {
+                      setPanel({ state: 'finding' });
+                      setPanelTries((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                }
+              >
+                Couldn’t read what the panel allows, so the rows under other panel estimators are missing. {panel.message}
+              </Notice>
+            )}
+            {cannotExist.map((line) => (
+              <p key={line} className="rob-refused small muted">
+                {line}
+              </p>
+            ))}
             {refusals.map(({ spec, reason, label }) => (
               <p key={label} className="rob-refused small muted">
                 Couldn’t add {label}: {reason}{' '}

@@ -1,6 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -13,6 +13,8 @@ const columns = [
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
   { name: 'female', kind: 'binary' },
+  { name: 'nr', kind: 'numeric' },
+  { name: 'year', kind: 'numeric' },
 ];
 
 /**
@@ -95,6 +97,10 @@ export const state = {
   noTest: null as string | null,
   /** A 2SLS model's first-stage F of the instruments, its classical one beside it, or why the data can't give it. */
   firstF: 49.53 as number | string,
+  /** What fixed effects can't hold of an equation on the panel (P2.2); a string: why neither panel estimator can use it, null: no answer. */
+  unheld: { neverChange: [], collinear: [] } as FixedEffectsTerms | string | null,
+  /** The rows that repeat a unit and period. */
+  repeats: 0,
   /** What opening a project file answers. */
   opens: null as OpenedProject | null,
 };
@@ -187,15 +193,17 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           reducedForm: { coefs: stage(REDUCED.estimate), f: F(REDUCED.f) },
         };
       }
+      const { kind } = spec.estimator;
       return {
-        estimator: 'ols',
+        estimator: kind,
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0, unitShare: 0.4711 } }),
         n,
         df: n - coefs.length,
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
         r2: 0.6543,
-        adjR2: 0.6432,
+        ...(kind === 'ols' && { adjR2: 0.6432 }),
         f: {
           stat: 65.43,
           p: 0.00001,
@@ -207,6 +215,11 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
+    case 'panelShape':
+      return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: state.repeats, rows: [] }, noTime: { count: 0, rows: [] } } };
+    case 'fixedEffectsTerms':
+      if (state.unheld === null) throw new Error('The engine stopped.');
+      return state.unheld;
     case 'builtFromFocus':
       return { built: [], releasable: [] };
     case 'runTest': {
@@ -299,6 +312,7 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
+              if (type === 'fixedEffectsTerms' && typeof state.unheld === 'string') throw new bridge.EngineError({ kind: 'bad-request', message: state.unheld });
               resolve(engine(type, payload));
             }),
           cancel: () => undefined,
@@ -336,6 +350,8 @@ export async function setUp(): Promise<Kit> {
     noSe: () => ({}),
     firstF: 49.53,
     noTest: null,
+    unheld: { neverChange: [], collinear: [] },
+    repeats: 0,
     opens: null,
   });
   vi.stubGlobal('ceteris', fakeMain());
