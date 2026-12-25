@@ -560,7 +560,6 @@ function DummiesForm({
                               aria-describedby={problem ? `${tableId}-${String(row)}` : undefined}
                               onChange={(event) => { onChange({ ...draft, base, names: { ...draft.names, [key]: event.target.value.trim() } }); }}
                             />
-                            {/* The first period is the base (P2.2). */}
                             {!isPeriods && <IconButton icon="flag" size="sm" label={`Make ${groupText(draft.inputs, g.values)} the base group`} onClick={() => { onChange({ ...draft, base: g.values }); }} />}
                             {problem && (
                               <span className="field-error" id={`${tableId}-${String(row)}`} role="status">

@@ -264,7 +264,7 @@ export function Equation(props: EquationProps) {
             <span key={group.id} data-m="group" className="eq-item">
               <Plus />
               <span className="chip eq-group">
-                {refusedIn(group) && <Icon name="alert" small />}
+                {refusedIn(group) > 0 && <Icon name="alert" small />}
                 <Cut className="nm" name={group.label} among={labels} />
                 <span className="tn">{group.terms.length}</span>
                 <Icon name="chevd" small />

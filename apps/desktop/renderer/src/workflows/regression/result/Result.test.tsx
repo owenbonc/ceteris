@@ -123,6 +123,18 @@ describe('Result', () => {
     expect(chips()).toEqual(['Pooled OLS', ...before]);
   });
 
+  test('a locked fixed effects model keeps its chip once the panel is no longer declared', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: 'fe', se: { se: 'classical' } });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await kit.store.actions.setPanel(hash, null);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-spec .chip')?.textContent).toBe('Fixed effects');
+    });
+  });
+
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
     const { threadId } = await locked();
     showResult(threadId);

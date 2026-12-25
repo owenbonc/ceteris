@@ -1920,6 +1920,19 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     });
   });
 
+  test('the notes beside a random effects model’s cards are of random effects and of its SEs', async () => {
+    hausman = BOTH;
+    await store.actions.setSettings({ explanations: 'detailed' });
+    show(await panel('re', { se: 'classical' }));
+    const card = await openRow(/RE\.4/);
+    expect(card.textContent).toContain('Random effects doesn’t hold constant what is fixed about it');
+    await userEvent.setup().keyboard('{ArrowDown}');
+    await waitFor(() => {
+      expect(card.textContent).toContain('RE.5');
+    });
+    expect(card.textContent).toContain('Classical SEs need it, and this model uses them.');
+  });
+
   test('with classical SEs FE.5 and FE.6 aren’t checked and point to Model', async () => {
     hausman = BOTH;
     show(await panel('fe', { se: 'classical' }));

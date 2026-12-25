@@ -167,7 +167,7 @@ export function InfoLink({ entry }: { entry: string }) {
 }
 
 const STEPS: [string, string, string][] = [
-  ['Datasets', 'Data', "Load a file or a sample, say where it came from, and check each column's type. The plus on the Datasets heading loads another."],
+  ['Datasets', 'Data', "Load a file or a sample, say where it came from, check each column's type, and say whether its rows are the same units over time. The plus on the Datasets heading loads another."],
   ['', 'Clean', 'Read the health check, then add blocks that drop or mark rows. The original data never changes.'],
   ['', 'Summary', 'Look at summary statistics, distributions and correlations.'],
   [

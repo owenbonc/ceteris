@@ -236,7 +236,7 @@ export function singleRecipe(draft: Exclude<Draft, { kind: 'dummies' }>, id: str
 
 export const groupKey = (values: readonly Cell[]) => JSON.stringify(values);
 
-const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true }));
+export const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a).localeCompare(String(b), undefined, { numeric: true }));
 
 /** Every combination of the inputs' categories, in order, so 0/1 columns put all zeros (single men) first. */
 export function groupsOf(categories: readonly (readonly Cell[])[]): Cell[][] {

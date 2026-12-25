@@ -3,9 +3,7 @@
 import type { Cell, Dataset, TermRecipe } from '@ceteris/contracts';
 import { columnRecipes, panelNow } from '@ceteris/project';
 import { useRequest } from '../../../shell/datasets/requests';
-import { variablesOf } from './terms/recipes';
-
-const byValue = (a: Cell, b: Cell) => (typeof a === 'number' && typeof b === 'number' ? a - b : String(a) < String(b) ? -1 : 1);
+import { byValue, variablesOf } from './terms/recipes';
 
 /** periods: in order, over the cleaned data, empty until the engine has said or without a time column. */
 export function usePanelFacts(dataset: Dataset, focus: string): { periods: Cell[]; focusNeverChanges: boolean } {

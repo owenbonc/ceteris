@@ -20,7 +20,6 @@ const Sentence = ({ words }: { words: Words }) => words.map((word, i) => (typeof
 /** The regressors the Hausman test left out, sorted by why: fixed effects can't hold them, or every unit shares them. unsaid: before the engine has given the reasons. */
 export type LeftOut = { never: string[]; collinear: string[]; shared: string[]; unsaid: string[]; periods: boolean };
 
-/** periods: the names of the panel's period dummies. */
 export function leftOut(regressors: string[], compared: string[], held: FixedEffectsTerms | null, periods: ReadonlySet<string>): LeftOut {
   const left = regressors.filter((term) => !compared.includes(term));
   const never = left.filter((term) => held?.neverChange.includes(term));
@@ -198,7 +197,6 @@ export function HandledBySes({ card, view, unit }: { card: keyof typeof ASSUMED;
   );
 }
 
-/** FE.5's, RE.5's and FE.6's row in Check's list. */
 export const handledFinding = (seType: RunView['seType'], unit: string) => (seType === 'cluster' ? `Handled by the SEs clustered by ${unit}` : 'Classical SEs assume it');
 
 const YES_NO = [

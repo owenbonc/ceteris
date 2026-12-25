@@ -1018,6 +1018,23 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     });
   });
 
+  test('Set as panel leaves focus where the user has moved it meanwhile', async () => {
+    const user = userEvent.setup();
+    said.pair = { unit: 'nr', time: 'year' };
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    store.actions.setPanel.mockReturnValueOnce(promise);
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Set as panel' }));
+    const source = screen.getByRole('textbox', { name: /Where is this data from/ });
+    source.focus();
+    await act(async () => {
+      resolve(undefined);
+      await promise;
+    });
+    expect(document.activeElement).toBe(source);
+  });
+
   test('declares nothing before a unit is chosen, and keeps a time chosen first', async () => {
     const user = userEvent.setup();
     wagepan(null);

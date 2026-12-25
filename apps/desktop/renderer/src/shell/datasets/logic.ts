@@ -45,7 +45,6 @@ export function overlapLines(project: Project, hash: string): OverlapLine[] {
   return lines;
 }
 
-/** "12 rows", "1 row". */
 export const counted = (n: number, thing: string) => `${formatCount(n)} ${thing}${n === 1 ? '' : 's'}`;
 
 /** The article a column's name takes as it is said aloud: a year, an id, an nr (one with no vowel is spelled out). */

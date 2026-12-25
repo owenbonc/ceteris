@@ -110,10 +110,10 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
             </span>
             <Button
               variant="quiet"
-              onClick={() => {
-                // The button goes with the suggestion, so focus moves to what it set.
+              onClick={({ currentTarget }) => {
+                // The button goes with the suggestion, so focus moves to what it set, unless the user has moved it on.
                 void declare(pair).then((done) => {
-                  if (done) rowsAre.current?.focus();
+                  if (done && [currentTarget, document.body].includes(document.activeElement as HTMLElement)) rowsAre.current?.focus();
                 });
               }}
             >

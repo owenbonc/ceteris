@@ -2,7 +2,7 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -203,6 +203,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const estimated = runs.length > 0 && run !== null;
   const next: Next = { regressors: terms, estimator, se };
+  /** A pooled model whose SEs were clustered by the panel's unit has the same equation under another declared unit, on other data. */
+  const followsUnit = (r: Run, spec: ModelSpec): ModelSpec | null => {
+    const own = specNow(project, dataset, r);
+    const from = startingModel(project, log, dataset, r);
+    const followed = own.estimator.kind === 'ols' && spec.estimator.kind === 'ols' && from.estimator === 'ols' && !sameValue(from.se, draftOf(own).se) && sameValue(from.se, draftOf(spec).se);
+    return followed && own.se === 'cluster' && spec.se === 'cluster' ? { ...spec, clusterBy: own.clusterBy } : null;
+  };
   /**
    * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
    * the run on screen, the draft is still that run's pooled OLS, with its SEs while the panel's start is all that differs (P2.2).
@@ -211,7 +218,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const earlier = to.estimator === null ? runNow : null;
     const draft = { outcome, ...to };
     const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
-    if ('spec' in made) return changedSince(project, dataset, r, made.spec);
+    if ('spec' in made) {
+      const under = followsUnit(r, made.spec);
+      return under ? { equation: changedSince(project, dataset, r, under).equation, data: true } : changedSince(project, dataset, r, made.spec);
+    }
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
   const since = run && changedFrom(run, next);
@@ -408,7 +418,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Another estimator, from the SEs a new model starts with: it waits for Estimate before the first run and while the
+   * Another estimator, from the SEs a new model starts with, or the shown run's own with its SEs: it waits for Estimate before the first run and while the
    * equation has changed since the shown one; otherwise it estimates that run's equation at once, as an SE type does,
    * and waits only if refused.
    */
@@ -511,13 +521,16 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       <EstimatorChip
         ref={estimatorChip}
         shown={shown}
-        chosen={kindOf(estimator) ?? shown}
+        chosen={kindOf(estimator)}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
         busy={busy}
         onChange={(kind) => void changeEstimator(kind)}
       />
     );
+
+  // The unit the shown model's SEs could be clustered by: its own, or the declared panel's.
+  const unit = (runNow && unitOf(runNow)) ?? panel?.unit;
 
   const equationCard = (
     <section ref={card} className="card eq-card" aria-label="Equation">
@@ -832,8 +845,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               {runNow.se === 'cluster'
                 ? `Clustered by ${runNow.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
                 : runNow.se === 'classical'
-                  ? panel
-                    ? `Classical standard errors assume the errors spread the same in every row and that those of one ${panel.unit} are unrelated. SEs clustered by ${panel.unit} allow for both.`
+                  ? unit
+                    ? `Classical standard errors assume the errors spread the same in every row and that those of one ${unit} are unrelated. SEs clustered by ${unit} allow for both.`
                     : 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
               {unitOf(runNow) === null && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}

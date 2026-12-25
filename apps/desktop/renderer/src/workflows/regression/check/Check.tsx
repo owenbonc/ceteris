@@ -776,7 +776,6 @@ function CardBody({
   /** The declared panel's unit, a pooled OLS model's too. */
   unit: string | null;
   panel: PanelModel | null;
-  /** What the Hausman test left out of its comparison. */
   left: LeftOut | null;
   fixInModel: () => void;
 }) {

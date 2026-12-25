@@ -1474,6 +1474,29 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(runs()?.[1]).toEqual(['ols', 'cluster', 'year', 'union,exper']); });
   });
 
+  test('a locked pooled OLS model whose unit is declared anew has other data, not another equation, and its new estimate unlocks', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await choose('Pooled OLS');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await act(() => store.actions.setPanel(hash, { unit: 'year', time: null }));
+    expect(screen.getByText('Data changed since Run 1. Showing Run 1.')).toBeTruthy();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(runs()?.[1]).toEqual(['ols', 'cluster', 'year', 'union']); });
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
+  });
+
+  test('a panel declared after a run ticks no estimator until one is chosen', async () => {
+    columns = PANEL;
+    focus = 'union';
+    show(await ready());
+    await estimate();
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    await userEvent.setup().click(chip());
+    expect((await screen.findAllByRole('menuitemradio')).map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
+  });
+
   test('the Standard errors note says nothing of HC1 or HC3 on a panel estimator, which has neither', async () => {
     explanations = 'detailed';
     show(await panel());
@@ -1557,6 +1580,19 @@ describe('Model on a declared panel (P2.2)', () => {
         'union never changes within nr, so fixed effects can’t estimate it. Within nr, educ, exper and the period dummies move together exactly, so fixed effects can’t tell them apart.',
       );
       expect(buttons().slice(0, 4)).toEqual(['Leave educ out', 'Leave exper out', 'Leave year out', 'Use random effects']);
+    });
+
+    test('a regressor folded into a group marks the group, by name and by sign, and the measuring copy has no stray count', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(100);
+      const box = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(450);
+      unheld = { neverChange: ['educ'], collinear: [{ terms: ['exper', 'd81', 'd82'], leaveOut: ['exper'] }] };
+      await refusedOn('educ', 'exper', 'year, 2 dummies');
+      const group = screen.getByRole('button', { name: 'controls, 2 terms, 2 refused by fixed effects' });
+      expect(group.classList).toContain('term-refused');
+      expect(screen.getByRole('button', { name: /^year ?2$/ }).classList).not.toContain('term-refused');
+      expect([...document.querySelectorAll('[data-m="group"]')].map((g) => g.textContent)).toEqual(['+controls2', '+year2']);
+      width.mockRestore();
+      box.mockRestore();
     });
 
     test('Leave year out keeps the period dummy that is the variable of interest, and the draft', async () => {
