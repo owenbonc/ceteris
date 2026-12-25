@@ -190,6 +190,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
           panel: {
             units: 25,
             rowsPerUnit: [7, 8, 9],
+            belowMost: 12,
             singletons: 1,
             unitShare: secret(),
             ...(spec.estimator.kind === 'fe' ? { absorbed: 24 } : { r2: { within: secret(), between: secret(), overall: secret() } }),
@@ -368,7 +369,7 @@ describe('a fixed or random effects model (P2.2)', () => {
   const byUnit = { se: 'cluster', clusterBy: 'nr' } as const;
   const fe = (id: string) => makeRun(id, { spec: { estimator: { kind: 'fe', unit: 'nr' }, ...byUnit } });
   const re = (id: string) => makeRun(id, { spec: { estimator: { kind: 're', unit: 'nr' }, ...byUnit } });
-  const counts = { units: 25, rowsPerUnit: [7, 8, 9], singletons: 1 };
+  const counts = { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1 };
 
   it.each([
     ['fixed', fe, { ...counts, absorbed: 24 }],

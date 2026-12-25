@@ -354,6 +354,7 @@ def panel_numbers(run):
     numbers = {
         "units": len(counts),
         "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())],
+        "belowMost": int((counts < counts.max()).sum()),
         "singletons": int((counts == 1).sum()),
         "unitShare": run.unit_variance / (run.unit_variance + run.row_variance),
     }

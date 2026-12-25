@@ -121,6 +121,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ['Rows per unit: fewest', formatCount(fewest)],
           ['average', formatAverage(average)],
           ['most', formatCount(most)],
+          ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
     [panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],

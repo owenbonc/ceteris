@@ -176,7 +176,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const rows = filtered.has((payload.key as FrameKey).pipeline) ? n - 100 : n;
       return {
         estimator: kind,
-        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
         n: rows,
         df: rows - coefs.length,
         rowsLost: {},

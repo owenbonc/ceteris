@@ -357,9 +357,9 @@ def estimate(
     """Fixed effects (the within estimator) or random effects (GLS as Stata's xtreg, re) of spec's outcome on its
     regressors, by spec's estimator. Rows missing the unit are left out and counted in rowsLost.
 
-    The result carries estimator, panel (units, rowsPerUnit, singletons and unitShare; absorbed for fe; the three
-    R-squareds in panel's r2 for re), r2 (within for fe, overall for re), no adjR2, and no const among an fe model's
-    coefs. No hc3 column: rule 10 gives it to OLS alone, so a conclusion follows spec's SE type and is never
+    The result carries estimator, panel (units, rowsPerUnit, belowMost, singletons and unitShare; absorbed for fe; the
+    three R-squareds in panel's r2 for re), r2 (within for fe, overall for re), no adjR2, and no const among an fe
+    model's coefs. No hc3 column: rule 10 gives it to OLS alone, so a conclusion follows spec's SE type and is never
     borderline. focus, recipes and columns: as estimate.estimate reads them. t and F tests have units - 1 degrees of
     freedom, clusters - 1 under SEs clustered by a column above the unit, and n - units - slopes under fe's classical
     SEs.
@@ -381,6 +381,7 @@ def estimate(
         "panel": {
             "units": len(counts),
             "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())],
+            "belowMost": int((counts < counts.max()).sum()),
             "singletons": int((counts == 1).sum()),
             **own,
             "unitShare": model.unit_variance / (model.unit_variance + model.row_variance),

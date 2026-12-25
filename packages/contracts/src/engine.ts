@@ -220,13 +220,14 @@ export const estimateResult = z.strictObject({
   f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
-  // Fixed and random effects only (P2.2). singletons: the units with one row; absorbed: the unit effects fixed effects
+  // Fixed and random effects only (P2.2). belowMost: the units with fewer rows than the most; singletons: the units with one row; absorbed: the unit effects fixed effects
   // absorbed; r2: random effects' three; unitShare: the share of the error variance that belongs to the units. Rule 5
   // hides r2 and unitShare with the result's r2.
   panel: z
     .strictObject({
       units: count,
       rowsPerUnit,
+      belowMost: count,
       singletons: count,
       absorbed: count.optional(),
       r2: z.strictObject({ within: z.number(), between: z.number(), overall: z.number() }).optional(),

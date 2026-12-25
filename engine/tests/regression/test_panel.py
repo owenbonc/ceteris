@@ -130,6 +130,7 @@ def test_a_fixed_effects_fit_block_counts_its_units_and_gives_the_within_r_squar
     assert result["panel"] == {
         "units": len(counts),
         "rowsPerUnit": [counts.min(), pytest.approx(counts.mean()), counts.max()],
+        "belowMost": (counts < counts.max()).sum(),
         "singletons": (counts == 1).sum(),
         "absorbed": len(counts),
         "unitShare": pytest.approx(share, rel=1e-8),

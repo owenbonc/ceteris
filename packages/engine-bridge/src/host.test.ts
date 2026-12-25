@@ -662,7 +662,7 @@ describe('the engine in Pyodide', () => {
       const union = result.coefs.find((c) => c.term === 'union');
       if (!('stat' in result.f) || !union || !('se' in union) || typeof union.classicalSe !== 'number') throw new Error('expected every SE and an overall F');
       same([union.estimate, union.se, union.classicalSe, union.p, result.f.stat, result.r2, result.panel?.unitShare], native[kind]);
-      expect(result.panel).toMatchObject({ units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 });
+      expect(result.panel).toMatchObject({ units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0 });
       const diagnosed = await engineClient.request('diagnose', { key, spec: model(kind).spec });
       expect(diagnosed.residuals).toHaveLength(4360);
     }

@@ -368,7 +368,7 @@ describe('engine messages', () => {
 
   it('takes a panel model’s counts and fit, with no adjusted R², and only a named estimator', () => {
     const unadjusted = { ...result, adjR2: undefined };
-    const counts = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
+    const counts = { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0 };
     const fe = { ...unadjusted, estimator: 'fe', panel: { ...counts, absorbed: 545, unitShare: 0.46 } };
     const re = { ...unadjusted, estimator: 're', panel: { ...counts, r2: { within: 0.18, between: 0.18, overall: 0.18 }, unitShare: 0.46 } };
     for (const panel of [fe, re]) expect(estimateResult.parse(panel)).toEqual(panel);
@@ -377,7 +377,7 @@ describe('engine messages', () => {
   });
 
   it('takes a panel’s counts on every fixed and random effects result and on no OLS one, and R² on every OLS one with adjusted R² on OLS alone', () => {
-    const panel = { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0 };
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0 };
     const parses = (changes: object) => estimateResult.safeParse({ ...result, ...changes }).success;
     for (const estimator of ['fe', 're']) {
       expect(parses({ estimator, adjR2: undefined, panel })).toBe(true);
