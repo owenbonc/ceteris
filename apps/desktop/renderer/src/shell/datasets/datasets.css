@@ -74,36 +74,31 @@
   flex: 1;
   min-width: 0;
 }
-.ds-reading {
-  display: grid;
-  gap: var(--space-2);
-}
-.ds-reading p {
-  margin: 0;
-}
-.ds-reading b {
-  font-weight: 600;
-}
-.ds-firstrow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.ds-firstrow .field-input {
+.ds-source .ds-firstrow {
+  flex: none;
   width: 72px;
-  padding: 5px 10px;
 }
-/* A file with hundreds of changed names never pushes the variables off the card. */
+/* What reading the file decided scrolls with the variables under it, which keep some room on a short window. */
 .ds-notes {
   display: grid;
   gap: 6px;
-  max-height: 112px;
-  overflow-y: auto;
   margin: 0;
-  padding: 0;
+  padding: 14px 0;
   list-style: none;
   color: var(--ink-2);
   line-height: 1.5;
+}
+.ds-notes b {
+  font-weight: 600;
+}
+.ds-vars:has(.ds-notes) {
+  min-height: 340px;
+}
+.ds-suggest {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--space-3);
 }
 .ds-flag {
   display: flex;

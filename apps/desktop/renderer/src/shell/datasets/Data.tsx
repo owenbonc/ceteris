@@ -16,7 +16,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
-import { FileReading } from './FileReading';
+import { FirstDataRow, ReadingNotes } from './FileReading';
 import { RowsGrid } from './RowsGrid';
 import { TryAgain } from './TryAgain';
 import { EngineWait } from '../EngineWait';
@@ -81,7 +81,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
             </div>
           )}
           <SourceLine hash={hash} source={meta.source ?? ''} />
-          <FileReading project={session.project} dataset={dataset} />
+          <FirstDataRow project={session.project} dataset={dataset} />
           <Variables dataset={dataset} counts={counts} heldKinds={loaded.data ? heldKinds : null} />
         </Card>
         <Card
@@ -171,6 +171,7 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="ds-scroll" role="group" aria-label="Variables">
+      <ReadingNotes dataset={dataset} />
       <Table className="ds-vartable">
         <colgroup>
           <col className="ds-col-var" />

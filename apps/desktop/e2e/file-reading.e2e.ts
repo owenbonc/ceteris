@@ -62,13 +62,13 @@ test('Data flags names that landed in the data, and reads the file again from th
   await page.getByRole('button', { name: /^Attach a dataset/ }).click();
   await page.getByRole('button', { name: 'Start', exact: true }).click();
   await expect(row()).toHaveValue('2', { timeout: 60_000 });
-  await expect(notes()).toContainText('4 columns have no name of their own in the file');
+  await expect(notes()).toContainText('5 columns have no name of their own in the file');
   await shoot('title');
   await row().fill('3');
   await row().press('Enter');
   await expect(page.getByText('40 rows × 6 columns')).toBeVisible();
   await expect(row()).toHaveValue('3');
-  await expect(notes()).toContainText('an empty name is now Unnamed: 4, a repeated pay is now pay.1');
+  await expect(notes()).toContainText('the empty name is now Unnamed: 4, a repeated pay is now pay.1');
   await expect(notes()).toContainText('zip: kept as text, since it has leading zeros');
   await expect(notes()).toContainText('id: kept as text to keep every digit');
   await expect(notes()).toContainText('pay and share look like numbers but hold text');

@@ -416,7 +416,7 @@ describe('how the file was read (5.1)', () => {
     });
     expect(notes()).toEqual([
       'Row 3 holds text in wage, over numbers. If it holds names or units, set the first data row below it; if it is data, the column stays text.',
-      '2 columns have no name of their own in the file: an empty name is now lwage, a repeated wage is now wage.1.',
+      '2 columns have no name of their own in the file: the empty name is now lwage, a repeated wage is now wage.1.',
       'educ and wage: stored as text in Excel, read as numbers.',
       'lwage: kept as text, since it has leading zeros, as ids and codes do.',
       'educ: kept as text to keep every digit, since it has long whole numbers beside empty cells.',
@@ -470,7 +470,7 @@ describe('how the file was read (5.1)', () => {
     clean.unmount();
     open([rename, { id: 'n', enabled: true, kind: 'readNumber', params: { columns: ['hourly_wage'], decimal: '.', thousands: null, currency: false, percent: false } }]);
     show(<Data dataset={hash} />);
-    expect(notes()).toEqual(['educ looks like numbers but holds text, such as a decimal comma or a % sign. Read as number']);
+    expect(notes()).toEqual(['educ looks like numbers but holds text, such as a decimal comma or a % sign.Read as number']);
   });
 });
 
