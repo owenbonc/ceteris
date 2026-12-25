@@ -1,0 +1,687 @@
+"""A small Stata, for the commands and functions a do-file from export_stata uses, so CI can run one: it follows Stata
+17's manuals ([D], [R], [P], [FN]) where they differ from pandas, above all in that a missing number is larger than any
+number, a string and a number can't be compared, and text is expanded for macros before a command reads it."""
+
+import csv
+import re
+from dataclasses import dataclass, field
+from io import BytesIO, StringIO
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import python_calamine
+import statsmodels.api as sm
+from scipy import stats
+
+COVARIANCE = {"": "nonrobust", "robust": "HC1", "hc2": "HC2", "hc3": "HC3"}
+TOKEN = re.compile(
+    r"""\s*(?:(?P<text>`"(?P<compound>.*?)"'|"(?P<plain>[^"]*)")|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"""
+    r"""|(?P<name>[^\W\d]\w*)|(?P<op>[=!<>]=|[-+*/^&|!<>(),\[\]]))"""
+)
+STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
+
+
+class StataError(Exception):
+    """An error that stops a do-file, or sets _rc under capture."""
+
+
+@dataclass
+class Frame:
+    data: pd.DataFrame = field(default_factory=pd.DataFrame)
+    chars: dict = field(default_factory=dict)
+    types: dict = field(default_factory=dict)
+    labels: dict = field(default_factory=dict)
+
+    def copy(self) -> Frame:
+        return Frame(self.data.copy(), dict(self.chars), dict(self.types), dict(self.labels))
+
+
+def is_text(value) -> bool:
+    return isinstance(value, str) or (isinstance(value, np.ndarray) and value.dtype == object)
+
+
+def absent(value):
+    return value == "" if is_text(value) else np.isnan(value)
+
+
+class Stata:
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.frames, self.current = {"default": Frame()}, "default"
+        self.r, self.e, self.stored, self.programs, self.scalars, self.matrices = {}, {}, {}, {}, {}, {}
+        self.rc = 0
+        # What each run printed, by the number in its heading.
+        self.runs: dict[int, list[dict]] = {}
+        # The data each estimation used, by the same number.
+        self.used: dict[int, pd.DataFrame] = {}
+
+    @property
+    def frame(self) -> Frame:
+        return self.frames[self.current]
+
+    @property
+    def data(self) -> pd.DataFrame:
+        return self.frame.data
+
+    def print(self, **what) -> None:
+        self.runs[max(self.runs)].append(what)
+
+    def run(self, text: str) -> Stata:
+        self.block(re.sub(r"///\n\s*", "", text).split("\n"), {})
+        return self
+
+    # The language: blocks, macros and qualifiers.
+
+    def block(self, lines: list[str], local: dict[str, str]) -> None:
+        i = 0
+        while i < len(lines):
+            line, end = lines[i].strip(), i
+            if line.endswith("{") or re.match(r"program ", line):
+                closing = "end" if line.startswith("program") else "}"
+                depth = 0
+                for end in range(i, len(lines)):
+                    inner = lines[end].strip()
+                    depth += inner.endswith("{") and closing == "}"
+                    depth -= inner == "}" and closing == "}"
+                    if (closing == "end" and inner == "end") or (closing == "}" and depth == 0):
+                        break
+            body = lines[i + 1 : end]
+            if heading := re.match(r"\* Run (\d+): ", line):
+                self.runs[int(heading[1])] = []
+            if not line or line.startswith("*"):
+                pass
+            elif line.startswith("program "):
+                self.programs[re.match(r"program (\w+)", line)[1]] = body
+            elif loop := re.match(r"foreach (\w+) (?:in (.*)|of local (\w+)) \{$", line):
+                for item in (local[loop[3]] if loop[3] else self.expand(loop[2], local)).split():
+                    local[loop[1]] = item
+                    self.block(body, local)
+            elif line.startswith("if ") and line.endswith("{"):
+                taken = self.truth(self.expand(line[3:-1], local))
+                other = re.match(r"else \{$", lines[end + 1].strip()) if end + 1 < len(lines) else None
+                if taken:
+                    self.block(body, local)
+                if other:
+                    start = end = end + 1
+                    while lines[end].strip() != "}" or lines[end].index("}") != lines[start].index("else"):
+                        end += 1
+                    if not taken:
+                        self.block(lines[start + 1 : end], local)
+            else:
+                self.line(line, local)
+            i = end + 1
+
+    def expand(self, text: str, local: dict[str, str]) -> str:
+        """Macros are replaced from the inside out; macval's contents are not read again, and a global is empty."""
+        while macro := re.search(r"`(?!\")([^`']*)'", text):
+            name = macro[1]
+            if name.startswith("macval("):
+                value = local[name[7:-1]].replace("`", "\ue000").replace("$", "\ue001").replace("'", "\ue002")
+            elif name.startswith(":"):
+                value = self.extended(name[1:].strip())
+            else:
+                value = local.get(name, "")
+            text = text[: macro.start()] + value + text[macro.end() :]
+        text = re.sub(r"\$\w+", "", text)
+        return text.replace("\ue000", "`").replace("\ue001", "$").replace("\ue002", "'")
+
+    def extended(self, function: str) -> str:
+        if function == "colnames e(b)":
+            return " ".join(self.e["names"])
+        if found := re.fullmatch(r"char (\w+)\[(\w+)\]", function):
+            return self.frame.chars.get((found[1], found[2]), "")
+        if found := re.fullmatch(r"type (\w+)", function):
+            return self.frame.types[found[1]]
+        found = re.fullmatch(r"value label (\w+)", function)
+        return "label" if found[1] in self.frame.labels else ""
+
+    def line(self, line: str, local: dict[str, str]) -> None:
+        if line.startswith("capture "):
+            before = self.frame.copy()
+            try:
+                self.line(line.removeprefix("capture "), local)
+                self.rc = 0
+            except StataError:
+                self.frames[self.current], self.rc = before, 1
+            return
+        if line.startswith("quietly "):
+            return self.line(line.removeprefix("quietly "), local)
+        if found := re.match(r"local (\w+) : (.*)", line):
+            local[found[1]] = self.extended(self.expand(found[2], local))
+            return
+        line = self.expand(line, local)
+        if conditional := re.match(r"if (.*?) (display .*)", line):
+            if self.truth(conditional[1]):
+                self.line(conditional[2], local)
+            return
+        command, _, rest = line.partition(" ")
+        if command in self.programs:
+            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
+            for name in rest.split():
+                assert name == "_all" or name in self.data.columns, name
+            return self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
+        if command == "tempname":
+            local.update({name: f"__{name}" for name in rest.split()})
+        elif command == "local":
+            name, _, value = rest.partition(" = ")
+            local[name] = self.value(value)
+        else:
+            getattr(self, f"do_{command}")(rest)
+
+    @staticmethod
+    def split(rest: str) -> tuple[str, str, str]:
+        """A command's arguments, its if condition and its options, leaving quotes and parentheses whole."""
+        depth, quoted, cut, condition = 0, False, len(rest), None
+        for i, c in enumerate(rest):
+            quoted ^= c == '"'
+            depth += (c in "([") - (c in ")]") if not quoted else 0
+            if not quoted and depth == 0:
+                if c == ",":
+                    cut = i
+                    break
+                if rest[i : i + 4] == " if " or (i == 0 and rest.startswith("if ")):
+                    condition = i
+        if condition is None:
+            return rest[:cut].strip(), "", rest[cut + 1 :].strip()
+        return rest[:condition].strip(), rest[condition:cut].strip()[3:], rest[cut + 1 :].strip()
+
+    # Expressions.
+
+    def value(self, text: str, **names):
+        tokens, at = [], 0
+        text = text.strip()
+        while at < len(text):
+            token = TOKEN.match(text, at)
+            assert token and token.end() > at, f"can't read {text[at:]!r}"
+            tokens.append(token)
+            at = token.end()
+        return Expression(self, tokens, names).whole()
+
+    def rows(self, text: str) -> np.ndarray:
+        """The rows a condition holds on: any value but 0, a missing one included."""
+        if not text:
+            return np.ones(len(self.data), dtype=bool)
+        value = self.value(text)
+        if is_text(value):
+            raise StataError("type mismatch")
+        return np.broadcast_to(np.asarray(value) != 0, len(self.data)).copy()
+
+    def truth(self, text: str) -> bool:
+        return bool(self.value(text) != 0)
+
+    def series(self, value) -> np.ndarray:
+        return (
+            np.full(len(self.data), value, dtype=object if is_text(value) else float) if np.ndim(value) == 0 else value
+        )
+
+    # Commands.
+
+    def do_version(self, rest: str) -> None:
+        assert rest == "17"
+
+    def do_clear(self, rest: str) -> None:
+        self.frames, self.current = {"default": Frame()}, "default"
+
+    def do_set(self, rest: str) -> None:
+        assert rest == "varabbrev off"
+
+    def do_assert(self, rest: str) -> None:
+        claim, condition, _ = self.split(rest)
+        held = np.broadcast_to(np.asarray(self.value(claim)) != 0, max(len(self.data), 1))
+        if not (held if not condition else held[self.rows(condition)]).all():
+            raise StataError(f"assertion is false: {rest}")
+
+    def do_confirm(self, rest: str) -> None:
+        kind, _, name = rest.split()
+        if (kind == "string") != (self.data[name].dtype == object):
+            raise StataError("wrong type")
+
+    def do_count(self, rest: str) -> None:
+        self.r = {"N": float(self.rows(self.split(rest)[1]).sum())}
+
+    def do_display(self, rest: str) -> None:
+        if rest.startswith("as error"):
+            return self.print(error=rest)
+        numbers = [self.value(part) for part in re.split(r'"[^"]*"', rest) if part.strip()]
+        self.print(display=numbers)
+
+    def do_exit(self, rest: str) -> None:
+        raise StataError(f"exit {rest}")
+
+    def do_drop(self, rest: str) -> None:
+        names, condition, _ = self.split(rest)
+        if rest == "in 1":
+            self.frame.data = self.data.iloc[1:].reset_index(drop=True)
+        elif condition:
+            self.frame.data = self.data[~self.rows(condition)].reset_index(drop=True)
+        else:
+            self.frame.data = self.data.drop(columns=names.split())
+            for name in names.split():
+                self.frame.labels.pop(name, None)
+                self.frame.chars = {k: v for k, v in self.frame.chars.items() if k[0] != name}
+
+    def do_keep(self, rest: str) -> None:
+        self.frame.data = self.data[self.rows(self.split(rest)[1])].reset_index(drop=True)
+
+    def do_generate(self, rest: str) -> None:
+        target, condition, _ = self.split(rest)
+        kind, name, value = re.fullmatch(r"(double|long|byte) (\w+) = (.*)", target).groups()
+        assert name not in self.data.columns, f"{name} is already defined"
+        value = self.value(value)
+        if is_text(value):
+            raise StataError("type mismatch")
+        self.data[name] = np.where(self.rows(condition), self.series(value), np.nan)
+        self.frame.types[name] = kind
+
+    def do_replace(self, rest: str) -> None:
+        target, condition, _ = self.split(rest)
+        name, _, value = target.partition(" = ")
+        value = np.nan if value == "." else self.value(value)
+        if is_text(value) != (self.data[name].dtype == object):
+            raise StataError("type mismatch")
+        old = self.data[name].to_numpy()
+        self.data[name] = np.where(self.rows(condition), self.series(value), old)
+
+    def do_rename(self, rest: str) -> None:
+        groups = re.fullmatch(r"\((.*)\) \((.*)\)", rest)
+        old, new = (groups[1].split(), groups[2].split()) if groups else ([rest.split()[0]], [rest.split()[1]])
+        names = dict(zip(old, new, strict=True))
+        assert set(old) <= set(self.data.columns)
+        self.frame.data = self.data.rename(columns=names)
+        assert self.data.columns.is_unique, f"a name is taken: {rest}"
+        for kept in ("types", "labels"):
+            setattr(self.frame, kept, {names.get(k, k): v for k, v in getattr(self.frame, kept).items()})
+        self.frame.chars = {(names.get(k, k), c): v for (k, c), v in self.frame.chars.items()}
+
+    def do_recast(self, rest: str) -> None:
+        kind, name = rest.split()
+        self.frame.types[name] = kind
+
+    def do_char(self, rest: str) -> None:
+        name, char, value = re.fullmatch(r"(\w+)\[(\w+)\] (.*)", rest).groups()
+        self.frame.chars[name, char] = value
+
+    def do_sort(self, rest: str) -> None:
+        self.frame.data = self.data.sort_values(rest.split(), kind="stable").reset_index(drop=True)
+
+    def do_duplicates(self, rest: str) -> None:
+        names = re.fullmatch(r"drop (.*), force", rest)[1].split()
+        self.frame.data = self.data[~self.data.duplicated(names)].reset_index(drop=True)
+
+    def do_decode(self, rest: str) -> None:
+        name, new = re.fullmatch(r"(\w+), generate\((\w+)\)", rest).groups()
+        labels = self.frame.labels[name]
+        self.data[new] = np.array([labels.get(v, "") for v in self.data[name]], dtype=object)
+
+    def do_bysort(self, rest: str) -> None:
+        group, name = re.match(r"(\w+) \((\w+)\): assert \2 == \2\[1\] if \1 != \"\"$", rest).groups()
+        found = self.data[self.data[group] != ""]
+        if (found.groupby(group)[name].nunique() > 1).any():
+            raise StataError("assertion is false")
+        self.frame.data = self.data.sort_values([group, name]).reset_index(drop=True)
+
+    def do_frame(self, rest: str) -> None:
+        action, *names = rest.removesuffix(", replace").split()
+        if action == "create":
+            assert names[0] not in self.frames
+            self.frames[names[0]] = Frame()
+        elif action == "change":
+            assert names[0] in self.frames
+            self.current = names[0]
+        elif action == "copy":
+            assert names[1] != self.current
+            self.frames[names[1]] = self.frames[names[0]].copy()
+        else:
+            assert action == "drop" and names[0] != self.current
+            del self.frames[names[0]]
+
+    def do_frlink(self, rest: str) -> None:
+        assert (link := re.fullmatch(r"1:1 ceteris_row, frame\((\w+)\)", rest))
+        assert self.frames[link[1]].data.ceteris_row.tolist() == self.data.ceteris_row.tolist()
+        self.data[link[1]] = np.arange(len(self.data), dtype=float)
+
+    def path(self, quoted: str) -> Path:
+        return self.folder / (quoted[2:-2] if quoted.startswith("`") else quoted[1:-1])
+
+    def do_use(self, rest: str) -> None:
+        with pd.read_stata(
+            self.path(rest.removesuffix(", clear")),
+            iterator=True,
+            convert_categoricals=False,
+            convert_dates=False,
+            preserve_dtypes=True,
+        ) as reader:
+            data, labels, names = reader.read(), reader.value_labels(), reader._lbllist
+        types = {name: STORAGE.get(str(data[name].dtype), "str") for name in data}
+        attached = {n: labels[label] for n, label in zip(data, names, strict=True) if label in labels}
+        data = data.apply(lambda x: x.astype(object if types[x.name] == "str" else float))
+        self.frames[self.current] = Frame(data, types=types, labels=attached)
+
+    def do_import(self, rest: str) -> None:
+        kind, _, _, options = re.match(r"(delimited|excel) using ((`\").*?\"'), (.*)", rest).groups()
+        path = self.path(re.match(r"\w+ using (`\".*?\"'), ", rest)[1])
+        self.frames[self.current] = Frame(getattr(self, f"read_{kind}")(path, options))
+
+    def read_delimited(self, path: Path, options: str) -> pd.DataFrame:
+        encoding = re.fullmatch(
+            r'delimiters\(","\) varnames\(nonames\) stringcols\(_all\) bindquotes\(strict\) '
+            r'maxquotedrows\(unlimited\) encoding\("(.*)"\) clear',
+            options,
+        )[1]
+        rows = [row for row in csv.reader(StringIO(path.read_bytes().decode(encoding), newline="")) if row]
+        return pd.DataFrame(rows, columns=[f"v{i + 1}" for i in range(len(rows[0]))], dtype=object)
+
+    def read_excel(self, path: Path, options: str) -> pd.DataFrame:
+        shown = re.fullmatch(r'cellrange\(A2\)(?: allstring\("(.*)"\))? clear', options)[1]
+        rows = python_calamine.CalamineWorkbook.from_path(path).get_sheet_by_index(0).to_python()[1:]
+        columns = {}
+        for i, cells in enumerate(zip(*rows, strict=True)):
+            numbers = all(cell == "" or isinstance(cell, float | int) for cell in cells)
+            if numbers and not shown:
+                column = np.array([np.nan if cell == "" else cell for cell in cells], dtype=float)
+            else:
+                # Without allstring's format, a number among text keeps only the digits a default format shows.
+                form = shown or "%9.0g"
+                column = np.array([c if isinstance(c, str) else formatted(c, form) for c in cells], dtype=object)
+            columns[chr(ord("A") + i)] = column
+        return pd.DataFrame(columns)
+
+    # Estimation.
+
+    def do_regress(self, rest: str) -> None:
+        names, condition, options = self.split(rest)
+        outcome, *regressors = names.split()
+        vce = re.fullmatch(r"vce\((\w+)(?: (\w+))?\)", options) if options else None
+        kind, cluster = (vce[1], vce[2]) if vce else ("", None)
+        used = [outcome, *regressors, *([cluster] if cluster else [])]
+        if any(self.data[name].dtype == object for name in [outcome, *regressors]):
+            raise StataError("no observations")
+        gone = np.any([absent(self.data[name].to_numpy()) for name in used], axis=0)
+        sample = self.rows(condition) & ~gone
+        x = np.column_stack([self.data.loc[sample, regressors], np.ones(sample.sum())])
+        kept: list[int] = [len(regressors)]
+        scaled = x / np.linalg.norm(x, axis=0).clip(min=1e-300)
+        for i in range(len(regressors)):
+            if np.linalg.matrix_rank(scaled[:, [*kept, i]], tol=1e-9) == len(kept) + 1:
+                kept.append(i)
+        kept.sort()
+        model = sm.OLS(self.data.loc[sample, outcome].to_numpy(), x[:, kept])
+        if kind == "cluster":
+            groups = pd.factorize(self.data.loc[sample, cluster])[0]
+            fit = model.fit(cov_type="cluster", cov_kwds={"groups": groups}, use_t=True)
+            df = groups.max()
+        else:
+            fit, df = model.fit(cov_type=COVARIANCE[kind], use_t=True), model.df_resid
+        every = [*regressors, "_cons"]
+        self.e = {
+            "b": fit.params,
+            "V": fit.cov_params(),
+            "names": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
+            "N": float(sample.sum()),
+            "df_r": float(df),
+            "sample": pd.Series(sample, index=self.data.index),
+            "vce": kind,
+            "resid": fit.resid,
+            "x": x[:, kept],
+        }
+        self.used[max(self.runs)] = self.data[sample]
+        self.print(regress=rest, **self.table())
+
+    def table(self) -> dict:
+        se = np.sqrt(np.diag(self.e["V"]))
+        t = self.e["b"] / se
+        half = stats.t.isf(0.025, self.e["df_r"]) * se
+        p = 2 * stats.t.sf(np.abs(t), self.e["df_r"])
+        columns = zip(self.e["names"], self.e["b"], se, t, p, self.e["b"] - half, self.e["b"] + half, strict=True)
+        return {"n": self.e["N"], "coefs": {name: values for name, *values in columns}}
+
+    def do_scalar(self, rest: str) -> None:
+        name, _, value = rest.partition(" = ")
+        self.scalars[name] = self.value(value)
+
+    def do_matrix(self, rest: str) -> None:
+        name, factor = re.fullmatch(r"(\w+) = e\(V\) \* (\w+)", rest).groups()
+        self.matrices[name] = self.e["V"] * self.scalars[factor]
+
+    def do_ereturn(self, rest: str) -> None:
+        if rest == "display":
+            return self.print(ereturn=True, **self.table())
+        self.e = self.e | {"V": self.matrices[re.fullmatch(r"repost V = (\w+)", rest)[1]]}
+
+    def do_estimates(self, rest: str) -> None:
+        action, name = rest.split()
+        if action == "store":
+            self.stored[name] = dict(self.e)
+        else:
+            self.e = dict(self.stored[name])
+
+    def do_predict(self, rest: str) -> None:
+        name = re.fullmatch(r"double (\w+) if e\(sample\)", rest)[1]
+        self.data[name] = np.nan
+        self.data.loc[self.e["sample"], name] = self.e["x"] @ self.e["b"]
+
+    def do_estat(self, rest: str) -> None:
+        if self.e["vce"]:
+            raise StataError("estat hettest isn't appropriate after robust or clustered estimation")
+        names = re.fullmatch(r"hettest(.*), (?:rhs )?iid", rest)[1].split()
+        assert names or ", rhs iid" in rest
+        z = sm.add_constant(self.data.loc[self.e["sample"], names]) if names else self.e["x"]
+        z = np.asarray(z)
+        df = np.linalg.matrix_rank(z / np.linalg.norm(z, axis=0)) - 1
+        chi2 = len(z) * sm.OLS(self.e["resid"] ** 2, z).fit().rsquared
+        self.print(hettest=chi2, df=df, p=stats.chi2.sf(chi2, df))
+
+    def weights(self, text: str) -> np.ndarray:
+        """A sum of coefficients, each with its weight, as a row over the model's."""
+        row = np.zeros(len(self.e["b"]))
+        parts = re.findall(r"([-+]?) ?(-?[\d.e-]+)\*_b\[(\w+)\]", text)
+        assert "".join(f"{sign}{weight}*_b[{name}]" for sign, weight, name in parts) == text.replace(" ", "")
+        for sign, weight, name in parts:
+            row[self.e["names"].index(name)] += float(weight) * (-1 if sign == "-" else 1)
+        return row
+
+    def do_test(self, rest: str) -> None:
+        if rest.startswith("("):
+            pairs = [part.split(" = ") for part in re.findall(r"\(([^()]*)\)", rest)]
+            rows, values = [self.weights(left) for left, _ in pairs], np.array([float(right) for _, right in pairs])
+        else:
+            rows = [np.eye(len(self.e["b"]))[self.e["names"].index(name)] for name in rest.split()]
+            values = np.zeros(len(rows))
+        rows = np.array(rows)
+        gap, spread = rows @ self.e["b"] - values, rows @ self.e["V"] @ rows.T
+        scale = np.sqrt(np.diag(spread)).clip(min=1e-300)
+        rank = np.linalg.matrix_rank(spread / np.outer(scale, scale), tol=1e-9)
+        f = gap @ np.linalg.pinv(spread) @ gap / rank
+        self.r = {"F": f, "p": stats.f.sf(f, rank, self.e["df_r"]), "df": float(rank), "drop": float(rank < len(rows))}
+        self.print(test=f, p=self.r["p"], df=rank)
+
+    def do_lincom(self, rest: str) -> None:
+        row = self.weights(rest)
+        self.r = {"estimate": row @ self.e["b"], "se": np.sqrt(row @ self.e["V"] @ row), "df": self.e["df_r"]}
+
+
+def formatted(number: float, form: str) -> str:
+    width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([eg])", form).groups()
+    return format(number, f">{width}.{digits}e") if kind == "e" else format(number, ">9.7g")
+
+
+class Expression:
+    """Recursive descent over Stata's operators, the loosest first: |, &, comparisons, + -, * /, unary, ^."""
+
+    def __init__(self, stata: Stata, tokens: list[re.Match], names: dict) -> None:
+        self.stata, self.tokens, self.names, self.at = stata, tokens, names, 0
+
+    def peek(self) -> str | None:
+        return self.tokens[self.at]["op"] if self.at < len(self.tokens) else None
+
+    def take(self, op: str) -> None:
+        assert self.peek() == op, f"expected {op}"
+        self.at += 1
+
+    def whole(self):
+        value = self.either()
+        assert self.at == len(self.tokens), "text after the expression"
+        return value
+
+    def level(self, ops: dict, below):
+        left = below()
+        while (op := self.peek()) in ops:
+            self.at += 1
+            left = ops[op](left, below())
+        return left
+
+    def either(self):
+        return self.level({"|": lambda a, b: ((a != 0) | (b != 0)) * 1.0}, self.both)
+
+    def both(self):
+        return self.level({"&": lambda a, b: ((a != 0) & (b != 0)) * 1.0}, self.compared)
+
+    def compared(self):
+        ops = {"==": np.equal, "!=": np.not_equal, "<": np.less, "<=": np.less_equal}
+        ops |= {">": np.greater, ">=": np.greater_equal}
+        return self.level({op: lambda a, b, f=f: self.compare(f, a, b) for op, f in ops.items()}, self.added)
+
+    @staticmethod
+    def compare(function, a, b):
+        if is_text(a) != is_text(b):
+            raise StataError("type mismatch")
+        if is_text(a):
+            return np.asarray(function(np.asarray(a, dtype=object), np.asarray(b, dtype=object)), dtype=float)
+        return function(np.where(np.isnan(a), np.inf, a), np.where(np.isnan(b), np.inf, b)) * 1.0
+
+    def added(self):
+        return self.level({"+": lambda a, b: a + b, "-": lambda a, b: a - b}, self.multiplied)
+
+    def multiplied(self):
+        return self.level({"*": lambda a, b: a * b, "/": lambda a, b: a / b}, self.signed)
+
+    def signed(self):
+        if self.peek() in {"-", "+", "!"}:
+            op = self.peek()
+            self.at += 1
+            value = self.signed()
+            return {"-": lambda: -value, "+": lambda: value, "!": lambda: (value == 0) * 1.0}[op]()
+        return self.level({"^": lambda a, b: a**b}, self.atom)
+
+    def atom(self):
+        token = self.tokens[self.at]
+        self.at += 1
+        if token["text"]:
+            return token["compound"] if token["compound"] is not None else token["plain"]
+        if token["number"]:
+            return float(token["number"])
+        if token["op"] == "(":
+            value = self.either()
+            self.take(")")
+            return value
+        name = token["name"]
+        assert name, f"unexpected {token[0]!r}"
+        if self.peek() != "(":
+            return self.variable(name)
+        self.take("(")
+        if name in {"e", "r", "c"}:
+            key = self.tokens[self.at]["name"]
+            self.at += 1
+            self.take(")")
+            return self.result(name, key)
+        if name == "frval":
+            link, column = (self.tokens[self.at + i]["name"] for i in (0, 2))
+            self.at += 3
+            self.take(")")
+            return self.stata.frames[link].data[column].to_numpy()
+        arguments = []
+        while self.peek() != ")":
+            arguments.append(self.either())
+            if self.peek() == ",":
+                self.at += 1
+        self.take(")")
+        return getattr(self, f"fn_{name}")(*arguments)
+
+    def variable(self, name: str):
+        data = self.stata.data
+        if name in self.names:
+            return self.names[name]
+        if name in data.columns:
+            return data[name].to_numpy()
+        if name in self.stata.scalars:
+            return self.stata.scalars[name]
+        system = {"_N": float(len(data)), "_n": np.arange(1.0, len(data) + 1), "_rc": float(self.stata.rc)}
+        assert name in system, f"{name} not found"
+        return system[name]
+
+    def result(self, kind: str, key: str):
+        if kind == "c":
+            return {"k": float(len(self.stata.data.columns))}[key]
+        if key == "sample":
+            return self.stata.e["sample"].to_numpy(dtype=float)
+        return (self.stata.e if kind == "e" else self.stata.r)[key]
+
+    def fn_missing(self, *values):
+        return np.any(np.broadcast_arrays(*map(absent, values)), axis=0) * 1.0
+
+    def fn_inlist(self, x, *values):
+        assert len(values) < (10 if is_text(x) else 250)
+        return np.any([self.compare(np.equal, x, value) != 0 for value in values], axis=0) * 1.0
+
+    def fn_cond(self, test, yes, no):
+        return (yes if test != 0 else no) if np.ndim(test) == 0 else np.where(test != 0, yes, no)
+
+    def fn_ln(self, x):
+        return np.log(np.where(np.asarray(x) > 0, x, np.nan))
+
+    def fn_abs(self, x):
+        return np.abs(x)
+
+    def fn_float(self, x):
+        return float(np.float32(x))
+
+    def fn_ttail(self, df, t):
+        return stats.t.sf(t, df)
+
+    def fn_t(self, df, t):
+        return stats.t.cdf(t, df)
+
+    def each(self, function, x, kind=object):
+        if not is_text(x) and function is not self.shown:
+            raise StataError("type mismatch")
+        return function(x) if np.ndim(x) == 0 else np.array([function(v) for v in x], dtype=kind)
+
+    def shown(self, x):
+        return "." if np.isnan(x) else formatted(x, self.form)
+
+    def fn_strofreal(self, x, form):
+        self.form = form
+        return self.each(self.shown, x)
+
+    def fn_real(self, x):
+        def real(text: str) -> float:
+            try:
+                return float(text) if re.fullmatch(r"[-+.\deE ]+", text) else np.nan
+            except ValueError:
+                return np.nan
+
+        return self.each(real, x, float)
+
+    def fn_strtrim(self, x):
+        return self.each(lambda v: v.strip(" "), x)
+
+    def fn_strlower(self, x):
+        return self.each(str.lower, x)
+
+    def fn_ustrregexm(self, x, pattern):
+        return self.each(lambda v: float(bool(re.search(pattern, v))), x, float)
+
+    def fn_strpos(self, x, inside):
+        return float(x.find(inside) + 1)
+
+    def fn_char(self, code):
+        return chr(int(code))
+
+    fn_uchar = fn_char
+
+    def fn_fileread(self, path):
+        return (self.stata.folder / path).read_bytes().decode("utf-8", errors="surrogateescape")
+
+    def fn_ustrinvalidcnt(self, text):
+        return float(sum("\udc80" <= c <= "\udcff" for c in text))
