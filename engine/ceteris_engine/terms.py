@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 
 from . import EngineError
-from .clean import column, numbers
+from .clean import column, meant, numbers
 from .contracts import TermRecipe
 
 type Built = tuple[dict[str, pd.Series], list[str]]
@@ -19,12 +19,14 @@ def build_terms(frame: pd.DataFrame, recipes: list[TermRecipe]) -> tuple[pd.Data
     log of zero or negative values unless its recipe drops those rows. Never mutates the frame it is given.
     """
     warnings: list[str] = []
+    frame = frame.copy()
     for recipe in recipes:
         columns, notes = _BUILDS[recipe["kind"]](frame, recipe)
         for name in columns:
             if name in frame.columns:
                 raise EngineError("bad-request", f"There is already a column called {name}.")
-        frame = frame.assign(**columns)
+        for name, values in columns.items():
+            frame[name] = values
         warnings += notes
     return frame, warnings
 
@@ -79,7 +81,7 @@ def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
     def matches(values: tuple) -> pd.Series:
         hit = pd.Series(True, index=frame.index)
         for x, value in zip(inputs, values, strict=True):
-            hit &= x == value
+            hit &= x == meant(x, value)
         return hit
 
     known = pd.concat(inputs, axis=1).notna().all(axis=1)

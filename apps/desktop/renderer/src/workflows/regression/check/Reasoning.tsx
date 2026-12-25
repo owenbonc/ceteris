@@ -130,113 +130,115 @@ export function Selection({
   return (
     <>
       <SelectionDiagram />
-      <div className="duo">
-        <section className="check-sec">
-          <h3 className="check-lab">Rows</h3>
-          <Table>
-            <thead>
-              <tr>
-                <Th>Step</Th>
-                <Th num>Rows</Th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <Td>Original data</Td>
-                <Td num>{formatCount(loaded)}</Td>
-              </tr>
-              <tr>
-                <Td>After Clean</Td>
-                <Td num>{cleaned === null ? '' : formatCount(cleaned)}</Td>
-              </tr>
-              {lost.map(([variable, n]) => (
-                <tr key={variable}>
-                  <Td>Lost to missing {variable}</Td>
-                  <Td num>{formatCount(n)}</Td>
-                </tr>
-              ))}
-              {view && (
+      <div className="check-tables">
+        <div className="duo">
+          <section className="check-sec">
+            <h3 className="check-lab">Rows</h3>
+            <Table>
+              <thead>
                 <tr>
-                  <Td>In this model</Td>
-                  <Td num>{formatCount(view.n)}</Td>
+                  <Th>Step</Th>
+                  <Th num>Rows</Th>
                 </tr>
-              )}
-            </tbody>
-          </Table>
-        </section>
-        <div className="stack">
-          <Question
-            label="Was the sample cut on anything?"
-            value={cut}
-            options={[
-              { value: 'none', label: 'Not cut' },
-              { value: 'x', label: 'On a regressor' },
-              { value: 'y', label: 'On the outcome' },
-              { value: 'unsure', label: unsure },
-            ]}
-            onChange={(next) => {
-              saved.save({ answers: { cut: next } });
-            }}
-          />
-          <Question
-            label="Could rows be missing for a reason?"
-            value={missing}
-            options={[
-              { value: 'no', label: 'No' },
-              { value: 'yes', label: 'Yes' },
-              { value: 'unsure', label: unsure },
-            ]}
-            onChange={(next) => {
-              saved.save({ answers: { missing: next } });
-            }}
-          />
-          <div className="field">
-            <span className="field-label">Do observations come in groups?</span>
-            <Select
-              label="Do observations come in groups? The grouping column"
-              value={groups ?? NONE}
-              options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
+              </thead>
+              <tbody>
+                <tr>
+                  <Td>Original data</Td>
+                  <Td num>{formatCount(loaded)}</Td>
+                </tr>
+                <tr>
+                  <Td>After Clean</Td>
+                  <Td num>{cleaned === null ? '' : formatCount(cleaned)}</Td>
+                </tr>
+                {lost.map(([variable, n]) => (
+                  <tr key={variable}>
+                    <Td>Lost to missing {variable}</Td>
+                    <Td num>{formatCount(n)}</Td>
+                  </tr>
+                ))}
+                {view && (
+                  <tr>
+                    <Td>In this model</Td>
+                    <Td num>{formatCount(view.n)}</Td>
+                  </tr>
+                )}
+              </tbody>
+            </Table>
+          </section>
+          <div className="stack">
+            <Question
+              label="Was the sample cut on anything?"
+              value={cut}
+              options={[
+                { value: 'none', label: 'Not cut' },
+                { value: 'x', label: 'On a regressor' },
+                { value: 'y', label: 'On the outcome' },
+                { value: 'unsure', label: unsure },
+              ]}
               onChange={(next) => {
-                saved.save({ answers: { groups: next === NONE ? null : next } });
+                saved.save({ answers: { cut: next } });
               }}
             />
+            <Question
+              label="Could rows be missing for a reason?"
+              value={missing}
+              options={[
+                { value: 'no', label: 'No' },
+                { value: 'yes', label: 'Yes' },
+                { value: 'unsure', label: unsure },
+              ]}
+              onChange={(next) => {
+                saved.save({ answers: { missing: next } });
+              }}
+            />
+            <div className="field">
+              <span className="field-label">Do observations come in groups?</span>
+              <Select
+                label="Do observations come in groups? The grouping column"
+                value={groups ?? NONE}
+                options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
+                onChange={(next) => {
+                  saved.save({ answers: { groups: next === NONE ? null : next } });
+                }}
+              />
+            </div>
           </div>
         </div>
+        {groups !== null && (
+          <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
+            {clustered
+              ? `This model already uses cluster-robust SEs by ${groups}.`
+              : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
+          </Notice>
+        )}
+        <Verdict saved={saved}>
+          {cut === 'y' ? (
+            <>
+              <b>Selection on the outcome:</b> the estimate is likely biased.
+            </>
+          ) : cut === 'x' ? (
+            <>
+              <b>Cut on a regressor:</b> fine if the variables it was cut on are in the model.
+            </>
+          ) : cut === 'none' ? (
+            <>
+              {missing === 'no' ? (
+                <>
+                  <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
+                </>
+              ) : missing === 'yes' ? (
+                <>
+                  <b>Not cut, as you answered,</b> but rows missing for a reason act like a cut on whatever drives them.
+                </>
+              ) : (
+                <b>Not cut, as you answered.</b>
+              )}{' '}
+              The data can’t test this, so it is your reasoning, not evidence from the data.
+            </>
+          ) : null}
+          {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
+        </Verdict>
       </div>
-      {groups !== null && (
-        <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
-          {clustered
-            ? `This model already uses cluster-robust SEs by ${groups}.`
-            : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
-        </Notice>
-      )}
-      <Verdict saved={saved}>
-        {cut === 'y' ? (
-          <>
-            <b>Selection on the outcome:</b> the estimate is likely biased.
-          </>
-        ) : cut === 'x' ? (
-          <>
-            <b>Cut on a regressor:</b> fine if the variables it was cut on are in the model.
-          </>
-        ) : cut === 'none' ? (
-          <>
-            {missing === 'no' ? (
-              <>
-                <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
-              </>
-            ) : missing === 'yes' ? (
-              <>
-                <b>Not cut, as you answered,</b> but rows missing for a reason act like a cut on whatever drives them.
-              </>
-            ) : (
-              <b>Not cut, as you answered.</b>
-            )}{' '}
-            The data can’t test this, so it is your reasoning, not evidence from the data.
-          </>
-        ) : null}
-        {cut !== 'none' && missing === 'yes' && ' Rows missing for a reason act like a cut on whatever drives them.'}
-      </Verdict>
     </>
   );
 }
