@@ -2,7 +2,7 @@
 // effect at a chosen value, each a row with its SE and interval. A withheld helper (it uses the variable of interest before the
 // look) shows nothing, not a placeholder (rule 5).
 import { Collapsible } from '@base-ui/react/collapsible';
-import type { HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
+import type { HelperRequest, HelperView, RunView } from '@ceteris/contracts';
 import { useId, useState, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { TextField } from '../../../ui/fields';
@@ -10,6 +10,8 @@ import { formatCount, formatPercent, formatValue } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
 import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
+import { listed } from './hypothesis';
+import { atMeans } from './mde';
 import { NoSeMark, describedBy, seCell, seIn } from './noSe';
 import { formats, type Precision } from './ResultsTable';
 import { Beta } from './tests';
@@ -26,6 +28,8 @@ export type HelpersProps = {
   seType: RunView['seType'];
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): each reads as its two groups compared, not one more of it. */
   binary: ReadonlySet<string>;
+  /** The variable of interest as an extra gap, when the engine found it to be one (RunView.gap). */
+  gap?: RunView['gap'];
   /** A term before its log (exper for lexper), which a 1 percent change is of; the term itself when it isn't a log. */
   level: (term: string) => string;
   /** Beyond 'display' (the expanded view, the exported report), every reading shows open. */
@@ -34,7 +38,8 @@ export type HelpersProps = {
   onAt?: (request: AtRequest, next: AtRequest) => void;
 };
 
-type WithCi = Extract<HelperView, { state: 'shown'; kind: 'logs' }>['effect'];
+/** What a row shows of a reading, a turning point's being all a combination's holds but its t and p. */
+type WithCi = Extract<HelperView, { state: 'shown'; kind: 'quadratic' }>['turningPoint'];
 
 // More readings than this wait behind a closed disclosure, so the table keeps its rows.
 const INLINE = 2;
@@ -61,9 +66,9 @@ function readAt(request: AtRequest, at: number | undefined): AtRequest {
 }
 
 /** A reading's row: its words, the figure with its SE and intervals or why there is none, and a field to read it elsewhere. */
-type Reading = { key: string; name: ReactNode; x: WithCi | NoSe; percent?: boolean; at?: ReactNode };
+type Reading = { key: string; name: ReactNode; x: WithCi; percent?: boolean; at?: ReactNode };
 
-export function Helpers({ helpers, seType, binary, level, precision = 'display', onAt }: HelpersProps) {
+export function Helpers({ helpers, seType, binary, gap, level, precision = 'display', onAt }: HelpersProps) {
   const id = useId();
   const f = formats(precision);
   const readings: Reading[] = [];
@@ -106,6 +111,19 @@ export function Helpers({ helpers, seType, binary, level, precision = 'display',
             With a square, the effect of <Name>{request.term}</Name> changes with <Name>{request.term}</Name>: it is <Beta term={request.term} /> + 2
             <Beta term={request.square} /> × <Name>{request.term}</Name>.{'sharePast' in view && ' Past the turning point the effect changes sign.'}
           </>
+        ),
+      });
+    }
+    if (view.kind === 'average') {
+      const at = atMeans(view.at, binary, f.value);
+      const effect = gap?.term === request.term ? `Gap ${gapBetween(gap.of)}, at ${stepOf(gap.at, true)}` : `Effect of ${effectOf}`;
+      const said = (text: string) => <Sentence text={text} names={[...names, ...Object.keys(view.at), ...(gap ? [gap.of, gap.at] : [])]} />;
+      readings.push({ key, name: said(`${effect}, ${at}`), x: view.effect });
+      if (view.effect.exact) readings.push({ key: `${key}:exact`, name: said(`${lead}, ${at}: exact % change`), x: view.effect.exact, percent: true });
+      teach.push({
+        key,
+        text: said(
+          `The effect of ${request.term} changes with ${listed(Object.keys(view.at))}, so it is read where each is at its average over the rows the model used. It is ${request.term}’s coefficient plus what every other term built from ${request.term} adds there, with a standard error of its own.`,
         ),
       });
     }

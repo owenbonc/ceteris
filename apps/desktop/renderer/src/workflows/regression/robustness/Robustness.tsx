@@ -17,7 +17,7 @@ import { Cut, Sentence } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { formats, listed, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, rowInputs, stillAsked, type Alternative } from './alternatives';
 import './robustness.css';
@@ -180,9 +180,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
-  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
-
   const focus = focusIn(project, thread, dataset, locked) ?? '';
+  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : [])), readBeyondCoefficient(project, dataset, locked, focus)) : null;
   const inputs = rowInputs(project, thread, dataset, locked, focus, main.coef);
   const { debatable, grouping } = inputs;
 

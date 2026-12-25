@@ -34,13 +34,13 @@ def estimate(frame, model, *, recipes=(), columns=None, **flags) -> dict:
     return engine.estimate(frame, model, recipes=list(recipes), columns=columns or {}, **flags)
 
 
-def detects(result: dict, value: float, unit: str, at: dict[str, float] | None = None) -> None:
-    """The result's minimum detectable effect is value in unit, to a relative 1e-8, held at the means at if given, and
-    carries the SE it was made from."""
-    mde = result["mde"]
+def detects(result: dict, se: float, unit: str, at: dict[str, float] | None = None) -> None:
+    """The result's minimum detectable effect is made from se, which it carries, and the two t quantiles at the result's
+    degrees of freedom, in unit, to a relative 1e-8, held at the means at if given."""
+    mde, points = result["mde"], (stats.t.ppf(0.975, result["df"]) + stats.t.ppf(0.8, result["df"])) * se
     assert (mde["unit"], sorted(mde.get("at", {}))) == (unit, sorted(at or {}))
-    close(mde["value"], value)
-    close(mde["se"], {"percent": np.log1p(value / 100) / 2.8, "perPercent": value * 100 / 2.8}.get(unit, value / 2.8))
+    close(mde["value"], {"percent": 100 * np.expm1(points), "perPercent": points / 100}.get(unit, points))
+    close(mde["se"], se)
     for name, mean in (at or {}).items():
         close(mde["at"][name], mean)
 
@@ -111,7 +111,7 @@ def test_every_number_matches_native_statsmodels_under_each_se_type(wage, se):
     assert result["f"]["df"] == [reference.df_model, reference.df_resid]
     assert result["f"]["robust"] is (se != "classical")
     assert "hc3" not in result["f"]
-    detects(result, 2.8 * reference.bse["marrfem"], "level")
+    detects(result, reference.bse["marrfem"], "level")
     json.dumps(result, allow_nan=False)
 
 
@@ -163,7 +163,7 @@ def test_in_a_small_sample_estimand_every_number_carries_the_hc3_column_and_the_
         close(coef["hc3"]["ci"], hc3.conf_int().loc[term(name)].tolist())
     close(result["f"]["hc3"]["statistic"], hc3.fvalue)
     close(result["f"]["hc3"]["p"], hc3.f_pvalue)
-    detects(result, 2.8 * hc3.bse["PC"], "level")
+    detects(result, hc3.bse["PC"], "level")
 
 
 def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_under_its_own_se(wooldridge_data):
@@ -181,14 +181,14 @@ def test_a_model_under_250_rows_in_an_estimand_that_isnt_small_sample_reads_unde
         rejects = bool(classical.pvalues[term(name)] < 0.05)
         assert coef["conclusion"] == {"significant": rejects, "borderline": False}
         assert coef["ownSignificant"] == rejects
-    detects(result, 2.8 * classical.bse["PC"], "level")
+    detects(result, classical.bse["PC"], "level")
 
 
 def test_a_small_sample_estimand_keeps_the_hc3_column_on_a_large_model(wage):
     result = estimate(wage, spec("HC1"), focus="marrfem", small_sample=True)
     hc3 = native(wage, "lwage", EXAMPLE_76, "HC3")
     close(coefs(result)["marrfem"]["hc3"]["se"], hc3.bse["marrfem"])
-    detects(result, 2.8 * hc3.bse["marrfem"], "level")
+    detects(result, hc3.bse["marrfem"], "level")
 
 
 def test_a_clustered_model_in_a_small_sample_estimand_has_no_hc3_column_and_its_mde_follows_the_cluster_se(
@@ -205,7 +205,7 @@ def test_a_clustered_model_in_a_small_sample_estimand_has_no_hc3_column_and_its_
         close(coef["p"], reference.pvalues[term(name)])
     assert "hc3" not in result["f"]
     close(result["f"]["stat"], reference.fvalue)
-    detects(result, 2.8 * reference.bse["educ"], "level")
+    detects(result, reference.bse["educ"], "level")
 
 
 def test_an_unclustered_model_in_the_same_small_sample_estimand_keeps_the_hc3_column_and_its_mde(wooldridge_data):
@@ -216,7 +216,7 @@ def test_an_unclustered_model_in_the_same_small_sample_estimand_keeps_the_hc3_co
         close(coef["hc3"]["se"], hc3.bse[term(name)])
         close(coef["hc3"]["p"], hc3.pvalues[term(name)])
     close(result["f"]["hc3"]["statistic"], hc3.fvalue)
-    detects(result, 2.8 * hc3.bse["educ"], "level")
+    detects(result, hc3.bse["educ"], "level")
 
 
 def test_each_coefficient_carries_its_conclusion_from_its_own_p_in_a_large_estimand(wage):
@@ -470,7 +470,7 @@ def test_a_product_of_two_0_1_variables_of_interest_is_the_extra_gap_in_the_outc
     result = estimate(frame, spec("HC1", MODEL_714), **of_interest, **logged)
     printed(coefs(result)["female_married"]["estimate"], "-.301")
     assert result["gap"] == {"term": "female_married", "of": "married", "at": "female"}
-    detects(result, 2.8 * native(frame, "lwage", MODEL_714, "HC1").bse["female_married"], "level")
+    detects(result, native(frame, "lwage", MODEL_714, "HC1").bse["female_married"], "level")
     # A loaded column with the same recipe reads the same.
     loaded = {"lwage": log_of("wage"), "female_married": {k: FEMALE_MARRIED[k] for k in ("kind", "inputs", "params")}}
     same = estimate(frame, spec("HC1", MODEL_714), **of_interest, columns=loaded)
@@ -501,7 +501,7 @@ def test_with_a_logged_outcome_the_mde_reads_as_a_percentage_of_it(wage1):
         wage1, spec("HC1", regressors), focus="educ", small_sample=False, columns={"lwage": log_of("wage")}
     )
     reference = native(wage1, "lwage", regressors, "HC1")
-    detects(result, 100 * np.expm1(2.8 * reference.bse["educ"]), "percent")
+    detects(result, reference.bse["educ"], "percent")
 
 
 def test_a_dummy_of_interest_with_a_logged_outcome_reads_as_a_percentage(wage1):
@@ -510,7 +510,7 @@ def test_a_dummy_of_interest_with_a_logged_outcome_reads_as_a_percentage(wage1):
         wage1, spec("HC1", regressors), focus="female", small_sample=False, columns={"lwage": log_of("wage")}
     )
     reference = native(wage1, "lwage", regressors, "HC1")
-    detects(result, 100 * np.expm1(2.8 * reference.bse["female"]), "percent")
+    detects(result, reference.bse["female"], "percent")
 
 
 def test_with_both_logged_the_mde_is_an_elasticity_and_with_only_x_logged_a_change_per_percent(wooldridge_data):
@@ -523,7 +523,7 @@ def test_with_both_logged_the_mde_is_an_elasticity_and_with_only_x_logged_a_chan
         small_sample=False,
         columns=logs,
     )
-    detects(both, 2.8 * native(ceo, "lsalary", ["lsales", "roe"], "HC1").bse["lsales"], "elasticity")
+    detects(both, native(ceo, "lsalary", ["lsales", "roe"], "HC1").bse["lsales"], "elasticity")
     level = estimate(
         ceo,
         {"outcome": "salary", "regressors": ["lsales", "roe"], "se": "HC1"},
@@ -531,7 +531,7 @@ def test_with_both_logged_the_mde_is_an_elasticity_and_with_only_x_logged_a_chan
         small_sample=False,
         columns=logs,
     )
-    detects(level, 2.8 * native(ceo, "salary", ["lsales", "roe"], "HC1").bse["lsales"] / 100, "perPercent")
+    detects(level, native(ceo, "salary", ["lsales", "roe"], "HC1").bse["lsales"], "perPercent")
 
 
 def test_a_log_built_in_model_reads_like_a_loaded_one(wooldridge_data):
@@ -545,7 +545,7 @@ def test_a_log_built_in_model_reads_like_a_loaded_one(wooldridge_data):
         recipes=built,
         columns={"lsalary": log_of("salary")},
     )
-    detects(result, 2.8 * native(ceo, "lsalary", ["logsales"], "HC1").bse["logsales"], "elasticity")
+    detects(result, native(ceo, "lsalary", ["logsales"], "HC1").bse["logsales"], "elasticity")
 
 
 def test_with_a_square_of_x_the_mde_is_of_the_marginal_effect_at_the_mean_of_x(wage1):
@@ -555,7 +555,7 @@ def test_with_a_square_of_x_the_mde_is_of_the_marginal_effect_at_the_mean_of_x(w
     reference = native(wage1, "lwage", regressors, "HC1")
     mean = wage1["exper"].mean()
     se = combined_se(reference, {"exper": 1, "expersq": 2 * mean})
-    detects(result, 100 * np.expm1(2.8 * se), "percent", {"exper": mean})
+    detects(result, se, "percent", {"exper": mean})
 
 
 def test_with_a_cube_too_the_marginal_effect_takes_both_powers(wage1):
@@ -577,7 +577,7 @@ def test_with_a_cube_too_the_marginal_effect_takes_both_powers(wage1):
     se = combined_se(
         native(frame, "wage", regressors, "HC1"), {"exper": 1, "expersq": 2 * mean, "expercu": 3 * mean**2}
     )
-    detects(result, 2.8 * se, "level", {"exper": mean})
+    detects(result, se, "level", {"exper": mean})
 
 
 def test_with_an_interaction_the_mde_is_at_the_mean_of_the_other_variable_over_the_estimation_sample(wage1):
@@ -597,7 +597,7 @@ def test_with_an_interaction_the_mde_is_at_the_mean_of_the_other_variable_over_t
     rows = frame.dropna(subset=["lwage"])
     mean = rows["female"].mean()
     se = combined_se(native(rows, "lwage", regressors, "HC1"), {"educ": 1, "educfem": mean})
-    detects(result, 100 * np.expm1(2.8 * se), "percent", {"female": mean})
+    detects(result, se, "percent", {"female": mean})
     assert mean != frame["female"].mean()
 
 
@@ -611,7 +611,7 @@ def test_in_a_small_sample_estimand_the_marginal_effects_mde_follows_hc3(wooldri
     mean = gpa["ACT"].mean()
     hc3 = combined_se(native(gpa, "colGPA", regressors, "HC3"), {"ACT": 1, "ACTsq": 2 * mean})
     hc1 = combined_se(native(gpa, "colGPA", regressors, "HC1"), {"ACT": 1, "ACTsq": 2 * mean})
-    detects(result, 2.8 * hc3, "level", {"ACT": mean})
+    detects(result, hc3, "level", {"ACT": mean})
     assert abs(hc3 - hc1) > 1e-4 * hc1
 
 
@@ -625,7 +625,7 @@ def test_a_clustered_models_marginal_effect_mde_follows_the_cluster_se_in_a_smal
     mean = panel["exper"].mean()
     detects(
         result,
-        100 * np.expm1(2.8 * combined_se(reference, {"exper": 1, "expersq": 2 * mean})),
+        combined_se(reference, {"exper": 1, "expersq": 2 * mean}),
         "percent",
         {"exper": mean},
     )
@@ -663,7 +663,7 @@ def test_with_a_square_and_an_interaction_the_effect_is_at_both_means_and_names_
     weights = {"educ": 1, "educfem": frame["female"].mean(), "educsq": 2 * frame["educ"].mean()}
     detects(
         result,
-        2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights),
+        combined_se(native(frame, "wage", regressors, "HC1"), weights),
         "level",
         {"educ": frame["educ"].mean(), "female": frame["female"].mean()},
     )
@@ -683,7 +683,7 @@ def test_an_interaction_with_a_term_built_from_x_enters_the_marginal_effect(wage
     weights = {"educ": 1, "educsq": 2 * educ, "sqfem": 2 * educ * female}
     detects(
         result,
-        2.8 * combined_se(native(frame, "wage", regressors, "HC1"), weights),
+        combined_se(native(frame, "wage", regressors, "HC1"), weights),
         "level",
         {"educ": educ, "female": female},
     )
@@ -700,7 +700,7 @@ def test_a_rescale_inside_an_interaction_carries_its_factor(wage1):
     result = estimate(frame, model, focus="educ", small_sample=False, recipes=built)
     mean = frame["female"].mean()
     se = combined_se(native(frame, "wage", regressors, "HC1"), {"educ": 1, "e10fem": 10 * mean})
-    detects(result, 2.8 * se, "level", {"female": mean})
+    detects(result, se, "level", {"female": mean})
 
 
 def test_a_recipe_built_from_itself_is_refused(wage1):
@@ -714,7 +714,7 @@ def test_a_recipe_built_from_itself_is_refused(wage1):
 
 def small_scale(rows: int = 400) -> pd.DataFrame:
     """A logged outcome on a variable of interest in [1e-6, 5e-6]: its SE is so large that the percentage
-    100(e^{2.8 SE} - 1) is beyond what a float holds."""
+    100(e^{m SE} - 1) is beyond what a float holds."""
     rng = np.random.default_rng(7)
     return pd.DataFrame(
         {"rate": rng.uniform(1e-6, 5e-6, rows), "z": rng.normal(size=rows), "lwage": rng.normal(size=rows)}
@@ -727,7 +727,7 @@ def test_a_detectable_percentage_too_large_for_a_number_reads_in_log_points_of_t
     result = estimate(frame, model, focus="rate", small_sample=False, columns={"lwage": log_of("wage")})
     reference = native(frame, "lwage", ["rate", "z"], "HC1")
     assert 2.8 * reference.bse["rate"] > np.log(np.finfo(float).max)
-    detects(result, 2.8 * reference.bse["rate"], "level")
+    detects(result, reference.bse["rate"], "level")
     # Told apart from an outcome in levels, whose unit is the same.
     assert result["mde"].get("percentTooLarge") is True
     assert "percentTooLarge" not in estimate(frame, model, focus="rate", small_sample=False)["mde"]

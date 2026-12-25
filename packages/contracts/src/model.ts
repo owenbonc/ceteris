@@ -173,6 +173,8 @@ export const helperRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('quadratic'), term: name, square: name, at: z.number().optional() }),
   // The effect of term at chosen values of by; at by's sample mean when absent.
   z.strictObject({ kind: z.literal('interaction'), term: name, by: name, interaction: name, at: z.array(z.number()).min(1).optional() }),
+  // term's effect with every variable the terms built from it hold at its sample mean: when no one square or product is all of them.
+  z.strictObject({ kind: z.literal('average'), term: name }),
 ]);
 export type HelperRequest = z.infer<typeof helperRequest>;
 
