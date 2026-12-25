@@ -14,14 +14,14 @@ from .contracts import BlockEffect, CleanBlock, HealthReport
 from .io import EXACT, cell, dates_of, iso_dates
 
 _MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "missing"}
-_LONG_WHOLE = re.compile(r"-?\d{16,40}")
+LONG_WHOLE = re.compile(r"-?\d{16,40}")
 _MISSING_CODES = [sign * (10**digits - 1) for digits in range(1, 7) for sign in (1, -1)]
 _CODE_MIN_ROWS = 2
 _CODE_TIMES_NEIGHBOURS = 5
 _NEIGHBOURS_EACH_SIDE = 5
 # A finding's rows sent for the card beside the list; its count says how many more there are.
 _ROWS_SHOWN = 100
-_BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
+BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
 _OPS: dict[str, Callable[[Any, Any], Any]] = {
     "==": operator.eq,
     "!=": operator.ne,
@@ -54,11 +54,10 @@ def _drop_missing(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataF
 
 
 def _filter(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, int]:
-    values, op = column(frame, params["column"]), params["op"]
-    value, dates = held(values, params["value"]), dates_of(values)
+    op = params["op"]
+    values, value = comparable(column(frame, params["column"]), params["value"])
     numeric = pd.api.types.is_numeric_dtype(values)
-    if dates is not None:
-        values, value = dates, iso_dates(params["value"]) if isinstance(params["value"], str) else pd.NaT
+    if pd.api.types.is_datetime64_any_dtype(values):
         if pd.isna(value):
             message = (
                 f"The filter compares {values.name}, which holds dates, with {params['value']!r}. Write the date as "
@@ -79,28 +78,43 @@ def _filter(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, 
 
 
 def _mark_missing(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, int]:
-    marked, changed = {}, 0
+    # Not assign: it can't take a column called self.
+    frame, changed = frame.copy(), 0
     for name in params["columns"]:
         values = column(frame, name)
-        # One by one: isin turns a list of whole numbers and fractions into doubles, which merge long whole numbers.
-        hit = pd.Series(False, index=values.index)
-        for value in params["values"]:
-            hit |= values == held(values, value)
-        changed += int(hit.sum())
-        marked[name] = _numbers_if_all(values.mask(hit))
-    return frame.assign(**marked), changed
+        frame[name] = without(values, params["values"])
+        changed += int((frame[name].isna() & values.notna()).sum())
+    return frame, changed
 
 
-def _numbers_if_all(values: pd.Series) -> pd.Series:
+def without(values: pd.Series, codes: list[Any]) -> pd.Series:
+    """The column with the codes missing; one of text left holding only numbers becomes a number column."""
+    # One by one: isin turns a list of whole numbers and fractions into doubles, which merge long whole numbers.
+    hit = pd.Series(False, index=values.index)
+    for code in codes:
+        hit |= values == held(values, code)
+    return numbers_if_all(values.mask(hit))
+
+
+def numbers_if_all(values: pd.Series) -> pd.Series:
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return values
     present = values.dropna()
-    if present.isin(_BOOLS).all():
-        return values.map(_BOOLS).astype(float)
+    if present.isin(BOOLS).all():
+        return values.map(BOOLS).astype(float)
     if pd.to_numeric(present, errors="coerce").isna().any():
         return values
     # to_numeric rounds the last digit of one value in ten; Python reads each as the file has it.
     return present.map(float).reindex(values.index)
+
+
+def comparable(values: pd.Series, value: Any) -> tuple[pd.Series, Any]:
+    """A column and a filter's value as the filter compares them: both as dates when the column holds only dates, with
+    NaT for a value that isn't one."""
+    dates = dates_of(values)
+    if dates is None:
+        return values, held(values, value)
+    return dates, iso_dates(value) if isinstance(value, str) else pd.NaT
 
 
 def held(values: pd.Series, value: Any) -> Any:
@@ -111,7 +125,7 @@ def held(values: pd.Series, value: Any) -> Any:
         date = iso_dates(value)
         return value if pd.isna(date) else date.tz_localize(None)
     if pd.api.types.is_numeric_dtype(values):
-        if _LONG_WHOLE.fullmatch(value) and abs(int(value)) > EXACT:
+        if LONG_WHOLE.fullmatch(value) and abs(int(value)) > EXACT:
             return int(value)
         if value in ("inf", "-inf"):
             return float(value)

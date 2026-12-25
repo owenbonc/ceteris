@@ -50,7 +50,7 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
     empty, header = _EMPTY[fmt]
     try:
         if fmt == "csv":
-            frame = _read_csv(data)
+            frame = read_csv(data)
         elif fmt in ("xlsx", "xls"):
             frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
         else:
@@ -71,11 +71,11 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
         raise EngineError("unreadable-file", f"{empty} has {header} but no rows.")
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
-        frame[name] = _unify(frame[name])
+        frame[name] = unify(frame[name])
     return Table(frame, descriptions)
 
 
-def _read_csv(data: bytes) -> pd.DataFrame:
+def read_csv(data: bytes) -> pd.DataFrame:
     def read(encoding: str) -> pd.DataFrame:
         # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
         # low_memory would type a long file's column piece by piece, leaving one value as both 5 and "5"; index_col
@@ -84,7 +84,7 @@ def _read_csv(data: bytes) -> pd.DataFrame:
             warnings.simplefilter("error", pd.errors.ParserWarning)
             return pd.read_csv(
                 BytesIO(data),
-                sep=_separator(data, encoding),
+                sep=separator_of(data, encoding),
                 encoding=encoding,
                 index_col=False,
                 keep_default_na=False,
@@ -102,21 +102,21 @@ def _read_csv(data: bytes) -> pd.DataFrame:
         return read("cp1252")
 
 
-def _separator(data: bytes, encoding: str) -> str:
+def separator_of(data: bytes, encoding: str) -> str:
     """The comma, semicolon or tab that splits the first two lines alike, else that splits both, else the comma."""
-    splits = {separator: _widths(data, encoding, separator) for separator in ",;\t"}
+    splits = {separator: widths(data, encoding, separator) for separator in ",;\t"}
     alike = [separator for separator, (header, row) in splits.items() if header == row > 1]
     both = [separator for separator, (header, row) in splits.items() if header > 1 and row > 1]
     return [*alike, *both, ","][0]
 
 
-def _widths(data: bytes, encoding: str, separator: str) -> tuple[int, int]:
+def widths(data: bytes, encoding: str, separator: str) -> tuple[int, int]:
     lines = csv.reader(TextIOWrapper(BytesIO(data), encoding, newline=""), delimiter=separator)
     try:
-        header, row = islice((len(line) for line in lines if any(line)), 2)
-    except csv.Error, ValueError:  # a cell past csv's limit, or fewer than two lines
-        return 0, 0
-    return header, row
+        first = list(islice((len(line) for line in lines if any(line)), 2))
+    except csv.Error:  # a cell past csv's own limit
+        first = []
+    return (first[0], first[1]) if len(first) == 2 else (0, 0)
 
 
 def _read_dta(data: bytes) -> tuple[pd.DataFrame, dict[str, str]]:
@@ -132,7 +132,7 @@ def _read_dta(data: bytes) -> tuple[pd.DataFrame, dict[str, str]]:
         return read(False)
 
 
-def _unify(column: pd.Series) -> pd.Series:
+def unify(column: pd.Series) -> pd.Series:
     """The column with labels as their values, true and false as 1 and 0, blanks missing, and any other mix as text."""
     if isinstance(column.dtype, pd.CategoricalDtype):
         column = column.astype(column.cat.categories.dtype)
@@ -140,14 +140,14 @@ def _unify(column: pd.Series) -> pd.Series:
         return column.astype(float if column.hasnans else int)
     if pd.api.types.is_string_dtype(column) or column.dtype == object:
         column = column.mask(column == "")
-    return column.map(_text, na_action="ignore").astype("str") if column.dtype == object else column
+    return column.map(as_text, na_action="ignore").astype("str") if column.dtype == object else column
 
 
-def _text(value: Any) -> str:
+def as_text(value: Any) -> str:
     """A workbook's cell as Excel's own CSV writes it, a date as year-month-day."""
     if isinstance(value, bool):
         return str(value).upper()
-    return cell(value).removesuffix("T00:00:00") if hasattr(value, "isoformat") else str(value)
+    return value.isoformat().removesuffix("T00:00:00") if hasattr(value, "isoformat") else str(value)
 
 
 def read_sample(name: SampleName) -> tuple[bytes, Table]:
@@ -460,10 +460,14 @@ def iso_dates(values: Any) -> Any:
 
 def dates_of(column: pd.Series) -> pd.Series | None:
     """A column that holds only dates, stored as dates or as text, as dates; None for any other."""
-    if _kind(column) != "date":
+    if pd.api.types.is_datetime64_any_dtype(column):
+        return iso_dates(column)
+    present = column.dropna()
+    # A few values settle most text columns at a fraction of the cost.
+    if pd.api.types.is_numeric_dtype(column) or present.empty or iso_dates(present.head(100)).isna().any():
         return None
     dates = iso_dates(column)
-    return dates if dates.notna().sum() == column.notna().sum() else None
+    return dates if dates.notna().sum() == len(present) else None
 
 
 def compare_rows(a: pd.DataFrame, b: pd.DataFrame) -> float | None:

@@ -19,12 +19,14 @@ def build_terms(frame: pd.DataFrame, recipes: list[TermRecipe]) -> tuple[pd.Data
     log of zero or negative values unless its recipe drops those rows. Never mutates the frame it is given.
     """
     warnings: list[str] = []
+    frame = frame.copy()
     for recipe in recipes:
         columns, notes = _BUILDS[recipe["kind"]](frame, recipe)
         for name in columns:
             if name in frame.columns:
                 raise EngineError("bad-request", f"There is already a column called {name}.")
-        frame = frame.assign(**columns)
+        for name, values in columns.items():
+            frame[name] = values
         warnings += notes
     return frame, warnings
 

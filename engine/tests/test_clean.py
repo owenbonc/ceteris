@@ -390,3 +390,9 @@ def test_true_and_false_left_once_a_text_code_is_marked_are_one_and_zero():
     frame = io_read("union\nTRUE\nFALSE\nNA\nTRUE\n")
     marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["union"], "values": ["NA"]})])
     assert marked["union"].dropna().tolist() == [1, 0, 1]
+
+
+def test_a_column_may_be_called_self():
+    frame = io_read("self,x\n1,2\n-99,3\n")
+    marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["self"], "values": [-99]})])
+    assert marked["self"].isna().tolist() == [False, True]

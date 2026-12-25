@@ -144,3 +144,8 @@ def test_a_dummy_s_group_is_matched_as_the_column_holds_it_not_as_the_app_writes
     params = {"dummies": [{"id": "d", "name": "big", "values": ["9007199254740993"]}], "base": [9007199254740992]}
     built, warnings = terms.build_terms(pd.DataFrame({"id": ids}), [recipe("dummies", "ids", ["id"], params)])
     assert (built["big"].tolist(), warnings) == ([1, 0, 1], [])
+
+
+def test_a_term_may_be_called_self():
+    built, _ = terms.build_terms(pd.DataFrame({"x": [1.0, 2.0]}), [recipe("power", "self", ["x"], {"power": 2})])
+    assert built["self"].tolist() == [1, 4]
