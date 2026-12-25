@@ -3,7 +3,7 @@
 // can't give one.
 import type { Estimand, HelperRequest, HelperView, NoSe, RunView } from '@ceteris/contracts';
 import { formatPercentage, formatValue } from '../../../ui/format';
-import { atText, decidingP, gapBetween, perPercent, perStep, type ShownCoef } from '../shared';
+import { atText, decidingP, gapBetween, listed, perPercent, perStep, type ShownCoef } from '../shared';
 
 type Sign = NonNullable<Estimand['expected']>['sign'];
 type ShownHelper = Extract<HelperView, { state: 'shown' }>;
@@ -55,6 +55,8 @@ export type Size = {
   binary: boolean;
   /** The variable of interest as an extra gap, when the engine found it to be one (RunView.gap). */
   gap?: RunView['gap'];
+  /** The variables that are 0 where the coefficient itself is the effect, when no helper reads all of it (readWhereZero). */
+  zero: string[];
 };
 
 // A square or an interaction changes the effect with x, so its own helper reads it before a log reading of one unit.
@@ -84,18 +86,19 @@ export function percentTooLarge(helpers: Size['helpers'], focus: string): boolea
  * married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal": the size of the effect in
  * plain units, before its significance (5.7, section 10).
  */
-export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binary, gap }: Size): string {
+export function sizeOf({ coef, helpers, focus, outcome, level, focusLevel, binary, gap, zero }: Size): string {
   const helper = leading(helpers, focus);
   // A gap between groups says what is held fixed; an interaction's line names the values it is read at instead.
   const one = perStep(focus, binary);
-  const held = binary ? `${one}, other things equal` : one;
+  const whereZero = zero.length > 0 ? ` at ${listed(zero.map((name) => `${name} = 0`))}` : '';
+  const held = whereZero ? `${one}${whereZero}` : binary ? `${one}, other things equal` : one;
   if (gap) {
     const extra = (estimate: number) =>
       `${estimate === 0 ? 'no different' : `${formatValue(Math.abs(estimate))} ${outcome} ${estimate < 0 ? 'lower' : 'higher'}`} at ${gap.at} = 1 than at ${gap.at} = 0`;
     const sizes =
       helper?.view.kind === 'interaction' && helper.request.kind === 'interaction'
         ? atEach(helper.view.effects, helper.request, (e) => extra(e.estimate))
-        : `${extra(coef.estimate)}, other things equal`;
+        : `${extra(coef.estimate)}${whereZero && `,${whereZero}`}, other things equal`;
     return `The gap ${gapBetween(gap.of)} is ${sizes}`;
   }
   if (!helper) return `${signed(coef.estimate)} ${outcome} ${held}`;

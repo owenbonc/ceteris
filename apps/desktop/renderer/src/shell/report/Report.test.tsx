@@ -2,7 +2,7 @@
 // History, Compare and the Report over the real store and bridge, with the engine's far side faked: rule 5 in each of
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
-import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
+import { channels, type Channel, type ModelSpec, type Project, type Thread } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { EngineFailure } from '@ceteris/engine-bridge';
@@ -954,6 +954,10 @@ describe('Report', () => {
     await report(second);
     expect(page()).toContain('Exploratory: set after seeing the result of “Does schooling raise wages?”');
     expect(screen.getByText('2 estimands: 1 planned, 1 exploratory')).toBeTruthy();
+    cleanup();
+    await store.actions.editEstimand(threadId, { ...(project().threads[0]?.estimand as Thread['estimand']), text: '' });
+    await report(second);
+    expect(page()).toContain('Exploratory: set after seeing the result of “No question yet”');
   });
 
   test('the report opens with the project context and the estimand’s expected sign and reading', async () => {
@@ -1029,6 +1033,15 @@ describe('the Export submenu', () => {
     expect(saved[1]?.content).toContain('Does experience raise wages?');
     for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);
     expect(saved[2]?.content).toBe('# analysis\n');
+  });
+
+  test('an estimand with no question yet has a heading of its own in the combined report', async () => {
+    const threadId = await ready();
+    await store.actions.newEstimand('', hash);
+    await exportAs('projectReport', session(), threadId);
+    const file = new DOMParser().parseFromString(saved[0]?.content ?? '', 'text/html');
+    expect([...file.querySelectorAll('main.display h2')].map((h) => h.textContent)).toEqual(['Does schooling raise wages?', 'No question yet']);
+    expect([...file.querySelectorAll('p, h2')].filter((p) => p.textContent === '')).toEqual([]);
   });
 
   test('this estimand’s report needs an open estimand', async () => {

@@ -101,6 +101,7 @@ import csv
 import json
 import platform
 import re
+import sys
 import warnings
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
@@ -136,6 +137,10 @@ for library, version in PINNED.items():
             "slightly.",
             stacklevel=1,
         )
+
+# On Windows a file or a pipe takes only the system's own letters, and a name can hold any.
+if isinstance(sys.stdout, TextIOWrapper):
+    sys.stdout.reconfigure(errors="backslashreplace")
 
 DATA = Path(__file__).resolve().parent / "data"
 # Every run's results by run id, as results.json holds them except that each test is its result alone, in the order

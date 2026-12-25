@@ -519,6 +519,25 @@ describe('Helpers', () => {
       </TipProvider>,
     );
 
+  test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {
+    const isolated = () => [...document.querySelectorAll('bdi')].map((name) => name.textContent);
+    const view: HelperItem['view'] = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: -0.077, estimate: 0.54, ...ci }] };
+    const { container, unmount } = shownHelpers([{ request: { kind: 'interaction', term: 'educ', by: 'عمر', interaction: 'educ_age' }, view }]);
+    expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
+    expect(isolated()).toEqual(['عمر']);
+    unmount();
+    shownHelpers([{ request: { kind: 'logs', term: 'لوغ' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.01, ...ci } } }], { level: () => 'عمر' });
+    expect(isolated()).toEqual(['عمر']);
+    cleanup();
+    shownHelpers([{ request: { kind: 'gap', term: 'fm' }, view: { state: 'shown', kind: 'gap', of: 'متزوج', at: 'أنثى', effect: { estimate: 0.3, ...ci } } }]);
+    expect(isolated()).toEqual(['متزوج', 'متزوج', 'أنثى', 'أنثى']);
+    cleanup();
+    const test: TestView = { state: 'shown', test: 'linear', statistic: 2.1, p: 0.04, df: [90], reading: 'عمر is different from -2.', conclusion: { significant: true, borderline: false } };
+    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} seLabel="HC1" binary={new Set()} />);
+    expect(screen.getByRole('listitem').textContent).toContain('Is عمر different from −2?');
+    expect(isolated()).toEqual(['عمر', 'عمر', 'عمر']);
+  });
+
   test('two readings show inline as rows of the results table’s columns, the exact change its own row', () => {
     shownHelpers([logs('exper')]);
     expect(rowsOf(document.body)).toEqual([

@@ -30,6 +30,7 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
     level: 'wage',
     focusLevel: 'educ',
     binary: false,
+    zero: [],
   });
 
 describe('the reading on Result (5.7, rule 10)', () => {
@@ -141,7 +142,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('a 0/1 variable of interest compares its two groups, other things equal, never one more of it (5.7)', () => {
     const female = (helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', focusLevel: 'female', binary: true });
+      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', focusLevel: 'female', binary: true, zero: [] });
     expect(female([])).toBe('−0.297 lwage for female = 1 against female = 0, other things equal');
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...ci }, exact: { estimate: -25.67, ...ci } };
     expect(female([{ request: { kind: 'logs', term: 'female' }, view: logs }])).toBe('−25.67% wage for female = 1 against female = 0, other things equal');
@@ -161,6 +162,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
         focusLevel: 'female_married',
         binary: true,
         gap: { term: 'female_married', of: 'married', at: 'female' },
+        zero: [],
       });
     expect(fm(-0.3006)).toBe('The gap between married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal');
     expect(fm(0.1234)).toBe('The gap between married = 1 and married = 0 is 0.123 lwage higher at female = 1 than at female = 0, other things equal');
@@ -169,6 +171,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const request: HelperRequest = { kind: 'interaction', term: 'female_married', by: 'educ', interaction: 'fm_educ' };
     const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...ci }] };
     expect(fm(-0.9, [{ request, view }])).toBe('The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0 at educ = 12.563 (its mean)');
+  });
+
+  test('with more than one term built from the variable of interest, the size is its coefficient, where the rest are 0', () => {
+    const read = (focus: string, binary: boolean, zero: string[], gap?: Parameters<typeof sizeOf>[0]['gap']) =>
+      sizeOf({ coef: { ...coef(0.083, 0.0001, significant), term: focus }, helpers: [], focus, outcome: 'lwage', level: 'wage', focusLevel: focus, binary, gap, zero });
+    expect(read('educ', false, ['exper', 'female'])).toBe('+0.083 lwage per one more educ at exper = 0 and female = 0');
+    expect(read('female', true, ['educ', 'exper'])).toBe('+0.083 lwage for female = 1 against female = 0 at educ = 0 and exper = 0');
+    expect(read('fm', true, ['educ', 'exper'], { term: 'fm', of: 'married', at: 'female' })).toBe(
+      'The gap between married = 1 and married = 0 is 0.083 lwage higher at female = 1 than at female = 0, at educ = 0 and exper = 0, other things equal',
+    );
   });
 
   test('an estimate of exactly 0 reads with no sign before it, and is found zero', () => {
@@ -196,7 +208,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
   test('with a logged outcome and no exact percentage from the engine, the reading is in log points of the outcome, as the detectable effect is (5.7)', () => {
     // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
     const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false });
+      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false, zero: [] });
     const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, ci: [-10369876.034334552, 5897516.806649717] } };
     expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
     const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, ci: [-106156.55324985788, 56849.29355481068] as [number, number] };
@@ -239,7 +251,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('with only the variable of interest logged a square or an interaction reads per 1% more of its level, as Check does (5.5)', () => {
     const lexper = (request: HelperRequest, view: HelperView) =>
-      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', binary: false });
+      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', binary: false, zero: [] });
     const marginal = { estimate: 0.01008, ...ci };
     const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'level-log', at: 2.6, marginal, turningPoint: { estimate: 3, ...ci }, sharePast: 0 };
     expect(lexper({ kind: 'quadratic', term: 'lexper', square: 'lexpersq' }, square)).toBe('+0.010 wage per 1% more exper at lexper = 2.600 (its mean)');
@@ -258,6 +270,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
         level: 'wage',
         focusLevel,
         binary: false,
+        zero: [],
       });
     expect(read('level-log', 'exper')).toBe('+0.012 wage per 1% more exper');
     expect(read('log-log', 'exper')).toBe('+0.01% wage per 1% more exper');
