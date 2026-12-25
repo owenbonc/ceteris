@@ -950,7 +950,7 @@ export const actions = {
           await save(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
           return true;
         });
-        if (!landed || session !== sessions) return null;
+        if (!landed) return null;
       }
       actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;

@@ -1128,6 +1128,13 @@ describe('robustness rows', () => {
     main.writesFail(null);
     await store.actions.renameProject('Saved');
     expect(store.useFailure()).toBeNull();
+
+    const release = main.hold('project:appendLog', () => true);
+    const unlogged = expect(store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC2' }, true)).rejects.toThrow('nothing was changed');
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'run', spec: { se: 'HC2' } }]); });
+    release(new Error('disk full'));
+    await unlogged;
+    expect(session().project.runs.some((r) => r.spec.se === 'HC2')).toBe(false);
   });
 
   it('refuses an alternative when the locked run’s snapshots are missing, rather than estimating on an empty pipeline', async () => {
@@ -1211,6 +1218,20 @@ describe('log first', () => {
     resolve(undefined);
     expect(await renaming).toBe('The project was closed before this finished, so nothing was changed.');
     expect(session()).toEqual(before);
+  });
+
+  it('a dataset added while its project is closing for another goes into neither (5.11)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    await store.actions.saveProject(false);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'exportPython', () => promise);
+    const starting = store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const adding = expect(store.actions.addDataset(wage1)).resolves.toBeNull();
+    await vi.waitFor(() => { expect(engine.of('loadDataset')).toHaveLength(1); });
+    resolve(undefined);
+    await Promise.all([starting, adding]);
+    expect(session().project.datasets).toEqual([]);
+    expect(main.sent('project:addData')).toEqual([]);
   });
 
   it('a dataset whose bytes are still being kept when another project opens lands in the one it was added to, and moves nothing in the other (5.11)', async () => {
@@ -3100,18 +3121,23 @@ describe('on main’s own project handlers', () => {
     expect(session().project).toMatchObject({ id: project.id, name: 'Wages' });
   });
 
-  it('a dataset still being added when Save As is pressed is in the new file with its data', async () => {
+  it.each([
+    ['still being added when Save As is pressed', 'project:addData'],
+    ['added while Save As is being written', 'project:save'],
+  ] as const)('a dataset %s is in the new file with its data', async (_, slow) => {
     await store.actions.start({ question, dataset: null, groupId: null });
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(userData, 'first.ctrs') });
     await store.actions.saveProject(false);
     const slowly = vi.fn(() => new Promise((resolve) => setTimeout(resolve, 100)));
-    before = (channel) => (channel === 'project:addData' ? slowly() : Promise.resolve());
-    const adding = expect(store.actions.addDataset(wage1)).resolves.toBe(file);
-    await vi.waitFor(() => { expect(slowly).toHaveBeenCalled(); });
+    before = (channel) => (channel === slow ? slowly() : Promise.resolve());
     const again = path.join(userData, 'again.ctrs');
     dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: again });
-    await store.actions.saveProject(true);
-    await adding;
+    const add = () => expect(store.actions.addDataset(wage1)).resolves.toBe(file);
+    const saveAs = () => expect(store.actions.saveProject(true)).resolves.toBeUndefined();
+    const [first, second] = slow === 'project:addData' ? [add, saveAs] : [saveAs, add];
+    const begun = first();
+    await vi.waitFor(() => { expect(slowly).toHaveBeenCalled(); });
+    await Promise.all([begun, second()]);
     await expect(store.actions.closeProject()).resolves.toBeUndefined();
     const saved = unzipSync(await readFile(again));
     expect(Object.keys(saved).some((name) => name.includes(file))).toBe(true);
