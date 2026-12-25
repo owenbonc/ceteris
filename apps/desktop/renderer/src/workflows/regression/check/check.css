@@ -195,6 +195,13 @@
   flex: 0 999 auto;
   min-height: 0;
 }
+/* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
+.peek-main > .shrink:has(~ .shrink) {
+  min-height: calc-size(max-content, min(size, 9rem));
+}
+.peek-main > .shrink ~ .shrink {
+  flex-shrink: 1;
+}
 .shrink {
   display: flex;
   flex-direction: column;
@@ -298,6 +305,7 @@
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
 .check-mlr5 {
   min-height: calc-size(max-content, min(size, 18rem));
+  grid-template-columns: minmax(0, 6fr) minmax(0, 7fr);
   grid-template-rows: minmax(0, 1fr);
 }
 /* Stacked, the floor holds the tests too. */
@@ -306,6 +314,10 @@
   min-height: calc-size(max-content, min(size, 32rem));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+}
+/* Three SE types fit the panel's half in a window 1,024 px wide (5.6). */
+.check-peek .check-mlr5 :is(th, td):not(:first-child) {
+  padding-inline: var(--space-1);
 }
 /* "constant" stays whole beside the markers; a longer name still breaks. */
 .check-mlr5 td:first-child {

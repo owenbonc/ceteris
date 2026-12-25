@@ -418,3 +418,65 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
     expect.soft(Math.max(...(await leave.evaluateAll((all: { offsetWidth: number }[]) => all.map((el) => el.offsetWidth))))).toBeLessThan(400);
   });
 });
+
+test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR.3 keeps both its tables in view without scrolling as a whole', async () => {
+  await openResult(await seed('check', 'HC1', 200));
+  await step('Check').click();
+  const card = (name: string) => page.locator('.check-item').filter({ hasText: name });
+  await expect(card('MLR.6 Normality').getByRole('img').first()).not.toHaveAccessibleName('Not checked', { timeout: 60_000 });
+  type Box = { scrollWidth: number; clientWidth: number; scrollHeight: number; clientHeight: number };
+  const over = (selector: string, side: 'Width' | 'Height') => page.locator(selector).evaluateAll((all: Box[], s) => all.map((el) => el[`scroll${s}`] - el[`client${s}`]), side);
+  const rowsShown = () =>
+    page.evaluate<number[][]>(`[...document.querySelectorAll('.check-peek .scroll-rows')].map((box) => {
+      const port = box.getBoundingClientRect();
+      const top = box.querySelector('thead').getBoundingClientRect().bottom;
+      const rows = [...box.querySelectorAll('tbody tr')].map((tr) => tr.getBoundingClientRect());
+      const cut = rows.filter((r) => (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1));
+      return [rows.filter((r) => r.top >= top - 1 && r.bottom <= port.bottom + 1).length, cut.length];
+    })`);
+  for (const view of ['concise', 'detailed']) {
+    if (view === 'detailed') await detailed();
+    for (const [name, tables] of [['MLR.5 Homo', 1], ['MLR.3 No perfect', 2]] as const) {
+      await card(name).click();
+      await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(tables);
+      // From the smallest up, as a window is enlarged, and back.
+      for (const [width, height] of [[1024, 640], [1024, 700], [1280, 800], [1024, 640]] as const) {
+        await size(width, height);
+        const where = `${name}, ${view}, at ${String(width)} × ${String(height)}`;
+        expect.soft(await over('.check-peek .scroll-rows', 'Width'), where).toEqual(Array(tables).fill(0));
+        expect.soft((await over('.peek-main', 'Height'))[0], where).toBeLessThanOrEqual(1);
+        for (const [whole, cut] of await rowsShown()) {
+          expect.soft(whole, `${where}: whole rows`).toBeGreaterThan(0);
+          expect.soft(cut, `${where}: rows cut`).toBe(0);
+        }
+      }
+      await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+  }
+});
+
+test('several rows the engine refuses never squeeze Robustness’s table', async () => {
+  const file = await seed('refused', 'HC1', 200);
+  await page.evaluate(() => {
+    type Message = { id: string; type?: string; payload?: { spec?: { se: string; excludeRows?: number[] } } };
+    const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: Message) => void } } };
+    const post = scope.Worker.prototype.postMessage;
+    scope.Worker.prototype.postMessage = function (this: { onmessage: (event: { data: string }) => void }, message) {
+      const spec = message.payload?.spec;
+      if (message.type !== 'estimate' || !spec || (spec.se === 'HC1' && !spec.excludeRows)) { post.call(this as never, message); return; }
+      const error = { kind: 'bad-request', message: 'The engine ran out of memory while it estimated this model. Close other projects and try again.' };
+      setTimeout(() => { this.onmessage({ data: JSON.stringify({ id: message.id, ok: false, error }) }); });
+    };
+  });
+  await openResult(file);
+  await step('Robustness').click();
+  await expect(page.locator('.rob-refused')).toHaveCount(4, { timeout: 60_000 });
+  for (const [width, height] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(width, height);
+    const hidden = await page.locator('.rob-scroll').evaluate((el: { clientHeight: number; scrollHeight: number }) => el.scrollHeight - el.clientHeight);
+    expect.soft(hidden, `at ${String(width)} × ${String(height)}`).toBeLessThanOrEqual(0);
+    await page.locator('.rob-foot').scrollIntoViewIfNeeded();
+    await expect(page.locator('.rob-foot')).toBeInViewport({ ratio: 1 });
+  }
+});

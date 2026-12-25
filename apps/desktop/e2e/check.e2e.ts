@@ -391,7 +391,12 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
     expect(await rowsCut(scrolls.first())).toBe(0);
     await scrolls.first().focus();
     await expect(scrolls.first()).toBeFocused();
-    // Up and down move between cards (5.6), so the table pages with Page Down, End and Home.
+    // While the table has focus the arrow keys scroll it, by whole rows, and the card stays (5.6).
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(400);
+    expect(await scrolls.first().evaluate((box: { scrollTop: number }) => box.scrollTop)).toBeGreaterThan(0);
+    expect(await rowsCut(scrolls.first())).toBe(0);
+    await expect(peekTitle()).toContainText('MLR.3');
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('PageDown');
       await page.waitForTimeout(400);
@@ -514,7 +519,7 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await page.keyboard.press('Escape');
     await expect(page.locator('.xcard')).toHaveCount(0);
     // Focus is back on Expand, which shows its tooltip; the next press closes the panel all the same.
-    await expect(page.locator('.tip')).toHaveText('Expand');
+    await expect(page.locator('.tip')).toHaveText('Expand MLR.5 Homoskedasticity');
     await page.keyboard.press('Escape');
     await expect(peek()).toHaveCount(0);
   }
