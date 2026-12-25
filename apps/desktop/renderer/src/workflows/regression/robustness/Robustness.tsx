@@ -88,7 +88,7 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
     }
     filling.delete(lockedId);
   })();
-  if (left.length > 0) filling.set(lockedId, { rows: left, work });
+  filling.set(lockedId, { rows: left, work });
   return work;
 }
 

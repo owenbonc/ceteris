@@ -539,6 +539,32 @@ describe('Robustness', () => {
     expect(refusals()).toEqual(['SE', 'Without 2 influential points']);
   });
 
+  test('a refused HC3 row has its line, which goes once the small-sample rule prints HC3 in its own columns (5.8, rule 10)', async () => {
+    state.refuses = (spec) => spec.se === 'HC3';
+    const { threadId } = await locked();
+    const step = await filled(threadId, 4);
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: HC3' });
+    expect(retry()).toBeTruthy();
+    step.unmount();
+    state.n = 187;
+    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'tenure'] });
+    await filled(threadId, 4);
+    expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
+    expect(retry()).toBeNull();
+  });
+
+  test('a row refused before the project closed is tried again once it reopens', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId } = await locked();
+    const step = await filled(threadId, 4);
+    expect(refusals()).toHaveLength(1);
+    step.unmount();
+    state.refuses = () => false;
+    await reopen(kit.store.actions.closeProject());
+    await filled(threadId, 5);
+    expect(refusals()).toEqual([]);
+  });
+
   test.each(['a row the app fills in', 'a run from History'])('Retry of %s keeps keyboard focus in the table’s card as its line goes (5.8)', async (which) => {
     const { threadId } = await locked();
     if (which === 'a run from History') await filled(threadId, 5);

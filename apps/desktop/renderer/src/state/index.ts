@@ -305,6 +305,19 @@ function persist<C extends domain.Change>(change: (project: Project) => C, opene
   });
 }
 
+/**
+ * Opens the estimand made. One that is in the project though its save failed opens too, the failure said over it: left
+ * where they were, the user would make it a second time (5.11).
+ */
+async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<void> {
+  const held = () => state.session?.project.threads.some((t) => t.id === threadId) ?? false;
+  await made.catch((error: unknown) => {
+    if (!held()) throw error;
+    actions.fail(error);
+  });
+  if (held()) actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+}
+
 /** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
 function stillOpen(session: number): void {
   if (session !== sessions) throw new Error('The project was closed before this finished, so nothing was changed.');
@@ -520,7 +533,7 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** The project as it was when a failed quit said what quitting again would leave behind; null once a save goes through. */
+/** The project as it was when a failed quit said what quitting again would leave behind; null once those words no longer hold. */
 let warned: Project | null = null;
 
 const lostWarning = (lost: number) => {
@@ -564,6 +577,7 @@ async function close(): Promise<void> {
     await trying(SAVING, () => api().invoke('project:write', { project })).catch((error: unknown) => {
       throw unsaved(error);
     });
+    if (unwritten) warned = null;
     unwritten = false;
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
@@ -592,6 +606,7 @@ async function quit(): Promise<void> {
     quitting = 'closing';
     const timer = setTimeout(() => {
       quitting = 'stalled';
+      warned = null;
       actions.fail(new Error(stillWaiting()));
     }, QUIT_WAIT_MS);
     try {
@@ -600,6 +615,8 @@ async function quit(): Promise<void> {
       await queued(() => Promise.resolve());
       await close();
     } catch (error) {
+      // An edit made while the close was under way is queued behind it, and has to land before the app can leave it.
+      await queued(() => Promise.resolve());
       const { project } = current();
       if (warned !== project) {
         warned = project;
@@ -677,6 +694,10 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
       if (!text) return save(added);
       const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
       return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+    }).catch((error: unknown) => {
+      // Started though its save failed: it opens, or the composer would start it a second time.
+      if (!state.session?.log.length) throw error;
+      actions.fail(error);
     });
     actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
@@ -922,9 +943,14 @@ export const actions = {
           project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
         ).finally(() => adding.delete(added));
         if (session !== sessions) return null;
-        await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-        if (session !== sessions) return null;
-        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
+        // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
+        const landed = await queued(async () => {
+          if (session !== sessions) return false;
+          await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes });
+          await save(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
+          return true;
+        });
+        if (!landed || session !== sessions) return null;
       }
       actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;
@@ -987,15 +1013,13 @@ export const actions = {
 
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
-    await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));
-    actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+    await opensEstimand(threadId, persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() })));
   },
 
   /** Copies the estimand onto another dataset by variable name; its page asks for any the dataset lacks (5.4). */
   async askOnAnotherDataset(threadId: string, dataset: string): Promise<void> {
     const copy = newId();
-    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId }));
-    actions.navigate({ screen: 'estimand', threadId: copy, step: 'estimand' });
+    await opensEstimand(copy, persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId })));
   },
 
   async pickDataset(threadId: string, dataset: string): Promise<void> {
@@ -1008,17 +1032,17 @@ export const actions = {
    * own expected sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
    */
   async editEstimand(threadId: string, change: Partial<Estimand> | ((now: Estimand) => Partial<Estimand>)): Promise<void> {
-    const { opens } = await persist((latest) => {
+    const fresh = newId();
+    const edited = persist((latest) => {
       const { estimand: before, dataset } = domain.threadOf(latest, threadId);
       const estimand = { ...before, ...(typeof change === 'function' ? change(before) : change) };
       const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
-      if (!domain.estimated(latest, threadId) || same) return { ...domain.editEstimand(latest, { threadId, estimand, now: now() }), opens: null };
-      const fresh = newId();
+      if (!domain.estimated(latest, threadId) || same) return domain.editEstimand(latest, { threadId, estimand, now: now() });
       const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
       const filled = domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null }, now: now() });
-      return { project: filled.project, entries: [...created.entries, ...filled.entries], opens: fresh };
+      return { project: filled.project, entries: [...created.entries, ...filled.entries] };
     });
-    if (opens !== null) actions.navigate({ screen: 'estimand', threadId: opens, step: 'estimand' });
+    await opensEstimand(fresh, edited);
   },
 
   /** Opens the step a Next button leads to, adding it to the sidebar's reached steps (4.2). */
@@ -1097,7 +1121,13 @@ export const actions = {
     await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
     const added = await persist((latest) =>
       stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
-    );
+    ).catch((error: unknown) => {
+      // In the project though its save failed, the run is still a row to add.
+      const run = state.session?.project.runs.find((r) => r.id === fresh.id);
+      if (!run) throw error;
+      actions.fail(error);
+      return { run };
+    });
     return added.run;
   },
 
