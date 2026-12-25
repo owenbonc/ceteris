@@ -5,12 +5,12 @@ export { EstimatorChip, estimatorLabel, type PanelChoice } from './EstimatorChip
 export { DataChanged } from './DataChanged';
 export { CoefTable, Num, ResultsTable, formats, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
-export { Division, FirstStageCard, ReducedFormCard, Weak } from './Stages';
+export { Division, FirstStage, FirstStageCard, ReducedForm, ReducedFormCard, Weak, stageTitle } from './Stages';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { atDummyValues, helperRequests } from './helperRequests';
 export { NoSeMark, noSeReasons, seCell, seIn, termLabel } from './noSe';
 export { levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
 export { ASKS, NO_TEXTBOOK, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
-export { equationLine, judgingHc3, robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
+export { equationLine, judgingHc3, namesOf, robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
 export { useHidden, useRunTests } from './hooks';

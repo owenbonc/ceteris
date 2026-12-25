@@ -1,5 +1,6 @@
 // What Check's cards store, read for the steps after it, so none of them reads the answers' shape itself.
-import { variableRef, type CardState, type Estimator, type VariableRef } from '@ceteris/contracts';
+import { variableRef, type CardState, type Dataset, type Estimator, type Run, type VariableRef } from '@ceteris/contracts';
+import { refOf, sameRef } from '@ceteris/project';
 import { z } from 'zod';
 
 const answersOf = (cards: CardState[], id: string): CardState['answers'] => cards.find((c) => c.card === id)?.answers ?? {};
@@ -29,6 +30,28 @@ export function instrumentAnswers(cards: CardState[]): InstrumentAnswer[] {
   const parsed = z.array(instrumentAnswer).safeParse(answersOf(cards, 'iv4').instruments);
   return parsed.success ? parsed.data : [];
 }
+
+type Named = { name: string; ref: VariableRef };
+/** The run's instruments and the regressor they stand in for, under the run's names. */
+export type IvModel = { endogenous: Named; instruments: Named[] };
+
+/** null for a model without instruments. frame: the dataset as the run read it. */
+export function ivModel({ spec: { estimator } }: Run, frame: Pick<Dataset, 'meta' | 'clean' | 'terms'>): IvModel | null {
+  const named = (name: string): Named => ({ name, ref: refOf(name, frame.meta.columns, frame.clean, frame.terms) ?? { column: name } });
+  return estimator.kind === '2sls' ? { endogenous: named(estimator.endogenous), instruments: estimator.instruments.map(named) } : null;
+}
+
+export const answerFor = ({ endogenous }: IvModel, { ref }: Named) => (a: InstrumentAnswer) => sameRef(a.instrument, ref) && sameRef(a.endogenous, endogenous.ref);
+
+/** The 2SLS.4 card's answers for the model's instruments, in their order; one not answered yet holds none. */
+export const answersFor = (cards: CardState[], model: IvModel): InstrumentAnswer[] =>
+  model.instruments.map((i) => instrumentAnswers(cards).find(answerFor(model, i)) ?? { instrument: i.ref, endogenous: model.endogenous.ref, reasoned: false });
+
+/** The card's two questions of each instrument, by the answer each is kept as. */
+export const INSTRUMENT_QUESTIONS = {
+  only: (instrument: string, outcome: string, endogenous: string) => `Does ${instrument} affect ${outcome} only through ${endogenous}?`,
+  unrelated: (instrument: string) => `Is ${instrument} unrelated to what the model leaves out, such as ability?`,
+};
 
 /** Those marked in the card the model's estimator asks: fixed and random effects have their own (P2.2). 2SLS asks none, so what was answered under OLS stands. */
 export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, estimator === 'fe' || estimator === 're' ? 'fe4-bad' : 'mlr4-bad'));

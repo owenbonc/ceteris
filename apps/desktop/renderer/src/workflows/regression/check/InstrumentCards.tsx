@@ -1,7 +1,6 @@
 // A 2SLS model's own cards (P2.3): the first stage's strength, the instruments' two questions under what the data can say
 // of them, OLS against 2SLS, and the SEs. Everything here shows before the lock: none of it has the result's sign or size.
-import type { CardState, RunView, SeType, VariableRef } from '@ceteris/contracts';
-import { sameRef } from '@ceteris/project';
+import type { CardState, RunView, SeType } from '@ceteris/contracts';
 import { actions } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { ChoiceGroup } from '../../../ui/fields';
@@ -10,33 +9,28 @@ import { InfoLink } from '../../../ui/help';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { Weak, formats, listed, oncePerSe, seName, type Precision } from '../shared';
-import { instrumentAnswers, type InstrumentAnswer } from './answers';
+import { INSTRUMENT_QUESTIONS, answerFor, answersFor, instrumentAnswers, type InstrumentAnswer, type IvModel } from './answers';
 import { reasonedLine, withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
 import { unsure, type Saved } from './Reasoning';
 import { answered, NoView, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
-type Named = { name: string; ref: VariableRef };
-/** The run's instruments and the regressor they stand in for, under the run's names. */
-export type IvModel = { endogenous: Named; instruments: Named[] };
-
 /** One instrument's answers, and a save that keeps whatever the change leaves out. */
 export type InstrumentSaved = { name: string; answer: InstrumentAnswer; save: (change: Partial<InstrumentAnswer>) => void };
 
 /** 2SLS.4's stored answers for the model's instruments, and the card's one mark, which covers them all. */
-export function savedInstruments(threadId: string, cards: CardState[], { endogenous, instruments }: IvModel): Pick<Saved, 'reasoned' | 'save'> & { each: InstrumentSaved[] } {
-  const isOf = ({ ref }: Named) => (a: InstrumentAnswer) => sameRef(a.instrument, ref) && sameRef(a.endogenous, endogenous.ref);
-  const read = (from: CardState[]) => instruments.map((i): InstrumentAnswer => instrumentAnswers(from).find(isOf(i)) ?? { instrument: i.ref, endogenous: endogenous.ref, reasoned: false });
+export function savedInstruments(threadId: string, cards: CardState[], model: IvModel): Pick<Saved, 'reasoned' | 'save'> & { each: InstrumentSaved[] } {
+  const { instruments } = model;
   const write = (change: (answer: InstrumentAnswer, at: number) => InstrumentAnswer) => {
     attempt(
       actions.setCard(threadId, (now) => {
-        const next = read(now).map(change);
-        const others = instrumentAnswers(now).filter((a) => !instruments.some((i) => isOf(i)(a)));
+        const next = answersFor(now, model).map(change);
+        const others = instrumentAnswers(now).filter((a) => !instruments.some((i) => answerFor(model, i)(a)));
         return { card: 'iv4', status: next.every((a) => a.reasoned) ? 'reasoned' : 'cant-test', answers: { instruments: [...others, ...next] } };
       }),
     );
   };
-  const answers = read(cards);
+  const answers = answersFor(cards, model);
   return {
     reasoned: answers.every((a) => a.reasoned),
     save: ({ reasoned }) => {
@@ -203,8 +197,8 @@ export function Exclusion({ evidence, model, each, se, precision }: { evidence: 
         {each.map((saved) => (
           <section key={saved.name} className="iv-ask" aria-label={saved.name}>
             <h3 className="check-lab">{saved.name}</h3>
-            <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={`Does ${saved.name} affect ${evidence.outcome} only through ${endogenous.name}?`} />
-            <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={`Is ${saved.name} unrelated to what the model leaves out, such as ability?`} />
+            <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
+            <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
           </section>
         ))}
       </div>

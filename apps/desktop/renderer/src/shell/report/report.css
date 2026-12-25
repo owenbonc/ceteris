@@ -108,6 +108,18 @@
 .rep-table {
   overflow-x: auto;
 }
+/* The section has the cards' padding. */
+.rep-sec :is(.stage-table, .stage-strength) {
+  padding: 0;
+  border: 0;
+}
+.rep-list li > p {
+  max-width: 75ch;
+}
+/* The user's words as they wrote them. */
+.rep-why {
+  white-space: pre-wrap;
+}
 /* In a narrow card the robustness table's gaps tighten, as the Robustness step's do, so five-digit numbers and the verdict beside them fit (5.10). */
 .rep-robust {
   container-type: inline-size;

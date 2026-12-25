@@ -1134,6 +1134,10 @@ export const actions = {
     return added.run;
   },
 
+  /** Logs a row the app couldn't add, with why, which the report names under its table (5.8). */
+  refuseRow: (threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> =>
+    persist((project) => domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log: current().log })).then(() => undefined),
+
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
   /** Rule 5's hidden set for the run, as the bridge masks it, which no test or control list outside Result offers (5.1). */
