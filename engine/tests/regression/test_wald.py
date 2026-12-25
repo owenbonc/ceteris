@@ -4,6 +4,7 @@ those designs, run natively: they are measured, not proved."""
 
 from collections import Counter
 from collections.abc import Callable
+from fractions import Fraction
 from typing import NamedTuple
 
 import numpy as np
@@ -30,7 +31,17 @@ from ceteris_engine import EngineError
 from ceteris_engine.regression import panel
 from ceteris_engine.regression.estimate import estimate, ols, sample, wald
 from ceteris_engine.regression.refine import restriction_test
-from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, panel_ols, wald_f
+from ceteris_engine.regression.wald import (
+    Ols,
+    combined,
+    lost_within,
+    no_f,
+    orthonormal,
+    panel_ols,
+    unit_averages,
+    wald_f,
+    within_units,
+)
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
@@ -651,3 +662,23 @@ def test_a_panel_f_is_the_exact_one_beside_levels_1e12_times_the_changes(f_of, s
     exact = Exact(design)
     f = f_of(Judged(design, se, exact.f(se), 1.0, 1.0))
     assert f == pytest.approx(exact.f(se), rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("sizes", [[1], [1, 1, 1], [2, 1, 7, 64], [500, 3]], ids=str)
+def test_what_rounding_takes_out_of_a_panels_columns_is_exact(sizes):
+    """The averages and the transform, each with what it lost, are the exact ones to another double's precision."""
+    rng = np.random.default_rng(len(sizes))
+    units = rng.permutation(np.repeat(np.arange(len(sizes)), sizes))
+    columns = rng.normal(size=(len(units), 3)) * [1, 1e-6, 1e8] + [0.1, 2024.3, 1e12]
+    averages, lost = unit_averages(columns, units)
+    keep, levels = rng.random(len(sizes))[units], columns.mean(axis=0)
+    within = within_units(columns, units, keep, levels)
+    off = lost_within(columns, units, keep, levels, within)
+    for j, level in enumerate(levels):
+        finest = Fraction(1e-31 * max(abs(columns[:, j])))
+        for i in range(len(sizes)):
+            exact = sum(map(Fraction, columns[units == i, j])) / sizes[i]
+            assert abs(averages[i, j] + Fraction(lost[i, j]) - exact) <= finest
+            for row in np.flatnonzero(units == i):
+                kept = Fraction(columns[row, j]) - exact + Fraction(keep[row]) * (exact - Fraction(level))
+                assert abs(Fraction(within[row, j]) + Fraction(off[row, j]) - kept) <= 10 * finest

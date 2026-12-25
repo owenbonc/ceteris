@@ -1,11 +1,10 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, pairwise, fsum, gcd, lcm, sumprod,
-solve_triangular and the constants below."""
+rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the
+constants below."""
 
 from collections.abc import Callable
 from fractions import Fraction
-from itertools import pairwise
 from math import fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
@@ -226,32 +225,53 @@ def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, level
     return changes - averages(changes) + keep[:, None] * averages(columns - levels)
 
 
+def two_sum(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """a + b, and what rounding took out of it, exactly (Knuth's)."""
+    total = a + b
+    kept = total - a
+    return total, (a - (total - kept)) + (b - kept)
+
+
+def two_product(a: np.ndarray, b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """a times b, and what rounding took out of it, exactly (Dekker's)."""
+
+    def halves(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        high = x * 134217729.0  # 2**27 + 1, half a double's digits
+        high = high - (high - x)
+        return high, x - high
+
+    product, (a_high, a_low), (b_high, b_low) = a * b, halves(a), halves(b)
+    return product, ((a_high * b_high - product) + a_high * b_low + a_low * b_high) + a_low * b_low
+
+
 def unit_averages(columns: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """Each unit's average of each column, a row a unit, and what rounding took out of it."""
-    counts = np.bincount(units)
-    parts = [slice(*ends) for ends in pairwise([0, *np.cumsum(counts).tolist()])]
-    given, lost = np.empty((2, len(counts), columns.shape[1]))
-    for j, column in enumerate(columns[np.argsort(units, kind="stable")].T.tolist()):
-        for i, part in enumerate(parts):
-            values = column[part]
-            given[i, j] = average = fsum(values) / len(values)
-            lost[i, j] = fsum([*values, *[-average] * len(values)]) / len(values)
-    return given, lost
+    counts, order = np.bincount(units)[:, None], np.argsort(units, kind="stable")
+    totals, lost, units = columns[order], np.zeros(columns.shape), units[order]
+    # Each pass adds a unit's rows in pairs, until it has one.
+    while len(units) > len(counts):
+        first = np.flatnonzero((np.arange(len(units)) - np.searchsorted(units, units)) % 2 == 0)
+        a = first[np.append(units, -1)[first + 1] == units[first]]
+        totals[a], off = two_sum(totals[a], totals[a + 1])
+        lost[a] += lost[a + 1] + off
+        totals, lost, units = totals[first], lost[first], units[first]
+    given = (totals + lost) / counts
+    product, off = two_product(given, counts)
+    return given, ((totals - product) - off + lost) / counts
 
 
 def lost_within(
     columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray, within: np.ndarray
 ) -> np.ndarray:
     """What rounding took out of within, which is within_units(columns, units, keep, levels)."""
-    averages, rests = (part[units].T.tolist() for part in unit_averages(columns, units))
-    kept, lost = keep.tolist(), np.empty_like(within)
-    for j, level in enumerate(levels.tolist()):
-        cells = zip(columns[:, j].tolist(), averages[j], rests[j], within[:, j].tolist(), kept, strict=True)
-        lost[:, j] = [
-            sumprod((value, average, rest, average, rest, level, given), (1.0, -1.0, -1.0, k, k, -k, -1.0))
-            for value, average, rest, given, k in cells
-        ]
-    return lost
+    averages, rests = (part[units] for part in unit_averages(columns, units))
+    keep = keep[:, None]
+    (kept, more), (level, less) = two_product(keep, averages), two_product(keep, levels)
+    left, lost = columns, (keep - 1) * rests + more - less
+    for part in (-averages, kept, -level, -within):
+        left, off = two_sum(left, part)
+        lost += off
+    return left + lost
 
 
 def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:

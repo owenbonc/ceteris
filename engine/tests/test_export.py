@@ -44,8 +44,9 @@ GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
 GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
-# UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
-GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
+# UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
+# double in two.
+GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 

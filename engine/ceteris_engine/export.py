@@ -80,7 +80,9 @@ from .regression.wald import (
     solved,
     sound,
     too_few_clusters,
+    two_product,
     two_stage,
+    two_sum,
     typed,
     unit_averages,
     wald_f,
@@ -102,7 +104,7 @@ _CONSTANTS = {
 _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units]
-_RULE += [unit_averages, lost_within, between_ols, panel_ols, scored]
+_RULE += [two_sum, two_product, unit_averages, lost_within, between_ols, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
 _RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
 _RULE += [exact_sum, pivots, many_valued]
@@ -136,7 +138,7 @@ import warnings
 from collections.abc import Callable
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
-from itertools import islice, pairwise
+from itertools import islice
 from math import fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
