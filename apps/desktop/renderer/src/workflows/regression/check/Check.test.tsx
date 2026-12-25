@@ -1034,7 +1034,9 @@ describe('Check', () => {
     await user.click(row('MLR.1 Linear'));
     const mlr1 = await screen.findByRole('dialog');
     const cells = (table: HTMLElement) => within(table).getAllByRole('row').map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
-    expect(cells(within(mlr1).getByRole('table')).slice(1).map((r) => r[1])).toEqual(resetRows);
+    const reset = cells(within(mlr1).getByRole('table')).slice(1);
+    expect(reset.map((r) => r[1])).toEqual(resetRows);
+    expect(reset.find((r) => r[1] === 'classical')?.[2]).toBe(se === 'classical' ? 'F(2, 515) = 1.56' : 'F(2, 1,515) = 0.60');
     await user.click(row('MLR.5 Homo'));
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.5 Homoskedasticity');

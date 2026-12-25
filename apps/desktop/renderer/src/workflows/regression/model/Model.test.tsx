@@ -1814,7 +1814,6 @@ describe('instruments (P2.3)', () => {
     hiddenNow();
     // The first stage has no outcome in it, so it shows, in two columns until it is expanded.
     const first = screen.getByRole('region', { name: 'First stage · F = 49.53' });
-    // Each F has the degrees of freedom of its own SEs.
     expect(first.textContent).toMatch(/F\(1, 423\) = 49\.53.*F\(1, 1,423\) = 55\.40/);
     expect(within(first).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Term', 'Estimate', 'SE (HC1)', 'SEs', 'Statistic', 'p']);
     expect(screen.queryByRole('region', { name: /^Reduced form/ })).toBeNull();

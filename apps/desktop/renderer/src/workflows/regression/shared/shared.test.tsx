@@ -262,6 +262,8 @@ describe('ResultsTable, one run', () => {
     table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
     expect(cellsOf('F')).toEqual(['28.78', '31.94']);
     expect(cellsOf('Degrees of freedom')).toEqual(['3, 59', '3, 272']);
+    expect(Object.keys(fit())).toContain('Clusters − 1 (df for t)');
+    expect(Object.keys(fit())).not.toContain('Residual df');
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001']);
   });
 
