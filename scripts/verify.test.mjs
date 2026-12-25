@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -64,5 +64,57 @@ exec sleep 60
       // The group is already gone.
     }
     rmSync(bin, { recursive: true });
+  }
+}, 15_000);
+
+it.each([
+  { end: 'a clean scan', message: 'nothing to find', signal: null, status: 0 },
+  { end: 'a scan that finds something', message: 'holds made-up-7', signal: null, status: 1 },
+  { end: 'Ctrl-C', message: 'nothing to find', signal: 'SIGINT', status: 130 },
+  { end: 'a closed terminal', message: 'nothing to find', signal: 'SIGHUP', status: 129 },
+  { end: 'a kill', message: 'nothing to find', signal: 'SIGTERM', status: 143 },
+])('$end leaves no temp file of the secrets scan behind', async ({ message, signal, status }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const [made, scanning, patterns] = ['made', 'scanning', 'patterns'].map((name) => path.join(dir, name));
+  // Notes every path verify.sh makes, because macOS's mktemp ignores TMPDIR.
+  writeFileSync(path.join(dir, 'mktemp'), `#!/bin/sh\n/usr/bin/mktemp "$@" | tee -a "${made}"\n`, { mode: 0o755 });
+  // Holds the scan's first look for the personal patterns until the signal comes.
+  const grep = `#!/bin/sh
+case " $* " in *' -f '*) [ -e "${scanning}" ] || { : >"${scanning}"; ${signal ? 'exec sleep 60' : ':'}; } ;; esac
+exec /usr/bin/grep "$@"
+`;
+  writeFileSync(path.join(dir, 'grep'), grep, { mode: 0o755 });
+  writeFileSync(patterns, 'made-up-[0-9]\n');
+  const author = ['-c', 'user.name=A', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false'];
+  spawnSync('git', ['init', '-q', dir]);
+  spawnSync('git', ['-C', dir, ...author, 'commit', '-q', '--allow-empty', '-m', message]);
+  const verify = spawn(path.join(root, 'scripts/verify.sh'), ['secrets'], {
+    cwd: dir,
+    detached: true,
+    stdio: 'ignore',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PERSONAL_PATTERNS: patterns },
+  });
+  const exited = once(verify, 'exit');
+  const paths = () => readFileSync(made, 'utf8').trim().split('\n');
+  try {
+    let modes = [0o700];
+    if (signal) {
+      await vi.waitFor(() => expect(existsSync(scanning)).toBe(true), 5000);
+      modes = paths().map((file) => statSync(file).mode & 0o777);
+      process.kill(-Number(verify.pid), signal);
+    }
+    const [code] = await exited;
+    expect(existsSync(scanning)).toBe(true);
+    expect(paths().filter((file) => existsSync(file))).toEqual([]);
+    expect(code).toBe(status);
+    expect(new Set(modes)).toEqual(new Set([0o700]));
+  } finally {
+    try {
+      process.kill(-Number(verify.pid), 'SIGKILL');
+    } catch {
+      // The group is already gone.
+    }
+    for (const file of existsSync(made) ? paths() : []) rmSync(file, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
   }
 }, 15_000);
