@@ -572,9 +572,9 @@ describe('Report', () => {
     cleanup();
     await report(threadId);
     const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement;
-    const [filter] = changes?.querySelectorAll('li') ?? [];
-    expect(filter?.textContent).toContain('Filter: عمر > 0');
-    expect(isolated(filter)).toEqual(['عمر']);
+    const items = [...(changes?.querySelectorAll('li') ?? [])];
+    expect(items.map((li) => li.textContent.split(' · ')[0])).toEqual(['Rename: exper → خبرة', 'Rename: خبرة → عمر', 'Filter: عمر > 0']);
+    expect(items.map(isolated)).toEqual([['خبرة'], ['خبرة', 'عمر'], ['عمر']]);
     expect(isolated(changes?.querySelector('p.small:last-child'))).toEqual(['خبرة', 'خبرة', 'عمر']);
   });
 
