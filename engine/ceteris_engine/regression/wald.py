@@ -252,9 +252,10 @@ def combined(
 
 def typed(restrictions: list[tuple[list[tuple[int, float]], float]], terms: int) -> np.ndarray | None:
     """Restrictions, each (a term's position, weight) pairs and the value their weighted sum takes, as rows of a weight
-    for each of this many terms and then the value, every number exactly the decimal the user typed. None when one may
-    not be: a double is sure of a decimal's first 15 significant digits, which is too few where a term is weighed
-    twice, as what is left of two weights can be made of the digits lost, and of fewer below its least normal number."""
+    for each of this many terms and then the value, every number the shortest decimal its double stands for: the one the
+    user typed, up to the 15 significant digits a double is sure of. None when a number has more and a term is weighed
+    twice, as what is left of two weights or values can be made of the digits lost, or when one is below the least
+    normal double, which is sure of fewer. A longer number passes where no term is weighed twice, off by rounding."""
     rows = np.full((len(restrictions), terms + 1), Fraction())
     for row, (weights, value) in zip(rows, restrictions, strict=True):
         for position, number in [*weights, (terms, value)]:
@@ -267,8 +268,7 @@ def typed(restrictions: list[tuple[list[tuple[int, float]], float]], terms: int)
     return rows
 
 
-# shortcut: 60 restrictions that each weigh 60 terms in decimals take 0.1 s and 150 that each weigh 150 take 2 s, since
-# the whole numbers grow with every step; solve modulo primes if anyone tests that many.
+# shortcut: 100 restrictions that each weigh 100 terms to 15 digits take 11 s; solve modulo primes if anyone tests that.
 def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """The weights and values of restrictions, given as rows of exact numbers with the value last, once each is solved
     for a coefficient that no other weighs and on which its weight is 1 or -1: the one that counts most in it in units
