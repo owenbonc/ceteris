@@ -946,7 +946,8 @@ def test_a_fixed_or_random_effects_run_is_left_out_with_its_reason_and_the_runs_
     assert script.count("* This run isn't in the do-file: ") == 2
     for number, words in ((2, "fixed effects by nr"), (3, "random effects by nr")):
         assert body(script, number) == []
-        assert f"* This run isn't in the do-file: it has {words}, which the do-file doesn't estimate yet." in script
+        said = script.split(f"\n* Run {number}: ")[1].split("\n* Run ")[0]
+        assert f"* This run isn't in the do-file: it has {words}, which the do-file doesn't estimate yet." in said
     stata = Stata(f.folder).run(script)
     assert list(stata.runs) == [1, 2, 3, 4] and [bool(stata.runs[n]) for n in stata.runs] == [True, False, False, True]
 

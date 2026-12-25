@@ -295,6 +295,11 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
     else:
         means = centered(run.x).groupby(units).mean()
         between, rank = project(y.groupby(units).mean(), means, lengths(run.x))
+        if count <= rank:
+            raise NoTest(
+                f"Random effects needs more units than coefficients to tell the units' own variance from the rows': "
+                f"{unit} has {count} here. Leave some regressors out."
+            )
         share = run.row_variance * np.mean(1 / np.bincount(units))
         run.unit_variance = max(0, between / (count - rank) - share)
         keep = share_kept(run)
@@ -661,7 +666,10 @@ def hausman(run, time=None):
         lone = [name for name in compared if f"{name} average" in alone]
         if lone:
             value = run.frame.loc[x.index[np.argmax(here)], run.unit]
-            value = int(value) if isinstance(value, float) and value.is_integer() else value
+            if isinstance(value, pd.Timestamp):
+                value = as_text(value)
+            elif isinstance(value, float) and value.is_integer():
+                value = int(value)
             raise NoTest(
                 f"Only the rows of {run.unit} {value} identify {listed(lone)}, so SEs clustered by {run.unit} mean "
                 "nothing there, as when a dummy is 1 for one unit only. Leave the term out, or use classical SEs."

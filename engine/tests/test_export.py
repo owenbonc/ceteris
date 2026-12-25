@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -375,40 +376,43 @@ def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_o
 
 
 def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wooldridge_data):
-    """The engine's reason for six workers under six slopes, for a dummy that only one worker's rows identify and for
-    one that the others' rows hardly do; an answer for nine workers and for a dummy that never changes."""
+    """The engine's reason for three workers under three coefficients, for six under six slopes, for a dummy that only
+    one worker's rows identify, beside a missing worker or one known by a date too, and for one that the others' rows
+    hardly do; an answer for seven under six slopes, for nine and for a dummy that never changes."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
     first, treated = frame.nr.unique(), ((frame.nr == 45) & (frame.year >= 1984)) * 1
     hardly = treated + 1e-7 * np.random.default_rng(1).normal(size=len(frame)) * (frame.nr != 45)
     frame = frame.assign(treated=treated, hardly=hardly, worker=(frame.nr == 45) * 1)
-    everyone, six, nine = (
+    everyone, three, six, seven, nine = (
         f.dataset(f"{count}.csv", "csv", frame[frame.nr.isin(first[:count])].to_csv(index=False).encode())
-        for count in (len(first), 6, 9)
+        for count in (len(first), 3, 6, 7, 9)
     )
-    for data, regressors in (
-        (six, ["union", "hours", "expersq"]),
-        (everyone, ["treated", "union"]),
-        (everyone, ["hardly", "union"]),
-        (nine, ["union", "hours", "expersq"]),
-        (everyone, ["worker", "union"]),
-    ):
-        thread = f.thread(data, {"column": "union"}, small_sample=False)
-        spec = panel_spec("re", regressors, "classical")
-        f.run(thread, "union", spec, tests=[{"kind": "hausman", "time": "year"}])
+    gap = f.dataset(
+        "gap.csv", "csv", frame.assign(nr=frame.nr.where(frame.nr != first[0])).to_csv(index=False).encode()
+    )
+    book = frame[frame.nr.isin(first[:20])][["nr", "year", "lwage", "treated", "union"]].astype(object)
+    book["nr"] = [date(2020, 1, 1) + timedelta(int(nr)) for nr in book.nr]
+    dates = f.dataset("dates.xlsx", "xlsx", xlsx([list(book.columns), *book.values.tolist()]))
+    alone = "Only the rows of nr {} identify {}, so SEs clustered by nr mean nothing there"
+    cases = [
+        ("fe", three, ["union", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
+        ("re", six, ["union", "hours", "expersq"], "The Hausman test adds 3 unit averages to the model, which makes 6"),
+        ("re", everyone, ["treated", "union"], alone.format(45, "treated")),
+        ("re", gap, ["treated", "union"], alone.format(45, "treated")),
+        ("re", dates, ["treated", "union"], alone.format("2020-02-15", "treated")),
+        ("re", everyone, ["hardly", "union"], alone.format(45, "hardly and union")),
+        ("re", seven, ["union", "hours", "expersq"], "statistic "),
+        ("re", nine, ["union", "hours", "expersq"], "statistic "),
+        ("re", everyone, ["worker", "union"], "statistic "),
+    ]
+    for kind, data, regressors, _ in cases:
+        thread = f.thread(data, {"column": regressors[0]}, small_sample=False)
+        spec = panel_spec(kind, regressors, "classical")
+        f.run(thread, regressors[0], spec, tests=[{"kind": "hausman", "time": "year"}])
     check(f)
     said = [line for line in printed(f).splitlines() if line.startswith("hausman: ")]
-    for line, start in zip(
-        said,
-        [
-            "The Hausman test adds 3 unit averages to the model, which makes 6 slopes, and SEs clustered by nr need",
-            "Only the rows of nr 45 identify treated, so SEs clustered by nr mean nothing there",
-            "Only the rows of nr 45 identify hardly and union, so SEs clustered by nr mean nothing there",
-            "statistic ",
-            "statistic ",
-        ],
-        strict=True,
-    ):
+    for line, (*_, start) in zip(said, cases, strict=True):
         assert line.startswith(f"hausman: {start}"), line
 
 
