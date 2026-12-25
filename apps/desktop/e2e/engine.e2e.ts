@@ -30,10 +30,18 @@ const stall = (page: Page, ms = Infinity) =>
       for (const end = Date.now() + (time ?? Infinity); Date.now() < end; );
     });
   }, Number.isFinite(ms) ? ms : null);
+/** Starts a project on file from the start screen, its file dialog answering with file. */
+async function attach({ ceteris, page }: Launched, file: string): Promise<void> {
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, file);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+}
 const toClean = (page: Page) => page.getByRole('button', { name: /^Next/ }).click();
 const health = (page: Page) => page.getByText('0 missing values');
 
-test('an engine that never answers can be stopped, and the step works when opened again', async () => {
+test('an engine that never answers can be stopped, and Try again asks again on the step, as opening it again does', async () => {
   const { page } = app;
   await openSample(app, 'wage1');
   await stall(page);
@@ -43,6 +51,9 @@ test('an engine that never answers can be stopped, and the step works when opene
   await stop.click();
   await expect(stop).toHaveCount(0);
   await expect(page.getByText('You stopped this before the engine answered.').first()).toBeVisible();
+  await page.getByRole('button', { name: 'Try again' }).first().click();
+  await expect(health(page)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText('You stopped this')).toHaveCount(0);
   await openSample(app, 'gpa1');
   await toClean(page);
   await expect(health(page)).toBeVisible({ timeout: 60_000 });
@@ -70,10 +81,20 @@ for (const [how, breaks] of [
     await toClean(page);
     await expect(page.getByText(STOPPED).first()).toBeVisible({ timeout: 20_000 });
     await expect(page.getByText('boom')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Try again' }).first().click();
+    await expect(health(page)).toBeVisible({ timeout: 60_000 });
     await openSample(app, 'gpa1');
     await toClean(page);
     await expect(health(page)).toBeVisible({ timeout: 60_000 });
   });
+
+test('a file whose reading stops the engine is named as the cause, with no advice to try it again, and the next file loads', async () => {
+  const { page } = app;
+  await attach(app, path.join(import.meta.dirname, '../../../engine/tests/fixtures/stray-cell.xlsx'));
+  await expect(page.getByText('The engine stopped while reading stray-cell.xlsx, which is probably too large for it, or damaged.')).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(/Try again|it starts afresh/)).toHaveCount(0);
+  await openSample(app, 'wage1');
+});
 
 for (const file of ['pyodide.mjs', 'pyodide.asm.wasm'])
   test(`an engine that can't start for want of ${file} says so, and starts once it can`, async () => {

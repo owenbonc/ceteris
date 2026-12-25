@@ -17,6 +17,7 @@ import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine }
 import { useAsLoaded, usePipeline, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
+import { TryAgain } from './TryAgain';
 import { EngineWait } from '../EngineWait';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -43,6 +44,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
   );
   const { meta } = dataset;
   const overlaps = overlapLines(session.project, hash);
+  const error = loaded.error ?? missing.error;
   return (
     <>
       <StepBody className="ds-fit">
@@ -56,7 +58,7 @@ export function Data({ dataset: hash }: { dataset: string }) {
             slow.
           </Notice>
         )}
-        {loaded.error && <Notice>{loaded.error}</Notice>}
+        {error && <Notice actions={<TryAgain failure={error} />}>{error.message}</Notice>}
         <Card
           className="ds-card ds-vars"
           title={

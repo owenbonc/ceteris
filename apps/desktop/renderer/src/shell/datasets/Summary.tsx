@@ -20,6 +20,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { Histogram, Scatter } from './charts';
 import { frameKinds, isNumberKind, leadingPair } from './logic';
 import { usePipeline, useRequest } from './requests';
+import { TryAgain } from './TryAgain';
 import './datasets.css';
 
 type Format = (x: number) => string;
@@ -51,7 +52,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
     frame.data && shownPair && numbers.includes(shownPair.x) && numbers.includes(shownPair.y) ? { key: frame.data.key, columns: [], correlate: [shownPair.y, shownPair.x], scatter: [[shownPair.x, shownPair.y]] } : null,
   );
   if (!session || !dataset) return null;
-  const error = frame.error ?? stats.error ?? table.error ?? scatter.error;
+  const errors = [frame, stats, table, scatter].flatMap((asked) => asked.error ?? []);
+  const error = errors.find((e) => e.unanswered) ?? errors[0];
   const firstEstimand = session.project.threads.find((t) => t.dataset === hash);
   const summaryOf = (name: string) => stats.data?.columns.find((c) => c.name === name);
   return (
@@ -61,7 +63,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
           Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
           effect a regression estimates.
         </Teach>
-        {error && <p className="grid-error" role="alert">{error}</p>}
+        {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
         <div className={shownPair ? 'su-grid su-paired' : 'su-grid'}>
           {shownPair && (
             <PairCard
