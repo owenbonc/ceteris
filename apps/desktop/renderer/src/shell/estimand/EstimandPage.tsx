@@ -54,16 +54,19 @@ function Page({ project, log, thread }: { project: Project; log: Parameters<type
   const [building, setBuilding] = useState(false);
   const details = useVariableDetails();
 
-  // Edits merge into the latest estimand, so a blur followed at once by a tap saves both.
+  // Edits merge into the latest estimand, so a blur followed at once by a tap saves both. While one is still being
+  // saved, the project lags behind the edits, so it isn't taken.
   const latest = useRef(estimand);
   const seen = useRef(estimand);
-  if (seen.current !== estimand) {
+  const saving = useRef(0);
+  if (saving.current === 0 && seen.current !== estimand) {
     seen.current = estimand;
     latest.current = estimand;
   }
   const save = (change: Partial<Estimand>) => {
     latest.current = { ...latest.current, ...change };
-    return actions.editEstimand(thread.id, latest.current);
+    saving.current += 1;
+    return actions.editEstimand(thread.id, latest.current).finally(() => { saving.current -= 1; });
   };
 
   const [question, setQuestion, clearQuestion] = useDraft(place, 'question', estimand.text);

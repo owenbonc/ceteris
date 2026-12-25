@@ -424,6 +424,32 @@ describe('other terms built from the variable of interest', () => {
     expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 
+  test('keeps a reading picked while the unit is still being saved, and the sign picked once that save lands', async () => {
+    engine();
+    page({ ...filled, unit: null });
+    // The store's queue: each save waits for the one before it, and lands when the test lets it.
+    const land: (() => void)[] = [];
+    const saveNow = store.actions.editEstimand.getMockImplementation();
+    let last: Promise<unknown> = Promise.resolve();
+    const held = (...args: Parameters<typeof store.actions.editEstimand>) => {
+      const turn = new Promise<void>((resolve) => land.push(resolve));
+      const saved = Promise.all([last, turn]).then(() => saveNow?.(...args));
+      last = saved;
+      return saved;
+    };
+    for (let i = 0; i < 3; i += 1) store.actions.editEstimand.mockImplementationOnce(held);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('combobox', { name: 'Unit of observation' }), 'person');
+    await user.click(screen.getByRole('radio', { name: 'Causal effect' }));
+    expect(land).toHaveLength(2);
+    land[0]?.();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
+    await user.click(screen.getByRole('radio', { name: 'Positive' }));
+    for (const go of land) go();
+    await waitFor(() => { expect(store.project().threads[0]?.estimand.expected?.sign).toBe('+'); });
+    expect(store.project().threads[0]?.estimand).toMatchObject({ unit: 'person', reading: 'causal' });
+  });
+
   test('locking and unlocking ask nothing again', async () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {
