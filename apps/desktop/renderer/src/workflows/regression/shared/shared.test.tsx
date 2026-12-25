@@ -256,6 +256,7 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('F\\(2, 522\\)')).toEqual(['65.43', '61.20', '70.10']);
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
     expect(fit()['F(2, 522)']).toBeUndefined();
+    expect(screen.queryByText('Degrees of freedom')).toBeNull();
   });
 
   test('a clustered model’s F and the classical one have their own degrees of freedom', () => {
@@ -508,10 +509,10 @@ describe('TestList', () => {
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
   });
 
-  test('a clustered test’s classical row has its own degrees of freedom', () => {
-    const clustered = result('joint', { df: [2, 59], classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
+  test('each SE type’s row has its own degrees of freedom', () => {
+    const clustered = result('joint', { df: [2, 59], hc3: { statistic: 3.9, df: [2, 270], p: 0.021 }, classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} />);
-    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 271) = 8.38']);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 270) = 3.90', 'F(2, 271) = 8.38']);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {

@@ -1041,7 +1041,7 @@ describe('Check', () => {
     ['HC1', ['HC1', 'HC3', 'classical'], ['Term', 'HC1', 'HC3', 'Classical']],
   ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors, the model's own first, then HC3, then classical", async (se, resetRows, seColumns) => {
     n = 120;
-    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 515], p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 1514], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se }));
     show(threadId);
@@ -1053,6 +1053,7 @@ describe('Check', () => {
     const reset = cells(within(mlr1).getByRole('table')).slice(1);
     expect(reset.map((r) => r[1])).toEqual(resetRows);
     expect(reset.find((r) => r[1] === 'classical')?.[2]).toBe(se === 'classical' ? 'F(2, 515) = 1.56' : 'F(2, 1,515) = 0.60');
+    expect(reset.find((r) => r[1] === 'HC3')?.[2]).toBe(se === 'HC3' ? 'F(2, 515) = 1.56' : 'F(2, 1,514) = 0.47');
     await user.click(row('MLR.5 Homo'));
     await waitFor(() => {
       expect(peekTitle()).toContain('MLR.5 Homoskedasticity');
@@ -1074,7 +1075,7 @@ describe('Check', () => {
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
     n = 40;
     p = { reset: { p: 0.554, rejects: false } };
-    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 515], p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 1514], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
     show(threadId);
