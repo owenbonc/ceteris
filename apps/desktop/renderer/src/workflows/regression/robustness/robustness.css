@@ -35,7 +35,7 @@
 .rob-table thead {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   background: var(--surface);
 }
 /* A row's heading sits on its row's line, with the cells' padding, as Stata aligns a row. */
@@ -148,6 +148,16 @@
   }
   .rob-table .rob-plot {
     display: none;
+  }
+}
+/* At 200% zoom the numbers scroll sideways, under what differs, as on Result (shared.css). */
+@container work (max-width: 560px) {
+  .rob-table.tbl :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    box-shadow: -18px 0 0 var(--surface);
   }
 }
 /* A standard error's marker wraps, so its column stays about as wide as a number's. */

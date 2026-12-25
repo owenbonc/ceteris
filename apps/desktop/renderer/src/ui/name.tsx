@@ -6,7 +6,8 @@ import { cx } from './buttons';
 /** A sentence's words, with each column name kept apart so it can be isolated where the sentence is shown. */
 export type Words = (string | { name: string })[];
 
-export const plain = (words: Words): string => words.map((w) => (typeof w === 'string' ? w : w.name)).join('');
+/** A sentence's words as one string, for a tooltip or an accessible name: invisible marks isolate its right-to-left names, as no element can there. */
+export const plain = (words: Words): string => words.map((w) => (typeof w === 'string' ? w : isRightToLeft(w.name) ? `\u2068${w.name}\u2069` : w.name)).join('');
 
 /** among: the names it could be read as, where the place may be too narrow for it, so it is cut with its whole text in a tooltip. */
 export function Name({ children, among }: { children: string; among?: readonly string[] }) {
@@ -23,6 +24,9 @@ export const wordsWith = (text: string, names: readonly string[]): Words =>
   [...new Set(names)]
     .sort((a, b) => b.length - a.length)
     .reduce<Words>((parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((rest, i) => (i === 0 ? [rest] : [{ name }, rest])) : [part])), [text]);
+
+/** The same as plain, of a sentence made as one string. */
+export const isolated = (text: string, names: readonly string[]): string => plain(wordsWith(text, names));
 
 /** A sentence made as one string, the right-to-left names in it isolated. */
 export function Sentence({ text, names }: { text: string; names: readonly string[] }) {

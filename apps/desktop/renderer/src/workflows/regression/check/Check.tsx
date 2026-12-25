@@ -12,7 +12,7 @@ import { clock, formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Sentence } from '../../../ui/name';
+import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
@@ -76,7 +76,8 @@ export function Check({ threadId }: { threadId: string }) {
  */
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
-  const say = (text: string) => <Sentence text={text} names={[names.outcome, names.focus, names.outcomeLevel, names.focusLevel, ...('at' in mde ? Object.keys(mde.at ?? {}) : []), ...(names.gap ? [names.gap.of, names.gap.at] : [])]} />;
+  const named = [names.outcome, names.focus, names.outcomeLevel, names.focusLevel, ...('at' in mde ? Object.keys(mde.at ?? {}) : []), ...(names.gap ? [names.gap.of, names.gap.at] : [])];
+  const say = (text: string) => <Sentence text={text} names={named} />;
   // [label, what of it may end in an ellipsis, value, the tooltip's value]: the SE type after a long name always shows.
   const rows: [string, string, string, string?][] =
     'unavailable' in mde
@@ -93,7 +94,7 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
   return (
     <dl className="tn check-mde-rows">
       {rows.map(([label, kept, value, full = value]) => (
-        <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
+        <div key={label} className="check-mde-row" title={isolated(`${label}${kept}: ${full}`, named)}>
           <dt className="muted">
             <span>{say(label)}</span>
             {kept}

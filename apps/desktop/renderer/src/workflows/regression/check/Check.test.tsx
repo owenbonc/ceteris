@@ -418,6 +418,7 @@ describe('Check', () => {
     const isolated = (rows: string) => [...document.querySelectorAll(`${rows} dd bdi`)].map((name) => name.textContent);
     expect(bar()).toContain('at the average عمر (17.023) and the average دخل (3.000)');
     expect(isolated('.decision-bar')).toEqual(['عمر', 'دخل']);
+    expect(document.querySelector('.decision-bar .check-mde-row')?.getAttribute('title')).toContain('at the average \u2068عمر\u2069 (17.023) and the average \u2068دخل\u2069 (3.000)');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {
       expect(isolated('.check-mde-full')).toEqual(['عمر', 'دخل']);

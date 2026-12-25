@@ -106,6 +106,21 @@ describe('Robustness', () => {
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
 
+  test('two right-to-left names in what differs keep their order in the row’s tooltip and accessible name (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    const { run: short } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await kit.store.actions.promote(threadId, run.id, short.id);
+    showRobustness(threadId);
+    const row = await screen.findByTitle('Without \u2068خبرة\u2069, \u2068عمر\u2069');
+    expect(row.closest('th')?.getAttribute('aria-label')).toBe(row.title);
+  });
+
   test('criterion 14: the standard rows are there when it first opens, the main result never changes, and the summary counts a sign flip and an insignificant row', async () => {
     const { threadId, main } = await locked();
     const before = state.log.length;

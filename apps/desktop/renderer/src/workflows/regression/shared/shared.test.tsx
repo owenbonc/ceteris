@@ -529,6 +529,11 @@ describe('Helpers', () => {
     expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
   });
 
+  test('two right-to-left variables of interest compared keep their order in the row’s tooltip and accessible name', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
+    expect(screen.getByTitle('\u2068خبرة\u2069 / \u2068عمر\u2069').getAttribute('aria-label')).toBe('\u2068خبرة\u2069 / \u2068عمر\u2069');
+  });
+
   test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {
     const isolated = () => [...document.querySelectorAll('bdi')].map((name) => name.textContent);
     const view: HelperItem['view'] = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: -0.077, estimate: 0.54, ...told }] };

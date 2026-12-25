@@ -12,7 +12,7 @@ import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Sentence, isRightToLeft, shortened, wordsWith } from '../../../ui/name';
+import { Sentence, isRightToLeft, isolated, shortened, wordsWith } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
@@ -187,7 +187,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             name="Result"
             title={
               <span className="result-spec">
-                <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
+                <span className="nm" title={isolated(`${outcome} on ${locked.spec.regressors.join(', ')}`, [outcome, ...locked.spec.regressors])}>
                   <Sentence text={`${outcome} on ${locked.spec.regressors.join(', ')}`} names={[outcome, ...locked.spec.regressors]} />
                 </span>
                 <Chip>{seOf(locked.spec)}</Chip>

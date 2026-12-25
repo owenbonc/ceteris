@@ -10,7 +10,7 @@ import { Panel } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { clock } from '../../ui/format';
 import { Icon } from '../../ui/icons';
-import { Sentence } from '../../ui/name';
+import { Sentence, isolated } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { namesOf } from '../../workflows/regression/shared';
 import { MAX_COMPARED } from './runs';
@@ -96,7 +96,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                     }}
                   />
                 </label>
-                <span className={cx('hist-name small', isCurrent && 'hist-current')} title={runName(project, run)}>
+                <span className={cx('hist-name small', isCurrent && 'hist-current')} title={isolated(runName(project, run), names)}>
                   <Sentence text={runName(project, run)} names={names} />
                 </span>
                 <IconButton

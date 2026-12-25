@@ -13,7 +13,7 @@ import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
-import { Cut, Sentence } from '../../../ui/name';
+import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
@@ -292,7 +292,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
                   <Button
                     variant="quiet"
-                    aria-label={`Retry ${label}`}
+                    aria-label={`Retry ${isolated(label, names)}`}
                     // Rows still being added were asked for before the refusal, so they wouldn't include it.
                     disabled={pending > 0}
                     onClick={(event) => {
@@ -390,10 +390,10 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
     const small = coef?.hc3 && !('unavailable' in coef.hc3) ? coef.hc3 : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row" aria-label={row.label}>
+        <th scope="row" aria-label={isolated(row.label, names)}>
           <span className="rob-what">
             {isMain && <Icon name="lock" small />}
-            <span className="nm" title={row.label}>
+            <span className="nm" title={isolated(row.label, names)}>
               <Cut name={row.label} among={labels} />
             </span>
           </span>

@@ -582,6 +582,7 @@ describe('Report', () => {
     const name = history.container.querySelector('.hist-name');
     expect(name?.textContent).toContain('exper → عمر');
     expect(isolated(name)).toContain('عمر');
+    expect(name?.getAttribute('title')).toContain('exper → \u2068عمر\u2069');
     cleanup();
     await report(threadId);
     const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement;
