@@ -342,6 +342,18 @@ describe('Robustness', () => {
     expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
   });
 
+  test('a control’s refused reading is no row’s reason and asks the engine for no fit (5.8)', async () => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    state.helps = (request) => {
+      if (request.term === 'exper') throw new EngineError({ kind: 'bad-request', message: 'No reading of exper.' });
+      return quadratic(12.56, effect(0.0912, 0.0011));
+    };
+    await filled(await lockedWith([educsq, { id: 'e', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]), 5);
+    expect(cell(/^Main result/, 'Estimate')).toBe('0.091');
+    expect(page()).not.toContain('No reading of exper.');
+    expect(state.asked.filter((a) => a.type === 'helper').map((a) => (a.payload.helper as { term: string }).term)).not.toContain('exper');
+  });
+
   test('until the engine gives a row’s reading no coefficient stands in for it, and a coefficient alone asks for no helper', async () => {
     const answered = Promise.withResolvers();
     state.helping = () => answered.promise;

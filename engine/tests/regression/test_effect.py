@@ -450,8 +450,8 @@ def test_the_scripts_effect_of_a_term_alone_is_the_apps_log_reading(wage1, scrip
     assert scripted(script, frame, spec, "fm", recipes)[0] == []
     by_educ = [*recipes, recipe("fe", "interaction", ["female", "educ"])]
     frame, _ = build_terms(frame, [by_educ[-1]])
-    (found,) = scripted(script, frame, model(["fe", "female", "married"], "lwage"), "fe", by_educ)[0]
-    app = read(frame, model(["fe", "female", "married"], "lwage"), {"kind": "logs", "term": "fe"}, by_educ)
+    (found,) = scripted(script, frame, model(["fe", "female", "educ"], "lwage"), "fe", by_educ)[0]
+    app = read(frame, model(["fe", "female", "educ"], "lwage"), {"kind": "logs", "term": "fe"}, by_educ)
     close(found["exact"]["estimate"], app["exact"]["estimate"])
     spec = model(["lexper", "educ"], "wage")
     app = read(frame, spec, {"kind": "logs", "term": "lexper"}, [lexper])["effect"]
