@@ -1250,6 +1250,59 @@ describe('log first', () => {
     expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
   });
 
+  /** Leaves the run fitted with its hidden columns unjudged, then releases one, so only its reveal asks for them, and gets no answer. */
+  async function viewUnanswered(threadId: string, runId: string, kind: 'cancelled' | 'internal') {
+    await crashAndRestore();
+    engine.intercept((type, payload) => type === 'builtFromFocus' && (payload.released as string[]).length === 0, () => Promise.reject(new EngineError({ kind, message: 'No answer.' })));
+    await expect(store.actions.runView(runId)).rejects.toThrow('No answer.');
+    await store.actions.release(threadId, 'exper', true);
+  }
+
+  it.each([
+    ['lock', 'cancelled'],
+    ['lock', 'internal'],
+    ['promote', 'cancelled'],
+    ['promote', 'internal'],
+  ] as const)('a %s whose look reached the log marks the run looked at though its view ends %s, says why, and logs no second look (rules 5, 6)', async (action, kind) => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    if (action === 'promote') await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await viewUnanswered(threadId, b, kind);
+    const act = () => (action === 'lock' ? store.actions.lock(threadId, b, []) : store.actions.promote(threadId, a, b));
+    const looks = () => session().log.flatMap((e) => (e.type === 'look' && e.runId === b ? [e.at] : []));
+    const lookedAt = (project: Project | undefined) => project?.runs.find((r) => r.id === b)?.lookedAt;
+
+    await expect(act()).rejects.toThrow(/^No answer\.$/);
+    expect(looks()).toEqual([lookTime]);
+    expect(lookedAt(session().project)).toBe(lookTime);
+    expect(lookedAt(main.copies.get(session().project.id)?.project)).toBe(lookTime);
+    expect(lockOf(threadId)).toBe(action === 'lock' ? b : a);
+
+    lookNow = '2026-12-12T15:05:00.000Z';
+    engine.intercept(() => false, () => Promise.resolve());
+    await act();
+    expect(looks()).toEqual([lookTime]);
+    expect(lookedAt(session().project)).toBe(lookTime);
+    expect(await store.actions.runView(b)).toMatchObject({ visibility: 'revealed' });
+  });
+
+  it('says why the view failed, not that marking its look failed too, and the look still shows (rules 5, 6)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await viewUnanswered(threadId, run.id, 'cancelled');
+    let held = false;
+    const release = main.hold('project:write', (input) => (held ||= (input.project as Project).runs[0]?.lookedAt !== undefined));
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow(/^No answer\.$/);
+    expect(session().project.runs[0]?.lookedAt).toBe(lookTime);
+    expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
+  });
+
   it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
