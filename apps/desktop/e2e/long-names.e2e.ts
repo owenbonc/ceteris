@@ -13,7 +13,11 @@ const shots = process.env.SHOTS ?? path.join(import.meta.dirname, 'screenshots')
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
 const question = 'What is the effect of education on wages?';
-const empty = createHash('sha256').update('[]').digest('hex');
+/** The engine's hash of a run's snapshot: its JSON with sorted keys. */
+const hashOf = (snapshot: object[]) =>
+  createHash('sha256')
+    .update(JSON.stringify(snapshot, (_key, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1))) : value)))
+    .digest('hex');
 
 const NAMES: Record<string, string> = {
   lwage: 'log_of_average_hourly_earnings_in_1976_dollars',
@@ -99,7 +103,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     estimand: { text: question, outcome: { column: Y }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
     now: at(0),
   }).project;
-  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, se }, pipelineHash: empty, recipeHash: empty, tests: [] });
+  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
   project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: sets, n: rows, now: at(4) }));
   project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: sets, n: rows, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
