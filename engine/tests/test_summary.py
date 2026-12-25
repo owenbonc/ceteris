@@ -38,6 +38,23 @@ def test_an_sd_and_a_correlation_are_the_same_in_any_units_beside_missing_values
     assert found["columns"][0]["sd"] == np.ldexp(kept["columns"][0]["sd"] / 32, power)
 
 
+@pytest.mark.parametrize("size", [1e158, 1e161, -1.797e308])
+def test_a_number_far_out_never_reaches_a_correlation_whose_rows_leave_it_out(size):
+    a, b, c = np.random.default_rng(1).normal(size=(3, 50))
+    frame = pd.DataFrame({"a": a, "b": a + b, "c": c})
+    frame.loc[7, ["a", "b"]] = [size, np.nan]
+    matrix = summary.summarize(frame, [], list(frame), [])["correlations"]["matrix"]
+    kept = frame.drop(index=7).corr().to_numpy()
+    assert (matrix[0][1], matrix[1][0], matrix[1][2]) == pytest.approx((kept[0, 1], kept[0, 1], frame.b.corr(frame.c)))
+    assert matrix[0][0] == pytest.approx(1)
+
+
+def test_a_mean_whose_sum_passes_a_doubles_range_is_given():
+    frame = pd.DataFrame({"x": np.ldexp([1.0, 1.25, 1.5, 1.75], 1023)})
+    column = summary.summarize(frame, [{"name": "x", "kind": "numeric"}], [], [])["columns"][0]
+    assert column["mean"] == np.ldexp(1.375, 1023)
+
+
 def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
     as_log, as_numeric = (
         summary.summarize(wage2, [{"name": "lwage", "kind": kind}], [], []) for kind in ("log", "numeric")

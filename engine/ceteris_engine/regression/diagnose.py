@@ -138,7 +138,7 @@ def _vifs(x: np.ndarray) -> np.ndarray:
 
 
 class _Without(NamedTuple):
-    """What a fit to every row but one says of that row, in the outcome's units."""
+    """What a fit to every row but one says of that row, in the units of the outcome it was given."""
 
     gap: float
     spare: float

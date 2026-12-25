@@ -41,7 +41,8 @@ TERMS = 25
 
 def scaled(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """columns, each whose numbers lie far from 1 over the power of two that takes its largest just under 1, and those
-    powers, 0 for the rest: no digit changes, and no square of what is left leaves a double's range."""
+    powers, 0 for the rest. No digit changes but in numbers next to nothing beside the largest, no square of which then
+    leaves a double's range."""
     largest = np.maximum(np.fmax.reduce(columns, initial=0), -np.fmin.reduce(columns, initial=0))
     powers = np.frexp(largest)[1]
     powers = np.where(np.abs(powers) > FAR, powers, 0)
@@ -248,6 +249,13 @@ def stated(values: np.ndarray, powers: np.ndarray) -> np.ndarray:
     return np.where((values != 0) & (np.abs(found) < np.finfo(float).tiny), np.nan, found)
 
 
+def raised(factor: float, means: dict[str, float], powers: dict[str, int]) -> float:
+    """factor times each mean to its power, undefined where no double holds that, though it holds every part's."""
+    parts, twos = np.frexp([factor, *(means[name] for name in powers)])
+    exponents = [1, *powers.values()]
+    return float(stated(np.prod(parts**exponents), int(twos @ exponents)))
+
+
 def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
     """For each row of weights on fit's coefficients a column, whose product with its effects is that row @ them."""
     found = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
@@ -356,12 +364,24 @@ def typed(restrictions: list[tuple[list[tuple[int, float]], float]], terms: int)
     return rows
 
 
+def centred(row: np.ndarray, unit: int) -> np.ndarray:
+    """A row of whole numbers over unit and the power of two that puts its largest and its smallest as far either side
+    of 1, infinite where that is too far for a double."""
+    lengths = [int(v).bit_length() for v in row if v]
+    shift = unit.bit_length() - (max(lengths) + min(lengths)) // 2
+    unit, row = unit << max(-shift, 0), row * (1 << max(shift, 0))
+    # An infinite number keeps every answer from carrying what is made from it (section 8). So far off, a double holds
+    # the smallest in full whenever it holds the largest.
+    most = int(np.finfo(float).max) >> 4
+    return np.array([v / unit if abs(v) <= most * unit else np.inf for v in row])
+
+
 # shortcut: 100 restrictions that each weigh 100 terms to 15 digits take 11 s; solve modulo primes if anyone tests that.
 def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """The weights and values of restrictions, given as rows of exact numbers with the value last, once each is solved
-    for a coefficient that no other weighs and on which its weight is 1 or -1: the one that counts most in it in units
-    of the regressors' SDs, in which two that mix regressors of very different scales can differ by less than rounding.
-    None when a restriction repeats or contradicts others, or its weights cancel."""
+    for a coefficient that no other weighs and on which its weight is a power of two: the one that counts most in it in
+    units of the regressors' SDs, in which two that mix regressors of very different scales can differ by less than
+    rounding. None when a restriction repeats or contradicts others, or its weights cancel."""
     sizes = np.append(abs(fit.triangle[0, 0]), np.linalg.norm(fit.triangle[1:, 1:], axis=0))
     scales = [lcm(*(v.denominator for v in row)) for row in rows]
     # Whole numbers kept over their common divisor: fractions reduce at every step, which takes many times longer.
@@ -371,7 +391,7 @@ def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
         counts = np.abs(row[:-1])
         if not counts.any():
             return None
-        shares, _ = weighed(fit, (counts / counts.max()).astype(float)[None])
+        shares, _ = weighed(fit, centred(counts, 1)[None])
         own = np.argmax(shares[0] / sizes)
         owns.append(own)
         # Out of the restrictions before it too: beside the constant's, a weight left there on a regressor far from zero
@@ -380,17 +400,15 @@ def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
             if j != i and other[own]:
                 other[:] = other * row[own] - other[own] * row
                 other //= gcd(*other) or 1
-    apart, largest = np.empty(rows.shape), int(np.finfo(float).max)
-    for i, row in enumerate(rows):
-        unit = abs(row[owns[i]])
-        # A number too large for a double is infinite, so that no answer carries what is made from it (section 8).
-        apart[i] = [v / unit if abs(v) <= largest * unit else np.inf for v in row]
+    apart = np.array([centred(row, abs(row[own])) for row, own in zip(rows, owns, strict=True)])
     return apart[:, :-1], apart[:, -1]
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it. Restrictions that share a coefficient are as solved gives them."""
+    if not np.isfinite(restrictions).all():
+        return np.nan
     q = len(restrictions)
     rows, powers = weighed(fit, restrictions)
     turned, mix = np.linalg.qr(directions(fit, rows))

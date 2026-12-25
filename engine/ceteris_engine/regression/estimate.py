@@ -10,7 +10,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, scaled, settled, wald_f
+from .wald import Ols, combined, no_f, no_se, ols, raised, scaled, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -315,6 +315,26 @@ class Held(NamedTuple):
     powers: dict[str, int]
 
 
+def opened(
+    name: str, built: dict[str, ColumnRecipe | TermRecipe], stop: str = "", inside: tuple[str, ...] = ()
+) -> tuple[float, dict[str, int]]:
+    """name as factor * prod(v ** k): powers, interactions and rescales opened down to stop and other variables."""
+    recipe = built.get(name)
+    if name == stop or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
+        return 1.0, {name: 1}
+    if name in inside:
+        raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
+    parts = [opened(source, built, stop, (*inside, name)) for source in recipe["inputs"]]
+    if recipe["kind"] == "power":
+        factor, powers = parts[0]
+        p = recipe["params"]["power"]
+        return factor**p, {v: k * p for v, k in powers.items()}
+    if recipe["kind"] == "rescale":
+        return recipe["params"]["factor"] * parts[0][0], parts[0][1]
+    (a, first), (b, second) = parts
+    return a * b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
+
+
 def mde_form(
     spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
 ) -> tuple[str, list[Held]]:
@@ -322,27 +342,9 @@ def mde_form(
     read from the recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
     built = columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
     logged = {name for name, recipe in built.items() if recipe["kind"] == "log"}
-
-    def product(name: str, inside: tuple[str, ...]) -> tuple[float, dict[str, int]]:
-        """name as factor * prod(v ** k): powers, interactions and rescales opened down to focus and other variables."""
-        recipe = built.get(name)
-        if name == focus or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
-            return 1.0, {name: 1}
-        if name in inside:
-            raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
-        parts = [product(source, (*inside, name)) for source in recipe["inputs"]]
-        if recipe["kind"] == "power":
-            factor, powers = parts[0]
-            p = recipe["params"]["power"]
-            return factor**p, {v: k * p for v, k in powers.items()}
-        if recipe["kind"] == "rescale":
-            return recipe["params"]["factor"] * parts[0][0], parts[0][1]
-        (a, first), (b, second) = parts
-        return a * b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
-
     held = []
     for term in spec["regressors"]:
-        factor, powers = product(term, ())
+        factor, powers = opened(term, built, focus)
         k = powers.pop(focus, 0)
         if term != focus and k:
             held.append(Held(term, factor * k, {focus: k - 1} | powers if k > 1 else powers))
@@ -386,7 +388,7 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     means = {v: float(rows[v].mean()) for h in held for v in h.powers}
     weights = dict.fromkeys(terms, 0.0) | {focus: 1.0}
     for h in held:
-        weights[h.term] += h.factor * np.prod([means[v] ** k for v, k in h.powers.items()])
+        weights[h.term] += raised(h.factor, means, h.powers)
     _, (se,), _, (given,) = combined(fit, np.array([list(weights.values())]))
     if not given:
         return {"unavailable": no_se(fit.se)}

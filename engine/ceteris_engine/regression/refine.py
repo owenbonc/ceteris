@@ -9,7 +9,7 @@ from scipy import stats
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, sample, two_sided, wald
+from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, opened, sample, two_sided, wald
 from .wald import Ols, combined, no_se, solved, typed
 
 
@@ -284,13 +284,15 @@ def _turning_point(f: Fit, term: str, square: str) -> dict:
         return {"turningPoint": {"unavailable": why}}
     # Taken from 0, so that a b1 of 0 never gives -0. Beside a b2 too large for a number it would read as 0.
     point = float(0 - b1 / b2 / 2) if np.isfinite(b2) else np.nan
-    gradient = _combination(f, {term: -0.5 / b2, square: -point / b2})
+    # The gradient times b2, whose own numbers can leave a double's range.
+    gradient = _combination(f, {term: 0.5, square: point})
 
     def measure(fit: Ols) -> dict:
         reading = gradient(fit) | {"estimate": point}
         if "unavailable" in reading:
             return reading
-        return reading | {"ci": interval(point, reading["se"], fit.df)[0].tolist()}
+        se = float(reading["se"] / abs(b2))
+        return reading | {"se": se, "ci": interval(point, se, fit.df)[0].tolist()}
 
     return {"turningPoint": _with_ci(f, measure), "sharePast": float((f.sample.exog[term] > point).mean())}
 
@@ -316,8 +318,9 @@ def helper(
     type, or unavailable, saying why, in their place when the data can't give that SE (section 8), as in the turning
     point's place when the square's coefficient is 0. With a logged outcome and term in levels, a square's or an
     interaction's combination also comes as its exact percentage change, and with only term logged, per 1 percent of
-    term. An extra gap (extra_gap) is term's coefficient in the outcome's own units, never a percentage, at a value of
-    by too. A term reads by its recipe, built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
+    term. One that would leave out another term built from its own (5.5) is refused. An extra gap (extra_gap) is term's
+    coefficient in the outcome's own units, never a percentage, at a value of by too. A term reads by its recipe, built
+    in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
     f = fit(frame, spec, small_sample=small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
@@ -347,6 +350,20 @@ def helper(
             raise EngineError("bad-request", f"{term} isn't the product of two 0/1 variables in the model.")
         return {"kind": "gap", "of": gap["of"], "at": gap["at"], "effect": _with_ci(f, _combination(f, {term: 1.0}))}
 
+    made_of = opened(term, built)[1]
+    others = [
+        name
+        for name in spec["regressors"]
+        if name not in (term, request.get("square"), request.get("interaction"))
+        and all(opened(name, built)[1].get(v, 0) >= k for v, k in made_of.items())
+    ]
+    if others:
+        raise EngineError(
+            "bad-request",
+            f"The model also has {listed(others)}, built from {term}, so this reading would leave part of the effect "
+            f"of {term} out.",
+        )
+
     if request["kind"] == "logs":
         if form is None:
             raise EngineError("bad-request", f"Neither {term} nor the outcome is a log, so there is no log reading.")
@@ -357,7 +374,7 @@ def helper(
     if request["kind"] == "quadratic":
         square, x = request["square"], exog[term]
         said = says(square, "power", {term}) and built[square]["params"]["power"] == 2
-        if not said and not np.allclose(exog[square], x**2):
+        if not said and not np.allclose(exog[square], x**2, atol=0):
             raise EngineError("bad-request", f"{square} isn't the square of {term}, so there is no quadratic reading.")
         at = float(request.get("at", x.mean()))
         return {
@@ -370,7 +387,8 @@ def helper(
 
     by, product = request["by"], request["interaction"]
     if by not in frame or not (
-        says(product, "interaction", {term, by}) or np.allclose(exog[product], exog[term] * frame.loc[exog.index, by])
+        says(product, "interaction", {term, by})
+        or np.allclose(exog[product], exog[term] * frame.loc[exog.index, by], atol=0)
     ):
         raise EngineError("bad-request", f"{product} isn't {term} times {by}, so there is no interaction reading.")
     values = request.get("at", [float(frame.loc[exog.index, by].mean())])

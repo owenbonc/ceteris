@@ -38,6 +38,7 @@ from .regression.wald import (
     REFIT,
     TERMS,
     Ols,
+    centred,
     clear_powers,
     cleared,
     combined,
@@ -58,6 +59,7 @@ from .regression.wald import (
     passes,
     pivots,
     powers_of_fitted,
+    raised,
     refined,
     scaled,
     scored,
@@ -75,9 +77,9 @@ from .regression.wald import (
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [scaled, in_blocks, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, cleared]
-_RULE += [weighed, stated, directions, scored, sound, combined, typed, solved, wald_f, clear_powers, whole, exact_sum]
-_RULE += [pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors, explained]
-_RULE += [lm_statistic, no_f, no_se]
+_RULE += [weighed, stated, raised, directions, scored, sound, combined, typed, centred, solved, wald_f, clear_powers]
+_RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
+_RULE += [explained, lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -300,7 +302,7 @@ def mde(run, focus, unit, held):
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
     for term, factor, powers in held:
-        weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
+        weights[term] += raised(factor, means, powers)
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), _, (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
