@@ -303,6 +303,21 @@ def test_restrictions_and_readings_are_the_same_in_any_units():
         assert asked(powers) == [pytest.approx(each, rel=1e-9) for each in kept[:2]], powers
 
 
+def test_two_restrictions_that_one_coefficient_dominates_have_the_same_f_in_any_units():
+    """Unless both are solved for the coefficient they share, one is within rounding of a multiple of the other."""
+    frame = pd.DataFrame(np.random.default_rng(4).normal(size=(60, 4)), columns=["a", "b", "c", "error"])
+    frame = frame.assign(a=frame["a"] + frame["c"], b=frame["b"] - frame["c"])
+    frame["y"] = frame["a"] + frame["error"]
+    found = []
+    for unit in (1.0, 1e250, 1e-250):
+        there = frame.assign(a=frame["a"] * unit, b=frame["b"] * unit)
+        weighs = [[("a", unit), ("c", 1e12)], [("b", unit), ("c", 7e12)]]
+        rows = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": 0} for row in weighs]
+        test = {"kind": "restrictions", "restrictions": rows}
+        found.append(restriction_test(there, spec(["c", "a", "b"], "HC1"), test, small_sample=False)["statistic"])
+    assert found == pytest.approx([found[0]] * 3, rel=1e-9)
+
+
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 def test_a_turning_point_whose_squares_coefficient_no_double_holds_is_never_given_as_a_number():
     x = np.repeat([-1.0, 0, 1], 8)

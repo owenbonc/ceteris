@@ -408,7 +408,7 @@ def test_restrictions_count_up_to_the_largest_double_and_are_undefined_once_solv
         assert together(frame, ([("b", np.nextafter(1, 0))], largest)) == pytest.approx(found, rel=1e-8)
         # Solved for a, the first says a coefficient of 1 is 1e-900.
         crossed = ([("a", 1), ("b", 1e300)], 0), ([("a", 1e300), ("b", 1)], 1e-300)
-        assert not np.isfinite(together(frame, *crossed))
+        assert str(together(frame, *crossed)) == "nan"
 
 
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
