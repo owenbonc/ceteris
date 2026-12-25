@@ -756,7 +756,7 @@ describe('a dataset’s panel (P2.2)', () => {
     await store.actions.setPanel(file, panel);
     const checks = engine.of('panelShape').length;
     engine.intercept((type) => type === 'estimate', () => Promise.reject(new Error('Asked to estimate.')));
-    const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator })).rejects.toThrow('Asked to estimate.');
+    const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow('Asked to estimate.');
     await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['exper'] });
     expect(engine.of('panelShape')).toHaveLength(checks);
     await estimate('fe');
