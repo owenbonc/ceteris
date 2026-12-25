@@ -10,7 +10,9 @@ import { Panel } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { clock } from '../../ui/format';
 import { Icon } from '../../ui/icons';
+import { Sentence } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
+import { namesOf } from '../../workflows/regression/shared';
 import { MAX_COMPARED } from './runs';
 import './history.css';
 
@@ -82,7 +84,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
           return (
             <li key={run.id} className="hist-row">
               <div className="hist-line">
-                <label className="hist-pick" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
+                <label className="tick" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
                   <input
                     type="checkbox"
                     aria-label={`Compare Run ${n}`}
@@ -94,7 +96,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                   />
                 </label>
                 <span className={cx('hist-name small', isCurrent && 'hist-current')} title={runName(project, run)}>
-                  {runName(project, run)}
+                  <Sentence text={runName(project, run)} names={namesOf(project)} />
                 </span>
                 <IconButton
                   icon="pen"

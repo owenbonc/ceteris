@@ -46,3 +46,10 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
 
 /** A robustness row's label: what differs from the locked model (5.8). */
 export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });
+
+/** The names a run's name or a line about Clean can hold: the columns, before and after each rename, and the terms. */
+export const namesOf = ({ datasets, pipelines, runs }: Project): string[] => [
+  ...datasets.flatMap(({ meta }) => meta.columns.map((c) => c.name)),
+  ...[...datasets.map((d) => d.clean), ...Object.values(pipelines)].flat().flatMap((b) => (b.kind === 'rename' ? [b.params.from, b.params.to] : [])),
+  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors]),
+];

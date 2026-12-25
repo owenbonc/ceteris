@@ -85,6 +85,15 @@
     padding-inline: var(--space-1);
   }
 }
+/* At 200% zoom the numbers scroll sideways, under the Term column. */
+@container work (max-width: 560px) {
+  .res-table :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+}
 /* :is(th, td) outweighs the plain table's "no rule under the last row", since the focus row is its head's last. */
 .res-table thead tr.res-focus > :is(th, td) {
   border-bottom: 1px solid var(--line);

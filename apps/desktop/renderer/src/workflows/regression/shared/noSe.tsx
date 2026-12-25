@@ -3,6 +3,7 @@
 import type { NoSe } from '@ceteris/contracts';
 import type { ReactNode } from 'react';
 import { formatCount } from '../../../ui/format';
+import { Sentence } from '../../../ui/name';
 import { listed } from './hypothesis';
 import './shared.css';
 
@@ -42,7 +43,7 @@ export function noSeReasons(id: string, rows: { name: string; ses: (Se | undefin
       <div className="no-se">
         {[...reasons].map(([why, names], i) => (
           <p key={why} id={`${id}-${String(i)}`} className="small muted">
-            {few([...names])}: {why}
+            <Sentence text={few([...names])} names={[...names]} />: {why}
           </p>
         ))}
       </div>

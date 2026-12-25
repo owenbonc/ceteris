@@ -409,6 +409,21 @@ describe('Check', () => {
     for (const secret of secrets) expect(page(), secret).not.toContain(secret);
   });
 
+  test('a right-to-left name in the detectable effect is isolated, in the bar and expanded, so the numbers beside it keep their order', async () => {
+    const threadId = await ready();
+    mde = { value: 0.5, se: 0.0074, unit: 'level', at: { عمر: 17.0234, دخل: 3 } };
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    const isolated = (rows: string) => [...document.querySelectorAll(`${rows} dd bdi`)].map((name) => name.textContent);
+    expect(bar()).toContain('at the average عمر (17.023) and the average دخل (3.000)');
+    expect(isolated('.decision-bar')).toEqual(['عمر', 'دخل']);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    await waitFor(() => {
+      expect(isolated('.check-mde-full')).toEqual(['عمر', 'دخل']);
+    });
+  });
+
   test('5.5: with no SE to make it from, the detectable effect gives the engine’s reason in its place, before the lock and in the expanded view (section 8)', async () => {
     const why = 'The outcome doesn’t vary in the rows that decide the effect of educ.';
     mde = { unavailable: why };
@@ -1639,6 +1654,7 @@ describe('Check', () => {
 
     // Bad controls: channels (mediators) and controls caused by the outcome, for each control, with the path diagram.
     await user.click(within(peek).getByRole('tab', { name: 'Bad controls' }));
+    expect(within(peek).getByRole('group', { name: 'Bad controls' }).querySelector('table')).toBeTruthy();
     expect(within(peek).getByRole('combobox', { name: 'Is exper a channel of educ?' })).toBeTruthy();
     expect(within(peek).getByRole('combobox', { name: 'Is tenure caused by lwage?' })).toBeTruthy();
     expect(within(peek).getByRole('img', { name: /a channel/ })).toBeTruthy();

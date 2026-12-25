@@ -943,6 +943,15 @@ dl.rule dd {
 .base-ui-disable-scrollbar::-webkit-scrollbar {
   display: none;
 }
+/* A tick box or radio button's label: a press across 24px reaches the 13px drawn. */
+.tick {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--action);
+}
 .choices {
   display: flex;
   flex-wrap: wrap;

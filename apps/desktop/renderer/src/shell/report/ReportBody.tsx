@@ -9,9 +9,10 @@ import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -194,7 +195,9 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const hc3 = hc3Of(row);
     return (
       <tr key={row.run.id}>
-        <th scope="row">{label}</th>
+        <th scope="row">
+          <Sentence text={label} names={namesOf(data.project)} />
+        </th>
         <Td>{runSe(row)}</Td>
         {cells(coef).map((cell, at) => (
           // The SE follows the estimate.
@@ -294,12 +297,12 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
         {list(
           changes.map((c, i) => (
             <li key={i}>
-              {blockLine(c.block)} · {c.change} at {dateAndTime(c.at)}
+              <Sentence text={blockLine(c.block)} names={namesOf(data.project)} /> · {c.change} at {dateAndTime(c.at)}
             </li>
           )),
         )}
         <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
-        {renamed && <p className="small">{renamed}</p>}
+        {renamed && <p className="small"><Sentence text={renamed} names={namesOf(data.project)} /></p>}
       </section>
       {releases.length > 0 && (
         <section className="rep-sec">
@@ -344,7 +347,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
             <tr key={row.run.id}>
               <th scope="row">Run {row.number}</th>
               <Td>
-                {runName(data.project, row.run)}
+                <Sentence text={runName(data.project, row.run)} names={namesOf(data.project)} />
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
               <Td>{runSe(row)}</Td>
@@ -369,7 +372,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           <div key={row.run.id} className="rep-run" data-copy>
             <div className="rep-head">
               <h4>
-                Run {row.number}: {runName(data.project, row.run)}
+                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={namesOf(data.project)} />
               </h4>
               <CopyTableButton />
             </div>

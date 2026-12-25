@@ -8,6 +8,7 @@ import { Skeleton } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
 import { formatCount, formatP, formatStat, formatValue } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
+import { Name } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
 import { CARDS, DIAGNOSED, TEST_NAMES, verdictsOf, withoutDiagnose, withoutNumbers, type CardId, type Diagnosed, type Diagnostic, type NoNumbers, type Tests } from './cards';
@@ -233,7 +234,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
             {diagnose.pairs.map(({ terms: [a, b], correlation }, i) => (
               <tr key={`${a}\u0000${b}`}>
                 <Td>
-                  {a}, {b}
+                  <Name>{a}</Name>, <Name>{b}</Name>
                 </Td>
                 <Td num>{f.value(correlation)}</Td>
                 {why && <Td className="muted">{reasons[i]}</Td>}

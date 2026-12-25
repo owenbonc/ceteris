@@ -238,9 +238,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
 
   // A tick box answers in 24 px, not only in the 13 it is drawn in.
   const tick = history.getByRole('checkbox', { name: 'Compare Run 1' });
-  await history.getByRole('listitem').last().scrollIntoViewIfNeeded();
-  const drawn = await tick.boundingBox();
-  await page.mouse.click((drawn?.x ?? 0) + (drawn?.width ?? 0) / 2 - 11, (drawn?.y ?? 0) + (drawn?.height ?? 0) / 2 + 11);
+  await support.pressNear(page, tick);
   await expect(tick).toBeChecked();
   await history.getByRole('checkbox', { name: 'Compare Run 2' }).check();
   await history.getByRole('button', { name: 'Compare' }).click();

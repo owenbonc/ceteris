@@ -13,11 +13,11 @@ import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
-import { Cut } from '../../../ui/name';
+import { Cut, Sentence } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { formats, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -247,7 +247,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   void adding(pick(thread.id, locked.id, run));
                 }}
               >
-                Run {runs.indexOf(run) + 1}: {rowName(project, run, locked)}
+                Run {runs.indexOf(run) + 1}: <Sentence text={rowName(project, run, locked)} names={namesOf(project)} />
               </MenuItem>
             ))}
           </SubMenu>
@@ -300,7 +300,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             <div className="rob-refusals" aria-live="polite">
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">
-                  Couldn’t add {label}: {reason}{' '}
+                  Couldn’t add <Sentence text={label} names={namesOf(project)} />: {reason}{' '}
                   <Button
                     variant="quiet"
                     aria-label={`Retry ${label}`}

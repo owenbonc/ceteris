@@ -545,13 +545,15 @@ function DummiesForm({
                       {asFocus && (
                         <td className="build-focus">
                           {!isBase && (
-                            <input
-                              type="radio"
-                              name={tableId}
-                              checked={chosen === key}
-                              aria-label={`${nameOf(g.values)} as the variable of interest`}
-                              onChange={() => { setChosen(key); }}
-                            />
+                            <label className="tick">
+                              <input
+                                type="radio"
+                                name={tableId}
+                                checked={chosen === key}
+                                aria-label={`${nameOf(g.values)} as the variable of interest`}
+                                onChange={() => { setChosen(key); }}
+                              />
+                            </label>
                           )}
                         </td>
                       )}

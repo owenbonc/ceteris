@@ -196,10 +196,12 @@
   min-height: 0;
 }
 /* Zoomed to 200%, the column scrolls before a table is squeezed below its first row. */
-.peek-main > .shrink {
+.peek-main > .shrink,
+.check-x-body > .shrink {
   min-height: calc-size(max-content, min(size, 6rem));
 }
-.peek-main > .check-tables {
+.peek-main > .check-tables,
+.check-x-body > :is(.check-tables, .check-two) {
   min-height: calc-size(max-content, min(size, 8rem));
 }
 /* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
@@ -420,9 +422,11 @@
 .check-x .read {
   overflow-wrap: anywhere;
 }
+/* It scrolls as a whole only where its parts can't give way enough, as at 200% zoom. */
 .check-x-body {
   min-height: 0;
   flex: 0 1 auto;
+  overflow: auto;
 }
 /* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
 :is(.peek-main, .check-x-body) > .check-said {

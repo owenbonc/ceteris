@@ -120,6 +120,8 @@ test('Clean on WAGE1: the health check passes, and a block is added, applied, tu
   await expect(pipeline()).toContainText('wage < 20 · off');
   await expect(pipeline().locator('.cl-used')).toHaveText('526');
 
+  const handle = await page.getByRole('button', { name: /^Move Drop duplicates/ }).boundingBox();
+  expect(Math.min(handle?.width ?? 0, handle?.height ?? 0)).toBeGreaterThanOrEqual(24);
   await page.getByRole('button', { name: /^Move Drop duplicates/ }).press('ArrowUp');
   await expect(pipeline().locator('.cl-block').first()).toContainText('Drop duplicates');
   await expect(page.getByRole('button', { name: /^Move Drop duplicates/ })).toBeFocused();

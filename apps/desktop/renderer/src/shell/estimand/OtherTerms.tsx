@@ -123,15 +123,16 @@ export function OtherTerms({ dataset, thread, focus, focusRef, names, built, ask
           {terms.map((t) => (
             <li key={t.name}>
               {t.releasable && (
-                <input
-                  type="checkbox"
-                  className="est-built-tick"
-                  aria-label={`Hide ${t.name} with ${focus} until the lock`}
-                  checked={!thread.released.includes(loadedName(t))}
-                  onChange={(event) => {
-                    attempt(actions.release(thread.id, loadedName(t), !event.currentTarget.checked));
-                  }}
-                />
+                <label className="tick">
+                  <input
+                    type="checkbox"
+                    aria-label={`Hide ${t.name} with ${focus} until the lock`}
+                    checked={!thread.released.includes(loadedName(t))}
+                    onChange={(event) => {
+                      attempt(actions.release(thread.id, loadedName(t), !event.currentTarget.checked));
+                    }}
+                  />
+                </label>
               )}
               <span className="nm" title={t.name}>
                 <Cut name={t.name} among={names} />

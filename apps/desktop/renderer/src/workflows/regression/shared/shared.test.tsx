@@ -526,6 +526,10 @@ describe('Helpers', () => {
     expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
     expect(isolated()).toEqual(['عمر']);
     unmount();
+    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} /></TipProvider>);
+    expect(lost.container.querySelector('.res-sample')?.textContent).toContain('Rows lost to missing values: عمر 12, دخل 3');
+    expect([...lost.container.querySelectorAll('.res-sample bdi')].map((name) => name.textContent)).toEqual(['عمر', 'دخل']);
+    lost.unmount();
     shownHelpers([{ request: { kind: 'logs', term: 'لوغ' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.01, ...ci } } }], { level: () => 'عمر' });
     expect(isolated()).toEqual(['عمر']);
     cleanup();

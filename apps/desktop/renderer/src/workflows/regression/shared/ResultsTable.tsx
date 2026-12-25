@@ -7,7 +7,7 @@ import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
-import { Cut } from '../../../ui/name';
+import { Cut, Sentence } from '../../../ui/name';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { oncePerSe, seName } from './hypothesis';
@@ -90,7 +90,9 @@ const constLast = <T,>(items: T[], term: (item: T) => string) => [...items.filte
 function Sample({ run, controls }: { run: RunView; controls?: ReactNode }) {
   return (
     <p className="res-sample small">
-      <span className="tn">{rowsLostLine(run)}</span>
+      <span className="tn">
+        <Sentence text={rowsLostLine(run)} names={Object.keys(run.rowsLost)} />
+      </span>
       {controls}
       <span className="res-why">
         <span className="muted">{seReason(run)}</span>

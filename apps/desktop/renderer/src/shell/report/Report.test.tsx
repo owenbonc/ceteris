@@ -557,6 +557,27 @@ describe('Report', () => {
     expect(changes?.textContent).toContain('Renamed: south → region_south');
   });
 
+  test('right-to-left names keep their order beside a rename’s arrow, a filter’s number and each other, in the report and in History', async () => {
+    const threadId = await ready();
+    const first = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, first, []);
+    const rename = (id: string, from: string, to: string) => ({ id, enabled: true, kind: 'rename' as const, params: { from, to } });
+    await store.actions.changeClean(hash, () => [rename('r1', 'exper', 'خبرة'), rename('r2', 'خبرة', 'عمر'), { id: 'f1', enabled: true, kind: 'filter', params: { column: 'عمر', op: '>', value: 0 } }]);
+    const second = await run(threadId, ['educ', 'عمر'], first);
+    const isolated = (part: Element | null | undefined) => [...(part?.querySelectorAll('bdi') ?? [])].map((name) => name.textContent);
+    const history = render(<History threadId={threadId} current={second} />);
+    const name = history.container.querySelector('.hist-name');
+    expect(name?.textContent).toContain('exper → عمر');
+    expect(isolated(name)).toContain('عمر');
+    cleanup();
+    await report(threadId);
+    const changes = screen.getByRole('heading', { name: 'Sample changes after the first look' }).parentElement;
+    const [filter] = changes?.querySelectorAll('li') ?? [];
+    expect(filter?.textContent).toContain('Filter: عمر > 0');
+    expect(isolated(filter)).toEqual(['عمر']);
+    expect(isolated(changes?.querySelector('p.small:last-child'))).toEqual(['خبرة', 'خبرة', 'عمر']);
+  });
+
   test('each release on the Estimand page and each tick back is listed in the report (5.4)', async () => {
     const threadId = await ready();
     await report(threadId);
