@@ -11,7 +11,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { cardName } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, estimatorLabel, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, NoSeMark, Num, ResultsTable, TestList, equationLine, estimatorLabel, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -94,10 +94,6 @@ function estimatorIn(data: ReportData, { thread, runs }: EstimandData): (spec: M
   return ({ estimator: { kind } }) => estimatorLabel(kind, panel ? kind : '2sls');
 }
 
-function modelLine({ outcome, regressors, estimator }: ModelSpec, ...rest: string[]): string {
-  return [`${outcome} on ${regressors.join(', ')}`, ...(estimator.kind === '2sls' ? [`instruments: ${estimator.instruments.join(', ')}`] : []), ...rest].join(' · ');
-}
-
 function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread, runs } = estimand;
   const label = modelLabel(data.log, thread.id);
@@ -119,7 +115,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
         </b>{' '}
         <InfoLink entry="label" />
       </p>
-      <p className="small">{modelLine(locked.run.spec, estimatorIn(data, estimand)(locked.run.spec), runSe(locked))}</p>
+      <p className="small">{[equationLine(locked.run.spec), estimatorIn(data, estimand)(locked.run.spec), runSe(locked)].join(' · ')}</p>
       <p className="small">
         Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
@@ -365,13 +361,13 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           {runs.map((row) => (
             <tr key={row.run.id}>
               <th scope="row">Run {row.number}</th>
-              <Td>
+              <Td className="rep-names">
                 {runName(data.project, row.run)}
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
               {named && <Td>{estimatorOf(row.run.spec)}</Td>}
               <Td>{runSe(row)}</Td>
-              <Td>{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
+              <Td className="rep-names">{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
               <Td className="tn">
                 {row.run.lookedAt ? (
                   <>

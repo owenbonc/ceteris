@@ -302,7 +302,7 @@ const crowded = () =>
     const drawn = (el) => box(el).width > 0;
     const parts = (row) => [...row.children].filter(drawn);
     const past = [...document.querySelectorAll('.card')].flatMap((card) =>
-      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, input[aria-hidden]') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
+      [...card.querySelectorAll('*')].filter((el) => drawn(el) && !el.closest('.grid-scroll, .cut, input[aria-hidden], .eq-measure-box') && (box(el).right > box(card).right + 1 || box(el).left < box(card).left - 1)));
     const covered = [...document.querySelectorAll('.cl-row')].flatMap((row) =>
       [...row.querySelectorAll('.cl-row-text, .cl-row-text *')].filter((el) => !el.closest('.cut') && parts(row).some((part) => !part.contains(el) && box(el).left < box(part).right - 1 && box(el).right > box(part).left + 1)));
     return [...new Set([...past, ...covered])].map((el) => el.tagName + '.' + el.getAttribute('class') + ' ' + el.textContent.slice(0, 40));

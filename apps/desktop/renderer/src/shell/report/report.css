@@ -47,7 +47,7 @@
 }
 /* Only the columns that hold names may break inside a word, so a long name wraps and the short columns keep theirs whole. */
 .rep-sec .tbl th[scope='row'],
-.rep-models-table td:is(:nth-child(2), :nth-child(4)) {
+.rep-names {
   overflow-wrap: anywhere;
 }
 .rep-sec h3 {

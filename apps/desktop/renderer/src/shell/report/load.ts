@@ -55,7 +55,7 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
     const shape = await engine.request('panelShape', { key: { dataset: hash, pipeline: pipelineHash, recipes: recipeHash }, panel });
     return [[hash, { ...panel, shape: shapeWords(shape) }]];
   } catch (error) {
-    if (!(error instanceof EngineError) || error.failure.kind !== 'bad-request') throw error;
+    if (!(error instanceof EngineError) || !['bad-request', 'not-a-time'].includes(error.failure.kind)) throw error;
     return [[hash, { ...panel, shape: error.message }]];
   }
 }

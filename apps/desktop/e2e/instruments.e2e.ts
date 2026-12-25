@@ -27,6 +27,10 @@ async function shoot(name: string) {
       const [results, side] = document.querySelector('.model-results')?.children ?? [];
       return !side || side.offsetTop === results.offsetTop || side.offsetWidth === results.offsetWidth;
     })()`)).toBe(true);
+    expect(await page.evaluate<string[]>(`(() => {
+      const cards = [...document.querySelectorAll('.step-body .card')].filter((card) => !card.parentElement.closest('.card')).map((card) => card.getBoundingClientRect());
+      return cards.flatMap((a, i) => cards.slice(i + 1).filter((b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1).map((b) => 'cards overlap at ' + Math.round(b.top)));
+    })()`)).toEqual([]);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 }
@@ -116,14 +120,13 @@ const card = (name: RegExp) => page.getByRole('region', { name });
 
 test('the first stage shows beside the results before the lock, and nothing of the reduced form does (P2-16)', async () => {
   const first = card(/^First stage · F = 49\.53$/);
-  await expect(first).toContainText('Do the instruments move educ? motheduc and fatheduc together');
+  await expect(first).toContainText('Do the instruments move educ? motheduc, fatheduc together');
   await expect(first).toContainText('F(2, 423) = 49.53');
   await expect(first).toContainText('F(2, 423) = 55.40');
   await expect(first).toContainText('Partial R-squared0.2076');
   await expect(page.getByText('Reduced form')).toHaveCount(0);
   await first.scrollIntoViewIfNeeded();
   await shoot('2-first-stage');
-  // The whole header folds it.
   await first.locator('.card-head').click({ position: { x: 60, y: 20 } });
   await expect(first.getByRole('table')).toHaveCount(0);
   await first.locator('.card-head').click({ position: { x: 60, y: 20 } });

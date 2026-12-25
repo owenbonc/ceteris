@@ -52,6 +52,8 @@ let tested: unknown[] = [];
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
 let refused: EngineFailure | null = null;
+// Why the engine can't read the declared panel.
+let unreadable: EngineFailure | null = null;
 // Why the data can't give educ's SE under an SE type (section 8).
 let noSe: Partial<Record<string, string>> = {};
 // The same for the HC3 column beside each in a small-sample estimand.
@@ -104,7 +106,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const { kind } = spec.estimator;
       if (kind === '2sls') {
         const on = { coefs: coefs.slice(0, 1), f: { stat: 49.53, p: 0.00001, df: [1, 520], classical: { statistic: 55.4, p: 0.00001 } } };
-        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on, partialR2: 0.2, weak: false }, reducedForm: on };
+        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on, partialR2: 0.2, weak: false }, reducedForm: { ...on, f: { ...on.f, stat: 81.81, p: 0.0777 } } };
       }
       return {
         estimator: kind,
@@ -192,6 +194,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
           request: async (type: string, payload: Record<string, unknown>) => {
             if (type === 'runTest' && held) await held;
             if (type === 'runTest' && refused) throw new bridge.EngineError(refused);
+            if (type === 'panelShape' && unreadable) throw new bridge.EngineError(unreadable);
             if (type === 'helper' && square && 'message' in square) throw new bridge.EngineError(square);
             return engine(type, payload);
           },
@@ -215,6 +218,7 @@ beforeEach(async () => {
   tested = [];
   held = null;
   refused = null;
+  unreadable = null;
   noSe = {};
   noHc3 = {};
   zero = false;
@@ -818,6 +822,39 @@ describe('Report', () => {
       await store.actions.lock(threadId, await under(threadId, { kind: 're', unit: 'south' }), []);
       render(wrap(threadId, <views.Report threadId={threadId} />));
       expect(await screen.findByText('Fixed effects leaves no coefficient to compare.')).toBeTruthy();
+    });
+
+    test('a Hausman test Check ran is listed as run and prints once', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.runTest(re, { kind: 'hausman', time: 'female' });
+      await store.actions.lock(threadId, re, []);
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Reported model');
+      expect(cellsOf(listed())[1]?.[4]).toContain('Hausman');
+      expect(screen.getAllByText('Do the fixed and random effects estimates differ? (Hausman)')).toHaveLength(1);
+    });
+
+    test.each(['bad-request', 'not-a-time'] as const)('a panel the engine can’t read (%s) prints why in place of its units, and the rest of the report', async (kind) => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      await run(threadId, ['educ', 'tenure']);
+      const message = 'female isn’t a time.';
+      unreadable = kind === 'not-a-time' ? { kind, message, column: 'female' } : { kind, message };
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Every model estimated');
+      expect(page()).toContain(`Panel: south over female · ${message}`);
+    });
+
+    test('rule 5: a 2SLS run not looked at puts nothing of its result or its reduced form in the report', async () => {
+      const threadId = await ready();
+      await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['south'] }, se: 'HC1' }));
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      await screen.findByText('Every model estimated');
+      expect(page()).toContain('Not looked at');
+      for (const secret of ['81.81', '0.0777', '65.43']) expect(page()).not.toContain(secret);
+      expect(page()).not.toMatch(/reduced form/i);
     });
 
     test('a 2SLS model names its instruments beside an OLS one, and a report of OLS models alone has no Estimator column', async () => {
