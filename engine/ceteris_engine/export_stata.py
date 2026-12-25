@@ -14,10 +14,14 @@ from pathlib import PurePath
 from string import Template
 from typing import Any
 
+import numpy as np
+import pandas as pd
+
 from . import EngineError
-from .clean import _OPS
+from .clean import _OPS, BOOLS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
 from .export import _comment
+from .io import EXACT, iso_dates
 from .terms import built_columns
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}
@@ -38,7 +42,7 @@ _NAME_LENGTH = 32
 _ROWS_IN_A_LINE = 200
 # Up to here single precision holds every whole number.
 _SINGLE_WHOLE = 2**24
-# A number among text, in the do-file and in Excel's cells: 17 digits hold any double, and tell 5 from the text "5".
+# An Excel cell that holds a number, as the load has Stata write it: 17 digits hold any double, and no text looks so.
 _CELL = "%24.16e"
 _NUMBER_CELL = "^ *-?[0-9][.][0-9]{16}e[+-][0-9]+ *$"
 _DATE_FORMAT = "^%-?[td]"
@@ -49,8 +53,12 @@ _UNICODE_DTA = "<stata_dta><header><release>"
 _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"])
 # What pandas skips around a number.
 _BLANK = r"[ \t\n\x0B\f\r]"
-# A quoted value of a CSV file, between commas or line ends. The \uFEFF is a byte-order mark.
-_QUOTED = r'(?<![^,\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^,\r\n])'
+# A quoted value of a CSV file, between separators or line ends. The \uFEFF is a byte-order mark.
+_QUOTED = r"""(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator'\r\n])"""
+_INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
+# The start of any text pandas may read as a date with the year first, and the one form that sorts as dates do.
+_LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/ ]|[0-9]{4}([T ]|$))"
+_DATE = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
 # r"" and $$ keep the regular expressions and the end-of-text sign as Stata reads them.
 _PRELUDE = Template(r"""$title
@@ -67,17 +75,21 @@ clear all
 set varabbrev off
 
 * A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses. Past 2^53 a double can't
-* hold every whole number, so a column with a longer one stays text here, marked when that may not be Ceteris's.
+* hold every whole number, so a file's column with a longer one stays text here, marked when that may not be Ceteris's.
+* An infinite value becomes the largest or smallest number.
 program ceteris_numbers
-    syntax varlist [, csv]
+    syntax varlist [, csv marked]
     foreach column of local varlist {
         capture confirm string variable `column'
         if _rc == 0 {
             generate ceteris_plain = ustrregexra(`column', "^$blank+|$blank+$$", "")
-            quietly count if `column' != "" & ///
+            generate byte ceteris_infinite = ustrregexm(ceteris_plain, "$infinite")
+            quietly count if `column' != "" & ceteris_infinite == 0 & ///
                 !ustrregexm(ceteris_plain, "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$$")
             if r(N) == 0 {
                 generate double ceteris_number = real(ceteris_plain)
+                replace ceteris_number = cond(substr(ceteris_plain, 1, 1) == "-", mindouble(), maxdouble()) ///
+                    if ceteris_infinite == 1
                 assert !missing(ceteris_number) if `column' != ""
                 generate byte ceteris_whole = ustrregexm(ceteris_plain, "^[+-]?[0-9]+$$")
                 quietly count if ceteris_whole == 0
@@ -85,7 +97,7 @@ program ceteris_numbers
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^53
                 local long = r(N)
                 quietly count if ceteris_whole == 1 & abs(ceteris_number) >= 2^63
-                if r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == "")) {
+                if "`marked'" == "" & (r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == ""))) {
                     char `column'[ceteris_unsure] compared
                     quietly count if `column' != "" & !ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z")
                     if r(N) > 0 | (`others' > 0 & "`csv'" == "") {
@@ -99,7 +111,7 @@ program ceteris_numbers
                 }
                 drop ceteris_whole
             }
-            drop ceteris_plain
+            drop ceteris_plain ceteris_infinite
         }
     }
 end
@@ -118,6 +130,23 @@ program ceteris_booleans
     }
 end
 
+* A number among text becomes the text Ceteris makes of it: its digits, or the fewest decimals that give it back.
+program ceteris_written
+    args column number whole
+    replace `column' = "" if !missing(`number')
+    replace `column' = strtrim(strofreal(`number', "%40.0f")) + "`whole'" ///
+        if `number' == floor(`number') & !missing(`number') & ("`whole'" == "" | abs(`number') < 1e16)
+    forvalues decimals = 22(-1)1 {
+        replace `column' = strtrim(strofreal(`number', "%40.`decimals'f")) ///
+            if `number' != floor(`number') & abs(`number') >= 1e-4 & ///
+            real(strofreal(`number', "%40.`decimals'f")) == `number'
+    }
+    quietly count if `column' == "" & !missing(`number')
+    if r(N) > 0 {
+        char `column'[ceteris_unsure] any
+    }
+end
+
 * Stops at a step or run that uses a column Stata may hold otherwise than Ceteris: any use, or only a comparison.
 program ceteris_known
     syntax varlist [, compared]
@@ -126,6 +155,35 @@ program ceteris_known
         if "`unsure'" == "any" | ("`unsure'" == "compared" & "`compared'" != "") {
             display as error "Stata can't be sure it holds `column' as Ceteris does, so the do-file stops here."
             exit 459
+        }
+    }
+end
+
+* Arithmetic on Stata's largest number isn't arithmetic on an infinite value.
+program ceteris_finite
+    syntax varlist
+    foreach column of local varlist {
+        quietly count if inlist(`column', mindouble(), maxdouble())
+        if r(N) > 0 {
+            display as error "`column' holds an infinite value, so the do-file stops here."
+            exit 459
+        }
+    }
+end
+
+* Ceteris compares a text column that holds only dates as dates. The same text is the same date, and the order of the
+* text theirs, only when each is written as year-month-day, and so is the date they are compared with.
+program ceteris_dates
+    syntax varname [, another]
+    capture confirm string variable `varlist'
+    if _rc == 0 {
+        quietly count if `varlist' != "" & !ustrregexm(`varlist', "$like_a_date")
+        if r(N) == 0 {
+            quietly count if `varlist' != "" & !ustrregexm(`varlist', "$date")
+            if r(N) > 0 | "`another'" != "" {
+                display as error "`varlist' has dates that aren't written as year-month-day, so the do-file stops here."
+                exit 459
+            }
         }
     }
 end
@@ -175,7 +233,8 @@ def export_stata(project: Project) -> str:
     """A do-file for Stata 17 that rebuilds each run's pipeline and terms from their snapshots and estimates and tests
     every run, in the order they were made."""
     title = _note(f"Ceteris do-file for the project {project['name']}.")
-    parts = [_PRELUDE.substitute(title=title, blank=_BLANK)]
+    patterns = {"infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "date": _DATE}
+    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, **patterns)]
     threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
     built = None
@@ -286,7 +345,7 @@ def _load(meta: dict[str, Any], data: _Data) -> list[str]:
             return lines + _load_excel(data.frame, _shape(meta), kinds)
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
-    return lines + _load_csv(_shape(meta), names)
+    return lines + _load_csv(meta, names)
 
 
 def _shape(meta: dict[str, Any]) -> str:
@@ -294,19 +353,57 @@ def _shape(meta: dict[str, Any]) -> str:
     return f"assert _N == {_number(meta['rows'])} & c(k) == {len(meta['columns'])}"
 
 
-def _load_csv(shape: str, names: list[str]) -> list[str]:
+def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
+    count, first = len(names), meta["columns"][0]["name"]
+    # A first column without a name is called this by pandas, and so by any file pandas saved.
+    header = 'inlist(v1[1], "", "Unnamed: 0")' if first == "Unnamed: 0" else None
+    header = header or f"strtrim(v1[1]) == strtrim({_text(first.replace('"', ''))})"
+    options = "varnames(nonames) stringcols(_all) bindquotes(strict) maxquotedrows(unlimited)"
+    options = f'delimiters("`separator\'") {options} encoding("`encoding\'") clear'
+    lines = [
+        "* As Ceteris does, UTF-8 unless the file says UTF-16 or isn't valid UTF-8.",
+        f"scalar ceteris_file = fileread({_FILE})",
+        'local encoding = cond(ustrinvalidcnt(ceteris_file) == 0, "UTF-8", "windows-1252")',
+        "if inlist(substr(ceteris_file, 1, 2), char(255) + char(254), char(254) + char(255)) {",
+        '    local encoding "UTF-16"',
+        "}",
+        'if "`encoding\'" != "UTF-8" {',
+        '    scalar ceteris_file = ustrfrom(ceteris_file, "`encoding\'", 1)',
+        "}",
+    ]
+    if count == 1:
+        lines.append('local separator ","')
+    else:
+        lines += [
+            "* The separator is the one that gives the first column its name.",
+            'local found ""',
+            'foreach separator in "\\t" ";" "," {',
+            f"    import delimited using {_FILE}, rowrange(1:1) {options}",
+            "    * Stata may keep a byte-order mark, and then the quotation marks after it.",
+            '    replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
+            f"    if c(k) > 1 & {header} {{",
+            '        local found "`separator\'"',
+            "    }",
+            "}",
+            'assert "`found\'" != ""',
+            'local separator "`found\'"',
+        ]
     return [
-        "* As Ceteris does, UTF-8 unless the file isn't valid UTF-8. The first row holds the column names.",
-        f'local encoding = cond(ustrinvalidcnt(fileread({_FILE})) == 0, "UTF-8", "windows-1252")',
-        f'import delimited using {_FILE}, delimiters(",") varnames(nonames) stringcols(_all) '
-        'bindquotes(strict) maxquotedrows(unlimited) encoding("`encoding\'") clear',
+        *lines,
+        "* The first row holds the column names.",
+        f"import delimited using {_FILE}, {options}",
         "drop in 1",
-        shape,
+        "* A separator at the end of every row makes one more column, with nothing in it.",
+        f"if c(k) == {count + 1} {{",
+        f'    assert v{count + 1} == ""',
+        f"    drop v{count + 1}",
+        "}",
+        _shape(meta),
         "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
-        f'scalar ceteris_rest = ustrregexra(fileread({_FILE}), `"{_QUOTED}"\', "")',
+        f'scalar ceteris_rest = ustrregexra(ceteris_file, `"{_QUOTED}"\', "")',
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest",
-        f"rename ({' '.join(f'v{i}' for i in range(1, len(names) + 1))}) ({' '.join(names)})",
+        "scalar drop ceteris_rest ceteris_file",
+        f"rename ({' '.join(f'v{i}' for i in range(1, count + 1))}) ({' '.join(names)})",
         "ceteris_booleans _all",
         "ceteris_numbers _all, csv",
         "generate long ceteris_row = _n",
@@ -343,8 +440,7 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         lines += [
             "* True and false among numbers are 1 and 0.",
             f"foreach column in {' '.join(numbers)} {{",
-            f"    replace `column' = cond(`column' == \"TRUE\", {_cell(1)}, {_cell(0)}) "
-            'if inlist(`column\', "TRUE", "FALSE")',
+            '    replace `column\' = cond(`column\' == "TRUE", "1", "0") if inlist(`column\', "TRUE", "FALSE")',
             "}",
         ]
     if others:
@@ -371,6 +467,17 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "    else {",
         f"        replace `column' = strtrim(`column') if ustrregexm(`column', \"{_NUMBER_CELL}\")",
         "        ceteris_numbers `column'",
+        "        capture confirm string variable `column'",
+        '        if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
+        "            * A number among text is written as Ceteris writes it, but a date is a number too.",
+        f"            generate double ceteris_value = real(`column') if ustrregexm(`column', \"{_NUMBER_CELL}\")",
+        "            ceteris_written `column' ceteris_value",
+        "            quietly count if !missing(ceteris_value) & missing(real(frval(ceteris_typed, `column')))",
+        "            if r(N) > 0 {",
+        "                char `column'[ceteris_unsure] any",
+        "            }",
+        "            drop ceteris_value",
+        "        }",
         "    }",
         "}",
         "drop ceteris_typed",
@@ -421,8 +528,10 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
         "        if r(N) > 0 {",
         "            local codes = 1",
         "        }",
-        "        * Without a label, a code shows as itself. Ceteris reads an empty label as missing.",
-        "        quietly levelsof `column' if ceteris_text == \"\" & `column' == floor(`column'), local(bare)",
+        "        * Without a label, a code shows as itself; Ceteris reads an empty label as missing. Only whole",
+        "        * numbers under 2^31 have labels.",
+        "        quietly levelsof `column' if ceteris_text == \"\" & `column' == floor(`column') & "
+        "abs(`column') < 2^31, local(bare)",
         "        foreach code of local bare {",
         "            local shown : label (`column') `code'",
         '            assert "`shown\'" != ""',
@@ -430,7 +539,7 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
         "        drop ceteris_text ceteris_same",
         "    }",
         "}",
-        "* Otherwise a labelled column is its labels, and a value without a label stays a number.",
+        "* Otherwise a labelled column is its labels, and a value without a label is its number as text.",
         "if `codes' == 0 {",
         f"    {every}",
         "        capture decode `column', generate(ceteris_text)",
@@ -440,10 +549,14 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
         "                if `old' {",
         '                    replace ceteris_text = ustrfrom(ceteris_text, "latin1", 1)',
         "                }",
-        f'                replace ceteris_text = strtrim(strofreal(`column\', "{_CELL}")) '
-        'if ceteris_text == "" & !missing(`column\')',
+        '                generate double ceteris_value = `column\' if ceteris_text == ""',
+        "                quietly count if missing(`column')",
+        "                local whole = cond(r(N) == 0 & "
+        'inlist("`: char `column\'[ceteris_stored]\'", "byte", "int", "long"), "", ".0")',
         "                drop `column'",
         "                rename ceteris_text `column'",
+        "                ceteris_written `column' ceteris_value `whole'",
+        "                drop ceteris_value",
         "            }",
         "            else {",
         "                drop ceteris_text",
@@ -492,9 +605,28 @@ def _known(columns: list[str], *, compared: bool = False) -> str:
     return f"ceteris_known {' '.join(columns)}{', compared' if compared else ''}"
 
 
-def _cell(value: str | float) -> str:
-    """A value as a text column holds it: a number among text in the form the load gives it."""
-    return _text(value) if isinstance(value, str) else f'"{float(_number(value)):{_CELL[3:]}}"'
+def _number_in(value: str) -> str | None:
+    """The number the app takes a value for once Clean has left its text column numbers: None for other text."""
+    number = BOOLS.get(value, pd.to_numeric(value, errors="coerce"))
+    return _number(float(number)) if np.isfinite(number) else None
+
+
+def _meant(data: _Data, x: str, value: str | float, place: int = 1) -> tuple[list[str], str]:
+    """A value as a column holds it by now, with the lines that find it out: a value picked from text is a number when
+    Mark as missing has left the column numbers."""
+    if not isinstance(value, str):
+        return [], _as_stored(data, x, value)
+    if (number := _number_in(value)) is None:
+        return [], _text(value)
+    lines = [f"capture confirm string variable {x}"]
+    if data.format in _TYPED:
+        lines.append(f'assert _rc == 0 | (!{_is_date(x)} & "`: char {x}[ceteris_stored]\'" != "float")')
+    lines.append(f'local value{place} = cond(_rc == 0, char(34) + {_text(value)} + char(34), "{number}")')
+    return lines, f"`value{place}'"
+
+
+def _is_date(x: str) -> str:
+    return f'ustrregexm("`: format {x}\'", "{_DATE_FORMAT}")'
 
 
 def _drop_missing(data: _Data, params: dict[str, Any]) -> list[str]:
@@ -508,8 +640,20 @@ def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
     # The comparison is the one value from the project written as code, so it must be one of the engine's own.
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
-    compared = _text(value) if isinstance(value, str) else _as_stored(data, x, value)
-    return [_known([x], compared=True), f"keep if {x} {op} {compared} & !missing({x})"]
+    lines = [_known([x], compared=True)]
+    date = iso_dates(value) if isinstance(value, str) else pd.NaT
+    if not pd.isna(date):
+        written = f"{date:%Y-%m-%d}"
+        if op in ("==", "!="):
+            lines.append(f"ceteris_dates {x}{'' if value == written else ', another'}")
+        elif date != date.normalize():
+            raise _CannotWrite(f"one of its steps puts {params['column']} in order around a time of day.")
+        elif _number_in(value) is None:
+            lines, value = [*lines, f"ceteris_dates {x}"], written
+        else:
+            lines.append(f"ceteris_dates {x}, another")
+    before, compared = _meant(data, x, value)
+    return [*lines, *before, f"keep if {x} {op} {compared} & !missing({x})"]
 
 
 def _as_stored(data: _Data, x: str, value: float) -> str:
@@ -523,25 +667,33 @@ def _as_stored(data: _Data, x: str, value: float) -> str:
 
 def _mark_missing(data: _Data, params: dict[str, Any]) -> list[str]:
     values = params["values"]
-    numbers = [_number(value) for value in values if not isinstance(value, str)]
-    # A CSV text column holds no number; an Excel or labelled .dta one can.
-    cells = [_cell(value) for value in values if isinstance(value, str) or data.format in _TYPED]
+    # A text column holds no number, and in a number column only an infinity or a long whole number travels as text.
+    texts = [_text(value) for value in values if isinstance(value, str)]
+    infinite = {"inf": "maxdouble()", "-inf": "mindouble()"}
     lines = []
     for name in params["columns"]:
         x = _own(data, name, values)
+        numbers = [_as_stored(data, x, value) for value in values if not isinstance(value, str)]
+        numbers += [infinite[value] for value in values if value in infinite]
+        numbers += [_as_stored(data, x, int(v)) for v in values if isinstance(v, str) and _long(v)]
         numeric = _marked(x, ".", numbers)
-        if data.format in _TYPED and len(numbers) < len(values):
-            numeric.insert(0, f'assert !ustrregexm("`: format {x}\'", "{_DATE_FORMAT}")')
+        if data.format in _TYPED:
+            numeric.insert(0, f"assert !{_is_date(x)}")
         lines += [
             _known([x], compared=True),
             f"capture confirm string variable {x}",
             "if _rc == 0 {",
-            *(f"    {line}" for line in _marked(x, '""', cells)),
-            f"    ceteris_numbers {x}",
+            *(f"    {line}" for line in _marked(x, '""', texts)),
+            f"    ceteris_booleans {x}",
+            f"    ceteris_numbers {x}, marked",
             "}",
             *(["else {", *(f"    {line}" for line in numeric), "}"] if numeric else []),
         ]
     return lines
+
+
+def _long(value: str) -> bool:
+    return LONG_WHOLE.fullmatch(value) is not None and abs(int(value)) > EXACT
 
 
 def _marked(x: str, missing: str, values: list[str]) -> list[str]:
@@ -575,37 +727,37 @@ _CLEAN = {
 
 def _log(data: _Data, recipe: TermRecipe) -> list[str]:
     x = data.names[recipe["inputs"][0]]
-    return [f"generate double {data.names[recipe['name']]} = ln({x}) if {x} > 0 & !missing({x})"]
+    return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = ln({x}) if {x} > 0 & !missing({x})"]
 
 
 def _power(data: _Data, recipe: TermRecipe) -> list[str]:
     x, power = data.names[recipe["inputs"][0]], _number(recipe["params"]["power"])
-    return [f"generate double {data.names[recipe['name']]} = {x}^{power}"]
+    return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = {x}^{power}"]
 
 
 def _interaction(data: _Data, recipe: TermRecipe) -> list[str]:
     first, second = (data.names[name] for name in recipe["inputs"])
-    return [f"generate double {data.names[recipe['name']]} = {first} * {second}"]
+    made = f"generate double {data.names[recipe['name']]} = {first} * {second}"
+    return [f"ceteris_finite {first} {second}", made]
 
 
 def _rescale(data: _Data, recipe: TermRecipe) -> list[str]:
     x, factor = data.names[recipe["inputs"][0]], _number(recipe["params"]["factor"])
-    return [f"generate double {data.names[recipe['name']]} = {x} * {factor}"]
+    return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = {x} * {factor}"]
 
 
 def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
     inputs, base, dummies = recipe["inputs"], recipe["params"]["base"], recipe["params"]["dummies"]
     groups = [base, *(dummy["values"] for dummy in dummies)]
     columns = [_own(data, name, list(values)) for name, values in zip(inputs, zip(*groups, strict=True), strict=True)]
-    # One text group shows that the column holds text, so a number among its groups is a number cell in it.
-    text = [any(isinstance(value, str) for value in values) for values in zip(*groups, strict=True)]
     lines = [_note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
     lines.append(_known(columns, compared=True))
     for dummy in dummies:
-        hits = [
-            f"{x} == {_cell(value) if is_text else _as_stored(data, x, value)}"
-            for x, value, is_text in zip(columns, dummy["values"], text, strict=True)
-        ]
+        hits = []
+        for place, (x, value) in enumerate(zip(columns, dummy["values"], strict=True), 1):
+            before, compared = _meant(data, x, value, place)
+            lines += before
+            hits.append(f"{x} == {compared}")
         lines.append(
             f"generate double {data.names[dummy['name']]} = ({' & '.join(hits)}) if !missing({', '.join(columns)})"
         )

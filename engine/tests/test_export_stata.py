@@ -18,19 +18,21 @@ from test_io import XLS, xlsx
 from ceteris_engine import EngineError
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export_stata import (
+    _LIKE_A_DATE,
     _TERMS,
     _as_stored,
     _Data,
     _dummies,
     _filter,
     _letters,
+    _load,
     _mark_missing,
     _names,
     _text,
     _valid,
     export_stata,
 )
-from ceteris_engine.io import read_file
+from ceteris_engine.io import iso_dates, read_file
 from ceteris_engine.terms import build_terms
 
 ALL_SE = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
@@ -44,15 +46,17 @@ OPTION = {
 }
 # Every command the do-file may use. Each is in Stata 17's base installation ([D], [R], [P]).
 STATA_17 = {
-    "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop", "duplicates",
-    "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "frame", "frlink", "generate", "if",
-    "import", "keep", "levelsof", "lincom", "local", "matrix", "predict", "program", "quietly", "recast", "regress",
-    "rename", "replace", "scalar", "set", "sort", "syntax", "tempname", "tempvar", "test", "use", "version",
+    "args", "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop",
+    "duplicates", "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "forvalues", "frame",
+    "frlink", "generate", "if", "import", "keep", "levelsof", "lincom", "local", "matrix", "predict", "program",
+    "quietly", "recast", "regress", "rename", "replace", "scalar", "set", "sort", "syntax", "tempname", "tempvar",
+    "test", "use", "version",
 }  # fmt: skip
+PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "hc0"]
 FUNCTIONS = {
     "missing", "inlist", "cond", "real", "ln", "abs", "floor", "ttail", "t", "strtrim", "strlower", "strpos",
     "strofreal", "ustrregexm", "ustrinvalidcnt", "fileread", "frval", "char", "uchar", "substr", "ustrfrom",
-    "ustrregexra", "float", "r", "e", "c",
+    "ustrregexra", "maxdouble", "mindouble", "subinstr", "float", "r", "e", "c",
 }  # fmt: skip
 
 
@@ -79,14 +83,17 @@ def body(script: str, run: int) -> list[str]:
 
 def only_stata_17(script: str) -> None:
     programs = set(re.findall(r"^program (\w+)", script, re.M))
-    assert programs == {"ceteris_numbers", "ceteris_booleans", "ceteris_complete", "ceteris_hc0", "ceteris_known"}
+    assert programs == {f"ceteris_{name}" for name in PROGRAMS}
     for line in commands(script):
         words = line.removeprefix("quietly ").removeprefix("capture ")
         if line != "}":
             assert words.split()[0].rstrip(":") in STATA_17 | programs, line
         code = re.sub(r'"[^"]*"', '""', line)
         called = set(
-            re.findall(r"([a-z_0-9]+)\(", re.sub(r", (vce|delimiters|frame|cellrange|esample|local).*", "", code))
+            re.findall(
+                r"\b([a-z_][a-z_0-9]*)\(",
+                re.sub(r", (vce|rowrange|delimiters|frame|cellrange|esample|local).*", "", code),
+            )
         )
         assert called <= FUNCTIONS | {"iid", "generate"}, line
 
@@ -205,16 +212,39 @@ def test_a_csv_loads_as_text_by_position_and_stops_on_another_shape(everything):
     lines = commands(export_stata(everything.project))
     start = lines.index("frame create dataset_1")
     assert lines[start + 1] == "frame change dataset_1"
-    assert lines[start + 3 : start + 14] == [
-        'local encoding = cond(ustrinvalidcnt(fileread(`"`macval(file)\'"\')) == 0, "UTF-8", "windows-1252")',
-        'import delimited using `"`macval(file)\'"\', delimiters(",") varnames(nonames) stringcols(_all) '
-        'bindquotes(strict) maxquotedrows(unlimited) encoding("`encoding\'") clear',
+    options = "varnames(nonames) stringcols(_all) bindquotes(strict) maxquotedrows(unlimited)"
+    load = 'import delimited using `"`macval(file)\'"\', {}delimiters("`separator\'") ' + options
+    load += ' encoding("`encoding\'") clear'
+    assert lines[start + 3 : lines.index("generate long ceteris_row = _n") + 1] == [
+        """scalar ceteris_file = fileread(`"`macval(file)'"')""",
+        'local encoding = cond(ustrinvalidcnt(ceteris_file) == 0, "UTF-8", "windows-1252")',
+        "if inlist(substr(ceteris_file, 1, 2), char(255) + char(254), char(254) + char(255)) {",
+        'local encoding "UTF-16"',
+        "}",
+        """if "`encoding'" != "UTF-8" {""",
+        """scalar ceteris_file = ustrfrom(ceteris_file, "`encoding'", 1)""",
+        "}",
+        'local found ""',
+        r'foreach separator in "\t" ";" "," {',
+        load.format("rowrange(1:1) "),
+        'replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
+        'if c(k) > 1 & strtrim(v1[1]) == strtrim("wage") {',
+        """local found "`separator'\"""",
+        "}",
+        "}",
+        """assert "`found'" != \"\"""",
+        """local separator "`found'\"""",
+        load.format(""),
         "drop in 1",
+        "if c(k) == 10 {",
+        'assert v10 == ""',
+        "drop v10",
+        "}",
         "assert _N == 236 & c(k) == 9",
-        """scalar ceteris_rest = ustrregexra(fileread(`"`macval(file)'"'), """
-        r"""`"(?<![^,\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^,\r\n])"', "")""",
+        """scalar ceteris_rest = ustrregexra(ceteris_file, """
+        r"""`"(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator'\r\n])"', "")""",
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest",
+        "scalar drop ceteris_rest ceteris_file",
         "rename (v1 v2 v3 v4 v5 v6 v7 v8 v9) (wage age tenure hours score sales region union firm)",
         "ceteris_booleans _all",
         "ceteris_numbers _all, csv",
@@ -232,7 +262,8 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "ceteris_known score, compared",
         "capture confirm string variable score",
         "if _rc == 0 {",
-        "ceteris_numbers score",
+        "ceteris_booleans score",
+        "ceteris_numbers score, marked",
         "}",
         "else {",
         "replace score = . if score == -99 & !missing(score)",
@@ -241,7 +272,8 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "capture confirm string variable sales",
         "if _rc == 0 {",
         'replace sales = "" if sales == "n" + char(47) + "a" & !missing(sales)',
-        "ceteris_numbers sales",
+        "ceteris_booleans sales",
+        "ceteris_numbers sales, marked",
         "}",
         "ceteris_known score",
         "drop if missing(score)",
@@ -253,11 +285,17 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "duplicates drop wage age tenure hours score sales region union firm, force",
         "sort ceteris_row",
         "rename tenure years",
+        "ceteris_finite wage",
         "generate double lwage = ln(wage) if wage > 0 & !missing(wage)",
+        "ceteris_finite hours",
         "generate double lhours = ln(hours) if hours > 0 & !missing(hours)",
+        "ceteris_finite age",
         "generate double age2 = age^2",
+        "ceteris_finite age",
         "generate double age3 = age^3",
+        "ceteris_finite union years",
         "generate double union_years = union * years",
+        "ceteris_finite sales",
         "generate double sales_k = sales * 0.001",
         "ceteris_known region, compared",
         'generate double south = (region == "south") if !missing(region)',
@@ -390,22 +428,28 @@ def test_each_recipe_is_the_same_arithmetic_in_stata_and_in_the_app(recipe, by_h
     recipe = {"id": "r", "name": "made"} | recipe
     table = pd.DataFrame({"x": X, "g": pd.Series(G).replace("", None), "two": TWO})
     assert build_terms(table, [recipe])[0].made.tolist() == pytest.approx(by_hand, nan_ok=True)
-    stata = Stata(None)
+    stata = Stata(None).run(export_stata({"name": "", "threads": [], "runs": []}))
     stata.frame.data = pd.DataFrame({"x": X, "g": np.array(G, dtype=object), "two": TWO})
-    stata.programs["ceteris_known"] = []
     names = {name: name for name in ("x", "g", "two", "made")}
     kinds = {"x": "numeric", "g": "categorical", "two": "binary"}
     stata.run("\n".join(_TERMS[recipe["kind"]](_Data("dataset_1", "csv", names, kinds), recipe)))
     assert stata.data.made.tolist() == pytest.approx(by_hand, nan_ok=True)
 
 
-@pytest.mark.parametrize("op", ["==", "!=", "<", "<=", ">", ">="])
-@pytest.mark.parametrize(("column", "value"), [("hours", 30), ("region", "north")])
+@pytest.mark.parametrize(
+    ("column", "op", "value"),
+    [
+        *(("hours", op, 30) for op in ["==", "!=", "<", "<=", ">", ">="]),
+        *(("region", op, "north") for op in ["==", "!="]),
+        *(("hired", op, "2020-01-15") for op in ["==", "!=", "<", "<=", ">", ">="]),
+    ],
+)
 def test_a_filter_never_keeps_a_missing_value(tmp_path, op, column, value):
     """Stata counts a missing number as larger than any, and a missing text as an empty one."""
     frame = synthetic()
     frame["hours"] = frame.hours.round(-1)
     frame.loc[::7, "hours"] = np.nan
+    frame["hired"] = [f"2020-01-{1 + i % 28:02}" if i % 9 else "" for i in range(len(frame))]
     f = one_run(
         tmp_path,
         frame,
@@ -520,27 +564,49 @@ def test_a_windows_code_page_and_a_quoted_new_line_load(tmp_path):
     check(f)
 
 
-def test_an_excel_file_keeps_a_number_among_text_whole_and_apart_from_the_same_text(tmp_path):
+AMONG_TEXT = [5, "5", -7.25, 1 / 3, 0.1 + 0.2, 123456.789, 1e15, 3e17, 0.00012345678901234567, "x", None]
+
+
+def test_an_excel_files_numbers_among_text_are_the_texts_the_app_makes_of_them(tmp_path):
     rng = np.random.default_rng(2)
-    rows = [["wage", "code", "sales", "union"]]
-    for i in range(80):
-        code, sales = [5, "5", "none", "x"][i % 4], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9
-        rows.append([float(rng.normal(10, 2)), code, sales, i % 2])
+    rows = [["wage", "code", "sales"]]
+    rows += [
+        [float(rng.normal(10, 2)), AMONG_TEXT[i % 11], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9] for i in range(110)
+    ]
     f = Fixture(tmp_path)
     data = f.dataset("mixed.xlsx", "xlsx", xlsx(rows))
-    terms = [dummies(["code"], ["none"], number=[5], text=["5"])]
-    clean = [block("markMissing", columns=["sales"], values=["n/a"])]
-    spec = {"outcome": "wage", "regressors": ["number", "text", "sales"], "se": "HC1"}
-    f.run(
-        f.thread(data, {"term": "d", "dummy": "number"}, small_sample=False), "number", spec, clean=clean, terms=terms
-    )
+    terms = [dummies(["code"], ["x"], five=["5"], third=[repr(1 / 3)], long=[repr(0.1 + 0.2)])]
+    clean = [
+        block("markMissing", columns=["sales"], values=["n/a"]),
+        block("filter", column="code", op="!=", value="-7.25"),
+    ]
+    spec = {"outcome": "wage", "regressors": ["five", "third", "long", "sales"], "se": "cluster", "clusterBy": "code"}
+    thread = f.thread(data, {"term": "d", "dummy": "five"}, small_sample=False)
+    f.run(thread, "five", spec, clean=clean, terms=terms)
     script, stata = check(f)
     lines = commands(script)
-    assert 'generate double number = (code == "5.0000000000000000e+00") if !missing(code)' in lines
-    assert 'generate double text = (code == "5") if !missing(code)' in lines
     assert 'import excel using `"`macval(file)\'"\', cellrange(A2) allstring("%24.16e") clear' in lines
-    assert "rename (A B C D) (wage code sales union)" in lines
+    assert "rename (A B C) (wage code sales)" in lines
     assert stata.data.sales[1] == 100 + 1 / 7 + 1e-9
+    app = read_file(xlsx(rows), "xlsx").frame.code
+    assert stata.frames["dataset_1"].data.code.tolist() == app.fillna("").tolist()
+    assert app[8] == "0.00012345678901234567" and app[7] == "3" + "0" * 17
+
+
+@pytest.mark.parametrize("cell", [1e-5, date(2020, 1, 5)], ids=str)
+def test_a_number_the_app_writes_with_an_exponent_and_a_date_among_text_stop_a_step_that_uses_them(tmp_path, cell):
+    """Stata gives the date as its number, or in the words of its own format."""
+    rows = [[float(x), i % 7, [cell, "x", 5][i % 3]] for i, x in enumerate(np.random.default_rng(3).normal(10, 2, 60))]
+    f = Fixture(tmp_path)
+    data = f.dataset("d.xlsx", "xlsx", xlsx([["wage", "age", "code"], *rows]))
+    thread, spec = (
+        f.thread(data, {"column": "age"}, small_sample=False),
+        {"outcome": "wage", "regressors": ["age"], "se": "HC1"},
+    )
+    f.run(thread, "age", spec)
+    check(f)
+    f.run(thread, "age", spec, clean=[block("dropDuplicates")])
+    stops(f, UNSURE)
 
 
 def special(cells: dict[str, tuple[str, str]], data: bytes) -> bytes:
@@ -629,9 +695,6 @@ def test_a_column_loads_with_the_type_and_the_different_values_it_has_in_the_app
     f.run(thread, "x", {"outcome": "y", "regressors": ["x"], "se": "classical"})
     _, stata = check(f)
     app, there = read_file(data, fmt).frame.z, stata.frames["dataset_1"].data.z.replace("", None)
-    if app.dtype == object and app.map(type).eq(str).any():
-        # A number among text is written in full.
-        app = app.map(lambda value: f"{value:.16e}" if isinstance(value, int | float) else value)
     unsure = stata.frames["dataset_1"].chars.get(("z", "ceteris_unsure"))
     assert (unsure == "any") == (fmt == "xlsx" and cells in UNLIKE)
     if unsure != "any":
@@ -687,7 +750,7 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
         block("dropMissing", columns=["grade"]),
         block("dropDuplicates"),
     ]
-    terms = [dummies(["region"], ["north"], south=["south"]), dummies(["partly"], ["no"], seven=[7]) | {"id": "p"}]
+    terms = [dummies(["region"], ["north"], south=["south"]), dummies(["partly"], ["no"], seven=["7"]) | {"id": "p"}]
     spec = {"outcome": "wage", "regressors": ["share", "south", "seven"], "se": "cluster", "clusterBy": "hired"}
     thread = f.thread(data, {"column": "share"}, small_sample=False)
     f.run(thread, "share", spec, clean=clean, terms=terms)
@@ -716,7 +779,7 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
     dta = _Data("dataset_1", "dta", {}, {})
     assert "float(-16777217)" in _as_stored(dta, "x", -(2**24) - 1)
     assert _as_stored(dta, "x", 2**24) == "16777216" and "float(16777217)" in _as_stored(dta, "x", 2**24 + 1)
-    assert set(stata.frames["dataset_1"].data.partly) == {"no", "yes", "7.0000000000000000e+00"}
+    assert set(stata.frames["dataset_1"].data.partly) == {"no", "yes", "7"}
 
 
 @pytest.mark.parametrize("version", [114, 118, 119])
@@ -948,16 +1011,13 @@ def test_a_comparison_with_long_whole_numbers_stops(tmp_path, digits, fmt):
             Stata(tmp_path).run(loaded + "\n".join(step))
 
 
-def test_long_whole_numbers_left_by_marking_the_text_among_them_stop_the_run_that_uses_them(tmp_path):
-    """The app reads them as numbers with some missing, which are doubles, and can make one of two."""
+def test_long_whole_numbers_left_by_marking_the_text_among_them_are_doubles_as_in_the_app(tmp_path):
     frame = synthetic()[["wage", "age"]]
     frame["home"] = [str(START + i % 40) if i % 5 else "unknown" for i in range(len(frame))]
     clean = [block("markMissing", columns=["home"], values=["unknown"])]
-    spec = {"outcome": "wage", "regressors": ["age"], "se": "HC1"}
-    f = one_run(tmp_path, frame, spec, clean=clean)
-    check(f)
-    f.run(f.project["threads"][0]["id"], "age", spec | {"se": "cluster", "clusterBy": "home"}, clean=clean)
-    stops(f, UNSURE)
+    spec = {"outcome": "wage", "regressors": ["age"], "se": "cluster", "clusterBy": "home"}
+    _, stata = check(one_run(tmp_path, frame, spec, clean=clean))
+    assert stata.data.home.dtype == float and stata.data.home.nunique() < 32
 
 
 def test_a_quotation_mark_inside_a_plain_value_stops_a_csv(tmp_path):
@@ -1233,3 +1293,246 @@ def test_a_bad_path_comparison_or_number_never_reaches_the_do_file(tmp_path):
 
 def test_a_project_without_runs_is_only_the_opening(tmp_path):
     assert "frame create" not in export_stata(Fixture(tmp_path).project)
+
+
+AGE = {"outcome": "wage", "regressors": ["age"], "se": "HC1"}
+
+
+def csv_run(folder, data: bytes, spec: dict = AGE, **steps) -> Fixture:
+    f = Fixture(folder)
+    thread = f.thread(f.dataset("d.csv", "csv", data), {"column": spec["regressors"][0]}, small_sample=False)
+    f.run(thread, spec["regressors"][0], spec, **steps)
+    return f
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+@pytest.mark.parametrize("separator", [",", ";", "\t"])
+@pytest.mark.parametrize("ending", [False, True])
+@pytest.mark.parametrize("quoting", [csv.QUOTE_MINIMAL, csv.QUOTE_ALL])
+def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
+    tmp_path, encoding, separator, ending, quoting
+):
+    frame = synthetic()[["age", "wage", "region"]]
+    frame["note; or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
+    text = frame.to_csv(index=False, sep=separator, quoting=quoting)
+    if ending:
+        header, *rows = text.splitlines()
+        text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
+    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
+    spec = AGE | {"regressors": ["age", "first", "second"]}
+    _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
+    assert len(stata.frames["dataset_1"].data.columns) == 5
+
+
+def test_a_utf_16_file_with_its_bytes_the_other_way_round_loads(tmp_path):
+    check(csv_run(tmp_path, b"\xfe\xff" + synthetic().to_csv(index=False, sep=";").encode("utf-16-be")))
+
+
+@pytest.mark.parametrize("header", ["", "Unnamed: 0"])
+def test_a_csv_whose_first_column_has_no_name_or_the_one_pandas_gives_it_loads(tmp_path, header):
+    text = synthetic().to_csv(sep=";", index_label=header)
+    assert text.startswith(header + ";")
+    check(csv_run(tmp_path, text.encode()))
+
+
+@pytest.mark.parametrize("first", ['the "real" id', " id ", "a;b", "a,b"])
+def test_a_first_name_that_holds_quotes_blanks_or_a_separator_still_shows_which_separator_it_is(tmp_path, first):
+    frame = synthetic()[["tenure", "wage", "age"]].rename(columns={"tenure": first})
+    check(csv_run(tmp_path, frame.to_csv(index=False).encode()))
+
+
+def test_a_file_of_one_column_is_split_at_commas_only(tmp_path):
+    f = Fixture(tmp_path)
+    f.dataset("one.csv", "csv", b"a;b\n1\n2\n4\n")
+    meta = f.project["datasets"][0]["meta"]
+    lines = commands("\n".join(_load(meta, _Data("dataset_1", "csv", {"a;b": "a_b"}, {"a;b": "numeric"}))))
+    assert 'local separator ","' in lines and not any("foreach" in line for line in lines)
+    stata = Stata(tmp_path).run(export_stata({"name": "", "threads": [], "runs": []}) + "\n".join(lines))
+    assert stata.data.a_b.tolist() == [1, 2, 4]
+
+
+def test_a_csv_that_no_separator_gives_the_first_name_or_with_values_past_its_names_stops(tmp_path):
+    f = csv_run(tmp_path, synthetic().to_csv(index=False).encode())
+    script = export_stata(f.project)
+    with pytest.raises(StataError, match='assertion is false: "" != ""'):
+        Stata(tmp_path).run(script.replace('strtrim("wage")', 'strtrim("pay")'))
+    path = next(tmp_path.rglob("d.csv"))
+    header, first, *rest = path.read_text().splitlines()
+    path.write_text("\n".join([header, first + ",7", *(row + "," for row in rest)]) + "\n")
+    with pytest.raises(StataError, match="v10"):
+        Stata(tmp_path).run(script)
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+@pytest.mark.parametrize("words", [("inf", "-inf"), ("Infinity", "-INF"), ("+inf", "-infinity")])
+def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_term(tmp_path, fmt, words):
+    frame = synthetic()[["wage", "age", "tenure"]].astype(object)
+    frame.loc[::9, "age"], frame.loc[4::9, "age"], frame.loc[2::9, "age"] = *words, -99
+    rows = [["wage", "age", "tenure"], *frame.to_numpy().tolist()]
+    data = frame.to_csv(index=False).encode() if fmt == "csv" else xlsx(rows)
+    f = Fixture(tmp_path)
+    thread = f.thread(f.dataset(f"d.{fmt}", fmt, data), {"column": "age"}, small_sample=False)
+    both = block("markMissing", columns=["age"], values=["inf", -99, "-inf"])
+    square = [{"id": "p", "name": "age2", "kind": "power", "inputs": ["age"], "params": {"power": 2}}]
+    f.run(thread, "age", AGE | {"regressors": ["age", "age2"]}, clean=[both], terms=square)
+    one = block("markMissing", columns=["age"], values=["inf"])
+    kept = [one, block("filter", column="age", op=">", value=-50), block("dropDuplicates")]
+    f.run(thread, "age", AGE, clean=kept)
+    f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=[block("filter", column="age", op=">=", value=30)])
+    script, _ = check(f)
+    assert "replace age = . if age == maxdouble() & !missing(age)" in commands(script)
+    # Ceteris drops a row whose term is infinity times 0, and Stata's number times 0 is 0.
+    for recipe in (
+        square[0],
+        {"id": "l", "name": "t", "kind": "log", "inputs": ["age"], "params": {"dropNonPositive": True}},
+        {"id": "i", "name": "t", "kind": "interaction", "inputs": ["tenure", "age"], "params": {}},
+        {"id": "r", "name": "t", "kind": "rescale", "inputs": ["age"], "params": {"factor": 2}},
+    ):
+        f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, terms=[recipe])
+        stops(f, UNSURE)
+        f.project["runs"].pop()
+
+
+def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
+    n = 120
+    frame = synthetic()[["wage", "age"]].head(n)
+    frame["union"] = [["TRUE", "FALSE", "NA"][i // 6 % 3] for i in range(n)]
+    frame["grade"] = [["9", "10", "0.1", "NA", "+7", "5e0"][i % 6] for i in range(n)]
+    mark = block("markMissing", columns=["union", "grade"], values=["NA"])
+    terms = [
+        dummies(["union"], ["FALSE"], member=["TRUE"]),
+        dummies(["grade", "union"], ["9", "TRUE"], low=["0.1", "TRUE"], five=["5e0", "FALSE"]) | {"id": "g"},
+    ]
+    spec = AGE | {"regressors": ["age", "member", "low"]}
+    f = one_run(tmp_path, frame, spec, clean=[mark], terms=terms)
+    thread = f.project["threads"][0]["id"]
+    # Without the block both columns are text, and the same steps compare text.
+    f.run(thread, "age", spec, terms=terms)
+    f.run(thread, "age", AGE, clean=[mark, block("filter", column="union", op="==", value="TRUE")])
+    f.run(thread, "age", AGE, clean=[mark, block("filter", column="grade", op=">=", value="9")])
+    f.run(thread, "age", AGE, clean=[mark, block("filter", column="grade", op="!=", value="+7")])
+    f.run(thread, "age", AGE, clean=[block("filter", column="grade", op="!=", value="10")])
+    script, stata = check(f)
+    assert [stata.runs[i][0]["n"] for i in (3, 4, 5, 6)] == [42, 40, 80, 100]
+    assert 'local value1 = cond(_rc == 0, char(34) + "TRUE" + char(34), "1.0")' in commands(script)
+    assert "keep if union == `value1' & !missing(union)" in commands(script)
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "dta"])
+def test_text_that_reads_as_a_number_is_never_compared_with_a_date_or_a_single_precision_number(tmp_path, fmt):
+    rng = np.random.default_rng(5)
+    frame = pd.DataFrame({"wage": rng.normal(10, 2, 60), "age": np.arange(60) % 7})
+    frame["hired"] = [date(2020, 1, 1 + i % 28) for i in range(60)]
+    if fmt == "dta":
+        frame["hired"] = pd.to_datetime(frame.hired)
+    rows = [list(frame), *frame.to_numpy().tolist()]
+    f = Fixture(tmp_path)
+    data = f.dataset(f"d.{fmt}", fmt, stored(frame) if fmt == "dta" else xlsx(rows))
+    f.run(
+        f.thread(data, {"column": "age"}, small_sample=False),
+        "age",
+        AGE,
+        clean=[block("filter", column="hired", op="!=", value="2020")],
+    )
+    retype(f, hired="categorical")
+    stops(f, "ceteris_stored|%td|%tc|_rc")
+
+
+def test_a_single_precision_column_is_never_compared_with_a_number_written_as_text(tmp_path):
+    names = {"share": "share"}
+    lines = _filter(
+        _Data("dataset_1", "dta", names, {"share": "numeric"}), {"column": "share", "op": "==", "value": "0.1"}
+    )
+    stata = Stata(tmp_path).run(export_stata({"name": "", "threads": [], "runs": []}))
+    stata.frame.data = pd.DataFrame({"share": np.array([0.1, 0.2], "float32").astype(float)})
+    stata.frame.chars["share", "ceteris_stored"] = "double"
+    stata.run("\n".join(lines))
+    stata.frame.chars["share", "ceteris_stored"] = "float"
+    with pytest.raises(StataError, match="float"):
+        stata.run("\n".join(lines))
+
+
+def test_a_code_marked_missing_in_a_single_precision_column_is_compared_in_single_precision(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["share"] = np.array([0.1, 0.2, 0.3], "float32")[np.arange(len(frame)) % 3]
+    f = Fixture(tmp_path)
+    data = f.dataset("d.dta", "dta", stored(frame))
+    clean = [block("markMissing", columns=["share"], values=[0.1]), block("dropMissing", columns=["share"])]
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE, clean=clean)
+    _, stata = check(f)
+    assert stata.runs[1][0]["n"] < len(frame)
+
+
+def test_a_long_whole_number_is_marked_missing_in_a_column_of_doubles(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["home"] = [["", "9007199254740994", "9007199254741000", "3"][i % 4] for i in range(len(frame))]
+    clean = [
+        block("markMissing", columns=["home"], values=["9007199254740994", "1234567890123456"]),
+        block("dropMissing", columns=["home"]),
+    ]
+    script, stata = check(one_run(tmp_path, frame, AGE, clean=clean))
+    assert stata.runs[1][0]["n"] == len(frame) / 2
+    assert "== 1234567890123456" not in script
+
+
+# Each a text that pandas reads as a date with the year first, and some that it doesn't.
+DATE_FORMS = ["2020", "2020-01", "2020/01/05", "20200105", "2020-01-05T10:00", "2020-01-05 10:00:00", " 2020-01-05"]
+DATE_FORMS += ["2020-1-5", "20200105T10", "20200105 10:00", "2020-01-05T10:00:00+02:00", "2020 01 05"]
+
+
+@pytest.mark.parametrize("form", [*DATE_FORMS, "12345", "202001", "5678A", "north", "05/01/2020", "Jan 2020"])
+def test_what_pandas_takes_for_a_date_looks_like_one_to_the_do_file(form):
+    assert pd.isna(iso_dates(form)) or re.search(_LIKE_A_DATE, form)
+
+
+def test_dates_as_text_are_filtered_as_dates_or_the_do_file_stops(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    days = [f"2020-{1 + i % 12:02}-{1 + i % 28:02}" for i in range(len(frame))]
+    frame["day"] = days
+    frame["mixed"] = [["2020", "2020-01-01", "unknown"][i % 3] for i in range(len(frame))]
+    f = one_run(tmp_path / "one", frame, AGE, clean=[block("filter", column="day", op=">", value="2020-03")])
+    thread = f.project["threads"][0]["id"]
+    for value in ("2020", "2020-01-01", "unknown"):
+        f.run(thread, "age", AGE, clean=[block("filter", column="mixed", op="==", value=value)])
+    f.run(thread, "age", AGE, clean=[block("filter", column="day", op="<=", value="2020/6/1")])
+    script, _ = check(f)
+    assert 'keep if day > "2020-03-01" & !missing(day)' in commands(script)
+    # Ceteris takes 2020-01 for the first of January, and a text comparison finds none.
+    f.run(thread, "age", AGE, clean=[block("filter", column="day", op="!=", value="2020-01")])
+    stops(f, UNSURE)
+    f.project["runs"].pop()
+    f.run(thread, "age", AGE, clean=[block("filter", column="day", op="<", value="2020-06-01T10:00")])
+    assert "isn't in the do-file: one of its steps puts day in order around a time of day." in export_stata(f.project)
+    frame["day"] = [day if i % 5 else day.replace("-", "") for i, day in enumerate(days)]
+    for op in ("!=", "<"):
+        clean = [block("filter", column="day", op=op, value="2020-11-05")]
+        stops(one_run(tmp_path / str(ord(op[0])), frame, AGE, clean=clean), UNSURE)
+    frame["day"] = [day[:4] for day in days]
+    frame.loc[0, "day"] = "2020-05"
+    stops(one_run(tmp_path / "years", frame, AGE, clean=[block("filter", column="day", op=">=", value="2020")]), UNSURE)
+
+
+def test_a_code_without_a_label_is_the_text_the_app_makes_of_its_number(tmp_path):
+    """As pandas holds it: a whole number in a column of whole numbers, and else with its decimals."""
+    n, spec = 90, AGE | {"se": "cluster", "clusterBy": "side"}
+    base = pd.DataFrame({"wage": np.random.default_rng(12).normal(10, 2, n), "age": np.arange(n) % 11})
+    cases = {
+        "whole": (pd.array([1, 2, 7, 8] * 23, dtype="Int8")[:n], ["7", "8"]),
+        "missing": (pd.array([1, 2, 7, None] * 23, dtype="Int8")[:n], ["7.0"]),
+        "double": (np.array([1, 2, 7.5, 8] * 23)[:n], ["7.5", "8.0"]),
+        "single": (np.array([1, 2, 7.1, 8] * 23, "float32")[:n], ["7.099999904632568", "8.0"]),
+        "large": (np.array([1, 2, 7, 1e15] * 23)[:n], ["7.0", "1000000000000000.0"]),
+        "exponent": (np.array([1, 2, 7, 1e16] * 23)[:n], None),
+        "tiny": (np.array([1, 2, 7, 1e-5] * 23)[:n], None),
+    }
+    for name, (codes, texts) in cases.items():
+        f = Fixture(tmp_path / name)
+        frame = base.assign(side=codes)
+        data = f.dataset("d.dta", "dta", stored(frame, value_labels={"side": {1: "west", 2: "east"}}))
+        f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+        if texts is None:
+            stops(f, UNSURE)
+        else:
+            _, stata = check(f)
+            assert set(stata.data.side) - {"west", "east", ""} == set(texts)

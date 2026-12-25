@@ -18,9 +18,10 @@ from scipy import stats
 
 COVARIANCE = {"": "nonrobust", "robust": "HC1", "hc2": "HC2", "hc3": "HC3"}
 TOKEN = re.compile(
-    r"""\s*(?:(?P<text>`"(?P<compound>.*?)"'|"(?P<plain>[^"]*)")|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)"""
+    r"""\s*(?:(?P<text>`"(?P<compound>.*?)"'|"(?P<plain>[^"]*)")|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\.)"""
     r"""|(?P<name>[^\W\d]\w*)|(?P<op>[=!<>]=|[-+*/^&|!<>(),\[\]]))"""
 )
+MAX_DOUBLE = float(np.nextafter(2.0**1023, 0))
 UNICODE_DTA = (b"<stata_dta><header><release>118", b"<stata_dta><header><release>119")
 STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
 
@@ -99,8 +100,13 @@ class Stata:
             elif line.startswith("program "):
                 self.programs[re.match(r"program (\w+)", line)[1]] = body
             elif loop := re.match(r"foreach (\w+) (?:in (.*)|of local (\w+)) \{$", line):
-                for item in (local[loop[3]] if loop[3] else self.expand(loop[2], local)).split():
-                    local[loop[1]] = item
+                items = local[loop[3]] if loop[3] else self.expand(loop[2], local)
+                for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', items):
+                    local[loop[1]] = quoted or bare
+                    self.block(body, local)
+            elif loop := re.match(r"forvalues (\w+) = (\d+)\(-1\)(\d+) \{$", line):
+                for number in range(int(loop[2]), int(loop[3]) - 1, -1):
+                    local[loop[1]] = str(number)
                     self.block(body, local)
             elif line.startswith("if ") and line.endswith("{"):
                 taken = self.truth(self.expand(line[3:-1], local))
@@ -161,6 +167,9 @@ class Stata:
                 self.line(conditional[2], local)
             return
         command, _, rest = line.partition(" ")
+        if command in self.programs and self.programs[command][0].strip().startswith("args "):
+            names = self.programs[command][0].split()[1:]
+            return self.block(self.programs[command][1:], dict(zip(names, rest.split(), strict=False)))
         if command in self.programs:
             rest, _, option = rest.partition(", ")
             inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split()), option: option}
@@ -174,7 +183,7 @@ class Stata:
             found = np.unique(self.data.loc[self.rows(condition), name].dropna())
             local[re.fullmatch(r"local\((\w+)\)", option)[1]] = " ".join(f"{value:.16g}" for value in found)
         elif command == "local":
-            name, _, value = rest.partition(" = ")
+            name, _, value = rest.partition(" = " if " = " in rest else " ")
             value = self.value(value)
             local[name] = value if is_text(value) else f"{value:g}"
         else:
@@ -395,13 +404,16 @@ class Stata:
         self.frame.data = getattr(self, f"read_{kind}")(path, options)
 
     def read_delimited(self, path: Path, options: str) -> pd.DataFrame:
-        encoding = re.fullmatch(
-            r'delimiters\(","\) varnames\(nonames\) stringcols\(_all\) bindquotes\(strict\) '
+        first, separator, encoding = re.fullmatch(
+            r'(rowrange\(1:1\) )?delimiters\("(.*)"\) varnames\(nonames\) stringcols\(_all\) bindquotes\(strict\) '
             r'maxquotedrows\(unlimited\) encoding\("(.*)"\) clear',
             options,
-        )[1]
-        rows = [row for row in csv.reader(StringIO(path.read_bytes().decode(encoding), newline="")) if row]
-        return pd.DataFrame(rows, columns=[f"v{i + 1}" for i in range(len(rows[0]))], dtype=object)
+        ).groups()
+        text = StringIO(path.read_bytes().decode(encoding), newline="")
+        rows = [row for row in csv.reader(text, delimiter=separator.replace("\\t", "\t")) if row]
+        width = max(map(len, rows))
+        rows = [[*row, *[""] * (width - len(row))] for row in rows[: 1 if first else None]]
+        return pd.DataFrame(rows, columns=[f"v{i + 1}" for i in range(width)], dtype=object)
 
     def read_excel(self, path: Path, options: str) -> pd.DataFrame:
         shown = re.fullmatch(r'cellrange\(A2\)(?: allstring\("(.*)"\))? clear', options)[1]
@@ -420,7 +432,12 @@ class Stata:
             if dates and all(dates) and not shown:
                 self.frame.formats[chr(ord("A") + i)] = "%td"
                 cells = [cell and (cell - date(1960, 1, 1)).days for cell in cells]
-            cells = [str(cell) if isinstance(cell, date) else cell for cell in cells]
+            # A date among other values is a number when all are written in one format, and else is written as a date.
+            serial = date(1899, 12, 30)
+            cells = [
+                (float((cell - serial).days) if shown else f"{cell:%d%b%Y}".lower()) if isinstance(cell, date) else cell
+                for cell in cells
+            ]
             # Nor whether text that reads as numbers comes in as numbers when no format is given: here it does.
             if not shown and not any(np.isnan(real(cell)) for cell in cells if cell != ""):
                 column = np.array([np.nan if cell == "" else float(cell) for cell in cells])
@@ -483,7 +500,8 @@ class Stata:
 
     def do_scalar(self, rest: str) -> None:
         if rest.startswith("drop "):
-            del self.scalars[rest.removeprefix("drop ")]
+            for name in rest.split()[1:]:
+                del self.scalars[name]
             return
         name, _, value = rest.partition(" = ")
         self.scalars[name] = self.value(value)
@@ -559,7 +577,7 @@ class Stata:
 def real(text: str | float) -> float:
     try:
         value = float(text) if re.fullmatch(r"[-+.\deE ]+", str(text)) else np.nan
-        return value if abs(value) < 2.0**1023 else np.nan
+        return value if abs(value) <= MAX_DOUBLE else np.nan
     except ValueError:
         return np.nan
 
@@ -569,8 +587,8 @@ def as_utf8(text: str) -> str:
 
 
 def formatted(number: float, form: str) -> str:
-    width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([eg])", form).groups()
-    return format(number, f">{width}.{digits}e") if kind == "e" else format(number, ">9.7g")
+    width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([efg])", form).groups()
+    return format(number, ">9.7g") if kind == "g" else format(number, f">{width}.{digits}{kind}")
 
 
 class Expression:
@@ -637,13 +655,16 @@ class Expression:
         if token["text"]:
             return token["compound"] if token["compound"] is not None else token["plain"]
         if token["number"]:
-            return float(token["number"])
+            return np.nan if token["number"] == "." else float(token["number"])
         if token["op"] == "(":
             value = self.either()
             self.take(")")
             return value
         name = token["name"]
         assert name, f"unexpected {token[0]!r}"
+        if self.peek() == "[":
+            self.at += 3
+            return self.variable(name)[int(self.tokens[self.at - 2]["number"]) - 1]
         if self.peek() != "(":
             return self.variable(name)
         self.take("(")
@@ -736,18 +757,31 @@ class Expression:
         return self.each(lambda v: re.sub(pattern, by, v), x)
 
     def fn_strpos(self, x, inside):
-        return float(x.find(inside) + 1)
+        return self.each(lambda v: float(v.find(inside) + 1), x, float)
 
     def fn_char(self, code):
+        # A byte that is no character by itself.
+        return chr(int(code) + (0xDC00 if code > 127 else 0))
+
+    def fn_uchar(self, code):
         return chr(int(code))
 
-    fn_uchar = fn_char
+    def fn_subinstr(self, x, old, new, count):
+        assert np.isnan(count)
+        return self.each(lambda v: v.replace(old, new), x)
+
+    def fn_maxdouble(self):
+        return MAX_DOUBLE
+
+    def fn_mindouble(self):
+        return -MAX_DOUBLE
 
     def fn_fileread(self, path):
         return (self.stata.folder / path).read_bytes().decode("utf-8", errors="surrogateescape")
 
-    def fn_substr(self, text, start, length):
-        return text[int(start) - 1 : int(start + length) - 1]
+    def fn_substr(self, x, start, length):
+        end = None if np.isnan(length) else int(start + length) - 1
+        return self.each(lambda v: v[int(start) - 1 : end], x)
 
     def fn_ustrfrom(self, x, encoding, mode):
         return self.each(lambda v: v.encode(errors="surrogateescape").decode(encoding), x)
