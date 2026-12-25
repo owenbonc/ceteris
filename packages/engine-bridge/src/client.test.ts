@@ -105,6 +105,18 @@ describe('EngineClient', () => {
     expect(detail).not.toContain('61.25');
   });
 
+  it('tells the user in plain words that the engine hit a fault of its own, and only the console which', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const fault = 'ZeroDivisionError\n  File "refine.py", line 88, in restriction_test\n';
+    const { engine, workers } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault } }));
+    expect(await outcomes([engine.request('healthCheck', { key })])).toEqual([
+      { kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' },
+    ]);
+    expect(logged.mock.lastCall?.join(' ')).toContain('healthCheck');
+    expect(logged.mock.lastCall?.join(' ')).toContain(fault);
+    expect(workers.map((w) => w.terminated)).toEqual([false]);
+  });
+
   it('refuses a malformed payload before it reaches the engine, in plain words', async () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine, workers } = client((request) => ok(request, health));

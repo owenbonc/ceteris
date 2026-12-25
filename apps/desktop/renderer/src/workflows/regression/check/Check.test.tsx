@@ -1104,7 +1104,7 @@ describe('Check', () => {
   });
 
   test('a test that fails leaves no card loading: the card says what went wrong where its test would be, and the others still answer', async () => {
-    const why = 'The engine hit an unexpected error.';
+    const why = 'The engine couldn’t finish this, so there is no answer.';
     refused = { reset: { kind: 'internal', message: why }, white: { kind: 'internal', message: why } };
     show(await ready());
     await settled();
