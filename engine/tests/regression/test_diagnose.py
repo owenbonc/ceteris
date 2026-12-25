@@ -308,7 +308,7 @@ def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_un
     x = np.column_stack([np.ones(40), np.arange(40.0)])
     y = np.tile([0.1, 0.7], 20)
     fit = ols(y, x, "classical", None)._replace(effects=np.zeros(2))
-    assert "unsure" in white_regressors(fit, y)[1] and "unsure" in with_powers(fit, y)[1]
+    assert ["unsure" in (why or "") for why in (white_regressors(fit, y)[1], with_powers(fit, y)[1])] == [True, True]
 
 
 def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
