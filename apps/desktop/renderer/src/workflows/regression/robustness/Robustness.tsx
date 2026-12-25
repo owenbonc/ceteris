@@ -231,7 +231,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 <b>{summary.lead}</b> {summary.rest}
               </p>
             )}
-            <div className="rob-scroll">
+            <div className="rob-scroll" role="group" aria-label="Robustness table">
               <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
             </div>
             {influence.state === 'failed' && (

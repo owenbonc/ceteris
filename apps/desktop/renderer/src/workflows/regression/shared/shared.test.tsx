@@ -288,6 +288,11 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
   });
 
+  test('the box a wide table scrolls in has a name for the keyboard’s focus', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} /></TipProvider>);
+    expect(screen.getByRole('group', { name: 'Results table' }).querySelector('table')).not.toBeNull();
+  });
+
   test('in Compare a cell says its SE can’t be given, under the estimate or, before the look, alone', () => {
     const before: CoefView = { state: 'hidden', term: 'educ', ...none, classicalSe: 0.0072 };
     table({ runs: [run([noSe('educ')]), { ...hidden('r2'), coefs: [before] }], focus: ['educ', 'educ'] });

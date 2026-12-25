@@ -285,7 +285,7 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
 
 test('the data grid’s headings tell every column apart, each under its whole name', async () => {
   await openResult(await seed('grid', 'classical', 526));
-  await page.locator('.side').getByRole('button', { name: 'Data', exact: true }).click();
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
   const heads = '.grid thead th[title]';
   await expect(page.locator(heads)).toHaveCount(Object.keys(NAMES).length, { timeout: 60_000 });
   await expect(page.getByRole('columnheader', { name: X, exact: true })).toHaveAttribute('title', X);

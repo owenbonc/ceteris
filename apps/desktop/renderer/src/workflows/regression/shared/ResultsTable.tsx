@@ -264,7 +264,7 @@ function OneRun({ run, focus: [focus = null], classical = false, precision, cont
   return (
     <div className="res">
       <Sample run={run} controls={controls} />
-      <div className="res-scroll">
+      <div className="res-scroll" role="group" aria-label="Results table">
         <CoefTable run={run} focus={focus} classical={classical} precision={precision} />
       </div>
       <div className="res-foot small">
@@ -326,7 +326,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const f = formats(precision);
   return (
     <div className="res">
-      <div className="res-scroll">
+      <div className="res-scroll" role="group" aria-label="Results table">
         <Table className="res-table res-compare">
           <thead>
             <tr>

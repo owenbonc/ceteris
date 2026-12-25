@@ -186,7 +186,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const vif = (
     <section className="check-sec shrink">
       <h3 className="check-lab">Variance inflation, by term</h3>
-      <RowScroll>
+      <RowScroll label="Variance inflation, by term">
         <Table className="vif">
           <thead>
             <tr>
@@ -220,7 +220,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const pairs = diagnose.pairs.length > 0 && (
     <section className="check-sec">
       <h3 className="check-lab">Closest pairs</h3>
-      <RowScroll>
+      <RowScroll label="Closest pairs">
         <Table>
           <thead>
             <tr>
@@ -298,7 +298,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
           </div>
           <section className="check-sec shrink">
             <h3 className="check-lab">Standard errors</h3>
-            <RowScroll beside={diagnose}>
+            <RowScroll label="Standard errors" beside={diagnose}>
               <Table>
                 <thead>
                   <tr>
@@ -427,7 +427,7 @@ export function Influence({ evidence: { diagnose }, precision }: { evidence: Evi
       {rows.length > 0 && (
         <section className="check-sec shrink">
           <h3 className="check-lab">{rows.length > MOST_FLAGGED ? `The ${String(MOST_FLAGGED)} largest` : 'Above the cut-off'}</h3>
-          <RowScroll>
+          <RowScroll label="Points above the cut-off">
             <Table>
               <thead>
                 <tr>
@@ -468,9 +468,9 @@ const heightOf = (part: Element | null) => (part ? parseFloat(getComputedStyle(p
 /**
  * A table's scrolling box, cut to its header and the whole rows that fit and snapping to them, so no row shows cut in
  * half (C11). It refits when the panel, the table or what is beside it changes.
- * beside: what shares the panel with the table and can arrive after it, changing the room left.
+ * label: its name when the keyboard's focus reaches it; beside: what shares the panel with the table and can arrive after it, changing the room left.
  */
-function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode }) {
+function RowScroll({ label, beside, children }: { label: string; beside?: unknown; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const box = ref.current;
@@ -495,7 +495,7 @@ function RowScroll({ beside, children }: { beside?: unknown; children: ReactNode
     return () => { observer.disconnect(); };
   }, [beside]);
   return (
-    <div ref={ref} className="scroll scroll-rows">
+    <div ref={ref} className="scroll scroll-rows" role="group" aria-label={label}>
       {children}
     </div>
   );
