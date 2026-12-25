@@ -8,7 +8,7 @@ import { InfoLink } from '../../../ui/help';
 import { Name, type Words } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { names } from '../model/Refusal';
-import { decidingP, formats, pText, type Precision } from '../shared';
+import { NO_TEXTBOOK, decidingP, formats, pText, type Precision } from '../shared';
 import { hausmanVerdict, withoutNumbers, type PanelKind, type PanelReasoningId } from './cards';
 import { Question, unsure, Verdict, type Saved } from './Reasoning';
 import { answered, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
@@ -153,7 +153,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
             <Td>Textbook Hausman</Td>
             {'unavailable' in textbook ? (
               <Td colSpan={3} className="muted">
-                Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite
+                {NO_TEXTBOOK}
               </Td>
             ) : (
               <>

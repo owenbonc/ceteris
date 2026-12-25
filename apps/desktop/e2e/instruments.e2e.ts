@@ -163,3 +163,17 @@ test('the lock names the open cards, and Result shows the first stage and the re
   await card(/^First stage/).getByText('Partial R-squared').scrollIntoViewIfNeeded();
   await shoot('4-stages');
 });
+
+test('Robustness has the classical SEs and OLS beside 2SLS, and the report names the instruments (P2-11, P2-21)', async () => {
+  await page.getByRole('button', { name: /Next: Robustness/ }).click();
+  const rows = page.locator('.rob-table tbody tr');
+  await expect(rows).toHaveCount(3, { timeout: 120_000 });
+  await expect(rows.locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
+  // Wooldridge's Example 15.5: 0.061 by 2SLS, where OLS gives 0.107.
+  for (const [i, estimate] of [[0, '0.061'], [1, '0.061'], [2, '0.107']] as const) await expect(rows.nth(i)).toContainText(estimate);
+  await shoot('5-robustness');
+  await press('Next: Report');
+  await expect(page.locator('.rep-col')).toContainText('lwage on educ, exper, expersq · instruments: motheduc, fatheduc · 2SLS · HC1', { timeout: 60_000 });
+  await expect(page.locator('.rep-models-table')).toContainText('OLS');
+  await shoot('5-report');
+});

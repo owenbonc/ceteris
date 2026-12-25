@@ -9,7 +9,7 @@ import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, blankDraft, formulaOf, nullOf, oncePerSe, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, nullOf, oncePerSe, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -377,10 +377,12 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         const rows: { se: string; statistic: number; p: number; oneSidedP?: number }[] = none
           ? []
           : oncePerSe([
-              { se: seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+              // The Hausman test's own statistic is the robust one, whatever the model's SEs (P2.2).
+              { se: view.textbook ? 'robust' : seLabel, statistic: view.statistic, p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
               ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
               ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
             ]);
+        const textbook = none ? undefined : view.textbook;
         const oneSided = rows.some((row) => row.oneSidedP !== undefined);
         return (
           <li key={JSON.stringify(request)} className="tl-item">
@@ -392,7 +394,7 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
               <Table className="tl-stats">
                 <thead>
                   <tr>
-                    <Th scope="col">SEs</Th>
+                    <Th scope="col">{textbook ? 'Test' : 'SEs'}</Th>
                     <Th scope="col" num>
                       Statistic
                     </Th>
@@ -430,6 +432,26 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
                       )}
                     </tr>
                   ))}
+                  {textbook && (
+                    <tr>
+                      <Td>textbook</Td>
+                      {'unavailable' in textbook ? (
+                        <Td colSpan={2} className="muted">
+                          {NO_TEXTBOOK}
+                        </Td>
+                      ) : (
+                        <>
+                          <Td num>
+                            χ²({formatCount(textbook.df)}) = {f.stat(textbook.statistic)}
+                          </Td>
+                          <Td num>
+                            <span className="tl-label">p </span>
+                            {f.p(textbook.p)}
+                          </Td>
+                        </>
+                      )}
+                    </tr>
+                  )}
                 </tbody>
               </Table>
             )}

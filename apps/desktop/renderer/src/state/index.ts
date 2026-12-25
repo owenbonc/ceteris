@@ -1138,6 +1138,9 @@ export const actions = {
     return view;
   },
 
+  /** A test's answer without listing it among the run's own, for the report's Hausman test (P2.2). */
+  readTest: (runId: string, test: TestRequest): Promise<TestView> => theBridge().test(current().project, runId, test),
+
   runHelper: (runId: string, helper: HelperRequest): Promise<HelperView> => theBridge().helper(current().project, runId, helper),
 
   noteRun: (runId: string, note: string): Promise<void> => edit((project) => domain.noteRun(project, { runId, note })),

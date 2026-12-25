@@ -1,6 +1,6 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
-import type { Cell, CleanBlock, ColumnKind, ColumnMeta, Dataset, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
+import type { Cell, CleanBlock, ColumnKind, ColumnMeta, Dataset, DatasetMeta, HealthReport, LogEntry, PanelShape, PipelineResult, Project } from '@ceteris/contracts';
 import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
 import { formatCount } from '../../ui/format';
 import type { Words } from '../../ui/name';
@@ -188,4 +188,10 @@ export function parseCell(text: string, numbers: boolean): Cell {
   const plain = text.trim().replace(/^\u2212/, '-');
   if (numbers && /^-?\d+$/.test(plain) && !Number.isSafeInteger(Number(plain))) return plain;
   return numbers && plain !== '' && Number.isFinite(Number(plain)) ? Number(plain) : text;
+}
+
+/** "545 units · 8 periods · balanced"; nothing is said of balance while rows repeat a unit and period. */
+export function shapeWords({ units, periods }: PanelShape): string {
+  const balance = periods && periods.repeats.count === 0 && (periods.balanced ? 'balanced' : 'unbalanced');
+  return [counted(units, 'unit'), periods && counted(periods.count, 'period'), balance].filter(Boolean).join(' · ');
 }

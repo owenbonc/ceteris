@@ -212,3 +212,36 @@ test('random effects from the results estimates at once, and its rejection reads
   await shoot('8-hausman-re');
   await page.keyboard.press('Escape');
 });
+
+const rowsUnder = () => page.locator('.rob-table tbody tr');
+
+test('Robustness fills in the other estimators under a locked random effects model, naming what fixed effects leaves out (P2-10)', async () => {
+  await press('Lock and see result');
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('textbox').fill('The question is about educ too, which fixed effects can’t estimate.');
+  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.result-headline')).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: /Next: Robustness/ }).click();
+  await expect(rowsUnder()).toHaveCount(4, { timeout: 120_000 });
+  await expect(rowsUnder().locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', /^Without educ, black, hisp, exper; Estimator: fixed effects$/, 'Estimator: pooled OLS']);
+  // Wooldridge's Table 14.2 on union: random effects 0.106, fixed effects 0.080, pooled OLS 0.182.
+  for (const [i, estimate] of [[0, '0.106'], [1, '0.106'], [2, '0.080'], [3, '0.182']] as const) await expect(rowsUnder().nth(i)).toContainText(estimate);
+  await expect(page.locator('.rob-refused')).toHaveCount(0);
+  await shoot('9-robustness');
+});
+
+test('the report names the panel, each model’s estimator and both Hausman tests (P2-11)', async () => {
+  await press('Next: Report');
+  await expect(page.locator('.rep-col')).toContainText('Panel: nr over year · 545 units · 8 periods · balanced', { timeout: 60_000 });
+  await expect(page.locator('.rep-col')).toContainText(/lwage on .* · Random effects · clustered by nr/);
+  const hausman = page.locator('.rep-col .tl-item').filter({ hasText: '(Hausman)' }).first();
+  await expect(hausman).toContainText('F(3, 544) = 9.96');
+  await expect(hausman).toContainText('χ²(3) = 28.12');
+  await expect(page.locator('.rep-models-table')).toContainText('Fixed effects');
+  await expect(page.locator('.rep-models-table')).toContainText('Pooled OLS');
+  await shoot('10-report');
+  await hausman.scrollIntoViewIfNeeded();
+  await shoot('10-report-hausman');
+  await page.locator('.rep-models-table').scrollIntoViewIfNeeded();
+  await shoot('10-report-models');
+});

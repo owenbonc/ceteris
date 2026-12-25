@@ -11,7 +11,8 @@ type Kind = Estimator['kind'];
 export type PanelChoice = Exclude<Kind, '2sls'>;
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
-export const estimatorLabel = (kind: Kind): string => capital(estimatorName(kind, kind));
+/** other: the estimator it stands beside, itself on a panel (estimatorName). */
+export const estimatorLabel = (kind: Kind, other: Kind = kind): string => capital(estimatorName(kind, other));
 
 const assumes = (unit: string): Record<PanelChoice, string> => ({
   ols: `Treats every row as a separate observation. Biased if something fixed about each ${unit} is related to your regressors.`,

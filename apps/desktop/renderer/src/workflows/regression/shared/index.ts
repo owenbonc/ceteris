@@ -11,6 +11,6 @@ export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type 
 export { atDummyValues, helperRequests } from './helperRequests';
 export { NoSeMark, noSeReasons, seCell, seIn, termLabel } from './noSe';
 export { levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
-export { ASKS, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
+export { ASKS, NO_TEXTBOOK, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { judgingHc3, robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
 export { useHidden, useRunTests } from './hooks';
