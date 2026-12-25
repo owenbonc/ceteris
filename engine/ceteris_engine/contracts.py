@@ -49,7 +49,8 @@ type SummaryResult = dict[str, Any]
 # {stat, p, df, classical} or {kind, unavailable}, and weak there exactly with an f (P2.3)
 type EstimateResult = dict[str, Any]
 # conclusion: {significant, borderline}, the verdict at 5 percent (rule 10); textbook: on every hausman result and no
-# other, {statistic, df, p} or {unavailable}
+# other, {statistic, df, p} or {unavailable}; identifyingUnits: on every result under clustered SEs and no other, how
+# many units identify the test's 0/1 terms, or None when it has none (P2.2)
 type TestResult = dict[str, Any]
 # Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give. A
 # quadratic with no turning point has {unavailable} in its place, and no sharePast (5.5)

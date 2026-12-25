@@ -610,6 +610,94 @@ def test_a_variable_that_cannot_be_an_instrument_or_stay_beside_one_is_refused_w
     assert error.message.startswith(says)
 
 
+def judged(frame, spec, name, columns=LWAGE, recorded=RECORDED, recipes=()) -> None:
+    return iv.judge_instrument(frame, spec, name, recipes=list(recipes), columns=columns, recorded=recorded)
+
+
+@pytest.mark.parametrize(
+    ("instruments", "regressors", "name"),
+    [
+        (["motheduc", "exper"], ["educ", *CONTROLS], "exper"),
+        (["educ"], ["educ"], "educ"),
+        (["motheduc", "motheduc"], ["educ"], "motheduc"),
+        (["motheduc", "lwage"], ["educ"], "lwage"),
+        (["wage"], ["educ"], "wage"),
+        (["lwage2"], ["educ"], "lwage2"),
+        (["motheduc", "quarter"], ["educ"], "quarter"),
+        (["educ_sq"], ["educ"], "educ_sq"),
+        (["motheduc", "fatheduc", "parents"], ["educ", "exper"], "parents"),
+        (["parents", "motheduc", "fatheduc"], ["educ", "exper"], "motheduc"),
+        (["both"], ["educ", "exper", "age"], "both"),
+        (["ones"], ["educ"], "ones"),
+        (["word"], ["educ"], "word"),
+        (["nowhere"], ["educ"], "nowhere"),
+    ],
+)
+def test_an_instrument_judged_as_it_is_dropped_is_refused_in_estimates_own_words(mroz, instruments, regressors, name):
+    frame = mroz.assign(educ_sq=mroz.educ**2, lwage2=mroz.lwage**2, parents=mroz.motheduc + mroz.fatheduc, ones=1.0)
+    frame = frame.assign(both=mroz.exper + mroz.age, word="a", quarter=pd.qcut(mroz.wage, 4, labels=False))
+    spec = iv_spec(regressors, instruments)
+    error, whole = refused(judged, frame, spec, name), refused(estimated, frame, spec)
+    assert (error.kind, error.message, error.fields) == (whole.kind, whole.message, whole.fields)
+
+
+def test_judging_an_instrument_blames_it_for_nothing_the_rest_of_the_model_does(mroz):
+    """Another instrument, a term of the equation, regressors that are collinear without it, and too few rows."""
+    frame = mroz.assign(both=mroz.exper + mroz.age, educ_sq=mroz.educ**2)
+    for regressors, instruments in (
+        (["educ"], ["wage", "motheduc"]),
+        (["educ"], ["fatheduc", "fatheduc", "motheduc"]),
+        (["educ", "wage"], ["motheduc"]),
+        (["educ", "educ_sq"], ["motheduc"]),
+        (["educ", "exper", "age", "both"], ["motheduc"]),
+        (["educ"], ["exper", "age", "both", "motheduc"]),
+    ):
+        spec = iv_spec(regressors, instruments)
+        assert judged(frame, spec, "motheduc") is None
+        assert refused(estimated, frame, spec).kind in ("bad-instrument", "collinear")
+    assert judged(frame.head(4), iv_spec(["educ", *CONTROLS], PARENTS), "motheduc") is None
+
+
+def test_a_variable_the_data_no_longer_has_is_named(mroz):
+    for frame in (mroz.drop(columns="lwage"), mroz.drop(columns="motheduc")):
+        error = refused(estimated, frame, iv_spec(["educ"], ["motheduc"]))
+        assert error.kind == "bad-request" and error.message.startswith("The data has no variable called")
+
+
+def test_judging_an_instrument_says_nothing_of_how_the_outcome_moves_with_it(mroz):
+    """An outcome that the instruments fit exactly, or that never moves, is estimate's to refuse, and any other values
+    of the outcome on the same rows leave the answer as it is."""
+    rng = np.random.default_rng(8)
+    noise = pd.Series(rng.normal(size=len(mroz)), mroz.index)
+    frame = mroz.assign(a=noise, b=mroz.lwage - noise)
+    spec = iv_spec(["educ"], ["a", "b"])
+    assert "fit lwage exactly" in refused(estimated, frame, spec, recorded=[]).message
+    assert judged(frame, spec, "b", {}, []) is None
+    flat = frame.assign(lwage=frame.lwage.where(frame.lwage.isna(), 1.0))
+    assert judged(flat, spec, "b", {}, []) is None
+    collinear = iv_spec(["educ", "exper"], ["motheduc", "twice"])
+    said = set()
+    for _ in range(5):
+        values = pd.Series(rng.permutation(mroz.lwage.to_numpy()), mroz.index).where(mroz.lwage.notna(), 0.5)
+        drawn = mroz.assign(lwage=values.where(mroz.lwage.notna()), twice=2 * mroz.exper)
+        said.add(refused(judged, drawn, collinear, "twice", {}, []).message)
+        assert judged(drawn, iv_spec(["educ"], ["motheduc"]), "motheduc", {}, []) is None
+    assert len(said) == 1
+
+
+def test_collinearity_is_judged_on_the_rows_the_model_would_use(mroz):
+    """The copy differs from exper only where the wage is missing."""
+    frame = mroz.assign(copy=mroz.exper.where(mroz.lwage.notna(), 7.0))
+    assert refused(judged, frame, iv_spec(["educ", "exper"], ["copy"]), "copy").kind == "collinear"
+    assert judged(frame, iv_spec(["educ"], ["copy"]), "copy") is None
+
+
+def test_an_instrument_of_a_model_already_looked_at_is_judged_by_the_equation_alone(mroz):
+    spec = iv_spec(["educ", "exper"], ["wage", "exper"])
+    assert judged(mroz, spec, "wage", recorded=None) is None
+    assert refused(judged, mroz, spec, "exper", recorded=None).kind == "bad-instrument"
+
+
 @pytest.mark.parametrize("name", ["wage", "wagesq", "lwage2", "twice"])
 def test_a_form_of_the_outcome_only_the_data_show_is_refused_too(mroz, name):
     """No recipe is recorded: each is found as 5.1 finds what is built from the variable of interest."""

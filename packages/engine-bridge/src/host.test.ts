@@ -760,6 +760,40 @@ describe('the engine in Pyodide', () => {
     expect((await bridge.test(project, 'B', { kind: 'joint', terms: ['union'] })).state).toBe('shown');
   });
 
+  it('judges an instrument as it is dropped, in estimate’s own words, and counts the units that identify a test (P2.2, P2.3)', async () => {
+    const engineClient = client(noRestore);
+    const keyOf = async (name: 'mroz' | 'wagepan') => {
+      const { meta } = await engineClient.request('loadSample', { name });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      return { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+    };
+    const key = await keyOf('mroz');
+    const recipes = { lwage: { kind: 'log' as const, inputs: ['wage'], params: {} } };
+    const recorded = [{ name: 'lwage', inputs: ['wage'] }];
+    const asked = (instruments: string[]) => ({
+      key,
+      spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls' as const, endogenous: 'educ', instruments }, se: 'HC1' as const },
+      recipes,
+      recorded,
+    });
+    expect(await engineClient.request('judgeInstrument', { ...asked(['motheduc', 'fatheduc']), instrument: 'fatheduc' })).toBeNull();
+    const refusal = { failure: { kind: 'bad-instrument', terms: ['wage'], message: 'wage can\'t be an instrument. lwage is the log of wage, so the first stage would show the result that waits for the lock.' } };
+    await expect(engineClient.request('judgeInstrument', { ...asked(['motheduc', 'wage']), instrument: 'wage' })).rejects.toMatchObject(refusal);
+    await expect(engineClient.request('estimate', { ...asked(['motheduc', 'wage']), focus: 'educ', smallSample: false })).rejects.toMatchObject(refusal);
+
+    const panel = await keyOf('wagepan');
+    const counted = async (kind: 'ols' | 'fe', terms: string[], se: 'cluster' | 'classical' = 'cluster') => {
+      const estimator = kind === 'fe' ? { kind, unit: 'nr' } : { kind };
+      const spec = { outcome: 'lwage', regressors: ['union', 'married', 'hours'], estimator, se, ...(se === 'cluster' && { clusterBy: 'nr' }) };
+      return (await engineClient.request('runTest', { key: panel, spec, smallSample: false, test: { kind: 'joint', terms }, recipes: {} })).identifyingUnits;
+    };
+    // Of 545 workers, 280 are ever in a union and 511 ever out of one, so 246 change; hours isn't a 0/1 term.
+    expect(await counted('ols', ['union', 'hours'])).toBe(280);
+    expect(await counted('fe', ['union'])).toBe(246);
+    expect(await counted('fe', ['hours'])).toBeNull();
+    expect(await counted('fe', ['union'], 'classical')).toBeUndefined();
+  });
+
   it('gives MROZ’s and CARD’s 2SLS the native numbers, to a relative 1e-8, through a bridge that holds the reduced form until reveal (P2.3, P2-15, P2-16)', async () => {
     const at = '2026-12-25T00:00:00.000Z';
     const engineClient = client(noRestore);

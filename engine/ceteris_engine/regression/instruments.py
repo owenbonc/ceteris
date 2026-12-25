@@ -9,7 +9,7 @@ import pandas as pd
 from .. import EngineError
 from ..built_from import _ROWS, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
-from .estimate import listed
+from .estimate import complete_rows, listed
 
 type _Relations = Callable[[list[str]], BuiltFromFocusResult]
 type _Inputs = dict[str, set[str]]  # each built variable's inputs, by every recipe it has or had
@@ -55,11 +55,11 @@ def _bad(name: str, why: str) -> EngineError:
     return EngineError("bad-instrument", why, terms=[name])
 
 
-def refuse_unusable(spec: ModelSpec) -> None:
-    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument that is in the equation or named
-    twice, with which no first stage can be made, whether or not the model was looked at."""
+def refuse_unusable(spec: ModelSpec, only: str | None = None) -> None:
+    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument, or for only, that is in the
+    equation or named twice, with which no first stage can be made, whether or not the model was looked at."""
     instruments = spec["estimator"]["instruments"]
-    for name in instruments:
+    for name in instruments if only is None else [only]:
         if name in spec["regressors"]:
             raise _bad(name, f"{name} can't be an instrument. It is already in the equation.")
         if instruments.count(name) > 1:
@@ -73,15 +73,18 @@ def refuse_bad_instruments(
     recipes: list[TermRecipe],
     columns: dict[str, ColumnRecipe],
     recorded: list[BuiltColumn],
+    only: str | None = None,
 ) -> None:
     """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that
     refuse_unusable refuses or that is built from the endogenous regressor; another term of the equation built from it
     or from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
     built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
-    had."""
-    refuse_unusable(spec)
+    had. only: the one instrument to judge, and nothing else."""
+    refuse_unusable(spec, only)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
+    # Refuses a variable the data lacks or can't be a number, which has no relation to judge.
+    complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
     shown_by = relations(frame)
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
@@ -122,7 +125,7 @@ def refuse_bad_instruments(
         return None
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
-    for name in instruments:
+    for name in instruments if only is None else [only]:
         if why := holds_outcome(name):
             raise _bad(name, f"{name} can't be an instrument. {why}")
         if name in same:
@@ -131,6 +134,8 @@ def refuse_bad_instruments(
                 f"{name} can't be an instrument. {related(name, endogenous)}, so {name} is as endogenous as "
                 f"{endogenous} is.",
             )
+    if only is not None:
+        return
     sources = _ancestors(endogenous, inputs)
     beside = (_built(shown_by, {endogenous, *sources}, inputs, releasable=False) - sources) | same
     for name in regressors:

@@ -275,6 +275,9 @@ const answeredTest = z.strictObject({
   // The hausman test only, whose own statistic is the robust F with its two degrees of freedom: the textbook
   // chi-squared beside it, or why it can't be computed (P2.2).
   textbook: z.union([z.strictObject({ ...statP.shape, df: z.number() }), z.strictObject({ unavailable: name })]).optional(),
+  // Under clustered SEs, and only there: how many units or clusters identify the test's 0/1 terms, null when it has none
+  // (P2.2). Under 10 the test carries the few-units warning.
+  identifyingUnits: count.nullable().optional(),
   // significant: the test rejects its null at 5 percent.
   conclusion,
 }).refine((t) => (t.test === 'hausman') === (t.textbook !== undefined), 'textbook comes with the hausman test, and only it');
@@ -324,6 +327,8 @@ export type RunResults = z.infer<typeof runResults>;
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };
 // The run's frame names of the dataset's columns that have recipes, each with its recipe in frame names (5.1).
 const recipes = z.record(name, columnRecipe);
+// Every recipe the loaded columns have or had (P2.3); null for a model already looked at.
+const recorded = z.array(z.strictObject({ name, inputs: z.array(name) })).nullable();
 // JSON carries a file's bytes as base64.
 const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
@@ -377,12 +382,20 @@ export const requests = {
     payload: z.strictObject({ key: frameKey, focus: z.array(name), released: z.array(name) }),
     result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
   },
+  // spec: the 2SLS model with the variable just dropped, instrument, among its instruments; recipes and recorded: as
+  // estimate takes them. null, or a bad-instrument or collinear error with the reason estimate would give (P2.3).
+  judgeInstrument: {
+    payload: z
+      .strictObject({ key: frameKey, spec: modelSpec, instrument: name, recipes, recorded })
+      .refine((p) => p.spec.estimator.kind === '2sls' && p.spec.estimator.instruments.includes(p.instrument), 'one of the instruments of a 2SLS model'),
+    result: z.null(),
+  },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers. recorded: with 2SLS and
   // only it, every recipe the loaded columns have or had, by which the engine refuses an instrument that holds the outcome
   // or the endogenous regressor (P2.3); null for a model already looked at, which isn't judged again.
   estimate: {
     payload: z
-      .strictObject({ ...keyed, focus: name, recipes, recorded: z.array(z.strictObject({ name, inputs: z.array(name) })).nullable().optional() })
+      .strictObject({ ...keyed, focus: name, recipes, recorded: recorded.optional() })
       .refine((p) => (p.spec.estimator.kind === '2sls') === (p.recorded !== undefined), 'recorded comes with 2SLS, and only it'),
     result: estimateResult,
   },

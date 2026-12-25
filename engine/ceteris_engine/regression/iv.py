@@ -55,6 +55,41 @@ class _Model(NamedTuple):
     reduced: Fit
 
 
+def _designs(frame: pd.DataFrame, spec: ModelSpec) -> tuple[pd.DataFrame, dict[str, int], pd.DataFrame, pd.DataFrame]:
+    """The rows spec uses, as complete_rows gives them, and on them the equation's regressors and the first stage's:
+    the constant, the other regressors and, last, the instruments."""
+    regressors, instruments = spec["regressors"], spec["estimator"]["instruments"]
+    rows, lost = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
+    exog = rows[regressors].astype(float)
+    exog.insert(0, "const", 1.0)
+    on = exog.drop(columns=spec["estimator"]["endogenous"]).join(rows[instruments].astype(float))
+    return rows, lost, exog, on
+
+
+def judge_instrument(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    name: str,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+    recorded: list[BuiltColumn] | None,
+) -> None:
+    """Refuses name, one of spec's instruments, as estimate would for its own sake: as refuse_bad_instruments does, or
+    as collinear with the other instruments and regressors (2SLS.3). recipes, columns and recorded: as estimate reads
+    them. Whether the model can be estimated isn't judged, so nothing here says how the outcome moves."""
+    if recorded is None:
+        refuse_unusable(spec, name)
+    else:
+        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded, only=name)
+    # Another instrument already in the equation, or named twice, is no fault of this one.
+    instruments = [each for each in dict.fromkeys(spec["estimator"]["instruments"]) if each not in spec["regressors"]]
+    *_, on = _designs(frame, spec | {"estimator": spec["estimator"] | {"instruments": instruments}})
+    # With no more rows than terms every column is a combination of the others, whichever they are.
+    if len(on) > on.shape[1] and (sets := [terms for terms in collinear_sets(on) if name in terms]):
+        raise collinear_error(sets, assumption="2SLS.3")
+
+
 def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, instruments that don't
     move the endogenous regressor or that fit it exactly, and what refuse_unusable refuses."""
@@ -62,11 +97,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     others = [name for name in regressors if name != endogenous]
-    every = spec | {"regressors": [*regressors, *instruments]}
-    rows, lost = complete_rows(frame, every)
-    exog = rows[regressors].astype(float)
-    exog.insert(0, "const", 1.0)
-    on = exog[["const", *others]].join(rows[instruments].astype(float))
+    rows, lost, exog, on = _designs(frame, spec)
     x = exog[endogenous].to_numpy()
     # OLS's own refusals of these would call the first stage the model.
     if len(rows) <= on.shape[1]:
@@ -243,6 +274,7 @@ def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
         else "No evidence that OLS and 2SLS differ. OLS would be more precise. The choice is yours.",
         "conclusion": verdict.verdict(),
         "classical": wald(classical, residual, test="endogeneity"),
+        **({"identifyingUnits": None} if spec["se"] == "cluster" else {}),
     }
 
 

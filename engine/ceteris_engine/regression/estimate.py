@@ -432,6 +432,25 @@ def zero_one(exog: pd.DataFrame) -> list[str]:
     return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
 
 
+def identifying_units(
+    x: pd.DataFrame, weights: np.ndarray, groups: np.ndarray, units: np.ndarray | None = None
+) -> int | None:
+    """How many of groups, each row's cluster, identify the 0/1 terms of x that the tested weights, a row a restriction,
+    weigh, or None when none is 0/1 (P2.2). units: each row's, under fixed effects, whose effects leave a term only
+    what changes within them."""
+    dummies = zero_one(x.loc[:, weights.any(axis=0)])
+    if not dummies:
+        return None
+    tested = [x[name] for name in dummies]
+    base = 1 - sum(tested)
+    # Weighing one category's dummies against each other alone says nothing of the group they leave out.
+    if base.min() >= 0 and not np.allclose(weights[:, x.columns.isin(dummies)].sum(axis=1), 0):
+        tested.append(base)
+    if units is None:
+        return min(len(np.unique(groups[term == side])) for term in tested for side in (0, 1))
+    return min(len(np.unique(groups[term.groupby(units).transform("nunique") > 1])) for term in tested)
+
+
 def extra_gap(
     f: Fit,
     frame: pd.DataFrame,

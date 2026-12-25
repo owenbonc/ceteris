@@ -9,7 +9,7 @@ from scipy import stats
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
-from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, interval, listed, two_sided, wald
+from .estimate import Conclusion, Fit, conclusion, extra_gap, fit, identifying_units, interval, listed, two_sided, wald
 from .wald import Ols, combined, no_se, solved, typed
 
 
@@ -118,6 +118,14 @@ def _reading(verdict: Conclusion, says: _Says, restrictions: list[Restriction]) 
     return says.passed + (_CONFOUNDER if _all_zero(restrictions) else "") + verdict.borderline
 
 
+def _identified(f: Fit, matrix: np.ndarray) -> dict:
+    """{"identifyingUnits": the units that identify the 0/1 terms matrix weighs}, under clustered SEs alone."""
+    if f.model.se != "cluster":
+        return {}
+    units = f.sample.units if f.model.estimator == "fe" else None
+    return {"identifyingUnits": identifying_units(f.sample.exog, matrix, f.sample.groups, units)}
+
+
 def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says, gap_null: GapNull) -> dict:
     matrix, values = _matrix(f, restrictions)
     model = wald(f.model, matrix, values)
@@ -131,6 +139,7 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says, gap_n
         "terms": _terms(restrictions),
         "hypothesis": _nulls(restrictions, gap_null),
         "classical": wald(f.classical, matrix, values),
+        **_identified(f, matrix),
         **({"hc3": hc3} if hc3 is not None else {}),
     }
 
@@ -172,6 +181,7 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None, ga
         "terms": _terms([restriction]),
         "hypothesis": _nulls([restriction], gap_null),
         "classical": t(f.classical, one_sided=False),
+        **_identified(f, matrix),
         **({"hc3": hc3} if hc3 is not None else {}),
     }
 

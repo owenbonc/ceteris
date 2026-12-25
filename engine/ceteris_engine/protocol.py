@@ -294,6 +294,14 @@ def _estimate(p: dict[str, Any]) -> Any:
     return estimate.estimate(held.frame, spec, small_sample=small_sample, **read)
 
 
+def _judge_instrument(p: dict[str, Any]) -> None:
+    held, spec, name = _frame(p), _spec(p, "spec"), _text(p, "instrument")
+    if not _is_iv(spec) or name not in spec["estimator"]["instruments"]:
+        raise _bad("instrument", "one of the instruments of a 2SLS model")
+    read = {"recipes": held.recipes, "columns": _column_recipes(p), "recorded": _recorded(p)}
+    iv.judge_instrument(held.frame, spec, name, **read)
+
+
 def _fixed_effects_terms(p: dict[str, Any]) -> Any:
     spec = _spec(p, "spec")
     if spec["estimator"]["kind"] != "fe":
@@ -392,6 +400,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "summarize": _summarize,
     "builtFromFocus": _built_from_focus,
     "fixedEffectsTerms": _fixed_effects_terms,
+    "judgeInstrument": _judge_instrument,
     "estimate": _estimate,
     "runTest": _run_test,
     "helper": _helper,
