@@ -27,6 +27,7 @@ from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
+from .panel_data import periods_of
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
@@ -100,7 +101,7 @@ _RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald
 _RULE += [exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
 _RULE += [collinear_sets, collinear_within, independent, listed, within_ols, between_units]
-_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
+_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
@@ -604,7 +605,7 @@ def hausman(run, time=None):
     # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
     own = [name for name in held if name not in involved]
     if time is not None:
-        periods = run.frame.loc[x.index, time]
+        periods = periods_of(run.frame[time]).loc[x.index]
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]

@@ -298,6 +298,22 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
     assert "fixed effects by" in script and "linearmodels" not in script
 
 
+def test_a_date_written_two_ways_is_one_period_to_a_rerun_hausman_test(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    odd = frame.nr % 2 == 1
+    date = frame.year.astype(str) + "-12-31" + np.where(odd, " 00:00", "")
+    frame = frame.assign(date=date, half=(odd & (frame.year >= 1984)) * 1)
+    thread = f.thread(
+        f.dataset("w.csv", "csv", frame.to_csv(index=False).encode()), {"column": "union"}, small_sample=False
+    )
+    run = f.run(
+        thread, "union", panel_spec("re", ["half", "union", *YEARS]), tests=[{"kind": "hausman", "time": "date"}]
+    )
+    assert f.expected[run["id"]]["tests"][0]["terms"] == ["half", "union"]
+    check(f)
+
+
 def test_units_the_file_writes_in_other_ways_stay_apart_and_rerun(tmp_path, wooldridge_data):
     """Workers known by whole numbers too long for a double, past an int64's too, by dates, and with one of them a code
     that Clean marks missing give the numbers of the same workers counted from 0."""

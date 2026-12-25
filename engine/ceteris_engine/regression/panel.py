@@ -25,7 +25,7 @@ from ..contracts import (
     TestRequest,
     TestResult,
 )
-from ..panel_data import changes_within
+from ..panel_data import changes_within, periods_of
 from .diagnose import closest_pairs, diagnostic_reading, vifs
 from .estimate import (
     Fit,
@@ -151,7 +151,7 @@ def fixed_effects_terms(frame: pd.DataFrame, spec: ModelSpec, *, time: str | Non
     def ask(terms: list[str]) -> tuple[FixedEffectsTerms, list[str], int]:
         """The answer on the rows terms have together, the terms it leaves out, and how many rows those are."""
         s = _rows(frame, spec | {"regressors": terms})
-        answer = _unheld_terms(s, column(frame, time).loc[s.exog.index] if time is not None else None)
+        answer = _unheld_terms(s, periods_of(column(frame, time)).loc[s.exog.index] if time is not None else None)
         left_out = [term for held in answer["collinear"] for term in held["leaveOut"] or []]
         return answer, [*answer["neverChange"], *left_out], len(s.endog)
 
@@ -421,7 +421,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
-        same = _same_each_period(s.exog[comparable], column(frame, time).loc[s.exog.index])
+        same = _same_each_period(s.exog[comparable], periods_of(column(frame, time)).loc[s.exog.index])
         comparable = [term for term in comparable if term not in same]
     averages = _averages(s.exog[comparable], s.groups).add_suffix(" average")
     exog, compared = pd.concat([s.exog, averages], axis=1), comparable

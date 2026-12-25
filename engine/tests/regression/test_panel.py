@@ -759,6 +759,18 @@ def test_a_regressor_is_a_period_dummy_only_where_a_period_has_more_than_one_uni
     assert panel.hausman(frame, panel_spec("re", CHANGING), time="moment")["terms"] == CHANGING
 
 
+def test_a_date_written_two_ways_is_one_period_to_a_models_terms(wagepan):
+    """Every other worker's dates carry a midnight. A dummy for a period is one whichever way its rows write it, and a
+    regressor that differs between the two halves in a period isn't the same for every worker there."""
+    odd = wagepan.nr % 2 == 1
+    date = wagepan.year.astype(str) + "-12-31" + np.where(odd, " 00:00", "")
+    frame = wagepan.assign(date=date, half=(odd & (wagepan.year >= 1984)) * 1)
+    held = {"neverChange": [], "collinear": [{"terms": ["exper", *YEARS], "leaveOut": ["exper"]}]}
+    assert unheld(frame, ["exper", *YEARS], "date") == held
+    spec = panel_spec("re", ["half", "union", *YEARS])
+    assert panel.hausman(frame, spec, time="date")["terms"] == ["half", "union"]
+
+
 def test_the_time_column_itself_is_left_out_of_the_comparison(wagepan):
     spec = panel_spec("re", ["year", *CHANGING[1:]])
     assert panel.hausman(wagepan, spec, time="year")["terms"] == CHANGING[1:]
