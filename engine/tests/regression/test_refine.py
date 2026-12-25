@@ -317,49 +317,51 @@ def test_a_test_on_a_term_outside_the_model_or_with_repeated_restrictions_is_ref
         restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": twice}, small_sample=False)
 
 
-def together(frame: pd.DataFrame, *restrictions: tuple[list[tuple[str, float]], float]) -> dict:
+def together(frame: pd.DataFrame, *restrictions: tuple[list[tuple[str, float]], float]) -> float | str:
+    """The F of these restrictions on y's model of a and b, or why there is none."""
     test = [{"combination": combination(*parts), "value": value} for parts, value in restrictions]
     model = {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}
-    return restriction_test(frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False)
+    try:
+        answer = restriction_test(frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False)
+    except EngineError as refused:
+        return f"{refused.kind}: {refused.message}"
+    return answer["statistic"]
 
 
-@pytest.fixture
-def far_apart() -> pd.DataFrame:
-    """b varies 1e17 times more than a, so its coefficient is that much smaller."""
+def apart(times: float) -> pd.DataFrame:
+    """b varies this many times more than a, so its coefficient is that much smaller."""
     a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
-    return pd.DataFrame({"a": a, "b": 1e17 * b, "y": 0.2 * a + 0.3 * b + errors})
+    return pd.DataFrame({"a": a, "b": times * b, "y": 0.2 * a + 0.3 * b + errors})
 
 
-def test_a_weight_in_a_small_regressors_units_sets_two_restrictions_apart(far_apart):
+def test_a_weight_in_a_small_regressors_units_sets_two_restrictions_apart():
     """1e17 times b's coefficient beside a's own is a combination a user means; so is a's beside 1e-17 of itself."""
-    both = together(far_apart, ([("a", 1)], 0), ([("b", 1)], 0))["statistic"]
-    for apart in (([("a", 1), ("b", 1e17)], 0), ([("a", 1e17), ("b", 1)], 0), ([("b", 1e-17)], 0)):
-        close(together(far_apart, ([("a", 1)], 0), apart)["statistic"], both)
+    far = apart(1e17)
+    both = together(far, ([("a", 1)], 0), ([("b", 1)], 0))
+    for other in (([("a", 1), ("b", 1e17)], 0), ([("a", 1e17), ("b", 1)], 0), ([("b", 1e-17)], 0)):
+        assert together(far, ([("a", 1)], 0), other) == pytest.approx(both, rel=1e-8)
 
 
-def test_restrictions_that_differ_only_in_the_last_digits_of_their_numbers_dont_differ(far_apart):
-    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by next to nothing beside most coefficients and by far
-    more than b's here."""
+def test_restrictions_that_differ_only_in_the_last_digits_of_their_numbers_dont_differ():
+    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by next to nothing beside most coefficients. Where b
+    varies 1e9 times more than a that moves the F by 5 parts in a million, and by 50 where 1e10."""
     typed, meant = (([("a", 2.3)], 2.7), ([("a", 16.1), ("b", 1)], 18.9)), (([("a", 2.3)], 2.7), ([("b", 1)], 0))
-    # b's SD is 1, then 1e9, where the difference moves the F by 5 parts in a million, then 1e10, where by 50.
-    for shrink in (1e17, 1e8):
-        frame = far_apart.assign(b=far_apart.b / shrink)
-        found, exact = (together(frame, *restrictions)["statistic"] for restrictions in (typed, meant))
-        assert found == pytest.approx(exact, rel=1e-5)
-    for shrink in (1e7, 1):
-        with pytest.raises(EngineError, match="rounding of a decimal, and the F rests on it") as raised:
-            together(far_apart.assign(b=far_apart.b / shrink), *typed)
-        assert raised.value.kind == "no-test"
+    for times in (1, 1e9):
+        assert together(apart(times), *typed) == pytest.approx(together(apart(times), *meant), rel=1e-5)
+    for times in (1e10, 1e17):
+        found = str(together(apart(times), *typed))
+        assert found.startswith("no-test: ") and "rounding of a decimal, and the F rests on it" in found
     for value in (18.9, 5):
-        with pytest.raises(EngineError, match="one repeats or contradicts another"):
-            together(far_apart, ([("a", 2.3), ("b", 2.7)], 0), ([("a", 16.1), ("b", 18.9)], value))
+        found = str(together(apart(1), ([("a", 2.3), ("b", 2.7)], 0), ([("a", 16.1), ("b", 18.9)], value)))
+        assert found.startswith("bad-request: ") and "one repeats or contradicts another" in found
 
 
-def test_restrictions_that_differ_by_more_than_their_last_digits_do(far_apart):
+def test_restrictions_that_differ_by_more_than_their_last_digits_do():
     """16 of a double's last digits, which are what b's coefficient is then tested against."""
-    apart = together(far_apart, ([("a", 1)], 1), ([("a", 1), ("b", 1)], 1 + 2.0**-48))["statistic"]
-    close(apart, together(far_apart, ([("a", 1)], 1), ([("b", 1)], 2.0**-48))["statistic"])
-    assert apart > 10 * together(far_apart, ([("a", 1)], 1), ([("b", 1)], 0))["statistic"]
+    one, value = ([("a", 1)], 1), 2.0**-48
+    found, zero = (together(apart(1e17), one, other) for other in (([("a", 1), ("b", 1)], 1 + value), ([("b", 1)], 0)))
+    assert found == pytest.approx(together(apart(1e17), one, ([("b", 1)], value)), rel=1e-8)
+    assert found > 10 * zero
 
 
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
