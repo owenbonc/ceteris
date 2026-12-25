@@ -23,15 +23,21 @@ const KEPT = 12;
 
 const graphemes = new Intl.Segmenter();
 const letters = (text: string) => [...graphemes.segment(text)].map((g) => g.segment);
-const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(letter);
+const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Extended_Pictographic}\p{Regional_Indicator}\uFF01-\uFF60MW]/u.test(letter);
 const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isWide(letter) ? 2 : 1), 0);
+
+const RTL = String.raw`\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Nkoo}`;
+const rightToLeft = new RegExp(`(?=\\p{L})[${RTL}]`, 'u');
+const leftToRight = new RegExp(`(?=\\p{L})[^${RTL}]`, 'u');
 
 /**
  * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole
  * words no other name has in its place, stays. Nothing is kept where no other name begins like it, so it ends in an
- * ellipsis. Null when only a long part tells the name from the others, so it can't be cut.
+ * ellipsis. Null when it can't be cut: only a long part tells it from the others, or it mixes writing directions.
  */
 export function cutOf(name: string, among: readonly string[]): { head: string; kept: string; rest: string } | null {
+  // Each part of a cut is ordered on its own, so the words of a name in both directions would change places.
+  if (rightToLeft.test(name) && leftToRight.test(name)) return null;
   const others = among.filter((other) => other !== name);
   const start = name.slice(0, HEAD);
   if (!others.some((other) => other.startsWith(start))) return { head: name, kept: '', rest: '' };

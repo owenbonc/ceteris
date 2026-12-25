@@ -17,7 +17,9 @@ export function useHidden(run: Run | null, recorded: Set<string>): Set<string> {
     let live = true;
     actions.hidden(run.id).then((hidden) => {
       if (live) setFound({ runId: run.id, hidden });
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };
@@ -34,7 +36,9 @@ export function useRunTests(run: Run | null): [TestItem[], Dispatch<SetStateActi
     let live = true;
     Promise.all(run.tests.filter(isRestrictionTest).map(async (request) => ({ request, view: await actions.runTest(run.id, request) }))).then((done) => {
       if (live) setTests(done);
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };

@@ -139,6 +139,7 @@
   padding: var(--space-1) var(--space-2);
   border-radius: 6px;
   max-width: 320px;
+  overflow-wrap: anywhere;
   transform-origin: var(--transform-origin);
   transition:
     opacity var(--dur-press) var(--ease-out),
@@ -328,7 +329,9 @@
 }
 
 /* ---------- a step: its scrolling body, then the decision bar pinned below it ---------- */
+/* Positioned, so what is hidden for a screen reader scrolls with the step instead of stretching the window past it. */
 .step-body {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;

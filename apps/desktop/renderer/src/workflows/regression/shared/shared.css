@@ -79,6 +79,12 @@
     white-space: normal;
   }
 }
+/* The card in a window 1,024 px wide: the HC3 and classical columns both fit (5.5). */
+@container (max-width: 780px) {
+  .res-table :is(td, th):not(:first-child) {
+    padding-inline: var(--space-1);
+  }
+}
 /* :is(th, td) outweighs the plain table's "no rule under the last row", since the focus row is its head's last. */
 .res-table thead tr.res-focus > :is(th, td) {
   border-bottom: 1px solid var(--line);
@@ -476,11 +482,6 @@
   align-items: center;
   gap: var(--space-1);
 }
-.card-note-name {
-  display: inline-block;
-  max-width: 16ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
+.cut.card-note-name {
+  max-width: 28ch;
 }
