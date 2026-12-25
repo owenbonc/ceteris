@@ -71,7 +71,8 @@ export async function pickVariable(page: Page, name: string): Promise<void> {
 
 /** Presses 10 px off the centre of a tick box or radio button, down and to the right: inside a target 24 px across, outside the 13 px drawn. */
 export async function pressNear(page: Page, box: Locator): Promise<void> {
-  await box.locator('..').scrollIntoViewIfNeeded();
+  // The mouse itself waits for nothing: a step still changing covers the page. A trial click also scrolls the box into view.
+  await box.locator('..').click({ trial: true });
   const drawn = await box.boundingBox();
   if (!drawn) throw new Error('The box is not on screen.');
   await page.mouse.click(drawn.x + drawn.width / 2 + 10, drawn.y + drawn.height / 2 + 10);
