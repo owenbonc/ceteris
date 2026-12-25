@@ -1,9 +1,10 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, sumprod, solve_triangular and the constants below."""
+rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the constants
+below."""
 
 from fractions import Fraction
-from math import fsum, sumprod
+from math import fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -210,11 +211,10 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     # This measures the rounding of the outcome's SD over the smallest residual SD, and from 2e-7 there is no SE, t or
     # F. Under 2.2e-9, where the condition number times the ratio of those SDs is under 1e7, one given is within 1e-5
     # of the exact one on up to 1e5 rows and 2e-5 on a million. Between the two the worst F found is 1.4e-3 off, on a
-    # million rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. This
-    # doesn't count restrictions that weigh together regressors whose SDs are twelve orders of magnitude or more apart.
-    # One that exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of
-    # rows. The smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand
-    # for: where the scores of a few clusters nearly cancel, that is far below the rows' own.
+    # million rows in Pyodide, where a few vary far more than the rest beside regressors that are near copies. One that
+    # exists is given while the condition number times the ratio of those SDs is under 8e8, on any number of rows. The
+    # smallest residual SD is the one that the SEs of the tested effects, or of any combination of them, stand for:
+    # where the scores of a few clusters nearly cancel, that is far below the rows' own.
     if not fit.rounding / np.sqrt(len(fit.x)) < 2e-7 * smallest:
         return False
     if fit.se not in ("HC2", "HC3"):
@@ -256,19 +256,68 @@ def combined(
     return np.where(np.abs(estimates) < least, 0, estimates), ses, given
 
 
+def typed(restrictions: list[tuple[list[tuple[int, float]], float]], terms: int) -> np.ndarray | None:
+    """Restrictions, each (a term's position, weight) pairs and the value their weighted sum takes, as rows of a weight
+    for each of this many terms and then the value, every number the shortest decimal its double stands for: the one the
+    user typed, up to the 15 significant digits a double is sure of. None when a number has more and a term is weighed
+    twice, as what is left of two weights or values can be made of the digits lost, or when one is below the least
+    normal double, which is sure of fewer. A longer number passes where no term is weighed twice, off by rounding."""
+    rows = np.full((len(restrictions), terms + 1), Fraction())
+    for row, (weights, value) in zip(rows, restrictions, strict=True):
+        for position, number in [*weights, (terms, value)]:
+            row[position] += Fraction(str(number))
+    positions = [position for weights, _ in restrictions for position, _ in weights]
+    twice = len(set(positions)) < len(positions)
+    for number in [v for weights, value in restrictions for v in (*(weight for _, weight in weights), value)]:
+        if 0 < abs(number) < np.finfo(float).tiny or (twice and float(f"{number:.15g}") != number):
+            return None
+    return rows
+
+
+# shortcut: 100 restrictions that each weigh 100 terms to 15 digits take 11 s; solve modulo primes if anyone tests that.
+def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
+    """The weights and values of restrictions, given as rows of exact numbers with the value last, once each is solved
+    for a coefficient that no other weighs and on which its weight is 1 or -1: the one that counts most in it in units
+    of the regressors' SDs, in which two that mix regressors of very different scales can differ by less than rounding.
+    None when a restriction repeats or contradicts others, or its weights cancel."""
+    sizes = np.append(abs(fit.triangle[0, 0]), np.linalg.norm(fit.triangle[1:, 1:], axis=0))
+    scales = [lcm(*(v.denominator for v in row)) for row in rows]
+    # Whole numbers kept over their common divisor: fractions reduce at every step, which takes many times longer.
+    rows = np.array([[int(v * scale) for v in row] for row, scale in zip(rows, scales, strict=True)], dtype=object)
+    owns = []
+    for i, row in enumerate(rows):
+        counts = np.abs(row[:-1])
+        if not counts.any():
+            return None
+        own = np.argmax((counts / counts.max()).astype(float) / sizes)
+        owns.append(own)
+        # Out of the restrictions before it too: beside the constant's, a weight left there on a regressor far from zero
+        # makes the F a difference of large numbers.
+        for j, other in enumerate(rows):
+            if j != i and other[own]:
+                other[:] = other * row[own] - other[own] * row
+                other //= gcd(*other) or 1
+    apart, largest = np.empty(rows.shape), int(np.finfo(float).max)
+    for i, row in enumerate(rows):
+        unit = abs(row[owns[i]])
+        # A number too large for a double is infinite, so that no answer carries what is made from it (section 8).
+        apart[i] = [v / unit if abs(v) <= largest * unit else np.inf for v in row]
+    return apart[:, :-1], apart[:, -1]
+
+
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
-    data can't give it."""
+    data can't give it. Restrictions that share a coefficient are as solved gives them."""
     q = len(restrictions)
     turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
-    gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T")
+    gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T", check_finite=False)
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
     smallest = np.linalg.svd(root, compute_uv=False)[-1]
     if not sound(fit, turned, smallest):
         return None
-    return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
+    return float((solve_triangular(root, gap, trans="T", check_finite=False) ** 2).sum() / correction / q)
 
 
 def clear_powers(

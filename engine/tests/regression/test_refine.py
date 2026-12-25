@@ -317,6 +317,97 @@ def test_a_test_on_a_term_outside_the_model_or_with_repeated_restrictions_is_ref
         restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": twice}, small_sample=False)
 
 
+def together(frame: pd.DataFrame, *restrictions: tuple[list[tuple[str, float]], float]) -> float | str:
+    """The F of these restrictions on y's model of a and b, or why there is none."""
+    test = [{"combination": combination(*parts), "value": value} for parts, value in restrictions]
+    model = {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}
+    try:
+        answer = restriction_test(frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False)
+    except EngineError as refused:
+        return f"{refused.kind}: {refused.message}"
+    except Exception as error:
+        return f"an internal error: {error!r}"
+    return answer["statistic"]
+
+
+def apart(times: float) -> pd.DataFrame:
+    """b varies this many times more than a, so its coefficient is that much smaller."""
+    a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
+    return pd.DataFrame({"a": a, "b": times * b, "y": 0.2 * a + 0.3 * b + errors})
+
+
+def test_a_weight_in_a_small_regressors_units_sets_two_restrictions_apart():
+    """1e17 times b's coefficient beside a's own is a combination a user means; so is a's beside 1e-17 of itself."""
+    far = apart(1e17)
+    both = together(far, ([("a", 1)], 0), ([("b", 1)], 0))
+    for other in (([("a", 1), ("b", 1e17)], 0), ([("a", 1e17), ("b", 1)], 0), ([("b", 1e-17)], 0)):
+        assert together(far, ([("a", 1)], 0), other) == pytest.approx(both, rel=1e-8)
+
+
+def test_restrictions_are_compared_as_the_decimals_they_are_typed_as():
+    """In doubles seven times 2.3 and 2.7 miss 16.1 and 18.9, by next to nothing beside most coefficients, but where b
+    varies 1e10 times more than a that moves the F by 50 parts in a million, and by more the more it varies."""
+    typed, meant = (([("a", 2.3)], 2.7), ([("a", 16.1), ("b", 1)], 18.9)), (([("a", 2.3)], 2.7), ([("b", 1)], 0))
+    for times in (1, 1e9, 1e10, 1e17):
+        assert together(apart(times), *typed) == pytest.approx(together(apart(times), *meant), rel=1e-8)
+    for value in (18.9, 5):
+        found = str(together(apart(1), ([("a", 2.3), ("b", 2.7)], 0), ([("a", 16.1), ("b", 18.9)], value)))
+        assert found.startswith("bad-request: ") and "one repeats or contradicts another" in found
+    assert "or its weights cancel" in str(together(apart(1), ([("a", 0.1), ("a", 0.2), ("a", -0.3)], 0)))
+
+
+def test_a_difference_in_the_last_digit_a_double_is_sure_of_sets_two_restrictions_apart():
+    """The 15th, which is what b's coefficient is then tested against."""
+    one, value = ([("a", 1)], 1), 1e-14
+    found, zero = (together(apart(1e17), one, other) for other in (([("a", 1), ("b", 1)], 1 + value), ([("b", 1)], 0)))
+    assert found == pytest.approx(together(apart(1e17), one, ([("b", 1)], value)), rel=1e-8)
+    assert found > 10 * zero
+
+
+@pytest.mark.parametrize("other", [0.370370367037037034, 2.0**-1030, 5e-324])
+def test_a_number_a_double_may_not_hold_as_typed_is_refused_where_that_can_matter(other):
+    """Three times 0.123456789012345678 is the first as typed, but not once each is the double nearest to it. The second
+    and third are among the numbers so small that a double holds few of their digits."""
+    long, pair = 0.123456789012345678, ([("b", 1)], 0)
+    for rows in [
+        (([("a", long), ("b", 1)], 0), ([("a", other), ("b", 3)], 0)),
+        (([("a", 1)], long), ([("a", 3), ("b", 1)], other)),
+        (([("a", long), ("a", other)], 0), pair),
+        (([("a", 1)], 0.1234567890123456), ([("a", 1), ("b", 1)], 0)),
+    ]:
+        found = str(together(apart(1), *rows))
+        assert found.startswith("bad-request: ") and "can't be sure of its last digits" in found
+    # Alone, a long number's last digits move the F by no more than themselves.
+    assert together(apart(1), ([("a", long)], 0), pair) == pytest.approx(together(apart(1), ([("a", 1)], 0), pair))
+    alone = str(together(apart(1), ([("a", 2.0**-1030)], 0)))
+    assert alone.startswith("bad-request: ") and "too close to zero" in alone
+
+
+def test_a_weight_of_any_size_a_double_holds_has_its_f_and_a_value_past_them_all_an_undefined_one():
+    one = together(apart(1), ([("a", 1)], 0))
+    for weight in (1e-300, 1e308):
+        assert together(apart(1), ([("a", weight)], 0)) == pytest.approx(one, rel=1e-8)
+    assert together(apart(1), ([("a", 1e308), ("a", 1e308)], 0)) == pytest.approx(one, rel=1e-8)
+    with np.errstate(all="ignore"):
+        assert together(apart(1), ([("a", 1e-200)], 1e200)) == np.inf
+
+
+def test_the_smallest_number_a_double_holds_in_full_is_tested_and_the_next_one_below_is_refused():
+    least = np.finfo(float).tiny
+    one = together(apart(1), ([("a", 1)], 0))
+    assert together(apart(1), ([("a", least)], 0)) == pytest.approx(one, rel=1e-8)
+    assert "too close to zero" in str(together(apart(1), ([("a", np.nextafter(least, 0))], 0)))
+
+
+def test_a_value_solved_for_its_term_counts_up_to_the_largest_double_and_is_undefined_past_it():
+    """b's coefficient is near 1e250, so that its F against the largest double is one a double holds."""
+    largest, frame = np.finfo(float).max, apart(1e-150).assign(y=lambda f: 1e100 * f.y)
+    found, a_twentieth = (together(frame, ([("b", 1)], value)) for value in (largest, largest / 20))
+    assert found == pytest.approx(400 * a_twentieth, rel=1e-8)
+    with np.errstate(all="ignore"):
+        assert together(frame, ([("b", np.nextafter(1, 0))], largest)) == np.inf
+
+
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
 
 
