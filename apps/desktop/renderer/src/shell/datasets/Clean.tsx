@@ -719,6 +719,8 @@ function NumberStyle({ draft, onChange }: { draft: Draft; onChange: (change: Par
         <span className="small cl-label">Decimals</span>
         {/* The mark a separator already is can't be the other. */}
         <Select label="Decimal mark" value={draft.decimal} placeholder="Point or comma?" options={DECIMALS} onChange={(decimal) => { onChange({ decimal, ...(decimal === draft.thousands && { thousands: 'none' }) }); }} />
+      </span>
+      <span className="cl-line">
         <span className="small cl-label">Thousands</span>
         <Select label="Thousands separator" value={draft.thousands} options={THOUSANDS.filter((o) => o.value !== draft.decimal)} onChange={(thousands) => { onChange({ thousands }); }} />
       </span>
