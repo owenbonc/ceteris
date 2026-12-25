@@ -4,6 +4,7 @@ exact rational, so the reference sees the very numbers the engine does and has n
 from collections.abc import Iterator
 from fractions import Fraction
 from functools import cache
+from math import lcm
 from typing import NamedTuple
 
 import numpy as np
@@ -85,7 +86,7 @@ class Exact:
             [*(Fraction(str(v)) * s for v, s in zip(row, scales, strict=True)), Fraction(str(value)) * unit]
             for row, value in zip(design.restrictions, design.values, strict=True)
         ]
-        whole = [max(v.denominator for v in row) for row in rows]
+        whole = [lcm(*(v.denominator for v in row)) for row in rows]
         rows = np.array([[int(v * scale) for v in row] for row, scale in zip(rows, whole, strict=True)], dtype=object)
         r, target = rows[:, :-1], rows[:, -1]
         determinant, inverse = _solve(x.T @ x, np.eye(x.shape[1], dtype=object))

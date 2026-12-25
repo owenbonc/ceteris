@@ -204,6 +204,15 @@ def test_restrictions_typed_as_decimals_have_the_f_of_the_same_ones_in_whole_num
     assert not wrong, (len(wrong), wrong[:3])
 
 
+def test_the_exact_f_of_restrictions_in_decimals_is_that_of_the_same_ones_in_whole_numbers():
+    """The second one's 0.5 and 0.1 are whole only times 10, which neither one's denominator is."""
+    x, errors = np.random.default_rng(1).normal(size=(2, 40))
+    typed = Design("typed", x + errors, x[:, None], np.arange(40) // 2, np.array([[0, -1], [0.5, 0]]), [0, 0.1], 1.0)
+    whole = typed._replace(restrictions=np.array([[0, -1], [5, 0]]), values=[0, 1])
+    for se in SE_TYPES:
+        assert Exact(typed).f(se) == Exact(whole).f(se)
+
+
 def _tens(rng: np.random.Generator, sds: list[float], rows: list[list[int]]) -> Design:
     """Restrictions of the value 0 on regressors of these SDs and not the constant, in whole numbers."""
     x, weights = rng.normal(size=(40, len(sds))), np.array(rows)
