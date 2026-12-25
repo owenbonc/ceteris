@@ -5,6 +5,12 @@
   display: flex;
   flex-direction: column;
 }
+/* With the notes under it (ui.css) the step is short, so the step scrolls and the table shows whole. */
+@container work (max-width: 999px) {
+  :has(> .margin) .rob-card {
+    flex: none;
+  }
+}
 .rob-summary {
   flex: none;
   padding: var(--space-3) 18px;

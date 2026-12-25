@@ -73,9 +73,9 @@ export function shortened(name: string, among: readonly string[], most: number):
   const cut = letters(name).length > most ? cutOf(name, among) : null;
   if (!cut) return name;
   const end = cut.kept + (cut.rest && '…');
-  return `${letters(cut.head)
-    .slice(0, most - 1 - letters(end).length)
-    .join('')}…${end}`;
+  const head = letters(cut.head);
+  const room = most - letters(end).length;
+  return (head.length > room ? `${head.slice(0, room - 1).join('')}…` : cut.head) + end;
 }
 
 /**

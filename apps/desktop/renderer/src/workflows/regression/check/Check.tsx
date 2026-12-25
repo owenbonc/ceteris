@@ -279,13 +279,13 @@ function CheckStep({
     if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
-  // Up and down move between cards without closing, unless a control that uses those keys has focus.
+  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a reason, which takes focus only when it scrolls.
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey || expanded !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
+      if (target?.closest('.check-said, input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
       event.preventDefault();
       go(event.key === 'ArrowDown' ? 1 : -1);
     };
