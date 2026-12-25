@@ -7,7 +7,7 @@ export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeC
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, atText, gapBetween, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { atDummyValues, helperRequests } from './helperRequests';
-export { NoSeMark, NoSeReasons, seCell, seIn, termLabel } from './noSe';
+export { NoSeMark, noSeReasons, seCell, seIn, termLabel } from './noSe';
 export { levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
 export { ASKS, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
