@@ -115,7 +115,7 @@ def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sam
     frame = pd.DataFrame({f"r{i}": (region == i) * 1.0 for i in (1, 2, 3)})
     frame["union"] = np.where(region < 2, rng.random(200) < 0.4, 0) * 1.0
     test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
-    with pytest.raises(EngineError, match=r"The outcome or these terms vary too little for HC[13] SEs") as raised:
+    with pytest.raises(EngineError, match=r"These terms or the outcome vary too little for HC[13] SEs") as raised:
         restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample, **PLAIN)
     assert raised.value.kind == "no-test"
     # No SE type beside HC3's column can help a classical model here, so the reason suggests none.

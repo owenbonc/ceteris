@@ -585,7 +585,7 @@ def test_the_reason_names_the_ses_as_the_app_does_and_suggests_nothing(se, name,
         wald(ols(a + rng.normal(size=60), x, se, np.arange(60) // 3), np.eye(3)[1:])
     assert raised.value.kind == "no-test"
     assert raised.value.message == (
-        f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}one term is "
+        f"These terms or the outcome vary too little for {name} SEs to test them{far}, as when {example}one term is "
         f"almost an exact combination of others{code}."
     )
 
@@ -629,7 +629,7 @@ def test_random_effects_that_keep_almost_nothing_give_the_exact_f_or_the_reason_
         exact = Exact(design)
         f = f_of(Judged(design, "cluster", exact.f("cluster"), 1.0, 1.0))
         if isinstance(f, str):
-            assert f.startswith("The outcome or these terms vary too little for clustered SEs to test them")
+            assert f.startswith("These terms or the outcome vary too little for clustered SEs to test them")
             left_out += 1
         else:
             assert np.isfinite(f)

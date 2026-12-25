@@ -23,7 +23,7 @@ from ..contracts import (
 )
 from .diagnose import closest_pairs, inflation, residual_plots, vif_table
 from .estimate import (
-    COLLINEAR,
+    LAST_DIGITS,
     Fit,
     Sample,
     clusters,
@@ -42,7 +42,7 @@ from .estimate import (
 )
 from .instruments import refuse_bad_instruments, refuse_unusable
 from .refine import nested_test_of, reading_of, test_of
-from .wald import no_f, ols, overidentified, settled, two_stage
+from .wald import Ols, corrected, no_f, ols, overidentified, settled, two_stage
 
 # Under this first-stage F the instruments are weak, by Staiger and Stock's (1997) rule of thumb.
 WEAK = 10
@@ -111,26 +111,34 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
             raise collinear_error(collinear, assumption="2SLS.3")
     groups = clusters(rows, spec["clusterBy"], len(regressors)) if "clusterBy" in spec else None
 
-    def on_instruments(name: str, exact_fit: str) -> Fit:
+    def on_instruments(called: str, name: str, exact_fit: str) -> Fit:
         terms = [*instruments, *others]
         why = f"{listed(terms)} {'fits' if len(terms) == 1 else 'fit'} {name} exactly in these rows, {exact_fit}"
         stage = {"outcome": name, "regressors": [*others, *instruments]}
-        s = sample(rows, stage, exact_fit=EngineError("bad-request", why))
+        s = sample(rows, stage, exact_fit=EngineError("bad-request", why), called=called)
         return Fit(s, s.classical._replace(se=spec["se"], groups=groups), s.classical, None)
 
     first = on_instruments(
+        "The first stage",
         endogenous,
         "so 2SLS is OLS here and there is no first stage to show. Take out an instrument, or estimate without "
         "instruments.",
     )
     reduced = on_instruments(
+        "The reduced form",
         outcome,
         f"with no residual left to estimate the reduced form's standard errors from, as when {outcome} is a sum of "
         "some of them. Leave one of those out.",
     )
     stage, count = first.classical, len(instruments)
-    # What rounding alone could leave of a first stage that isn't there.
-    if np.linalg.norm(stage.effects[-count:]) <= COLLINEAR * stage.condition * stage.length:
+
+    def moves(stage: Ols, times: float) -> bool:
+        """Whether the instruments move x by more than times what the last digits of the values could."""
+        size = stage.condition * stage.length + abs(stage.level) * np.sqrt(len(x))
+        return np.linalg.norm(stage.effects[-count:]) > times * LAST_DIGITS * size
+
+    # The fit's own rounding can hide a move, or look like one, until it is taken out.
+    if not moves(stage, 256) and not moves(corrected(stage, x, 0)[0], 1):
         together = f" once {listed(others)} {'is' if len(others) == 1 else 'are'} in" if others else ""
         raise EngineError(
             "bad-request",
@@ -143,6 +151,7 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
         raise exact_fit_error(outcome)
     model = classical._replace(se=spec["se"], groups=groups)
     # The first stage 2SLS rests on, whose basis its tests read.
+    stage = stage._replace(outcome=endogenous)
     first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=groups))
     return _Model(Fit(Sample(y, exog, groups, lost), model, classical, None), first, reduced)
 

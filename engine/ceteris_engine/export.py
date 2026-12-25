@@ -278,7 +278,7 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
         cluster=cluster,
         lost=lost,
         instruments=instruments,
-        first=run(y, on, first),
+        first=run(y, on, first._replace(outcome=endogenous)),
         reduced=reduced,
     )
 

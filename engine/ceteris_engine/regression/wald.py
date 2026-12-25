@@ -86,6 +86,7 @@ class Ols(NamedTuple):
     leverage: np.ndarray
     estimator: str = "ols"  # or "2sls", or "fe" or "re", whose y and x are panel_ols's transform of the data
     absorbed: int = 0  # fixed effects' unit effects
+    outcome: str = "the outcome"  # what the reasons below call y
 
     @property
     def left(self) -> int:
@@ -780,7 +781,14 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
         too_few = "vary in too few of the clusters for"
         if test == "reset":
             return f"The square and cube of the fitted values {too_few} {name} SEs to test the two together."
-        example = "as when a dummy is 1 for one cluster only, or several are 1 for the same few"
+        if test == "endogeneity":
+            return (
+                "One cluster's rows alone decide this test, and clustered SEs would leave out that cluster's own error."
+            )
+        example = (
+            "as when a dummy is 1 for one cluster only, several are 1 for the same few, or there are hardly more "
+            "clusters than terms and one is a single row"
+        )
         if test == "overall":
             return (
                 f"There is no overall F under {name} SEs: some regressors {too_few} all the slopes to be tested "
@@ -805,16 +813,16 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
         )
     example, far = almost_a_copy(fit, "one term"), ""
     if se != "classical":
-        example = f"the outcome is the same for everyone in two of the groups dummies mark, or {example}"
+        example = f"{fit.outcome} is the same for everyone in two of the groups dummies mark, or {example}"
     if se in ("HC2", "HC3"):
         far = f", or one row lies so far from the others that rounding leaves too little of an {se} F to trust"
         example += ", or one row holds a typo or a missing-value code such as 999999"
     if test == "overall":
         return (
-            f"There is no overall F under {name} SEs: the outcome or some regressors don't vary enough to test all the "
-            f"slopes together{far}, as when {example}."
+            f"There is no overall F under {name} SEs: {fit.outcome} or some regressors don't vary enough to test all "
+            f"the slopes together{far}, as when {example}."
         )
-    return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."
+    return f"These terms or {fit.outcome} vary too little for {name} SEs to test them{far}, as when {example}."
 
 
 def no_se(fit: Ols, weights: np.ndarray) -> str:
@@ -831,13 +839,13 @@ def no_se(fit: Ols, weights: np.ndarray) -> str:
     typo = "a few rows hold a typo many orders of magnitude out"
     if se == "cluster":
         return (
-            "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
-            "or varies so much less between them than between others that rounding hides it, as when it never changes "
-            "in the base group, which decides the intercept, or "
+            f"There is no clustered SE, because {fit.outcome} doesn't vary between the clusters that decide the "
+            "estimate, or varies so much less between them than between others that rounding hides it, as when it "
+            "never changes in the base group, which decides the intercept, or "
             f"{typo}, or because {others}."
         )
     return (
-        f"There is no {se} SE, because the outcome doesn't vary in the rows that decide the estimate, or varies so "
+        f"There is no {se} SE, because {fit.outcome} doesn't vary in the rows that decide the estimate, or varies so "
         "much less there than in other rows that rounding hides it, as when a 0/1 outcome is the same for everyone in "
         f"the base group and in the group a dummy marks, or {typo}, or because "
         f"{others}{' or one row alone decides the estimate' if se in ('HC2', 'HC3') else ''}."

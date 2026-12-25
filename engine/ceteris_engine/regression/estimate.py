@@ -95,10 +95,13 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
     return rows, lost
 
 
-def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None) -> Sample:
+def sample(
+    frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | None = None, called: str = "The model"
+) -> Sample:
     """The rows OLS uses, as complete_rows gives them, and its classical fit. Refuses what OLS can't estimate: too few
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
-    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own."""
+    identifies (leverage 1), and a perfect fit, which exact_fit words when the regressors aren't the user's own.
+    called: what the reason of a leverage of 1 calls the regression."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
     rows, lost = complete_rows(frame, spec)
     endog = rows[outcome].astype(float)
@@ -131,7 +134,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec, *, exact_fit: EngineError | Non
         terms = [term for term in exog.columns[1:] if term in identified] or [farthest(exog.iloc[:, 1:], exact)]
         raise EngineError(
             "bad-request",
-            f"The model fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
+            f"{called} fits {listed_rows(exog.index[exact].tolist())} exactly (leverage 1): {listed(terms)} can't be "
             "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )

@@ -448,13 +448,15 @@ def _simplest(value: float, within: float) -> float:
 
 
 def _decimal_places(values: np.ndarray) -> np.ndarray:
-    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't."""
+    """Per column, the fewest decimal places, up to 9, that hold every value; inf when 9 don't, or when they hold every
+    value only as 0."""
     places = np.full(values.shape[1], np.inf)
     with np.errstate(invalid="ignore"):
         for p in range(9, -1, -1):
             scaled = values * 10.0**p
             off = np.abs(scaled - np.round(scaled))
-            stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
+            some = (np.round(scaled) != 0).any(axis=0) | ~(np.abs(values) > 0).any(axis=0)
+            stored = some & ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
             places = np.where(stored, p, places)
     return places
 

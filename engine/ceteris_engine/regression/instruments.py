@@ -4,6 +4,7 @@ that rule 5 hides."""
 
 from collections.abc import Callable
 
+import numpy as np
 import pandas as pd
 
 from .. import EngineError
@@ -51,6 +52,24 @@ def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     return bool((codes[1:] != codes[:-1]).sum() <= groups)
 
 
+def _one_row(rows: pd.DataFrame, name: str) -> bool:
+    """Whether name takes one value in one row and another in all the rest."""
+    counts = rows[name].value_counts()
+    return len(counts) == 2 and counts.min() == 1
+
+
+def _by_chance(frame: pd.DataFrame, name: str, source: str) -> bool | None:
+    """Whether each of name's values could lie inside one of source's groups by chance: as easily as _ROWS tosses of a
+    coin come up heads, were its rows shuffled. None when one doesn't. A source that bands name is no chance."""
+    rows = frame[[name, source]].dropna()
+    if (rows.groupby(name)[source].nunique() > 1).any():
+        return None
+    shares = rows[source].value_counts(normalize=True).to_numpy()
+    sizes = rows[name].value_counts().value_counts()
+    tosses = -sum(many * np.log2((shares**size).sum()) for size, many in sizes.items())
+    return bool(tosses < _ROWS) and not _bands(frame, source, name)
+
+
 def _bad(name: str, why: str) -> EngineError:
     return EngineError("bad-instrument", why, terms=[name])
 
@@ -84,8 +103,10 @@ def refuse_bad_instruments(
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     # Refuses a variable the data lacks or can't be a number, which has no relation to judge.
-    complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
-    shown_by = relations(frame)
+    rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
+    # Estimate refuses a dummy for one row for that row.
+    single = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
+    shown_by = relations(frame.drop(columns=list(single)))
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
@@ -110,10 +131,18 @@ def refuse_bad_instruments(
             return f"{name} and {other} are both built from {listed(sorted(up & own))}"
         return f"The data read as if {name} and {other} were built one from the other or from the same variable"
 
-    sources = _ancestors(outcome, inputs)
-    holding = _built(shown_by, {outcome, *sources}, inputs, releasable=True)
+    sources = {outcome, *_ancestors(outcome, inputs)}
+    read = [name for name in sources if name in frame.columns]
+    chance = set()
+    for name in shown_by(read)["releasable"]:
+        nested = [found for source in read if (found := _by_chance(frame, name, source)) is not None]
+        if nested and all(nested):
+            chance.add(name)
+    holding = _built(lambda focus: shown_by(focus, chance), sources, inputs, releasable=True)
 
     def shows_outcome(name: str) -> bool:
+        if name in single:
+            return False
         found = shown_by([name])
         return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])
 

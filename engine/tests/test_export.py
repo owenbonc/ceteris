@@ -683,7 +683,7 @@ def test_the_script_says_why_an_f_is_missing_and_carries_on(tmp_path, small_samp
         assert sum(line.startswith(f"There is no overall F under {se} SEs: ") for line in lines) == 1
     assert sum(line.startswith("There is no overall F under HC3 SEs: ") for line in lines) == small_sample
     assert sum(", F = " in line for line in lines) == 1
-    missing = [line for line in lines if line.startswith("joint: The outcome or these terms vary too little for ")]
+    missing = [line for line in lines if line.startswith("joint: These terms or the outcome vary too little for ")]
     assert len(missing) == 2 + small_sample
     assert sum(line.startswith("reset: RESET adds the square and cube of the fitted values") for line in lines) == 3
     assert sum(line.startswith("joint: statistic ") for line in lines) == 4 - small_sample

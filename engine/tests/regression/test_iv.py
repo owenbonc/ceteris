@@ -806,6 +806,44 @@ def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wool
     assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
 
 
+def test_a_control_whose_few_repeats_fall_inside_a_rare_outcomes_groups_by_chance_stays(wooldridge_data):
+    """CEOSAL2's salary: the few CEOs who share one all went to college, as 172 of the 177 did."""
+    firms = wooldridge_data("ceosal2")
+    for regressors, instruments in ((["ceoten", "salary", "age"], ["comten"]), (["ceoten", "age"], ["salary"])):
+        spec = iv_spec(regressors, instruments, endogenous="ceoten", outcome="college")
+        assert allowed(firms, spec, "ceoten", {}, [])["n"] == 177
+    # A score the outcome marks the top of has as few repeats, and what it says of the outcome isn't chance.
+    scored = firms.assign(top=(firms.salary >= firms.salary.nlargest(5).min()) * 1.0)
+    spec = iv_spec(["ceoten", "age"], ["salary"], endogenous="ceoten", outcome="top")
+    assert refused(estimated, scored, spec, "ceoten", {}, []).fields == {"terms": ["salary"]}
+
+
+def test_a_number_that_a_rare_school_level_outcome_holds_past_chance_is_refused():
+    """Each school's own number, where one school in ten has the outcome, whichever they are."""
+    frame = schools().assign(rare=lambda rows: rows.place.isin([103, 117, 122, 141, 150, 158]) * 1.0)
+    spec = iv_spec(["pupil"], ["distance"], endogenous="pupil", outcome="rare")
+    assert refused(estimated, frame, spec, "pupil", {}, []).fields == {"terms": ["distance"]}
+
+
+def test_a_dummy_for_one_row_is_refused_naming_the_row_whatever_the_data_seem_to_show(mroz):
+    """Of any column whose value in that row no other row has, the dummy is both a band and a category."""
+    working = mroz.dropna(subset=["lwage"]).reset_index(drop=True)
+    for column in ("hours", "educ"):
+        row = working.index[~working[column].duplicated(keep=False)][0]
+        frame = working.assign(one=(working.index == row) * 1.0, other=(working.index != row) * 1.0)
+        for name in ("one", "other"):
+            for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+                error = refused(estimated, frame, spec | {"outcome": "hours"}, recorded=[])
+                assert error.kind == "bad-request"
+                assert error.message.startswith(
+                    f"The first stage fits row {row + 1} exactly (leverage 1): {name} can't"
+                )
+    # But not a copy of an outcome that itself marks one row.
+    frame["copy"] = frame.one
+    spec = iv_spec(["educ"], ["copy"], outcome="one")
+    assert refused(estimated, frame, spec, recorded=[]).fields == {"terms": ["copy"]}
+
+
 def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_outcome():
     """Of an outcome no two rows share, every group of a control holds values no other does."""
     rng = np.random.default_rng(4)
@@ -887,6 +925,57 @@ def test_an_instrument_that_moves_nothing_is_refused_beside_near_copies_whose_ro
         frame["y"] = np.random.default_rng(seed).normal(size=40)
         spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
         assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+
+
+def test_an_instrument_that_moves_the_regressor_beside_near_copies_is_not_said_not_to():
+    """The copies are 1e-12 apart, which leaves no SE or F to trust, but an exact first stage has an F of 20 or more."""
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        w, gap, z, u, e = np.round(rng.normal(size=(5, 40)) * 1024) / 1024
+        frame = pd.DataFrame({"w": w, "copy": w + 2.0**-40 * gap, "z": z, "x": z + u, "y": u + e})
+        spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
+        assert "kind" in allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
+
+
+def test_an_instrument_that_moves_only_the_last_digits_of_a_regressor_at_a_high_level_is_refused():
+    signs = np.tile([[1.0, 1, -1, -1], [1, -1, 1, -1]], 10)
+    for seed in range(10):
+        rng = np.random.default_rng(seed)
+        p, q = rng.normal(size=(2, 10)).repeat(4, axis=1)
+        frame = pd.DataFrame({"x": 1e9 + p * signs[0] + rng.uniform(-1e-7, 1e-7, 40), "z": q * signs[1]})
+        frame["y"] = rng.normal(size=40)
+        spec = iv_spec(["x"], ["z"], endogenous="x", outcome="y")
+        assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+
+
+def test_a_first_stages_reasons_name_the_regressor_it_explains(mroz):
+    """educ is 12 for everyone in the base group and in the south, so their robust SEs are zero."""
+    region, rng = np.repeat(np.arange(4), 75), np.random.default_rng(3)
+    frame = pd.DataFrame({"educ": np.where(region > 1, rng.normal(12, 2, 300), 12), "lwage": rng.normal(size=300)})
+    frame = frame.assign(south=(region == 1) * 1.0, east=(region == 2) * 1.0, west=(region == 3) * 1.0)
+    first = allowed(frame, iv_spec(["educ"], ["south", "east", "west"]), recorded=None)["firstStage"]
+    assert "because educ doesn't vary in the rows that decide" in first["coefs"][0]["unavailable"]
+    assert first["f"]["unavailable"].startswith("These terms or educ vary too little for HC1 SEs to test them")
+    assert "as when educ is the same for everyone in two of the groups" in first["f"]["unavailable"]
+
+
+def test_a_cluster_of_one_row_where_there_are_as_many_clusters_as_leave_the_f_barely_possible_is_named():
+    rng = np.random.default_rng(1)
+    a, b, c, u, e = rng.normal(size=(5, 200))
+    frame = pd.DataFrame({"a": a, "b": b, "c": c, "x": a + b + c + u, "y": u + e, "g": np.arange(200) % 3})
+    frame.loc[0, "g"] = 3
+    spec = iv_spec(["x"], ["a", "b", "c"], "cluster", by="g", endogenous="x", outcome="y")
+    f = allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
+    assert f["kind"] == "too-few-clusters"
+    assert f["unavailable"].endswith("or there are hardly more clusters than terms and one is a single row.")
+
+
+def test_an_endogeneity_test_one_cluster_decides_says_so(mroz):
+    working = mroz.dropna(subset=["lwage"]).reset_index(drop=True).assign(g=lambda rows: rows.index % 40)
+    frame = working.assign(z=(working.g == 3) * working.motheduc)
+    error = refused(ran, frame, iv_spec(["educ"], ["z"], "cluster", by="g"), "endogeneity")
+    assert error.kind == "no-test"
+    assert error.message.startswith("One cluster's rows alone decide this test")
 
 
 def test_too_few_rows_for_the_first_stage_are_refused_by_its_own_count(mroz):
