@@ -35,7 +35,7 @@ from ceteris_engine.regression import wald as wald_module
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import CELLS, combined, exactly_added, missed, ols, settled
+from ceteris_engine.regression.wald import CELLS, combined, missed, ols, settled, white_regressors, with_powers
 
 
 class Judged(NamedTuple):
@@ -1276,26 +1276,28 @@ def test_the_exact_fit_is_made_only_for_powers_that_are_unsure_on_at_most_100_di
     def ramp(distinct: int, effect: float) -> Design:
         x = np.arange(distinct)
         middle = effect * np.arange(distinct // 2).repeat(2)
-        return cells(np.column_stack([x % 2, x // 2]), [[a - 1, a + 1] for a in x % 2 + middle])
+        errors = 1 + x % 3
+        fitted = x % 2 + middle
+        return cells(np.column_stack([x % 2, x // 2]), np.column_stack([fitted - errors, fitted + errors]).tolist())
 
     calls = []
     names = script["white_regressors"].__globals__ if name == "script" else vars(wald_module)
     exactly_added = names["exactly_added"]
     monkeypatch.setitem(names, "exactly_added", lambda *given: calls.append(len(given[0])) or exactly_added(*given))
-    assert answer(name, "white", ramp(CELLS, 0), script)[0]["df"] == [1]
+    white_is_exact(name, ramp(CELLS, 0), script)
     assert calls == [2 * CELLS]
     assert answer(name, "white", ramp(CELLS + 2, 0), script) == (None, UNSURE["white"])
-    assert answer(name, "white", ramp(CELLS, 0.25), script)[0]["df"] == [2]
+    white_is_exact(name, ramp(CELLS, 0.25), script)
     assert calls == [2 * CELLS]
 
 
 def test_regressors_that_are_exactly_collinear_leave_white_and_reset_unsure():
-    """The engine refuses them at Model. Where only exact arithmetic could tell, it has no fit to count with."""
+    """Their exact fit isn't one fit, so it says nothing of the powers. The engine refuses such a model before this."""
     x = np.arange(60) % 5 * 1.0
     y = x + np.random.default_rng(1).normal(size=60)
     fit = ols(y, np.column_stack([np.ones(60), x, 3 * x]), "classical", None)
-    assert exactly_added(fit.x, y, [1, 2], beside_constant=True) is None
-    assert exactly_added(fit.x, y, [2, 3], beside_constant=False) is None
+    assert white_regressors(fit, y)[1] in (UNSURE["fitted"], UNSURE["white"])
+    assert with_powers(fit, y)[1] == UNSURE["reset"]
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
