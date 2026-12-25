@@ -43,8 +43,8 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
 def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     """Whether name bands the outcome or turns with it: no value of it is in two groups, and by the outcome each group
     is one stretch of rows, one group is all that lies around the others, the groups take turns in stretches of at
-    least _ROWS values between two changes, or name, a
-    number of three or more values, only rises or only falls over at least _ROWS on each side of every turn."""
+    least _ROWS values between two changes, or name, a number of three or more values, only rises or only falls over at
+    least _ROWS on each side of every turn."""
     rows = frame[[name, outcome]].dropna().sort_values(outcome)
     groups = rows[name].nunique()
     if groups < 2 or (rows.groupby(outcome)[name].nunique() > 1).any():
