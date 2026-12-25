@@ -353,23 +353,37 @@ describe('Robustness', () => {
     expect(new Set(looks().map((e) => e.runId)).size).toBe(6);
   });
 
-  test('rows still being filled in when the project closes are dropped, and none reads as refused once it reopens', async () => {
-    const { threadId } = await locked();
-    const release = Promise.withResolvers<undefined>();
-    state.looking = release.promise;
-    const first = showRobustness(threadId);
-    await waitFor(() => { expect(state.asked.some((a) => a.type === 'estimate' && (a.payload.spec as { se: string }).se === 'classical')).toBe(true); });
-    const closing = kit.store.actions.closeProject();
-    release.resolve(undefined);
+  /** Closes the project, then opens it again as saved. */
+  async function reopen(closing: Promise<void>) {
     await act(() => closing);
-    first.unmount();
+    cleanup();
     await settle();
     const saved = state.written;
     if (!saved) throw new Error('not written');
     state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
     await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
+  }
+
+  test('rows still being filled in when the project closes are dropped, and none reads as refused once it reopens', async () => {
+    const { threadId } = await locked();
+    const release = Promise.withResolvers<undefined>();
+    state.looking = release.promise;
+    showRobustness(threadId);
+    await waitFor(() => { expect(state.asked.some((a) => a.type === 'estimate' && (a.payload.spec as { se: string }).se === 'classical')).toBe(true); });
+    const closing = kit.store.actions.closeProject();
+    release.resolve(undefined);
+    await reopen(closing);
     await filled(threadId, 5);
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
+  });
+
+  test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
+    const { threadId } = await locked();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementationOnce(() => new Promise(() => undefined));
+    showRobustness(threadId);
+    await waitFor(() => { expect(asked).toHaveBeenCalledOnce(); });
+    await reopen(kit.store.actions.closeProject());
+    await filled(threadId, 5);
   });
 
   test('a row the data can’t test doesn’t hold and is counted in the line; it has no interval, and its reason is under the table (section 8)', async () => {
