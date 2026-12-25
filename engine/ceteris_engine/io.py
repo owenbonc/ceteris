@@ -1,8 +1,11 @@
 """Reading datasets (5.1), comparing their rows (5.4) and paging the data grid."""
 
+import csv
 import json
 import math
-from io import BytesIO
+import warnings
+from io import BytesIO, TextIOWrapper
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +37,8 @@ _PRODUCT_INPUTS = 60
 _QUICK_ROWS = 16
 # Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
 _SINGLE = 2.0**-22
+# The largest whole number up to which a double, the app's only kind of number, holds every one.
+EXACT = 2**53
 
 
 def read_file(data: bytes, fmt: FileFormat) -> Table:
@@ -52,6 +57,12 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
             frame, descriptions = _read_dta(data)
     except pd.errors.EmptyDataError as error:
         raise EngineError("unreadable-file", f"{empty} is empty.") from error
+    except pd.errors.ParserWarning as error:
+        message = (
+            f"{empty}'s rows hold more values than its first line has names, so nothing shows which column has no "
+            "name. Give every column a name and load it again."
+        )
+        raise EngineError("unreadable-file", message) from error
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
         raise EngineError("unreadable-file", f"This isn't readable as {_LABELS[fmt]} ({error}).") from error
     if frame.columns.empty:
@@ -60,22 +71,52 @@ def read_file(data: bytes, fmt: FileFormat) -> Table:
         raise EngineError("unreadable-file", f"{empty} has {header} but no rows.")
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
-        frame[name] = _unify_bools_labels_and_blanks(frame[name])
+        frame[name] = _unify(frame[name])
     return Table(frame, descriptions)
 
 
 def _read_csv(data: bytes) -> pd.DataFrame:
     def read(encoding: str) -> pd.DataFrame:
         # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
-        return pd.read_csv(
-            BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""], float_precision="round_trip"
-        )
+        # low_memory would type a long file's column piece by piece, leaving one value as both 5 and "5"; index_col
+        # would read values under the next column's name where rows are longer than the header.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", pd.errors.ParserWarning)
+            return pd.read_csv(
+                BytesIO(data),
+                sep=_separator(data, encoding),
+                encoding=encoding,
+                index_col=False,
+                keep_default_na=False,
+                na_values=[""],
+                float_precision="round_trip",
+                low_memory=False,
+            )
 
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return read("utf-16")
     try:
         return read("utf-8-sig")
     except UnicodeDecodeError:
         # Excel on Windows saves CSV in its own code page, which cp1252 reads.
         return read("cp1252")
+
+
+def _separator(data: bytes, encoding: str) -> str:
+    """The comma, semicolon or tab that splits the first two lines alike, else that splits both, else the comma."""
+    splits = {separator: _widths(data, encoding, separator) for separator in ",;\t"}
+    alike = [separator for separator, (header, row) in splits.items() if header == row > 1]
+    both = [separator for separator, (header, row) in splits.items() if header > 1 and row > 1]
+    return [*alike, *both, ","][0]
+
+
+def _widths(data: bytes, encoding: str, separator: str) -> tuple[int, int]:
+    lines = csv.reader(TextIOWrapper(BytesIO(data), encoding, newline=""), delimiter=separator)
+    try:
+        header, row = islice((len(line) for line in lines if any(line)), 2)
+    except csv.Error, ValueError:  # a cell past csv's limit, or fewer than two lines
+        return 0, 0
+    return header, row
 
 
 def _read_dta(data: bytes) -> tuple[pd.DataFrame, dict[str, str]]:
@@ -91,14 +132,22 @@ def _read_dta(data: bytes) -> tuple[pd.DataFrame, dict[str, str]]:
         return read(False)
 
 
-def _unify_bools_labels_and_blanks(column: pd.Series) -> pd.Series:
+def _unify(column: pd.Series) -> pd.Series:
+    """The column with labels as their values, true and false as 1 and 0, blanks missing, and any other mix as text."""
     if isinstance(column.dtype, pd.CategoricalDtype):
         column = column.astype(column.cat.categories.dtype)
     if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
         return column.astype(float if column.hasnans else int)
     if pd.api.types.is_string_dtype(column) or column.dtype == object:
-        return column.mask(column == "")
-    return column
+        column = column.mask(column == "")
+    return column.map(_text, na_action="ignore").astype("str") if column.dtype == object else column
+
+
+def _text(value: Any) -> str:
+    """A workbook's cell as Excel's own CSV writes it, a date as year-month-day."""
+    if isinstance(value, bool):
+        return str(value).upper()
+    return cell(value).removesuffix("T00:00:00") if hasattr(value, "isoformat") else str(value)
 
 
 def read_sample(name: SampleName) -> tuple[bytes, Table]:
@@ -404,6 +453,19 @@ def _kind(column: pd.Series) -> ColumnKind:
     return "categorical" if len(distinct) <= max(_FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
 
 
+def iso_dates(values: Any) -> Any:
+    """A column or one text as dates, year first; NaT for what isn't one."""
+    return pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True)
+
+
+def dates_of(column: pd.Series) -> pd.Series | None:
+    """A column that holds only dates, stored as dates or as text, as dates; None for any other."""
+    if _kind(column) != "date":
+        return None
+    dates = iso_dates(column)
+    return dates if dates.notna().sum() == column.notna().sum() else None
+
+
 def compare_rows(a: pd.DataFrame, b: pd.DataFrame) -> float | None:
     """The share of a's rows found in b on their shared columns: a column numeric or dated in either frame compares
     as numbers (all but whole numbers rounded to 6 significant figures) or as dates.
@@ -424,7 +486,7 @@ def _row_keys(frame: pd.DataFrame, other: pd.DataFrame) -> pd.Series:
     for name in frame.columns:
         values, both = frame[name], (frame[name], other[name])
         if any(pd.api.types.is_datetime64_any_dtype(x) for x in both):
-            keys[name] = pd.to_datetime(values, format="ISO8601", errors="coerce", utc=True).dt.as_unit("us")
+            keys[name] = iso_dates(values).dt.as_unit("us")
         elif any(pd.api.types.is_numeric_dtype(x) for x in both):
             keys[name] = _six_figures(pd.to_numeric(values, errors="coerce"))
         else:
@@ -454,7 +516,8 @@ def rows(frame: pd.DataFrame, offset: int, limit: int, positions: list[int] | No
 
 
 def cell(value: Any) -> str | int | float | None:
-    """A data value as JSON carries it: missing as None, true and false as 1 and 0, an infinity or a date as text."""
+    """A data value as JSON carries it: missing as None, true and false as 1 and 0, and as text an infinity, a date
+    or a whole number a double can't hold to the last digit."""
     if pd.isna(value):
         return None
     if isinstance(value, np.generic):
@@ -462,6 +525,8 @@ def cell(value: Any) -> str | int | float | None:
     if isinstance(value, bool):
         return int(value)
     if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, int) and abs(value) > EXACT:
         return str(value)
     if isinstance(value, int | float | str):
         return value

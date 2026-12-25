@@ -116,3 +116,11 @@ def test_summarize_answers_through_the_protocol_on_a_sample():
     )
     assert result["columns"][0]["count"] == 141
     assert len(result["scatter"][0]["xs"]) == 141
+
+
+@pytest.mark.parametrize("values", [[10**17, 10**17 + 16, 10**17 + 32], [1e308, -1e308, 0.0]])
+def test_values_too_close_or_too_far_apart_for_bars_share_one(values):
+    frame = pd.DataFrame({"x": values, "y": [1, 2, 3]})
+    x, y = summary.summarize(frame, [{"name": n, "kind": "numeric"} for n in "xy"], [], [])["columns"]
+    assert x["histogram"] == {"edges": [float(min(values)), float(max(values))], "counts": [3], "shares": [1.0]}
+    assert y["mean"] == 2
