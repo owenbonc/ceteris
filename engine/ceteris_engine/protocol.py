@@ -2,8 +2,8 @@
 
 The engine keeps no state that matters. It caches datasets by the SHA-256 of their bytes and built frames by
 (dataset, pipeline, recipe) hashes; a request naming something it no longer holds gets missing-dataset or
-missing-pipeline, and the client re-sends it. Every request is idempotent. Cached frames are shared, so the
-modules this dispatches to never mutate the frames they are given.
+missing-pipeline, and the client re-sends it. It holds the last model's fit too (estimate.sample). Every request is
+idempotent. Cached frames are shared, so the modules this dispatches to never mutate the frames they are given.
 """
 
 import base64

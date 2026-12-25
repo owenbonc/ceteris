@@ -122,6 +122,15 @@ def test_every_answer_about_one_model_shares_one_fit(near, fits):
     assert len(fits) == 1
 
 
+def test_only_the_last_model_is_kept_and_its_outcome_apart_from_the_frame():
+    first, second, *_ = models(design(1, 1.0))
+    for model in (first, second):
+        request(model, KINDS[1])
+    assert len(estimate._kept) == 1
+    y, _ = estimate._kept[0]
+    assert y.base is None, "a view would hold every variable's rows"
+
+
 def test_a_file_read_or_data_cleaned_lets_the_fit_go():
     model, *_ = models(design(1, 1.0))
     for step in (
