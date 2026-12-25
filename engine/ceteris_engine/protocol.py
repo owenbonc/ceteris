@@ -100,8 +100,9 @@ def handle(request: Any) -> dict[str, Any]:
         if term is not None:
             raise EngineError(
                 "bad-request",
-                f"The answer holds a number too large or undefined to state{f' for {term}' if term else ''}. Rescale "
-                "the model's variables so their values lie nearer 1, or leave out the one that is far off.",
+                "The answer holds a number too large, too close to zero or undefined to state"
+                f"{f' for {term}' if term else ''}. Rescale the model's variables so their values lie nearer 1, or "
+                "leave out the one that is far off.",
             )
         return {"id": request_id, "ok": True, "result": result}
     except EngineError as error:

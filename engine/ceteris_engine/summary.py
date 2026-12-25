@@ -9,6 +9,7 @@ import pandas as pd
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
 from .io import cell
+from .regression.wald import scaled
 
 
 def summarize(
@@ -18,7 +19,12 @@ def summarize(
     table of the correlate columns, and the points of each scatter pair."""
     for name in correlate:
         numbers(frame, name)
-    matrix = frame[correlate].astype(float).corr().to_numpy()
+    values = frame[correlate].astype(float).to_numpy()
+    matrix = pd.DataFrame(values).corr().to_numpy(copy=True)
+    for i in np.flatnonzero(scaled(values)[1]):
+        for j in range(len(correlate)):
+            both = values[~np.isnan(values[:, [i, j]]).any(axis=1)][:, [i, j]]
+            matrix[i, j] = matrix[j, i] = pd.DataFrame(scaled(both)[0]).corr().iloc[0, 1]
     return {
         "columns": [_summary(frame, ref["name"], ref["kind"]) for ref in columns],
         "correlations": {"columns": correlate, "matrix": [[_stat(r) for r in row] for row in matrix]},
@@ -40,14 +46,16 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
     if kind not in ("numeric", "log", "binary"):
         return {"kind": "other", **counts}
     x = numbers(frame, name)
+    near, power = scaled(x.astype(float).to_numpy())
+    near = pd.Series(near)
     q1, median, q3 = x.quantile([0.25, 0.5, 0.75])
     finite = x[np.isfinite(x)]
     bars, edges = _histogram(finite, 2 if kind == "binary" else "sturges") if len(finite) else ([], [])
     return {
         "kind": "numeric",
         **counts,
-        "mean": _stat(x.mean()),
-        "sd": _stat(x.std()),
+        "mean": _stat(np.ldexp(near.mean(), power)),
+        "sd": _stat(np.ldexp(near.std(), power)),
         "min": _stat(x.min()),
         "q1": _stat(q1),
         "median": _stat(median),
