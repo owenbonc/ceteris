@@ -158,7 +158,7 @@ function fakeMain() {
   return {
     invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
-      if (channel === 'project:write') written = (parsed as { project: Project }).project;
+      if (channel === 'project:create' || channel === 'project:write') written = (parsed as { project: Project }).project;
       return Promise.resolve(channels[channel].output.parse(answer(channel, parsed)));
     },
     on: () => () => undefined,

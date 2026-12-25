@@ -89,7 +89,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   project = markLooked(locked.project, { runId: 'run1', at: at(8) });
   const entries: LogEntry[] = [...added.entries, ...asked.entries, ...recorded.entries, ...locked.entries, { type: 'look', at: at(8), runId: 'run1', threadId: 't1' }];
 
-  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:create', { project: created, groupId: null, entries: [] });
   await support.invoke(page, 'project:addData', { projectId: created.id, hash: meta.hash, name: 'wage1.csv', bytes: new Uint8Array(Buffer.from(bytes, 'base64')) });
   await support.invoke(page, 'project:appendLog', { projectId: created.id, entries });
   await support.invoke(page, 'project:write', { project });

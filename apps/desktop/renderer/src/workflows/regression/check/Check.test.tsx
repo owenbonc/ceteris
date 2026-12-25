@@ -159,7 +159,7 @@ function fakeMain() {
   return {
     async invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
-      if (channel === 'project:write') {
+      if (channel === 'project:create' || channel === 'project:write') {
         if (writing) await writing;
         written = (parsed as { project: Project }).project;
       }

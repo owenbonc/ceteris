@@ -320,9 +320,11 @@ async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<
   if (held()) actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
 }
 
+const closedFirst = (then = 'so nothing was changed') => new Error(`The project was closed before this finished, ${then}.`);
+
 /** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
-function stillOpen(session: number): void {
-  if (session !== sessions) throw new Error('The project was closed before this finished, so nothing was changed.');
+function stillOpen(session: number, then?: string): void {
+  if (session !== sessions) throw closedFirst(then);
 }
 
 /**
@@ -369,7 +371,9 @@ let saving: Promise<unknown> = Promise.resolve();
 /** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
 async function settled(): Promise<Project> {
   await saving;
-  return current().project;
+  // Only work begun in a project asks, so with none open its project closed first.
+  if (!state.session) throw closedFirst();
+  return state.session.project;
 }
 
 /** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */
@@ -568,7 +572,7 @@ function enter(saved: OpenedProject, route?: Route): void {
   const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
     lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
   const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held) })) };
-  const lost = domain.lostRuns(looked, saved.log).size;
+  const lost = domain.lostRuns(project, saved.log).size;
   const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
@@ -697,26 +701,22 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   await queuedOpen(async () => {
     await close();
     const threadId = newId();
-    // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+    // In the write queue's turn, so a quit meanwhile closes the project once it is there.
     await queued(async () => {
       const at = now();
       // Named after its first dataset or estimand (4.1); with both at once, the question says more.
       const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|xls|dta)$/i, '') : '');
-      const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      const created = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project: created, entries: [] };
+      const asked = text ? domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at }) : { project: added.project, entries: [] };
+      const { project } = asked;
+      const entries = [...added.entries, ...asked.entries];
       await api()
-        .invoke('project:create', { project, groupId, ...(loaded && { data: { hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes } }) })
+        .invoke('project:create', { project, groupId, entries, ...(loaded && { data: { hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes } }) })
         .catch((error: unknown) => {
           throw new Error(`Ceteris couldn’t start the project, so nothing was made. Try again: ${plainMessage(error)}`, { cause: error });
         });
-      enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
-      if (!text) return save(added);
-      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-      return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
-    }).catch((error: unknown) => {
-      // Started though its save failed: it opens, or the composer would start it a second time.
-      if (!state.session?.log.length) throw error;
-      actions.fail(error);
+      enter({ project, path: null, log: entries, warnings: [], place: null }, state.route);
     });
     actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
@@ -1110,11 +1110,12 @@ export const actions = {
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
           : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
         return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
-      });
+      }, opened);
       // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
       // so a save or close waits for the refits; one that fails leaves the others refit.
       if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
         await queued(async () => {
+          stillOpen(opened, 'but the model is in it');
           const errors: unknown[] = [];
           for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
           if (errors.length > 0) throw errors[0];

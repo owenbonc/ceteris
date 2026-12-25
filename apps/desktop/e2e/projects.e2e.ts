@@ -68,7 +68,7 @@ test.afterAll(async () => {
 
 test('a project saves to a .ctrs with its data and the running libraries’ versions, and reopens whole', async () => {
   const { project, entries } = story();
-  await invoke('project:create', { project: createProject({ id: 'e2e', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke('project:create', { project: createProject({ id: 'e2e', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke('project:addData', { projectId: 'e2e', hash, name: 'synthetic.csv', bytes: csv });
   await invoke('project:appendLog', { projectId: 'e2e', entries });
   await invoke('project:recordResults', { projectId: 'e2e', runId: 'A', results });
@@ -170,7 +170,7 @@ test('files asked to open back to back open one at a time: the last is open and 
     const meta = { name: 'synthetic.csv', format: 'csv' as const, rows: 4, hash, columns: [] };
     const project = createProject({ id, name, track: 'data-first', now: at(0) });
     const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) });
-    await invoke('project:create', { project, groupId: null });
+    await invoke('project:create', { project, groupId: null, entries: [] });
     await invoke('project:addData', { projectId: id, hash, name: 'synthetic.csv', bytes: csv });
     await invoke('project:appendLog', { projectId: id, entries: added.entries });
     await invoke('project:write', { project: added.project });

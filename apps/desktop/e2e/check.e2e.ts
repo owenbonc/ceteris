@@ -109,7 +109,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
     project = atCheck(project);
   }
-  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:create', { project: created, groupId: null, entries: [] });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke('project:appendLog', { projectId: id, entries });
   await invoke('project:write', { project });

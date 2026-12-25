@@ -111,7 +111,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
   entries.push({ type: 'look', at: at(6), runId: 'B', threadId: 't1' });
   project = markLooked(project, { runId: 'B', at: at(6) });
 
-  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:create', { project: created, groupId: null, entries: [] });
   await support.invoke(page, 'project:addData', { projectId: created.id, hash, name: 'survey.csv', bytes });
   await support.invoke(page, 'project:appendLog', { projectId: created.id, entries });
   await support.invoke(page, 'project:write', { project });

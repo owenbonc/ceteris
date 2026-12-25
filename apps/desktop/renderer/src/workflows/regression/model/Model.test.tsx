@@ -225,7 +225,7 @@ function fakeMain() {
     invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
       // The project as the store last wrote it, read here because the store's hooks need a component.
-      if (channel === 'project:write') {
+      if (channel === 'project:create' || channel === 'project:write') {
         written = (parsed as { project: Project }).project;
         writes += 1;
       }
