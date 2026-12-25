@@ -653,7 +653,9 @@ def _decimal_places(values: np.ndarray) -> np.ndarray:
             scaled = values * 10.0**p
             off = np.abs(scaled - np.round(scaled))
             stored = ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
-            places = np.where(stored, p, places)
+            # Values too small to show at 9 places aren't zeros.
+            lost = (np.abs(values) > 0).any(axis=0) & ((np.round(scaled) == 0) | np.isnan(values)).all(axis=0)
+            places = np.where(stored & ~lost, p, places)
     return places
 
 
