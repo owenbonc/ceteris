@@ -382,13 +382,13 @@ const types = (log: LogEntry[]) => log.map((e) => e.type);
 
 describe('an engine that gives no answer', () => {
   const isInit = (type: string) => type === 'init';
-  const failing = (kind: 'internal' | 'cancelled') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
+  const failing = (kind: 'internal' | 'cancelled' | 'stopped') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
   const answering = () => {
     engine.intercept(() => false, () => Promise.resolve());
   };
 
   it('that couldn’t start says so until the next thing that needs it starts it again, and a save then works', async () => {
-    engine.intercept(isInit, failing('internal'));
+    engine.intercept(isInit, failing('stopped'));
     store.engine.start();
     await vi.waitFor(() => {
       expect(store.useEngineStatus()).toEqual({ state: 'failed' });
@@ -417,7 +417,7 @@ describe('an engine that gives no answer', () => {
 
   it('is asked again for a save’s script after a Stop or a crash, once, so the file never holds a stopped script in place of a real one', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
-    for (const kind of ['cancelled', 'internal'] as const) {
+    for (const kind of ['cancelled', 'stopped'] as const) {
       let ends = 1;
       engine.intercept((type) => type === 'exportPython' && ends-- > 0, failing(kind));
       await store.actions.saveProject(false);
@@ -427,6 +427,15 @@ describe('an engine that gives no answer', () => {
     engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
     await store.actions.saveProject(false);
     expect(asked).toBe(2);
+    expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
+  });
+
+  it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    let asked = 0;
+    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('internal'));
+    await store.actions.saveProject(false);
+    expect(asked).toBe(1);
     expect(main.sent('project:save').at(-1)?.analysis).toBe('# Ceteris couldn\'t write this script: No answer.\n');
   });
 
@@ -440,7 +449,10 @@ describe('an engine that gives no answer', () => {
     const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', bytes } };
     expect(sent).toEqual([again, again]);
     expect(session().project.datasets).toHaveLength(2);
+    // Once added, the project's own copy is what it is sent, and the bytes aren't kept twice.
+    expect(main.sent('project:readData')).toEqual([]);
     expect(await restore.dataset(file)).toEqual(again);
+    expect(main.sent('project:readData')).toHaveLength(1);
   });
 
   it('is waited on while the client says so', () => {
@@ -1168,6 +1180,8 @@ describe('log first', () => {
       expect(project.threads[0]?.lockedRunId).toBeNull();
       expect(log.slice(-2)).toMatchObject([{ type: 'lock', runId: run.id }, { type: 'lockUndone', runId: run.id }]);
       expect(modelLabel(log, threadId)).toBeNull();
+      // Reopening shows any run with a lookedAt.
+      expect(project.runs[0]?.lookedAt).toBeUndefined();
     }
     expect(saved?.log).toEqual(session().log);
     // Locking again shows the result, logged as the estimand's first look.
@@ -1417,6 +1431,59 @@ describe('log first', () => {
     await reopen();
     expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
     expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
+  });
+
+  /** Leaves the run fitted with its hidden columns unjudged, then releases one, so only its reveal asks for them, and gets no answer. */
+  async function viewUnanswered(threadId: string, runId: string, kind: 'cancelled' | 'internal') {
+    await crashAndRestore();
+    engine.intercept((type, payload) => type === 'builtFromFocus' && (payload.released as string[]).length === 0, () => Promise.reject(new EngineError({ kind, message: 'No answer.' })));
+    await expect(store.actions.runView(runId)).rejects.toThrow('No answer.');
+    await store.actions.release(threadId, 'exper', true);
+  }
+
+  it.each([
+    ['lock', 'cancelled'],
+    ['lock', 'internal'],
+    ['promote', 'cancelled'],
+    ['promote', 'internal'],
+  ] as const)('a %s whose look reached the log marks the run looked at though its view ends %s, says why, and logs no second look (rules 5, 6)', async (action, kind) => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    if (action === 'promote') await store.actions.lock(threadId, a, []);
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+    await viewUnanswered(threadId, b, kind);
+    const act = () => (action === 'lock' ? store.actions.lock(threadId, b, []) : store.actions.promote(threadId, a, b));
+    const looks = () => session().log.flatMap((e) => (e.type === 'look' && e.runId === b ? [e.at] : []));
+    const lookedAt = (project: Project | undefined) => project?.runs.find((r) => r.id === b)?.lookedAt;
+
+    await expect(act()).rejects.toThrow(/^No answer\.$/);
+    expect(looks()).toEqual([lookTime]);
+    expect(lookedAt(session().project)).toBe(lookTime);
+    expect(lookedAt(main.copies.get(session().project.id)?.project)).toBe(lookTime);
+    expect(lockOf(threadId)).toBe(action === 'lock' ? b : a);
+    expect(await store.actions.runView(b)).toMatchObject({ visibility: 'revealed' });
+
+    lookNow = '2026-12-12T15:05:00.000Z';
+    engine.intercept(() => false, () => Promise.resolve());
+    await act();
+    expect(looks()).toEqual([lookTime]);
+    expect(lookedAt(session().project)).toBe(lookTime);
+  });
+
+  it('says why the view failed, not that writing its lookedAt failed too, and the run keeps it (rules 5, 6)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await viewUnanswered(threadId, run.id, 'cancelled');
+    let held = false;
+    const release = main.hold('project:write', (input) => (held ||= (input.project as Project).runs[0]?.lookedAt !== undefined));
+    const locked = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => {
+      expect(held).toBe(true);
+    });
+    release(new Error('disk full'));
+    await expect(locked).rejects.toThrow(/^No answer\.$/);
+    expect(session().project.runs[0]?.lookedAt).toBe(lookTime);
+    expect(threadOf(session().project, threadId).lockedRunId).toBe(run.id);
   });
 
   it('a failed switch from a pre-specified model leaves it pre-specified, in the session and after a reopen', async () => {

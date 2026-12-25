@@ -84,7 +84,7 @@ export function verdictsOf(tests: Tests): Verdicts {
 }
 
 /** The Hausman card's reading of its answer; undefined, so not checked, on any refusal but having nothing to compare. */
-export function hausmanVerdict(answer: TestView | { kind: EngineErrorBody['kind'] | 'cancelled'; message: string }): PanelContext['hausman'] {
+export function hausmanVerdict(answer: TestView | { kind: EngineErrorBody['kind'] | 'cancelled' | 'stopped'; message: string }): PanelContext['hausman'] {
   if ('kind' in answer) return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
   return verdictOf(answer);
 }

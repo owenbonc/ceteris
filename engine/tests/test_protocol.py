@@ -23,7 +23,7 @@ def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -
 @pytest.fixture
 def data_modules(monkeypatch):
     """Stand-ins for the reading, cleaning and term modules, so the protocol's caching is tested on its own."""
-    monkeypatch.setattr(io, "read_file", lambda data, fmt: Table(pd.read_csv(BytesIO(data)), {}))
+    monkeypatch.setattr(io, "read_file", lambda data, fmt, name: Table(pd.read_csv(BytesIO(data)), {}))
     monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
     monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
     monkeypatch.setattr(terms, "build_terms", lambda frame, recipes: (frame, []))
