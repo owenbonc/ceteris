@@ -117,14 +117,14 @@ describe('ResultsTable, one run', () => {
     expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(Object.keys(fit())).toEqual(['Number of obs', 'Residual df', 'R-squared', 'Adj R-squared']);
     unmount();
-    const f = { stat: 70.1, p: 0.00001, df: [2, 522] as [number, number], robust: true, classical: { statistic: 71.3, p: 0.00001 }, hc3: none };
+    const f = { stat: 70.1, p: 0.00001, df: [2, 522] as [number, number], robust: true, classical: { statistic: 71.3, df: [2, 522], p: 0.00001 }, hc3: none };
     table({ runs: [{ ...run, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
     expect(screen.queryAllByText(why)).toHaveLength(1);
     expect(screen.getAllByRole('columnheader').slice(-2).map((h) => h.textContent)).toEqual(['HC1', 'classical']);
   });
 
   test('a fixed effects model’s F stands in its Fit group, under its own SEs alone', () => {
-    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true, classical: { statistic: 83.85, p: 0.00001 } };
+    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true, classical: { statistic: 83.85, df: [10, 3805], p: 0.00001 } };
     const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0 };
     table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', seType: 'cluster', clusterBy: 'nr', panel, fit: { state: 'shown', r2: 0.1806, f, panel: { unitShare: 0.5547 } } } as RunView], focus: ['educ'], units: ['nr'] });
     const group = screen.getByRole('group', { name: 'Fit' });
@@ -246,7 +246,7 @@ describe('ResultsTable, one run', () => {
     const small: RunView = {
       ...run,
       coefs: run.coefs.map((c) => ({ ...c, hc3: { se: 0.0099, t: 1, p: 0.04, ci: [0.01, 0.02] } }) as CoefView),
-      fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: { stat: 65.43, p: 0.00001, df: [2, 522], robust: true, hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } } },
+      fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f: { stat: 65.43, p: 0.00001, df: [2, 522], robust: true, hc3: { statistic: 61.2, df: [2, 522], p: 0.0002 }, classical: { statistic: 70.1, df: [2, 522], p: 0.00001 } } },
     };
     table({ runs: [small], focus: ['educ'] });
     expect(screen.getByRole('columnheader', { name: '[95% conf. interval, HC3]' })).toBeTruthy();
@@ -257,12 +257,22 @@ describe('ResultsTable, one run', () => {
     expect(fit()['F(2, 522)']).toBeUndefined();
   });
 
+  test('a clustered model’s F and the classical one have their own degrees of freedom', () => {
+    const f = { stat: 28.78, p: 0.00001, df: [3, 59] as [number, number], robust: true, classical: { statistic: 31.94, df: [3, 272], p: 0.00001 } };
+    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    expect(cellsOf('F')).toEqual(['28.78', '31.94']);
+    expect(cellsOf('Degrees of freedom')).toEqual(['3, 59', '3, 272']);
+    expect(Object.keys(fit())).toContain('Clusters − 1 (df for t)');
+    expect(Object.keys(fit())).not.toContain('Residual df');
+    expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001']);
+  });
+
   test.each([
     ['classical', ['classical', 'HC3']],
     ['HC3', ['HC3', 'classical']],
   ] as const)('rule 10: beside a %s model the F block lists no SE type twice', (seType, heads) => {
     const run = revealed('r1', 'educ');
-    const f = { stat: 65.43, p: 0.00001, df: [2, 522] as [number, number], robust: seType !== 'classical', hc3: { statistic: 61.2, p: 0.0002 }, classical: { statistic: 70.1, p: 0.00001 } };
+    const f = { stat: 65.43, p: 0.00001, df: [2, 522] as [number, number], robust: seType !== 'classical', hc3: { statistic: 61.2, df: [2, 522], p: 0.0002 }, classical: { statistic: 70.1, df: [2, 522], p: 0.00001 } };
     table({ runs: [{ ...run, seType, fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
     expect(within(document.querySelector<HTMLElement>('.res-ftable') ?? document.body).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(heads);
   });
@@ -415,7 +425,7 @@ describe('TestList', () => {
     against: { runId: 'r1', spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) },
   };
   const all: { request: TestRequest; view: TestView }[] = [
-    { request: { kind: 'reset' }, view: result('reset', { classical: { statistic: 4.1, p: 0.02 } }) },
+    { request: { kind: 'reset' }, view: result('reset', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 } }) },
     { request: { kind: 'breuschPagan' }, view: result('breuschPagan', { df: [3] }) },
     { request: { kind: 'white' }, view: result('white', { df: [2] }) },
     { request: { kind: 'jarqueBera' }, view: result('jarqueBera', { df: [2] }) },
@@ -487,13 +497,19 @@ describe('TestList', () => {
     ['classical', ['classical', 'HC3']],
     ['HC3', ['HC3', 'classical']],
   ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
-    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
   });
 
+  test('a clustered test’s classical row has its own degrees of freedom', () => {
+    const clustered = result('joint', { df: [2, 59], classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} />);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 271) = 8.38']);
+  });
+
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
-    const small = result('joint', { classical: { statistic: 4.1, p: 0.02 }, hc3: { statistic: 3.9, p: 0.021 } });
+    const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });

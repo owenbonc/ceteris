@@ -149,5 +149,5 @@ export function startingModel(project: Project, log: LogEntry[], dataset: Datase
 export function followsUnit(project: Project, log: LogEntry[], dataset: Dataset, run: Run): boolean {
   const now = specNow(project, dataset, run);
   const start = startingModel(project, log, dataset, run);
-  return unitOf(now) === null && now.se === 'cluster' && start.estimator === 'ols' && !sameValue(start.se, seChoice(now));
+  return unitOf(now) === null && now.se === 'cluster' && start.estimator !== null && !sameValue(start.se, seChoice(now));
 }

@@ -234,6 +234,7 @@ def test_the_first_stage_and_the_reduced_form_are_native_ols_on_the_instruments(
     plain = native(rows, outcome, terms, "classical").f_test(" = ".join([*instruments, "0"]))
     close(result["f"]["classical"]["statistic"], plain.fvalue)
     close(result["f"]["classical"]["p"], plain.pvalue)
+    assert result["f"]["classical"]["df"] == [len(instruments), theirs.df_resid]
     if part == "firstStage":
         without = smf.ols(f"{outcome} ~ {' + '.join(['1', *[t for t in terms if t not in instruments]])}", rows).fit()
         full = native(rows, outcome, terms, "classical")
@@ -339,6 +340,7 @@ def test_endogeneity_adds_the_first_stages_residual_to_ols(model, se):
     assert test["df"] == [1, df]
     plain = native(added, "lwage", [*regressors, "residual"], "classical")
     close(test["classical"]["statistic"], plain.tvalues["residual"] ** 2)
+    assert test["classical"]["df"] == [1, plain.df_resid]
     if se == "classical":
         close(test["statistic"], reference(frame, regressors, instruments, se)[1].wu_hausman().stat)
 
@@ -783,17 +785,58 @@ def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not
 
 
 def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
-    """Whatever order its codes are in, one band alone, with a group of one value, with some of it missing, and beside
-    a log of what it bands."""
+    """Whatever order its codes are in, one band alone, two bands apart, the first of them beside a single value,
+    with a group of one value, with some of it missing, and beside a log of what it bands."""
     frame = mroz.assign(band=mroz.hours // 500, middle=mroz.hours.between(1000, 1999) * 1.0)
+    frame["apart"] = (mroz.hours.between(500, 999) | mroz.hours.between(1500, 1999)) * 1.0
+    frame["low"] = (mroz.hours.between(1, 499) | mroz.hours.between(1500, 1999)) * 1.0
     frame = frame.assign(shuffled=frame.band * 3 % 11, some=frame.band.where(mroz.index % 7 > 0))
     frame["quarter"] = pd.qcut(mroz.wage, 4, labels=False)
-    bands = [("hours", name) for name in ("band", "shuffled", "middle", "some", "inlf")] + [("lwage", "quarter")]
+    bands = [("hours", name) for name in ("band", "shuffled", "middle", "apart", "low", "some", "inlf")]
+    bands.append(("lwage", "quarter"))
     for outcome, name in bands:
         for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
             error = refused(estimated, frame, spec | {"outcome": outcome}, recorded=RECORDED)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
             assert "the first stage would show the result that waits for the lock" in error.message
+
+
+@pytest.mark.parametrize(
+    ("stretches", "rows", "banded"),
+    [
+        ([5, 10, 10, 10, 5], 1, True),
+        ([15, 9, 10, 10, 15], 1, False),
+        ([15, 9, 10, 10, 15], 2, False),
+        ([15, 10, 10, 10, 10, 15], 1, False),
+    ],
+)
+def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_and_few_stretches_alone(stretches, rows, banded):
+    """stretches: how many values of the outcome lie between the dummy's changes, each value on so many rows."""
+    turns = np.repeat(np.arange(len(stretches)) % 2, stretches).repeat(rows) * 1.0
+    y = np.arange(sum(stretches)).repeat(rows) * 1.0
+    z, noise = np.random.default_rng(6).normal(size=(2, len(y)))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "turns": turns})
+    spec = iv_spec(["x", "turns"], ["z"], endogenous="x", outcome="y")
+    if banded:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["turns"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == len(y)
+
+
+def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz):
+    """By a term's recipe and by a loaded column's record, one step away and two."""
+    frame = mroz.assign(both=mroz.inlf * mroz.fatheduc, more=mroz.inlf * mroz.fatheduc * mroz.exper)
+    recipe = {"id": "b", "name": "both", "kind": "interaction", "inputs": ["inlf", "fatheduc"], "params": {}}
+    recorded = [{"name": "more", "inputs": ["both", "exper"]}]
+    for name in ("both", "more"):
+        for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "hours"}, recipes=[recipe], recorded=recorded)
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+
+
+def test_a_control_built_from_a_column_gone_from_the_data_stays(mroz):
+    recorded = [{"name": "age", "inputs": ["born"]}]
+    assert allowed(mroz, iv_spec(["educ", "age"], ["motheduc"]), recorded=recorded)["n"] == 428
 
 
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):
@@ -853,6 +896,18 @@ def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "control": control, "rare": rare})
     for name in ("control", "rare"):
         assert allowed(frame, iv_spec(["x", name], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+def test_a_control_that_nearly_sorts_the_outcome_is_no_band_of_it():
+    """A treatment worth five times the noise, whose rows overlap the others' at one place in the outcome's order."""
+    rng = np.random.default_rng(6)
+    treated = np.repeat([0.0, 1.0], 100)
+    y = np.sort(rng.normal(size=200)) + 5 * treated
+    y[99], y[100] = y[100], y[99]
+    z, noise = rng.normal(size=(2, 200))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "treated": treated})
+    spec = iv_spec(["x", "treated"], ["z"], endogenous="x", outcome="y")
+    assert allowed(frame, spec, "x", {}, [])["n"] == 200
 
 
 def test_an_offer_whose_outcome_is_0_without_it_and_for_some_with_it_stays_an_instrument_in_a_file_sorted_by_it():

@@ -124,7 +124,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [!panel || (run.estimator === 'fe' && run.seType === 'classical') ? 'Residual df' : run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : 'Units − 1 (df for t)', formatCount(run.df)],
+    [run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
   ];
   const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
@@ -141,9 +141,11 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
     { se: 'classical', f: F?.classical },
   ];
   const beside = others.flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
+  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, df: F.df, p: F.p }, ...beside]) : [];
   const noF = run.fit.state === 'shown' ? [run.fit.f, ...others.map((other) => other.f)].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
-  const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
+  const dfOf = (df: number[]) => df.map(formatCount).join(', ');
+  const ownDfs = new Set(fs.map((x) => dfOf(x.df))).size > 1;
+  const fHead = F && (ownDfs ? 'F' : `F(${dfOf(F.df)})`);
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (
     <div className="res-fit tn">
@@ -181,6 +183,16 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
                 </Td>
               ))}
             </tr>
+            {ownDfs && (
+              <tr>
+                <th scope="row">Degrees of freedom</th>
+                {fs.map((x) => (
+                  <Td key={x.se} num>
+                    {dfOf(x.df)}
+                  </Td>
+                ))}
+              </tr>
+            )}
             <tr>
               <th scope="row">Prob &gt; F</th>
               {fs.map((x) => (

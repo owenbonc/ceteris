@@ -42,6 +42,7 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
     close(result["p"], float(model.pvalue))
     close(result["classical"]["statistic"], float(np.squeeze(plain.fvalue)))
     close(result["classical"]["p"], float(plain.pvalue))
+    assert result["classical"]["df"] == [2, 515]
     assert "hc3" not in result
     assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
 

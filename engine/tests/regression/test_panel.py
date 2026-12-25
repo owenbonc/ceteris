@@ -886,10 +886,19 @@ def test_the_hausman_tests_on_example_14_4(wagepan):
     assert result["conclusion"] == {"significant": True, "borderline": False}
 
 
+def one_row_in_1981(few: pd.DataFrame) -> pd.DataFrame:
+    """1981 left to one row of one worker and to three workers with no other, so beside the unit effects that one row
+    alone identifies d81."""
+    lone = few.nr.isin(few.nr.unique()[1:4])
+    return few[np.where(lone, few.year == 1981, (few.year != 1981) | (few.nr == few.nr.iloc[0]))]
+
+
+@pytest.mark.parametrize("rows", [lambda few: few, one_row_in_1981], ids=["every row", "one row in 1981"])
 @pytest.mark.parametrize("se", ["classical", "cluster"])
-def test_both_hausman_tests_match_their_formulas_on_native_estimates(few, se):
+def test_both_hausman_tests_match_their_formulas_on_native_estimates(few, se, rows):
     """Robust: the Wald F, clustered by unit, of the unit averages added to random effects. Textbook: d'(V_fe -
     V_re)^-1 d of the classical estimates, chi-squared."""
+    few = rows(few)
     result = panel.hausman(few, panel_spec("re", EXAMPLE_144, se), time="year")
     averages = few.groupby("nr")[CHANGING].transform("mean").add_suffix("_average")
     _, robust = gls(few, pd.concat([with_constant(few), averages], axis=1))

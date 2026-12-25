@@ -146,7 +146,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
             <Td>
               nothing about how errors move within <Name>{view.clusterBy ?? unit}</Name>
             </Td>
-            <Td num>{written(test, test.statistic, f.stat)}</Td>
+            <Td num>{written(test.test, test, f.stat)}</Td>
             <Td num>{f.p(test.p)}</Td>
           </tr>
           <tr>

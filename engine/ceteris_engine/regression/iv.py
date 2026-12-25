@@ -277,7 +277,6 @@ def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     return {
         "test": "endogeneity",
         **f,
-        "df": [1, fit.df],
         "reading": "OLS and 2SLS differ, which is consistent with using instruments."
         if verdict.rejects
         else "No evidence that OLS and 2SLS differ. OLS would be more precise. The choice is yours.",

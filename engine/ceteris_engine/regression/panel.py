@@ -473,16 +473,17 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     robust = _results(s._replace(exog=exog), keep)._replace(se="cluster", groups=clusters)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
-    within = spec | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}
+    # Not a fixed effects model of its own, which a term not compared here could stop.
+    held = s._replace(exog=s.exog[fixed])
+    within = within_ols(held.endog, held.exog, held.units)
     return {
         "test": "hausman",
         **test,
-        "df": [q, count - 1],
         "reading": _hausman_reading(spec["estimator"]["kind"], verdict.rejects, listed(compared), unit),
         "conclusion": verdict.verdict(),
         "terms": compared,
         "identifyingUnits": None,
-        "textbook": _textbook_hausman(_fitted(frame.loc[s.exog.index], within), model.fit, compared),
+        "textbook": _textbook_hausman(Fit(held, within, within, None), model.fit, compared),
     }
 
 

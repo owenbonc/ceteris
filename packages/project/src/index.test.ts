@@ -1057,15 +1057,16 @@ describe('a dataset’s panel (P2.2)', () => {
       expect(start(story, 'plain')).toEqual({ estimator: 'fe', se: { se: 'classical' } });
       story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('above', [], { spec: made('fe', { se: 'cluster', clusterBy: 'tenure' }) })));
+      story.apply(record(story, run('iv', [], { spec: made('ols', { se: 'cluster', clusterBy: 'married', estimator: { kind: '2sls', endogenous: 'educ', instruments: ['exper'] } }) })));
       declare(story, { unit: 'female', time: null }, 6);
       // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
       expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
       expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'above')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'tenure' } });
-      // So the first says its data changed, as a fixed effects run does, and the second doesn't.
+      // So a pooled run by the unit says its data changed, as a fixed effects run does, and one by another column doesn't.
       const moved = (id: string) => followsUnit(story.project, story.log, data(story), story.project.runs.find((r) => r.id === id) as Run);
-      expect((['ols', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, false, false, false]);
+      expect((['ols', 'iv', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, true, false, false, false]);
       // With the panel removed every model is OLS again, and a panel model's SEs don't carry over.
       declare(story, null, 7);
       expect(start(story, 'fe')).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
