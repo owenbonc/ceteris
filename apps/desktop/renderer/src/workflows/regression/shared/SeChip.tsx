@@ -32,12 +32,15 @@ export type ClusterColumns = { grouping: string[]; other: string[] };
 export function SeChip({
   value,
   columns,
+  unit = null,
   busy = false,
   ref,
   onChange,
 }: {
   value: SeChoice;
   columns: ClusterColumns;
+  /** The unit of a fixed or random effects model, which takes only classical SEs or SEs clustered by it (P2.2). */
+  unit?: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
   onChange: (next: SeChoice) => void;
@@ -74,10 +77,11 @@ export function SeChip({
         value={value.se}
         onChange={(se) => {
           if (se !== 'cluster') onChange({ se });
+          else if (unit !== null) onChange({ se, clusterBy: unit });
         }}
-        options={TYPES.map((t) => ({ ...t }))}
+        options={unit === null ? TYPES.map((t) => ({ ...t })) : [{ value: 'cluster', label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }, ...TYPES.filter((t) => t.value === 'classical')]}
       />
-      {columns.grouping.length + columns.other.length > 0 && (
+      {unit === null && columns.grouping.length + columns.other.length > 0 && (
         <>
           <MenuSeparator />
           <SubMenu label="Cluster by">

@@ -185,6 +185,10 @@
   margin: 0 var(--space-3) 0 0;
   text-align: right;
 }
+/* A panel estimator's fit in named groups, one pair to a row (P2.2). */
+.res-group .res-pairs {
+  grid-template-columns: repeat(1, max-content max-content);
+}
 .res-ftable {
   width: auto;
 }

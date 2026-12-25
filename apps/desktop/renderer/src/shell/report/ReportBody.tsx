@@ -3,7 +3,7 @@
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -135,7 +135,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} level={level} precision={precision} />} />
       </div>
       {refused.map(({ term, why }, i) => (
         <p key={i} className="small muted">
@@ -371,7 +371,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               </h4>
               <CopyTableButton />
             </div>
-            <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
+            <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} precision={precision} />
             {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view.binary)} precision={precision} />}
           </div>
         ))}

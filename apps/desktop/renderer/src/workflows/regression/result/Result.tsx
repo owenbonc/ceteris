@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -226,7 +226,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -382,7 +382,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
