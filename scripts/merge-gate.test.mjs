@@ -20,7 +20,7 @@ const pr = (overrides = {}) => ({
   ...overrides,
 });
 
-const jobs = ['check'];
+const jobs = { main: ['check'], merged: ['check'] };
 
 describe('merge gate', () => {
   it('lets an open, reviewed PR with green checks merge', () => {
@@ -34,6 +34,15 @@ describe('merge gate', () => {
   it('refuses a review line left empty', () => {
     const body = reviewed.replace('- no-comments: nothing to remove', '- no-comments:');
     expect(problems(pr({ body }), jobs)).toEqual(['"## Review" has no filled "- no-comments:" line']);
+  });
+
+  it.each(['TODO', 'todo.', 'tbd', '_TBC_', 'WIP', 'n/a', 'N.A.', '-', '…', '...', '?'])('refuses a review line that is only "%s"', (placeholder) => {
+    const body = reviewed.replace('nothing to remove', placeholder);
+    expect(problems(pr({ body }), jobs)).toEqual(['"## Review" has no filled "- no-comments:" line']);
+  });
+
+  it.each(['none', 'removed a TODO', 'n/a: no comments in the diff', '無'])('accepts a review line that says "%s"', (text) => {
+    expect(problems(pr({ body: reviewed.replace('nothing to remove', text) }), jobs)).toEqual([]);
   });
 
   it('refuses a review line that says the step is pending', () => {
@@ -80,7 +89,71 @@ describe('merge gate', () => {
   });
 
   it('refuses a head where a job of the workflow never reported, though every check there is green', () => {
-    expect(problems(pr(), ['check', 'engine'])).toEqual(['CI "engine" did not run on the head commit']);
+    const both = ['check', 'engine'];
+    const engine = ['CI "engine" did not run on the head commit'];
+    expect(problems(pr(), { main: both, merged: both })).toEqual(engine);
+    expect(problems(pr(), { main: ['check'], merged: both })).toEqual(engine);
+  });
+
+  describe('a job that ran twice on the head', () => {
+    const run = (/** @type {string} */ conclusion, /** @type {string} */ time, overrides = {}) => ({
+      name: 'check',
+      workflowName: 'CI',
+      status: 'COMPLETED',
+      conclusion,
+      startedAt: `2026-12-25T${time}Z`,
+      ...overrides,
+    });
+    const judge = (/** @type {ReturnType<typeof run>[]} */ ...runs) => [
+      problems(pr({ statusCheckRollup: runs }), jobs),
+      problems(pr({ statusCheckRollup: runs.toReversed() }), jobs),
+    ];
+    const refused = (/** @type {string} */ result) => Array(2).fill([`CI "check" is ${result}`]);
+
+    it('passes on a success that started after a cancelled run', () => {
+      expect(judge(run('CANCELLED', '07:47:41'), run('SUCCESS', '07:47:48'))).toEqual([[], []]);
+    });
+
+    it.each(['CANCELLED', 'FAILURE'])('is refused when the later run ended %s', (conclusion) => {
+      expect(judge(run('SUCCESS', '07:47:41'), run(conclusion, '07:47:48'))).toEqual(refused(conclusion.toLowerCase()));
+    });
+
+    it('is refused while a run is going, or queued with no start time yet', () => {
+      const success = run('SUCCESS', '07:47:41');
+      expect(judge(success, run('', '07:47:48', { status: 'IN_PROGRESS' }))).toEqual(refused('in_progress'));
+      expect(judge(success, run('', '', { status: 'QUEUED', startedAt: '0001-01-01T00:00:00Z' }))).toEqual(refused('queued'));
+    });
+
+    it('is refused when neither run is the later one', () => {
+      expect(judge(run('CANCELLED', '07:47:41'), run('SUCCESS', '07:47:41'))).toEqual(refused('cancelled'));
+      expect(judge(run('CANCELLED', '07:47:41'), run('SUCCESS', '', { startedAt: undefined }))).toEqual(refused('cancelled'));
+    });
+
+    it('is not passed by a later run of another job, or of another workflow', () => {
+      expect(judge(run('CANCELLED', '07:47:41'), run('SUCCESS', '07:47:48', { name: 'lint' }))).toEqual(refused('cancelled'));
+      expect(judge(run('CANCELLED', '07:47:41'), run('SUCCESS', '07:47:48', { workflowName: 'Release' }))).toEqual(refused('cancelled'));
+    });
+  });
+
+  describe("a job of main's that the PR's workflow lacks", () => {
+    const lacking = { main: ['check', 'e2e:1/2'], merged: ['check'] };
+    const declared = `${reviewed}\n## Removed CI jobs\n- e2e:1/2\n`;
+    const undeclared = [
+      'CI "e2e:1/2" is in main\'s workflow but not in this PR\'s: merge main in, or if the PR removes the job, add the line "- e2e:1/2" under "## Removed CI jobs"',
+    ];
+
+    it('is refused until the PR lists it as removed, by its exact name', () => {
+      expect(problems(pr(), lacking)).toEqual(undeclared);
+      expect(problems(pr({ body: declared.replace('1/2', '1/20') }), lacking)).toEqual(undeclared);
+      expect(problems(pr({ body: declared.replace('## Removed CI jobs', '## Notes') }), lacking)).toEqual(undeclared);
+      expect(problems(pr({ body: declared }), lacking)).toEqual([]);
+    });
+
+    it('is still refused, though listed, when the workflow has it and it did not run', () => {
+      expect(problems(pr({ body: declared }), { main: lacking.main, merged: lacking.main })).toEqual([
+        'CI "e2e:1/2" did not run on the head commit',
+      ]);
+    });
   });
 
   it('refuses drafts and closed PRs', () => {
