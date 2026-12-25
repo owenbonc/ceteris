@@ -37,7 +37,7 @@ import {
   type TestView,
   type Thread,
 } from '@ceteris/contracts';
-import { EngineError, createBridge, type Bridge } from '@ceteris/engine-bridge';
+import { EngineError, createBridge, wentUnanswered, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 
@@ -434,7 +434,7 @@ async function script(project: Project, again = true): Promise<string> {
     return (await engine.request('exportPython', { project })).script;
   } catch (error) {
     // Queued behind other work, it ends with that work's Stop or crash, through no fault of its own (section 8).
-    if (again && error instanceof EngineError && (error.failure.kind === 'cancelled' || error.failure.kind === 'internal')) return script(project, false);
+    if (again && wentUnanswered(error)) return script(project, false);
     // Python ends a line at \r\n, \r or \n, so each line of the message is commented, or its text would run.
     const note = `Ceteris couldn't write this script: ${error instanceof Error ? error.message : String(error)}`;
     return `${note.split(/\r\n|\r|\n/).map((line) => `# ${line}`).join('\n')}\n`;
@@ -597,9 +597,18 @@ function closeWithin(ms: number): Promise<void> {
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
-  const view = await theBridge().reveal(runId);
-  const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
-  if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  const markLogged = async () => {
+    const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+    if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  };
+  const view = await theBridge()
+    .reveal(runId)
+    .catch(async (error: unknown) => {
+      // The view can fail with its look already logged, and why it failed is what the user is told.
+      await markLogged().catch(() => undefined);
+      throw error;
+    });
+  await markLogged();
   return view;
 }
 

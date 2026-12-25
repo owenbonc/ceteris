@@ -1,13 +1,31 @@
 // Open engine requests for the Datasets steps (rule 5 hides nothing here): each answer is kept by its payload, so a step
 // that comes back shows its last answer at once while the same request runs again (stale-while-revalidate).
 import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
-import type { OpenRequest } from '@ceteris/engine-bridge';
-import { useEffect, useState } from 'react';
+import { wentUnanswered, type OpenRequest } from '@ceteris/engine-bridge';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { engine, plainMessage } from '../../state';
 
 type Payload<T extends OpenRequest> = Parameters<typeof engine.request<T>>[1];
 type Result<T extends OpenRequest> = Awaited<ReturnType<typeof engine.request<T>>>;
-export type Answer<T> = { data: T | null; error: string | null };
+export type Failure = { message: string; unanswered: boolean };
+export const failureOf = (error: unknown): Failure => ({ message: plainMessage(error), unanswered: wentUnanswered(error) });
+export type Answer<T> = { data: T | null; error: Failure | null };
+
+// A Stop or a crash ends every waiting request on the step at once, so one press asks for them all again.
+const unanswered = new Set<() => void>();
+export function askAgain(): void {
+  for (const ask of [...unanswered]) ask();
+}
+export function useAskedAgain(failure: Failure | null, again: () => void): void {
+  // Before paint, so the button never shows before its press would ask.
+  useLayoutEffect(() => {
+    if (!failure?.unanswered) return;
+    unanswered.add(again);
+    return () => {
+      unanswered.delete(again);
+    };
+  }, [failure]);
+}
 
 // The last 16 answers, newest last: scatter answers hold up to 100,000 points a pair.
 const kept = new Map<string, unknown>();
@@ -21,6 +39,7 @@ function keep(key: string, data: unknown): void {
 export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> | null): Answer<Result<T>> {
   const key = payload === null ? null : `${type}:${JSON.stringify(payload)}`;
   const [answer, setAnswer] = useState<Answer<Result<T>> & { key: string | null }>(() => ({ key, data: key === null ? null : ((kept.get(key) as Result<T> | undefined) ?? null), error: null }));
+  const [asks, setAsks] = useState(0);
   useEffect(() => {
     if (key === null || payload === null) return;
     let live = true;
@@ -30,14 +49,18 @@ export function useRequest<T extends OpenRequest>(type: T, payload: Payload<T> |
         if (live) setAnswer({ key, data: data as Result<T>, error: null });
       },
       (error: unknown) => {
-        if (live) setAnswer({ key, data: null, error: plainMessage(error) });
+        if (live) setAnswer({ key, data: null, error: failureOf(error) });
       },
     );
     return () => {
       live = false;
     };
     // The key stands for the payload.
-  }, [type, key]);
+  }, [type, key, asks]);
+  useAskedAgain(answer.key === key ? answer.error : null, () => {
+    setAnswer({ key, data: null, error: null });
+    setAsks((n) => n + 1);
+  });
   if (answer.key === key) return answer;
   return { data: key === null ? null : ((kept.get(key) as Result<T> | undefined) ?? null), error: null };
 }

@@ -1,4 +1,7 @@
-// Column names inside sentences: each is isolated, so a right-to-left name can't reorder the words around it.
+// Column names: inside a sentence each is isolated, so a right-to-left name can't reorder the words around it; in a
+// narrow place each is cut without reading like another beside it (section 10).
+import { useMemo } from 'react';
+import { cx } from './buttons';
 
 /** A sentence's words, with each column name kept apart so it can be isolated where the sentence is shown. */
 export type Words = (string | { name: string })[];
@@ -11,4 +14,69 @@ export function Name({ children }: { children: string }) {
 
 export function Said({ words }: { words: Words }) {
   return <>{words.map((w, i) => (typeof w === 'string' ? w : <Name key={i}>{w.name}</Name>))}</>;
+}
+
+/** Names that begin with the same letters, this many, could be cut to the same text. */
+const HEAD = 8;
+/** The widest part of a name kept whole beside its cut, in narrow letters. */
+const KEPT = 12;
+
+const graphemes = new Intl.Segmenter();
+const letters = (text: string) => [...graphemes.segment(text)].map((g) => g.segment);
+const isWide = (letter: string) => /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(letter);
+const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isWide(letter) ? 2 : 1), 0);
+
+/**
+ * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole
+ * words no other name has in its place, stays. Nothing is kept where no other name begins like it, so it ends in an
+ * ellipsis. Null when only a long part tells the name from the others, so it can't be cut.
+ */
+export function cutOf(name: string, among: readonly string[]): { head: string; kept: string; rest: string } | null {
+  const others = among.filter((other) => other !== name);
+  const start = name.slice(0, HEAD);
+  if (!others.some((other) => other.startsWith(start))) return { head: name, kept: '', rest: '' };
+  const ownEnding = (text: string) => !others.some((other) => other.endsWith(text));
+  const words = [...name.matchAll(/(?<=[\s_.,:;/-])[^\s_.,:;/-]/g)].map((found) => found.index).reverse();
+  const at = words.find((index) => ownEnding(name.slice(index)));
+  if (at !== undefined && width(name.slice(at)) <= KEPT) return { head: name.slice(0, at), kept: name.slice(at), rest: '' };
+  // Names with the same long ending part before it: the kept part ends where this one first parts from all of them.
+  const end = words.findLast((index) => !others.some((other) => other.startsWith(name.slice(0, index))));
+  const from = words.find((index) => end !== undefined && index < end && !others.some((other) => other.includes(name.slice(index, end))));
+  if (from !== undefined && width(name.slice(from, end)) <= KEPT) return { head: name.slice(0, from), kept: name.slice(from, end), rest: name.slice(end) };
+  // A last word too long to keep is itself cut, at a letter.
+  const all = letters(name);
+  let kept = '';
+  while (all.length > 0 && width(kept + (all.at(-1) ?? '')) <= KEPT) kept = (all.pop() ?? '') + kept;
+  return ownEnding(kept) ? { head: all.join(''), kept, rest: '' } : null;
+}
+
+/** A name in at most this many letters, or whole where it can't be cut without reading like another. */
+export function shortened(name: string, among: readonly string[], most: number): string {
+  const cut = letters(name).length > most ? cutOf(name, among) : null;
+  if (!cut) return name;
+  const end = cut.kept + (cut.rest && '…');
+  return `${letters(cut.head)
+    .slice(0, most - 1 - letters(end).length)
+    .join('')}…${end}`;
+}
+
+/**
+ * A name cut where its place is too narrow, still telling it from the names it is among; one that can't be wraps. The
+ * element around it carries the whole name as its tooltip and accessible name.
+ */
+export function Cut({ name, among, className }: { name: string; among: readonly string[]; className?: string }) {
+  const cut = useMemo(() => cutOf(name, among), [name, among.join('\n')]);
+  return (
+    <bdi className={cx('cut', !cut && 'cut-wraps', className)}>
+      {cut ? (
+        <>
+          <span className="cut-head">{cut.head}</span>
+          {cut.kept && <span>{cut.kept}</span>}
+          {cut.rest && <span className="cut-rest">{cut.rest}</span>}
+        </>
+      ) : (
+        name
+      )}
+    </bdi>
+  );
 }
