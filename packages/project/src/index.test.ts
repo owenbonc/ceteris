@@ -20,6 +20,7 @@ import {
   findRunNow,
   lastLock,
   lock,
+  lostRuns,
   markLooked,
   nests,
   noteRun,
@@ -27,6 +28,8 @@ import {
   pageComplete,
   pickDataset,
   promote,
+  refuseRow,
+  refusedRows,
   reach,
   recordRun,
   renameInputs,
@@ -760,6 +763,66 @@ describe('locking', () => {
   it('records the first look only', () => {
     const project = markLooked(markLooked(locked().project, { runId: 'A', at: at(5) }), { runId: 'A', at: at(9) });
     expect(project.runs.map((r) => r.lookedAt)).toEqual([at(5), undefined]);
+  });
+});
+
+describe('a robustness row the app couldn’t add (5.8)', () => {
+  const refused = (story: Story, spec: Partial<ModelSpec>, reason: string, minute: number, lockedRunId = 'A') =>
+    story.apply(refuseRow(story.project, { threadId: 't1', lockedRunId, spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC2', ...spec } as ModelSpec, reason, now: at(minute), log: story.log }));
+
+  it('is logged under its locked model with its reason, once for each reason it is refused for', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3);
+    const { project } = story;
+    refused(story, {}, 'Too few clusters.', 4);
+    refused(story, {}, 'Too few clusters.', 5);
+    expect(story.log.filter((e) => e.type === 'rowRefused')).toEqual([{ type: 'rowRefused', at: at(4), threadId: 't1', lockedRunId: 'A', spec: { outcome: 'lwage', regressors: ['educ'], se: 'HC2' }, reason: 'Too few clusters.' }]);
+    refused(story, { se: 'HC3' }, 'Too few clusters.', 6);
+    refused(story, {}, 'You stopped it.', 7);
+    refused(story, {}, 'Too few clusters.', 8, 'B');
+    expect(refusedRows(story.log, 't1', 'A').map(({ spec, reason }) => [spec.se, reason])).toEqual([['HC3', 'Too few clusters.'], ['HC2', 'You stopped it.']]);
+    expect(refusedRows(story.log, 't2', 'A')).toEqual([]);
+    expect(story.project).toBe(project);
+  });
+});
+
+describe('a run whose project writes all failed (5.11)', () => {
+  /** Run B is in the log, and the project is as it was before it. */
+  const lostB = () => {
+    const story = new Story().dataset().estimand('t1', 2).estimand('t2', 2).run('t1', 'A', ['educ'], 3);
+    const { project } = story;
+    story.run('t1', 'B', ['educ', 'exper'], 4);
+    story.project = project;
+    return story;
+  };
+  const lost = (story: Story) => [...lostRuns(story.project, story.log)];
+
+  it('is lost until its model is estimated again, whatever order its terms are in', () => {
+    const story = lostB();
+    expect(lost(story)).toEqual(['B']);
+    expect(lost(story.run('t1', 'C', ['educ', 'tenure'], 5))).toEqual(['B']);
+    expect(lost(story.run('t1', 'D', ['exper', 'educ'], 6, 526, 'HC3'))).toEqual(['B']);
+    expect(lost(story.run('t2', 'E', ['exper', 'educ'], 7))).toEqual(['B']);
+    expect(lost(story.run('t1', 'F', ['exper', 'educ'], 8))).toEqual([]);
+  });
+
+  it('stays lost when the same equation was only estimated before it, on other data, or was lost again', () => {
+    const story = lostB();
+    const { project } = story;
+    // The project holds the equation from before the Clean change that B was estimated after.
+    const earlier = new Story().dataset().estimand('t1', 2).run('t1', 'Z', ['educ', 'exper'], 3);
+    expect([...lostRuns(earlier.project, [...earlier.log, ...story.log.filter((e) => e.type === 'run' && e.runId === 'B')])]).toEqual(['B']);
+    story.run('t1', 'C', ['educ', 'exper'], 5);
+    story.project = project;
+    expect(lost(story)).toEqual(['B', 'C']);
+  });
+
+  it('whose estimand was lost with it is found under the one started in its place', () => {
+    const story = new Story().dataset();
+    const { project } = story;
+    story.estimand('t1', 2).run('t1', 'B', ['educ'], 3);
+    story.project = project;
+    expect(lost(story.estimand('t2', 4))).toEqual(['B']);
+    expect(lost(story.run('t2', 'C', ['educ'], 5))).toEqual([]);
   });
 });
 
