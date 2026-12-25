@@ -464,12 +464,12 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "        format `column' `format'",
         "    }",
         "    else {",
-        f"        replace `column' = strtrim(`column') if ustrregexm(`column', \"{_NUMBER_CELL}\")",
         "        ceteris_numbers `column'",
         "        capture confirm string variable `column'",
         '        if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
         "            * A number among text is written as Ceteris writes it, but a date is a number too.",
-        f"            generate double ceteris_value = real(`column') if ustrregexm(`column', \"{_NUMBER_CELL}\")",
+        "            generate double ceteris_value = real(strtrim(`column')) "
+        f'if ustrregexm(`column\', "{_NUMBER_CELL}")',
         "            ceteris_written `column' ceteris_value",
         "            quietly count if !missing(ceteris_value) & missing(real(frval(ceteris_typed, `column')))",
         "            if r(N) > 0 {",
@@ -749,8 +749,8 @@ def _rescale(data: _Data, recipe: TermRecipe) -> list[str]:
 
 def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
     inputs, base, dummies = recipe["inputs"], recipe["params"]["base"], recipe["params"]["dummies"]
-    groups = [base, *(dummy["values"] for dummy in dummies)]
-    columns = [_own(data, name, list(values)) for name, values in zip(inputs, zip(*groups, strict=True), strict=True)]
+    groups = zip(*(dummy["values"] for dummy in dummies), strict=True)
+    columns = [_own(data, name, list(values)) for name, values in zip(inputs, groups, strict=True)]
     lines = [_note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
     lines.append(_known(columns, compared=True))
     for dummy in dummies:
