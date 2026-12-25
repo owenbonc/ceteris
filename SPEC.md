@@ -188,7 +188,7 @@ The outcome, the variable of interest and the reading are fixed at the estimand'
 
 In Phase 1 the user fills these in by hand. In Phase 3 the agent pre-fills them from the typed question for the user to confirm.
 
-Each edit on the page saves on its own and changes only what the user edited, whatever is still being saved: leaving the page and coming back before a save is done loses nothing. An edit whose save failed is not taken as saved: a choice shows as it was, and typed text stays in its field and is saved when the user next presses Enter there or leaves the field.
+Each edit on the page saves on its own and changes only what the user edited, whatever is still being saved: leaving the page and coming back before a save is done loses nothing. An edit that couldn't be logged is not taken: a choice shows as it was, and typed text stays in its field. One that was logged, or that the log doesn't keep, but whose project couldn't be saved stays as the user made it. Either way the text is saved when the user next presses Enter there or leaves the field, and any later edit saves the project with it.
 
 ### 5.5 Model (build the equation)
 
