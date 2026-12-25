@@ -1,9 +1,11 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the constants
-below."""
+rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, pairwise, fsum, gcd, lcm, sumprod,
+solve_triangular and the constants below."""
 
+from collections.abc import Callable
 from fractions import Fraction
+from itertools import pairwise
 from math import fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
@@ -92,6 +94,11 @@ class Ols(NamedTuple):
         return n - k - self.absorbed
 
     @property
+    def variance(self) -> float:
+        """The error variance."""
+        return float(self.residuals @ self.residuals / self.left)
+
+    @property
     def df(self) -> int:
         """The t and F tests' denominator degrees of freedom: the error variance's, or clusters less one, as random
         effects takes its units under any SEs."""
@@ -174,12 +181,16 @@ def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray
     return np.vstack([np.array([[sumprod(row, column) for column in columns] for row in block]) for block in blocks])
 
 
-def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
+def corrected(
+    fit: Ols, y: np.ndarray, smallest: float, lost: Callable[[], np.ndarray] | None = None
+) -> tuple[Ols, np.ndarray]:
     """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
-    numbers rest on. And fit's own basis, but for that, as the new one @ turn."""
+    numbers rest on. And fit's own basis, but for that, as the new one @ turn. lost: what rounding took out of fit.x
+    itself when it was made."""
     if fit.rounding < CORRECT * smallest:
         return fit, np.eye(len(fit.triangle))
-    columns = fit.basis + solve_triangular(fit.triangle, missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    off = missed(fit.x, fit.basis, fit.triangle) + (0 if lost is None else lost())
+    columns = fit.basis + solve_triangular(fit.triangle, off.T, trans="T").T
     basis, turn = in_blocks(columns)
     # On these columns, which span the regressors: near copies among those would bring the rounding back.
     effects, residuals = refined(y - fit.level * fit.x[:, 0], basis, columns, turn)
@@ -193,11 +204,11 @@ def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray
     ), turn
 
 
-def settled(fit: Ols, y: np.ndarray) -> Ols:
-    """fit of y with the rounding that would show in its numbers taken out."""
+def settled(fit: Ols, y: np.ndarray, lost: Callable[[], np.ndarray] | None = None) -> Ols:
+    """fit of y with the rounding that would show in its numbers taken out, as corrected does."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
+    return corrected(fit, y, least * np.linalg.norm(fit.residuals), lost)[0]
 
 
 def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray | float = 0):
@@ -213,6 +224,40 @@ def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, level
     return changes - averages(changes) + keep[:, None] * averages(columns - levels)
 
 
+def unit_averages(columns: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each unit's average of each column, a row a unit, and what rounding took out of it."""
+    counts = np.bincount(units)
+    parts = [slice(*ends) for ends in pairwise([0, *np.cumsum(counts).tolist()])]
+    given, lost = np.empty((2, len(counts), columns.shape[1]))
+    for j, column in enumerate(columns[np.argsort(units, kind="stable")].T.tolist()):
+        for i, part in enumerate(parts):
+            values = column[part]
+            given[i, j] = average = fsum(values) / len(values)
+            lost[i, j] = fsum([*values, *[-average] * len(values)]) / len(values)
+    return given, lost
+
+
+def lost_within(
+    columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray, within: np.ndarray
+) -> np.ndarray:
+    """What rounding took out of within, which is within_units(columns, units, keep, levels)."""
+    averages, rests = (part[units].T.tolist() for part in unit_averages(columns, units))
+    kept, lost = keep.tolist(), np.empty_like(within)
+    for j, level in enumerate(levels.tolist()):
+        cells = zip(columns[:, j].tolist(), averages[j], rests[j], within[:, j].tolist(), kept, strict=True)
+        lost[:, j] = [
+            sumprod((value, average, rest, average, rest, level, given), (1.0, -1.0, -1.0, k, k, -k, -1.0))
+            for value, average, rest, given, k in cells
+        ]
+    return lost
+
+
+def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:
+    """OLS of y's unit averages on those of x, the constant first, under classical SEs."""
+    (averages, lost), (outcome, _) = unit_averages(x, units), unit_averages(y[:, None], units)
+    return settled(ols(outcome[:, 0], averages, "classical", None), outcome[:, 0], lambda: lost)
+
+
 def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray) -> Ols:
     """Fixed effects, when keep is 0 throughout, or random effects of y on x by units, under classical SEs: least
     squares on what within_units makes of them with keep. x has the constant first under random effects and none under
@@ -225,11 +270,17 @@ def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray)
     level, levels = y.mean(), x.mean(axis=0)
     levels[0] = 0
     y = within_units(y[:, None], units, keep, level)[:, 0]
-    x = within_units(x, units, keep, levels)
+    within = within_units(x, units, keep, levels)
     if fixed:
         # A constant, which no change within a unit is correlated with, stands for the unit effects' average.
-        x[:, 0] = 1
-    fit = settled(ols(y, x, "classical", units), y)
+        within[:, 0] = 1
+
+    def lost() -> np.ndarray:
+        off = lost_within(x, units, keep, levels, within)
+        off[:, 0] = 0  # neither estimator's constant is rounded
+        return off
+
+    fit = settled(ols(y, within, "classical", units), y, lost)
     if not fixed:
         triangle = fit.triangle.copy()
         triangle[0] += triangle[0, 0] * levels

@@ -92,6 +92,32 @@ def _r2(y: np.ndarray, x: np.ndarray) -> Fraction | None:
     return 1 - (int(y @ y) - b[:, 0] @ (x.T @ y)) / total if total else None
 
 
+def _ssr(y: np.ndarray, x: np.ndarray) -> Fraction:
+    """The residual sum of squares of fractions y on x, whose columns are independent."""
+    _, b = _solve(x.T @ x, (x.T @ y)[:, None])
+    residuals = y - x @ b[:, 0]
+    return residuals @ residuals
+
+
+def components(design: Design) -> tuple[float, float]:
+    """The variances of a panel design's row errors and of its units' own, as xtreg, re takes them by default. Every
+    regressor changes within the units, and between them."""
+    y, x = _exactly(design.y), _exactly(design.x)
+    counts = np.bincount(design.groups)
+    none = _exactly(np.zeros(len(y)))
+    row = _ssr(transformed(y[:, None], design.groups, none)[:, 0], transformed(x, design.groups, none))
+    row /= len(y) - len(counts) - x.shape[1]
+    averages = np.array(
+        [
+            [1, *(columns[design.groups == unit].sum() / int(count) for columns in (*x.T, y))]
+            for unit, count in enumerate(counts)
+        ],
+        dtype=object,
+    )
+    between = _ssr(averages[:, -1], averages[:, :-1]) / (len(counts) - x.shape[1] - 1)
+    return float(row), float(max(0, between - row * sum(Fraction(1, int(count)) for count in counts) / len(counts)))
+
+
 def _independent(x: np.ndarray) -> int:
     """The rank of whole numbers or fractions."""
     m, rank = [[Fraction(v) for v in row] for row in x], 0

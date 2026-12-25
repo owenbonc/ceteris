@@ -1,5 +1,6 @@
 """OLS with the model's SE type (5.5, rule 10): the estimation sample, the fits results need, and the results table."""
 
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
@@ -10,7 +11,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, settled, too_few_clusters, wald_f
+from .wald import Ols, combined, mean, no_f, no_se, ols, settled, too_few_clusters, wald_f, within_units
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -59,7 +60,7 @@ def listed_rows(positions: list[int]) -> str:
     return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
 
 
-def _perfect(fit: Ols) -> bool:
+def perfect(fit: Ols) -> bool:
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
@@ -125,7 +126,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     first = ols(y, exog.to_numpy(), "classical", None)
     # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
     # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
-    plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+    plain = perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
     classical = first if plain else settled(first, y)
     exact = classical.exact
     if exact.any():
@@ -138,7 +139,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
-    if _perfect(classical):
+    if perfect(classical):
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
@@ -171,14 +172,17 @@ def _named(terms: list[str]) -> str:
     return listed(["the intercept" if term == "const" else term for term in terms])
 
 
-def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def standardized(
+    x: np.ndarray, lengths: np.ndarray | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The triangle of x, the constant first, once centered and scaled, with each column's mean, scale and length. It
-    is built from blocks of rows, because over many rows at once its rounding grows with their number."""
-    lengths = np.linalg.norm(x, axis=0)
-    lengths[lengths == 0] = 1
-    means = x.mean(axis=0)
+    is built from blocks of rows, because over many rows at once its rounding grows with their number. lengths: the
+    columns' before a transform made them, whose rounding they carry."""
+    lengths = np.linalg.norm(x, axis=0) if lengths is None else lengths
+    lengths = np.where(lengths == 0, 1, lengths)
+    means = mean(x, x[:, 0])
     means[0] = 0
-    rows, block = x - means, max(1024, 2 * x.shape[1])
+    rows, block = x - np.outer(x[:, 0], means), max(1024, 2 * x.shape[1])
     while len(rows) >= 2 * block:
         parts = np.array_split(rows, len(rows) // block)
         rows = np.vstack([np.linalg.qr(part, mode="r") for part in parts])
@@ -188,12 +192,13 @@ def standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.
     return triangle / sizes, means, sizes, lengths
 
 
-def collinear_sets(exog: pd.DataFrame) -> list[list[str]]:
+def collinear_sets(exog: pd.DataFrame, lengths: np.ndarray | None = None) -> list[list[str]]:
     """Each independent set of terms in a linear relation. A set of one is a constant, so the intercept joins it. A
     term whose share of the relation is under COLLINEAR times the condition number the columns have but for the relation
-    can go unnamed, because rounding alone could give it that share, but the relation is found all the same."""
+    can go unnamed, because rounding alone could give it that share, but the relation is found all the same. lengths:
+    as standardized takes them."""
     x = exog.to_numpy()
-    triangle, means, sizes, lengths = standardized(x)
+    triangle, means, sizes, lengths = standardized(x, lengths)
 
     def independent(columns: list[int]) -> bool:
         singular = np.linalg.svd(triangle[:, columns], compute_uv=False)
@@ -221,6 +226,24 @@ def collinear_sets(exog: pd.DataFrame) -> list[list[str]]:
     involved = linked.diagonal()
     sets = [list(exog.columns[involved & (labels == label)]) for label in dict.fromkeys(labels[involved])]
     return [["const", *terms] if len(terms) == 1 else terms for terms in sets]
+
+
+def collinear_within(exog: pd.DataFrame, units: np.ndarray) -> list[list[str]]:
+    """collinear_sets of the regressors' changes within a unit. A set of one, which the intercept joins, never changes
+    but by rounding."""
+    x = exog.assign(const=1.0)[["const", *exog.columns]]
+    changes = pd.DataFrame(within_units(x.to_numpy(), units, np.zeros(len(units))), x.index, x.columns)
+    return collinear_sets(changes.assign(const=1.0), np.linalg.norm(x, axis=0))
+
+
+def independent(terms: list[str], relations: Callable[[list[str]], list[list[str]]]) -> tuple[list[str], set[str]]:
+    """terms less the last of each set that relations finds among them, until it finds none, as Stata leaves them out;
+    and every term of those sets."""
+    involved = set()
+    while sets := relations(terms):
+        involved |= {term for found in sets for term in found}
+        terms = [term for term in terms if term not in {found[-1] for found in sets}]
+    return terms, involved
 
 
 def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:

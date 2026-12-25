@@ -1,12 +1,14 @@
 """Fixed and random effects, the tests and plots on their models and the Hausman test (P2.2), against Wooldridge's
 Example 14.4 and routes that share no code with the engine: OLS on unit dummies and GLS on the error covariance."""
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
-from exact import decided_by_one, framed, sparse_panel
+from exact import Design, Exact, components, decided_by_one, framed, sparse_panel
 from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, trended, unbalanced
 from scipy import stats
 
@@ -178,6 +180,21 @@ def test_fixed_effects_names_experience_beside_the_period_dummies_as_collinear(w
     # The calendar year is large beside its changes within a worker, so rounding must not hide the relation.
     error = refused(estimated, frame, panel_spec("fe", ["exper", "hours", "year"], "classical"), "hours")
     assert (error.kind, error.fields["terms"]) == ("collinear", ["exper", "year"])
+
+
+def test_a_relation_within_units_names_its_own_terms_alone_whatever_the_others_levels():
+    """Decimals whose levels are up to 1e9 times their changes within a unit, so their last digits are rounded far
+    above the changes' own."""
+    for seed in range(120):
+        rng = np.random.default_rng(seed)
+        units = np.repeat(np.arange(rng.integers(6, 40)), 5)
+        level, step = 10.0 ** rng.uniform(0, 9, 4), 10.0 ** rng.uniform(-3, 3, 4)
+        between = level * (1 + rng.random(4) * rng.normal(size=(units.max() + 1, 4)))
+        x = np.round(between[units] + step * rng.normal(size=(len(units), 4)), 3)
+        frame = pd.DataFrame(x, columns=["a", "b", "c", "d"]).assign(nr=units, y=rng.normal(size=len(units)))
+        frame["both"] = frame.a + 3 * frame.b
+        spec = panel_spec("fe", ["a", "b", "c", "d", "both"]) | {"outcome": "y"}
+        assert refused(estimated, frame, spec, "a").fields["terms"] == ["a", "b", "both"], seed
 
 
 def unheld(frame: pd.DataFrame, regressors: list[str], time: str | None = "year") -> dict:
@@ -423,14 +440,10 @@ def test_the_ses_one_cluster_cannot_give_are_those_exact_arithmetic_names(kind):
     assert min(found.values()) > 30, found
 
 
-def row_alone(frame: pd.DataFrame, kind: str) -> pd.DataFrame:
-    return frame.assign(once=((frame.nr == 45) & (frame.year == 1984)).astype(int))
-
-
 @pytest.mark.parametrize("se", ["classical", "cluster"])
 @pytest.mark.parametrize("kind", ["ols", "fe", "re"])
 def test_a_row_that_alone_identifies_a_term_stops_estimation_under_every_se_type(wagepan, kind, se):
-    frame = row_alone(wagepan, kind)
+    frame = wagepan.assign(once=((wagepan.nr == 45) & (wagepan.year == 1984)).astype(int))
     row = frame.index[frame.once == 1][0] + 1
     error = refused(answers, kind, frame, panel_spec(kind, ["once", "union"], se), "union")
     assert error.kind == "bad-request"
@@ -601,6 +614,73 @@ def test_random_effects_r_squareds_are_squared_correlations(few):
     result = estimated(few, panel_spec("re", EXAMPLE_144))
     assert result["panel"]["r2"] == pytest.approx(expected, rel=1e-8)
     assert result["r2"] == result["panel"]["r2"]["overall"]
+
+
+def near_copies(seed: int, noise: float, gap: float) -> Design:
+    """An outcome that is b but for a share of noise, beside a and a copy of it, a + gap b, in panels of 1 to 5 rows a
+    unit."""
+    rng = np.random.default_rng(seed)
+    units = np.repeat(np.arange(14), rng.permutation([1, 2, 3, 3, *[4] * 6, *[5] * 4]))
+    a, b, e = rng.normal(size=(3, len(units)))
+    effects = 10.0 ** rng.uniform(-2, 1) * rng.normal(size=14)[units]
+    x = np.column_stack([a, a + gap * b])
+    return Design("near", b + noise * (e + effects), x, units, np.eye(3)[1:], np.zeros(2), 1.0)
+
+
+@pytest.fixture(params=["engine", "script"])
+def panel_answer(request):
+    """estimate of a panel design's model under classical SEs, by the engine and by the exported script."""
+
+    def by_engine(design: Design, kind: str) -> dict:
+        frame, regressors = framed(design)
+        spec = {"outcome": "y", "regressors": regressors, "estimator": {"kind": kind, "unit": "firm"}}
+        return estimated(frame, spec | {"se": "classical"}, "x0")
+
+    def by_script(design: Design, kind: str) -> dict:
+        script = request.getfixturevalue("script")
+        frame, regressors = framed(design)
+        run = script["panel_fit"](frame, kind, "firm", "y", regressors, "classical")
+        result = script["estimate"](run, "x0", "level", [])
+        return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
+
+    return by_engine if request.param == "engine" else by_script
+
+
+def test_the_variance_components_beside_near_copies_are_the_exact_ones(panel_answer):
+    """The copy's own part of b is all that explains the outcome, and rounding the changes within the units, or the
+    averages, moves it by a part in a hundred thousand of itself for a copy 1e-11 away."""
+    wrong = []
+    for seed in range(120):
+        rng = np.random.default_rng([seed, 1])
+        noise, gap = 10.0 ** rng.uniform(-5, 0), 10.0 ** rng.uniform(-11, -3)
+        design = near_copies(seed, noise, gap)
+        row, unit = components(design)
+        random = panel_answer(design, "re")
+        keep = np.sqrt(row / (row + np.bincount(design.groups)[design.groups] * unit))
+        exact = Exact(design._replace(keep=keep)).estimates().astype(float)
+        off = max(abs(random["by"][f"x{i}"]["estimate"] / exact[i] - 1) for i in (0, 1))
+        share = abs(random["panel"]["unitShare"] - unit / (unit + row))
+        if share > 1e-6 or off > 1e-5:
+            wrong.append((seed, noise, gap, share, off))
+    assert not wrong
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_a_perfect_fit_is_refused_behind_a_near_copy_too(kind):
+    """The outcome is what a regressor's near copy adds to it, so its slopes are 2^30 and more."""
+    given = []
+    for seed, power in itertools.product(range(12), (24, 28, 30, 32, 34, 36)):
+        rng = np.random.default_rng(seed)
+        a, b = np.round(rng.normal(size=(2, 48)) * 1024) / 1024
+        frame = pd.DataFrame({"x0": a, "x1": a + 2.0**-power * b, "y": b, "nr": np.repeat(np.arange(12), 4)})
+        spec = panel_spec(kind, ["x0", "x1"], "classical") | {"outcome": "y"}
+        try:
+            answers(kind, frame, spec, "x0")
+        except EngineError as error:
+            assert "with no residual left to estimate standard errors from" in error.message
+        else:
+            given.append((seed, power))
+    assert not given
 
 
 def test_random_effects_without_a_unit_variance_is_pooled_ols(wagepan):

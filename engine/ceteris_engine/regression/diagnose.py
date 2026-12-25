@@ -139,7 +139,7 @@ def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
     ]
 
 
-def _vifs(x: np.ndarray) -> np.ndarray:
+def vifs(x: np.ndarray) -> np.ndarray:
     """How many times larger the regressors' correlation makes each slope's variance. x: the constant first."""
     triangle, *_ = standardized(x)
     inverse = solve_triangular(triangle, np.eye(len(triangle)))
@@ -251,7 +251,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
+    inflated = dict(zip(terms, vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
         "fitted": fit.fitted.tolist(),
@@ -263,7 +263,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
-        "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in vifs.items()],
+        "vif": [{"term": term, "value": vif, "seFactor": vif**0.5} for term, vif in inflated.items()],
         "pairs": closest_pairs(s.exog[terms].corr()),
         **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }
