@@ -63,7 +63,7 @@ function fakeEngine() {
       case 'runTest': {
         const test = payload.test as TestRequest;
         const result = { test: test.kind, statistic: 1000, p: 1000, reading: 'reading', conclusion: { significant: true, borderline: false } };
-        return payload.smallSample ? { ...result, hc3: { statistic: 1000, p: 1000 } } : result;
+        return payload.smallSample ? { ...result, hc3: { statistic: 1000, df: [2, 520], p: 1000 } } : result;
       }
       case 'helper':
         return { kind: 'logs', form: 'log-level', effect: { estimate: 1.5, se: 0.1, ci: [1.3, 1.7] } };
@@ -3135,7 +3135,7 @@ describe('saving and reopening', () => {
 type Recorded = Record<string, { result: { coefs: { hc3?: unknown }[] }; tests: unknown[] }>;
 const underRule = (recorded: Recorded[string] | undefined) => {
   expect(recorded?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
-  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, p: 1000 } }) as unknown }]);
+  expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, df: [2, 520], p: 1000 } }) as unknown }]);
 };
 const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
 

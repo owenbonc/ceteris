@@ -82,7 +82,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const spec = payload.spec as ModelSpec;
       const k = spec.regressors.length;
       const s = { ...secretsOf(k), ...(zero && { estimate: 0 }) };
-      const own = spec.se === 'cluster' ? CLUSTERED : SE_ROWS[spec.se];
+      const clustered = spec.se === 'cluster';
+      const own = clustered ? CLUSTERED : SE_ROWS[spec.se];
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
       const coefs = [...spec.regressors, 'const'].map((term) => {
@@ -101,22 +102,24 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       });
       return {
         n: small ? 200 : 526 - k,
-        df: 520,
+        df: clustered ? 59 : 520,
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => r === 'female'),
         r2: s.r2,
         adjR2: s.r2 - 0.001,
-        f: { stat: 65.43 * k, p: 0.00001, df: [k, 520], robust: true },
+        f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
         seType: spec.se,
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
     case 'builtFromFocus':
       return { built: [], releasable: [] };
-    case 'runTest':
+    case 'runTest': {
+      const clustered = (payload.spec as ModelSpec).se === 'cluster';
       tested.push(payload.test);
-      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 } }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+    }
     case 'helper':
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, ci: [0.076, 0.105] }, ...square };
     case 'exportPython':
@@ -974,6 +977,18 @@ describe('Report', () => {
     expect(document.querySelectorAll('.res-table')).toHaveLength(2);
     const models = within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
     expect(models.getByText('Reported model, shown above')).toBeTruthy();
+  });
+
+  test('a clustered model’s classical F and test print with their own degrees of freedom', async () => {
+    const threadId = await ready();
+    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'cluster', clusterBy: 'female' });
+    await store.actions.runTest(clustered.id, { kind: 'joint', terms: ['exper', 'tenure'] });
+    await store.actions.lock(threadId, clustered.id, []);
+    await report(threadId);
+    const cells = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((c) => c.textContent);
+    expect(cells(/^classical F/)[1]).toBe('F(2, 520) = 23.94');
+    expect(cells(/^clustered.* F/)[1]).toBe('F(2, 59) = 24.61');
+    expect(cells(/^Degrees of freedom/)).toEqual(['3, 59', '3, 520']);
   });
 
   test('a recorded test the data can’t give prints its reason in its place, for the reported model and every other run, on the page and in the file', async () => {

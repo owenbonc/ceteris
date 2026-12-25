@@ -130,7 +130,7 @@ export const diagnoseResult = z.strictObject({
 export type DiagnoseResult = z.infer<typeof diagnoseResult>;
 
 // The results rule 5 hides. Statistics under the model's SE type; hc3 is the small-sample column (rule 10).
-const statP = z.strictObject({ statistic: z.number(), p: z.number() });
+const statP = z.strictObject({ statistic: z.number(), df: z.array(count), p: z.number() });
 // The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
 // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
 const conclusion = z.strictObject({ significant: z.boolean(), borderline: z.boolean() });

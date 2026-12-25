@@ -211,7 +211,9 @@ def test_under_cluster_ses_tests_use_the_number_of_clusters_less_one(wooldridge_
     linear = {"kind": "linear", "combination": combination(("union", 1)), "value": 0, "direction": "+"}
     one = restriction_test(panel, model, linear, small_sample=False)
     reference = fit.f_test("union = 0, married = 0")
-    assert joint["df"] == [2, 544]
+    # The classical F and t keep rows less coefficients: 545 men over 8 years, and 6 coefficients.
+    assert (joint["df"], joint["classical"]["df"]) == ([2, 544], [2, 4354])
+    assert (one["df"], one["classical"]["df"]) == ([544], [4354])
     close(joint["statistic"], float(np.squeeze(reference.fvalue)))
     close(joint["p"], float(reference.pvalue))
     close(one["statistic"], fit.tvalues["union"])

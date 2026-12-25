@@ -225,7 +225,9 @@ def wald_if_any(fit, matrix, values=None):
     """The Wald F that matrix @ coefficients equal values (zeros when None), under fit's SEs, or None when the data
     can't give it."""
     f = wald_f(fit, matrix, values)
-    return None if f is None else {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
+    if f is None:
+        return None
+    return {"statistic": f, "df": [len(matrix), fit.df], "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
 def wald(fit, matrix, values=None, test="joint"):
@@ -246,7 +248,7 @@ def overall_f(run):
     overall = under(run.model)
     if "unavailable" in overall:
         return overall
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), run.model.df]}
+    f = {"stat": overall["statistic"], "p": overall["p"], "df": overall["df"]}
     f["robust"] = run.se != "classical"
     f["classical"] = under(run.classical)
     if run.hc3 is not None:
@@ -373,7 +375,7 @@ def reset(run):
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
     classical = ols(run.y.to_numpy(), x, "classical", None)
     model = classical._replace(se=run.se, groups=run.groups)
-    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, model.df]}
+    result = {"test": "reset", **wald(model, powers, test="reset")}
     result["classical"] = wald(classical, powers, test="reset")
     if run.hc3 is not None:
         result["hc3"] = wald(classical._replace(se="HC3"), powers, test="reset")
@@ -431,7 +433,7 @@ def matrix(run, restrictions):
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
-    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), run.model.df]}
+    result = {"test": test, **wald(run.model, rows, values)}
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
@@ -456,13 +458,13 @@ def linear(run, combination, value, direction=None):
         _, _, (statistic,), (given,) = combined(fit, rows, values)
         if not given:
             raise NoTest(no_se(fit.se))
-        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
+        result = {"statistic": float(statistic), "df": [fit.df], "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
             result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
-    result = {"test": "linear", **t(run.model, True), "df": [run.model.df], "classical": t(run.classical, False)}
+    result = {"test": "linear", **t(run.model, True), "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
     return result

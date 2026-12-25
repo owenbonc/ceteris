@@ -107,7 +107,7 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
   const f = formats(precision);
   const pairs: [string, string][] = [
     ['Number of obs', formatCount(run.n)],
-    ['Residual df', formatCount(run.df)],
+    [run.seType === 'cluster' ? 'Clusters − 1 (df for t)' : 'Residual df', formatCount(run.df)],
   ];
   if (run.fit.state !== 'hidden') pairs.push(['R-squared', f.r2(run.fit.r2)], ['Adj R-squared', f.r2(run.fit.adjR2)]);
   const F = run.fit.state === 'shown' && 'stat' in run.fit.f ? run.fit.f : null;
@@ -115,9 +115,11 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
     { se: 'HC3', f: F?.hc3 },
     { se: 'classical', f: F?.classical },
   ].flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...beside]) : [];
+  const fs = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, df: F.df, p: F.p }, ...beside]) : [];
   const noF = run.fit.state === 'shown' ? [run.fit.f, F?.hc3, F?.classical].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
-  const fHead = F && `F(${F.df.map(formatCount).join(', ')})`;
+  const dfOf = (df: number[]) => df.map(formatCount).join(', ');
+  const ownDfs = new Set(fs.map((x) => dfOf(x.df))).size > 1;
+  const fHead = F && (ownDfs ? 'F' : `F(${dfOf(F.df)})`);
   if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
   return (
     <div className="res-fit tn">
@@ -155,6 +157,16 @@ function Fit({ run, precision }: { run: RunView; precision?: Precision }) {
                 </Td>
               ))}
             </tr>
+            {ownDfs && (
+              <tr>
+                <th scope="row">Degrees of freedom</th>
+                {fs.map((x) => (
+                  <Td key={x.se} num>
+                    {dfOf(x.df)}
+                  </Td>
+                ))}
+              </tr>
+            )}
             <tr>
               <th scope="row">Prob &gt; F</th>
               {fs.map((x) => (
