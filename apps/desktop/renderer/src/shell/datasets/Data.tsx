@@ -17,6 +17,7 @@ import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine }
 import { useAsLoaded, useRequest } from './requests';
 import { BUILT_KINDS, draftOf, inputCount, recipeOf, type BuiltDraft } from './builtFrom';
 import { RowsGrid } from './RowsGrid';
+import { EngineWait } from '../EngineWait';
 import { datasetLabel } from '../tree';
 import './datasets.css';
 
@@ -473,6 +474,7 @@ export function DatasetLoading() {
       </header>
       <div className="step-body ds-fit">
         {big && <Notice>This file is large, so it may load slowly and each step may be slow.</Notice>}
+        <EngineWait />
         <Card
           className="ds-card ds-preview"
           title={

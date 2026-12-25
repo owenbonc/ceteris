@@ -2,7 +2,7 @@
 import { CSPProvider } from '@base-ui/react/csp-provider';
 import { menuCommand, type MenuCommand } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { actions, useEngineStatus, useFailure, useRoute, useSession, type Route, type Session } from '../state';
+import { actions, useEngineStatus, useFailure, useLoadingDataset, useRoute, useSession, type Route, type Session } from '../state';
 import { Button, TipProvider } from '../ui/buttons';
 import { Notice } from '../ui/card';
 import { PlaceContext, placeKey } from '../ui/place';
@@ -15,6 +15,7 @@ import { PickDataset, Start } from './Start';
 import { StepFrame } from './StepFrame';
 import { UpdateNotice } from './UpdateNotice';
 import { DatasetLoading } from './datasets/Data';
+import { EngineWait } from './EngineWait';
 
 /** Carries out a File menu command as the matching button would. */
 function onMenu(command: MenuCommand, session: Session | null, route: Route): void {
@@ -93,6 +94,7 @@ export function App() {
   const session = useSession();
   const engine = useEngineStatus();
   const failure = useFailure();
+  const loading = useLoadingDataset();
 
   const latest = useRef({ session, route });
   latest.current = { session, route };
@@ -118,7 +120,8 @@ export function App() {
           <Sidebar />
           <main className={screen.screen === 'start' || (screen.screen === 'estimand' && session?.project.datasets.length === 0) ? 'main main-glow' : 'main'}>
             <div className="frame-notices">
-              {engine.state === 'failed' && <Notice>The engine couldn't start: {engine.message}</Notice>}
+              {engine.state === 'failed' && <Notice>The engine couldn’t start, so nothing can be calculated. Ceteris starts it again when you next need it; if this comes back, quit Ceteris and open it again.</Notice>}
+              {!loading && <EngineWait />}
               {failure && (
                 <Notice
                   actions={
