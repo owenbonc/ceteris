@@ -978,11 +978,6 @@ ALL_THE_SAME = (
     "White's test asks whether the squared residuals change with the fitted values and their square. Here the fitted "
     "values are all the same, so there is nothing for them to change with. That isn't a fault in the model."
 )
-NO_RESET_F = (
-    "With the square and cube of the fitted values in the model, too little variation is left for classical SEs to "
-    "test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some regressors "
-    "are almost an exact combination of others."
-)
 
 
 # Beside any level, White's test keeps its degrees of freedom while the level over the fitted values' SD, over the
@@ -1533,43 +1528,54 @@ def noisy_years(start: float) -> Design:
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-def test_reset_on_300_000_rows_beside_four_raw_years_never_says_the_fitted_values_take_too_few_values(script, name):
-    """Both powers add something, the cube two ten-thousandths of its length, and the F is 0.9. Counted from 2010 the
-    years leave too little precision for it, and centered they give it."""
+def test_reset_on_300_000_rows_beside_four_raw_years_is_the_exact_one_as_it_is_with_the_years_centered(script, name):
+    """Both powers add something, the cube two ten-thousandths of its length, and the F is 0.9."""
     adds, exact = Exact(noisy_years(2010)).reset()
     assert adds == 2
-    assert answer(name, "reset", noisy_years(2010), script) == (None, NO_RESET_F)
-    found, _ = answer(name, "reset", noisy_years(-1.5), script)
-    assert found["statistic"] == pytest.approx(exact, rel=TOLERANCE)
-
-
-# What White's test and RESET say beside a near copy, where the fit has its rounding taken out, so the fitted values
-# surely vary, and the copies leave the squared residuals and the F with the powers too little precision.
-BESIDE_A_COPY = [("white", UNSURE_SQUARES), ("reset", NO_RESET_F)]
+    for start in (2010, -1.5):
+        found, why = answer(name, "reset", noisy_years(start), script)
+        assert found, why
+        assert found["statistic"] == pytest.approx(exact, rel=1e-10)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
-def test_a_regressor_beside_its_near_copy_is_never_said_to_leave_the_fitted_values_all_the_same(
-    script, test, why, name
-):
+@pytest.mark.parametrize("se", ["classical", "HC1", "HC3", "cluster"])
+def test_reset_beside_a_near_copy_is_the_exact_one_under_every_se_type(script, name, se):
+    rng = np.random.default_rng(5)
+    x, gap, noise = np.round(rng.normal(size=(3, 100)) * 1024) / 1024
+    y, x = np.round((x + 0.2 * x**2 + noise) * 1024) / 1024, np.column_stack([x, x + 2.0**-36 * gap])
+    design = Design("copy", y, x, np.arange(100) // 4, np.eye(2, 3, k=1), np.zeros(2), 1.0)
+    # The powers of the exact fitted values, about their mean and over the largest, to a double's last digit.
+    exact = Exact(design)
+    fitted = exact.n * exact.fitted() - int(exact.fitted().sum())
+    z = np.array([float(Fraction(int(v), int(max(abs(fitted))))) for v in fitted])
+    both = design._replace(x=np.column_stack([x, z**2, z**3]), restrictions=np.eye(2, 5, k=3))
+    found, why = answer(name, "reset", design, script, se)
+    assert found, why
+    assert found["statistic"] == pytest.approx(Exact(both).f(se), rel=TOLERANCE)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_white_beside_a_near_copy_is_never_said_to_find_the_fitted_values_all_the_same(script, name):
+    """With the fit's rounding taken out they surely vary, and the copies hide how much the squared residuals do."""
     rng = np.random.default_rng(5)
     x = rng.normal(size=200)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=200)])
     y = x[:, 0] + 0.01 * rng.normal(size=200)
     design = Design("copy", y, x, np.arange(200), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, why)
+    assert answer(name, "white", design, script) == (None, UNSURE_SQUARES)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize(("test", "why"), BESIDE_A_COPY)
-def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, test, why, name):
+def test_fitted_values_that_barely_vary_beside_a_near_copy_are_never_said_to_be_all_the_same(script, name):
+    """Each row's outcome is as far above its fitted value as the next's is below, so RESET's exact F is 0."""
     rng = np.random.default_rng(5)
     x = np.repeat(rng.normal(size=10_000), 2)
     y = 0.003 * x + rng.integers(1, 8, 10_000).repeat(2) * np.tile([0.25, -0.25], 10_000)
     x = np.column_stack([x, x + 1e-10 * rng.normal(size=10_000).repeat(2)])
     design = Design("copy", y, x, np.arange(20_000), np.eye(2, 3, k=1), np.zeros(2), 1.0)
-    assert answer(name, test, design, script) == (None, why)
+    assert answer(name, "white", design, script) == (None, UNSURE_SQUARES)
+    assert answer(name, "reset", design, script)[0]["statistic"] == pytest.approx(0, abs=1e-20)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])

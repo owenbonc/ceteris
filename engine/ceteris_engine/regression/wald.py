@@ -463,8 +463,9 @@ def powers_of_fitted(
 
 
 def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
-    """The regressors of this fit of y with the square and cube of the fitted values added, for RESET, and why it can't
-    test them, if it can't."""
+    """The constant and the basis of this fit of y with the square and cube of the fitted values added, for RESET, and
+    why it can't test them, if it can't. The powers' F is the one they have beside the regressors, which span the same,
+    but near copies among those would leave it too little precision."""
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
@@ -476,7 +477,7 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     # RESET's F moves by about rounding / share, so above this cut it is within 1e-5 of the exact one.
     powers, new = powers_of_fitted(fit, y, [2, 3], None, 5e5)
     if all(new):
-        return np.column_stack([fit.x, powers]), None
+        return np.column_stack([fit.x[:, 0], fit.basis[:, 1:], powers]), None
     if new == [None, False]:
         return fit.x, (
             "RESET adds the square and cube of the fitted values to the model and tests the two together. Here at most "
@@ -565,8 +566,8 @@ def no_f(test: str, se: str) -> str:
     if test == "reset":
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
-            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some "
-            "regressors are almost an exact combination of others."
+            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or the "
+            "two are almost an exact combination of the regressors."
         )
     example, far = "one term is almost an exact combination of others", ""
     if se == "cluster":
