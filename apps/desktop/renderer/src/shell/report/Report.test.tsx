@@ -46,7 +46,7 @@ let textbook: object = {};
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
-let packaged: { projectId: string; report: string; analysis: string }[] = [];
+let packaged: { projectId: string; report: string; analysis: { python: string; stata: string } }[] = [];
 let tested: unknown[] = [];
 // While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
 let held: Promise<undefined> | null = null;
@@ -135,6 +135,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, ci: [0.076, 0.105] }, ...square };
     case 'exportPython':
       return { script: '# analysis\n' };
+    case 'exportStata':
+      return { script: '* analysis\n' };
     default:
       throw new Error(`not implemented: ${type}`);
   }
@@ -1056,13 +1058,13 @@ describe('the Export submenu', () => {
     return threadId;
   }
 
-  test('the replication package carries the combined report masked as the app shows it, with the engine’s script', async () => {
+  test('the replication package carries the combined report masked as the app shows it, with the engine’s two scripts', async () => {
     const threadId = await twoRuns();
     await store.actions.newEstimand('Does experience raise wages?', hash);
     expect(await exportAs('package', session(), threadId)).toBe('/tmp/package.zip');
     const [sent] = packaged;
     expect(sent?.projectId).toBe(project().id);
-    expect(sent?.analysis).toBe('# analysis\n');
+    expect(sent?.analysis).toEqual({ python: '# analysis\n', stata: '* analysis\n' });
     const report = sent?.report ?? '';
     expect(report).toMatch(/^<!DOCTYPE html>/);
     expect(report).toContain('Does schooling raise wages?');
@@ -1080,16 +1082,18 @@ describe('the Export submenu', () => {
     expect(packaged).toEqual([]);
   });
 
-  test('this estimand’s report, the combined report and the script go through main’s save dialog', async () => {
+  test('this estimand’s report, the combined report and both scripts go through main’s save dialog', async () => {
     const threadId = await twoRuns();
     await store.actions.newEstimand('Does experience raise wages?', hash);
     await exportAs('report', session(), threadId);
     await exportAs('projectReport', session(), threadId);
     await exportAs('python', session(), threadId);
+    await exportAs('stata', session(), threadId);
     expect(saved.map(({ name, kind }) => [name, kind])).toEqual([
       ['Does schooling raise wages.html', 'html'],
       ['Does schooling raise wages.html', 'html'],
       ['analysis.py', 'python'],
+      ['analysis.do', 'stata'],
     ]);
     const lockedAt = project().threads.find((t) => t.id === threadId)?.lockLog.at(-1)?.at ?? '';
     expect(saved[0]?.content).toContain(`Locked at ${dateAndTime(lockedAt)}.`);
@@ -1097,6 +1101,7 @@ describe('the Export submenu', () => {
     expect(saved[1]?.content).toContain('Does experience raise wages?');
     for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);
     expect(saved[2]?.content).toBe('# analysis\n');
+    expect(saved[3]?.content).toBe('* analysis\n');
   });
 
   test('this estimand’s report needs an open estimand', async () => {

@@ -10,6 +10,9 @@ const done = z.void();
 const projectId = z.strictObject({ projectId: id });
 // The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
 const versions = initResult.shape.versions;
+// analysis.py and analysis.do as the engine wrote them.
+const analysis = z.strictObject({ python: z.string(), stata: z.string() });
+export type Analysis = z.infer<typeof analysis>;
 // A report or script the renderer hands main to write; capped so one message can't exhaust main's memory.
 const document = z.string().max(2 ** 25);
 
@@ -112,8 +115,8 @@ export const channels = {
   'menu:exports': { input: z.strictObject({ project: z.boolean(), estimands: z.boolean(), estimand: z.boolean() }), output: done },
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
-  // Saves a report (HTML) or the Python script where the user picks in main's dialog; the path, or null when cancelled.
-  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python']), content: document }), output: id.nullable() },
+  // Saves a report (HTML), the Python script or the Stata do-file where the user picks in main's dialog; the path, or null when cancelled.
+  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python', 'stata']), content: document }), output: id.nullable() },
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list, for a project with a file: the file and any working copy stay on disk.
   'project:forget': { input: projectId, output: done },
@@ -169,21 +172,21 @@ export const channels = {
   // A run's full results for the project file; write-only, so hidden numbers never travel back to the renderer.
   'project:recordResults': { input: projectId.extend({ runId: id, results: runResults }), output: done },
   // Writes the .ctrs file (temporary file, then rename); as: always ask where. null when the dialog is cancelled.
-  // analysis: analysis.py, from the engine's exportPython, which main can't run. A saved project saved as another file
+  // analysis: analysis.py and analysis.do, from the engine's exports, which main can't run. A saved project saved as another file
   // becomes a new project under a new id, filed in the same group; the old file keeps its own.
   'project:save': {
-    input: projectId.extend({ as: z.boolean(), analysis: z.string(), versions }),
+    input: projectId.extend({ as: z.boolean(), analysis, versions }),
     output: z.strictObject({ path: id, projectId: id }).nullable(),
   },
   // The replication package (5.10): a .zip of the working copy's data and log, with this report (masked as the app
-  // shows it), analysis.py and the versions, written where the user picks in main's dialog; null when cancelled.
-  'project:exportPackage': { input: projectId.extend({ report: document, analysis: z.string(), versions }), output: id.nullable() },
+  // shows it), analysis.py, analysis.do and the versions, written where the user picks in main's dialog; null when cancelled.
+  'project:exportPackage': { input: projectId.extend({ report: document, analysis, versions }), output: id.nullable() },
   // Never asks: a project with a file has it written, then its working copy goes; one with no file keeps its working
   // copy. A failed write keeps the project open. Closing a project that isn't open does nothing.
   // place: the step open as it closes, which reopening returns to; null keeps the one recorded before. file: what the
   // linked file records, null for a project with no file, whose close needs nothing from the engine.
   'project:close': {
-    input: projectId.extend({ file: z.strictObject({ analysis: z.string(), versions }).nullable(), place: projectPlace.nullable() }),
+    input: projectId.extend({ file: z.strictObject({ analysis, versions }).nullable(), place: projectPlace.nullable() }),
     output: done,
   },
 } satisfies Record<string, { input: z.ZodType; output: z.ZodType }>;
@@ -193,8 +196,8 @@ export type Channel = keyof Channels;
 export type ChannelInput<C extends Channel> = z.infer<Channels[C]['input']>;
 export type ChannelOutput<C extends Channel> = z.infer<Channels[C]['output']>;
 
-/** The Export submenu's items (5.10): this estimand's report, the combined report, the script, the replication package. */
-export const exportKind = z.enum(['report', 'projectReport', 'python', 'package']);
+/** The Export submenu's items (5.10): this estimand's report, the combined report, the two scripts, the replication package. */
+export const exportKind = z.enum(['report', 'projectReport', 'python', 'stata', 'package']);
 export type ExportKind = z.infer<typeof exportKind>;
 
 /**

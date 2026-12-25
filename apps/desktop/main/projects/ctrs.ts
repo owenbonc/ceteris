@@ -1,5 +1,5 @@
 // The .ctrs project file (5.11): a zip of readable files, checked dataset by dataset when it is opened.
-import { project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
+import { project as projectSchema, type Analysis, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults } from '@ceteris/contracts/engine';
 import { renameProject } from '@ceteris/project';
 import { unzip, zip, type Unzipped } from 'fflate';
@@ -88,11 +88,14 @@ export function versionWarnings(saved: Versions | null, running: Versions): stri
   return [`This project was saved with ${list(saved)}; this copy of Ceteris runs ${list(running)}, so results may differ slightly.`];
 }
 
-const runnable = /^(?!#)./m;
+function rerun(analysis: Analysis): string {
+  return `${rerunPython(analysis.python)}\n${rerunStata(analysis.stata)}`;
+}
 
-function rerun(analysis: string): string {
-  const [, python, pins] = (runnable.test(analysis) &&/^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(analysis)) || [];
-  if (!python || !pins) return 'Ceteris couldn’t write analysis.py for this project: the file holds only the reason, so the analysis can’t be rerun without Ceteris.\n';
+function rerunPython(script: string): string {
+  // A script of comments alone is the note the app leaves when the engine couldn't write it.
+  const [, python, pins] = (/^(?!#)./m.test(script) && /^# Ceteris ran Python (\S+) with these libraries.*\n#\s+(pip install .+)$/m.exec(script)) || [];
+  if (!python || !pins) return 'Ceteris couldn’t write analysis.py for this project: the file holds only the reason.\n';
   return `To rerun the analysis without Ceteris, unzip this file, install Python ${python} and the libraries Ceteris ran with:
 
     ${pins}
@@ -101,7 +104,15 @@ and run "python analysis.py" in the unzipped folder.
 `;
 }
 
-export const readme = (analysis: string) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
+function rerunStata(script: string): string {
+  if (!/^(?!\*)./m.test(script)) return 'Ceteris couldn’t write analysis.do for this project: the file holds only the reason.\n';
+  return `To rerun it in Stata 17 or later, unzip this file, change to the unzipped folder with Stata's cd command and run
+"do analysis.do". It uses only the commands Stata ships. Where Stata might not give Ceteris's numbers, it stops and says
+why. The exception: where the data can't give a standard error or a test, Ceteris gives none and Stata may still print one.
+`;
+}
+
+export const readme = (analysis: Analysis) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
 
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 recipe.json    The project: Clean pipelines and term recipes by hash, estimands with their expected signs,
@@ -110,15 +121,17 @@ log.jsonl      An append-only log of everything done, one JSON entry per line wi
                work; it can't prove it.
 results.json   Every run's full results and test results, by run id. Ceteris refits instead of reading them.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run.
+analysis.do    The same as a Stata do-file.
 versions.json  The versions of Ceteris, Python, Pyodide and the libraries that saved this file.
 
 ${rerun(analysis)}`;
 
-export const replicationReadme = (app: string, analysis: string) => `A replication package exported by Ceteris ${app}: everything needed to rerun the analysis without Ceteris.
+export const replicationReadme = (app: string, analysis: Analysis) => `A replication package exported by Ceteris ${app}: everything needed to rerun the analysis without Ceteris.
 
 report.html    The combined project report: every estimand, its reported model and every model estimated. Opens in any
                browser and prints to PDF. It shows hidden numbers only for runs looked at in Ceteris.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run, looked at or not.
+analysis.do    The same as a Stata do-file.
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 log.jsonl      An append-only log of everything done, one JSON entry per line with its time. It records honest
                work; it can't prove it.

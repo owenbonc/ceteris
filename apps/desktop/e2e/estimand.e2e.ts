@@ -227,8 +227,8 @@ test('an estimand set after another’s look says it is exploratory while it is 
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, 'later.ctrs');
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'later', file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: 'later', as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: 'later', file: { analysis: { python: '', stata: '' }, versions }, place: null });
   await openFile(ceteris, file);
   const exploratory = 'Exploratory. This estimand’s question, outcome, variable of interest and dataset weren’t all set for good before you saw the result of “What is the effect of education on wages?”.';
   // It opens on its latest estimand, the one being written.
@@ -334,8 +334,8 @@ test('releasing a nested control shows its result before the lock, through the e
   await invoke(page, 'project:write', { project });
   const file = path.join(dir, 'schools.ctrs');
   await saveTo(ceteris, file);
-  await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: '', versions });
-  await invoke(page, 'project:close', { projectId: 'schools', file: { analysis: '', versions }, place: null });
+  await invoke(page, 'project:save', { projectId: 'schools', as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: 'schools', file: { analysis: { python: '', stata: '' }, versions }, place: null });
   await openFile(ceteris, file);
 
   // It opens on Model, the furthest step reached, with every school-level column hidden.

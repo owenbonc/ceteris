@@ -14,6 +14,7 @@ const EXPORTS: { kind: ExportKind; label: string; needs: keyof ChannelInput<'men
   { kind: 'report', label: 'Report for This Estimand', needs: 'estimand' },
   { kind: 'projectReport', label: 'Combined Project Report', needs: 'estimands' },
   { kind: 'python', label: 'Python Script', needs: 'project' },
+  { kind: 'stata', label: 'Stata Do-File', needs: 'project' },
   { kind: 'package', label: 'Replication Package…', needs: 'project' },
 ];
 const exportId = (kind: ExportKind) => `export:${kind}`;
