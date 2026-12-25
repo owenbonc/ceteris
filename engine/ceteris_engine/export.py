@@ -27,7 +27,8 @@ from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
-from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, mde_form, product_of, standardized
+from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, listed, mde_form, product_of, standardized
+from .regression.panel import SELF_FIT
 from .regression.wald import (
     BLOCK_ROWS,
     CELLS,
@@ -75,12 +76,12 @@ _CONSTANTS = {
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
-_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
+_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "SELF_FIT": SELF_FIT}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
 _RULE += [sound, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
-_RULE += [collinear_sets]
+_RULE += [collinear_sets, listed]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -643,6 +644,28 @@ def hausman(run, time=None):
             f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
         )
     q, count, k = len(compared), int(units.max()) + 1, len(added)
+    if count < k:
+        raise NoTest(
+            f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
+            f"{run.unit} need more units than that: {run.unit} has {count} here."
+        )
+    turned = transformed(centered(both[added]), units, share_kept(random))
+    basis = np.linalg.qr(turned.to_numpy())[0]
+    # A unit whose rows alone identify a term makes its clustered SE near zero whatever the data.
+    for unit in np.flatnonzero(np.bincount(units, weights=(basis**2).sum(axis=1)) >= SELF_FIT):
+        here = units == unit
+        if np.linalg.norm(basis[here], 2) ** 2 < SELF_FIT:
+            continue
+        rest = triangle(turned[~here], lengths(both[added]))
+        alone = [name for name in added[1:] if rank(rest.drop(columns=name)) == rank(rest)] or added
+        lone = [name for name in compared if f"{name} average" in alone]
+        if lone:
+            value = run.frame.loc[x.index[np.argmax(here)], run.unit]
+            value = int(value) if isinstance(value, float) and value.is_integer() else value
+            raise NoTest(
+                f"Only the rows of {run.unit} {value} identify {listed(lone)}, so SEs clustered by {run.unit} mean "
+                "nothing there, as when a dummy is 1 for one unit only. Leave the term out, or use classical SEs."
+            )
     robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster")
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
 

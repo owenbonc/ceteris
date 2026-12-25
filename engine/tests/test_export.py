@@ -22,6 +22,7 @@ from test_io import XLS, dta, xlsx
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
+from ceteris_engine.regression.panel import SELF_FIT
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -42,7 +43,7 @@ GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "1
 GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
-GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR)}
+GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(SELF_FIT)}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
@@ -339,6 +340,44 @@ def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_o
     out = printed(f)
     assert "hausman: The fixed and random effects estimates have nothing to compare: " in out
     assert "joint: statistic " in out
+
+
+def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wooldridge_data):
+    """The engine's reason for six workers under six slopes, for a dummy that only one worker's rows identify and for
+    one that the others' rows hardly do; an answer for nine workers and for a dummy that never changes."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    first, treated = frame.nr.unique(), ((frame.nr == 45) & (frame.year >= 1984)) * 1
+    hardly = treated + 1e-7 * np.random.default_rng(1).normal(size=len(frame)) * (frame.nr != 45)
+    frame = frame.assign(treated=treated, hardly=hardly, worker=(frame.nr == 45) * 1)
+    everyone, six, nine = (
+        f.dataset(f"{count}.csv", "csv", frame[frame.nr.isin(first[:count])].to_csv(index=False).encode())
+        for count in (len(first), 6, 9)
+    )
+    for data, regressors in (
+        (six, ["union", "hours", "expersq"]),
+        (everyone, ["treated", "union"]),
+        (everyone, ["hardly", "union"]),
+        (nine, ["union", "hours", "expersq"]),
+        (everyone, ["worker", "union"]),
+    ):
+        thread = f.thread(data, {"column": "union"}, small_sample=False)
+        spec = panel_spec("re", regressors, "classical")
+        f.run(thread, "union", spec, tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+    said = [line for line in printed(f).splitlines() if line.startswith("hausman: ")]
+    for line, start in zip(
+        said,
+        [
+            "The Hausman test adds 3 unit averages to the model, which makes 6 slopes, and SEs clustered by nr need",
+            "Only the rows of nr 45 identify treated, so SEs clustered by nr mean nothing there",
+            "Only the rows of nr 45 identify hardly and union, so SEs clustered by nr mean nothing there",
+            "statistic ",
+            "statistic ",
+        ],
+        strict=True,
+    ):
+        assert line.startswith(f"hausman: {start}"), line
 
 
 def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):
