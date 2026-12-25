@@ -1,6 +1,6 @@
 # Sample datasets
 
-WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN and CRIME4 are data sets from the textbook
+WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN, CRIME4, MROZ and CARD are data sets from the textbook
 
 J.M. Wooldridge (2019) *Introductory Econometrics: A Modern Approach*, Cengage Learning, 7th edition.
 

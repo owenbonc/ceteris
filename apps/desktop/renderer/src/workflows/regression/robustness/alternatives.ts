@@ -1,14 +1,15 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
 // rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
-// those alone (P2.2). Then, the user's own choice, without each control marked debatable in the Bad controls card.
+// those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own choice, without each control marked debatable in the Bad controls card.
 import type { Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { panelOf, sameValue } from '@ceteris/project';
+import { panelOf, sameValue, unitOf } from '@ceteris/project';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
 const SE_TYPES = ['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const;
+const IV_SE_TYPES = ['classical', 'HC1'] as const;
 
 type Inputs = {
   main: ModelSpec;
@@ -73,16 +74,19 @@ export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[]
 function standardRows(inputs: Inputs): Alternative[] {
   const { main, hc3Shown, grouping, influential, panel } = inputs;
   const estimators = estimatorRows(inputs).rows;
-  if (main.estimator.kind !== 'ols') return [otherSes(main, main.estimator.unit), ...estimators].map((spec) => ({ spec, standard: true }));
+  const unit = unitOf(main);
+  if (unit !== null) return [otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
   const { outcome, regressors, estimator, excludeRows: excluded } = main;
   const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
-  const types: ModelSpec[] = SE_TYPES.filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
+  const iv = estimator.kind === '2sls';
+  const types: ModelSpec[] = (iv ? IV_SE_TYPES : SE_TYPES).filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
   // The declared unit answers the grouping question (P2.2).
   const clusterBy = panel?.unit ?? grouping;
   if (clusterBy !== null && !(main.se === 'cluster' && main.clusterBy === clusterBy)) types.push({ ...base, se: 'cluster', clusterBy });
   const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);
   const points = influential.length > 0 ? [{ ...main, excludeRows }] : [];
-  return [...types, ...points, ...estimators].map((spec) => ({ spec, standard: true }));
+  const ols: ModelSpec[] = iv ? [{ ...main, estimator: { kind: 'ols' } }] : [];
+  return [...types, ...points, ...ols, ...estimators].map((spec) => ({ spec, standard: true }));
 }
 
 /** The other of a panel model's two SE types. */
@@ -93,8 +97,8 @@ function otherSes({ outcome, regressors, estimator, se }: ModelSpec, unit: strin
 
 /** The locked equation under each other estimator, clustered by unit (P2.2), and those that can't be, with why. */
 function estimatorRows({ main, panel, focusTerms }: Inputs): { rows: ModelSpec[]; leftOut: LeftOutRow[] } {
-  const unit = main.estimator.kind === 'ols' ? panel?.unit : main.estimator.unit;
-  if (unit === undefined) return { rows: [], leftOut: [] };
+  const unit = unitOf(main) ?? panel?.unit;
+  if (unit === undefined || main.estimator.kind === '2sls') return { rows: [], leftOut: [] };
   const rows: ModelSpec[] = [];
   const leftOut: LeftOutRow[] = [];
   const fixedTerms = panel?.fixedTerms;
@@ -135,11 +139,12 @@ export const rowsLeftOut = (inputs: Inputs): LeftOutRow[] => estimatorRows(input
 /**
  * The terms a row without the control leaves out: the control and the terms built from it (tenure takes tenursq). null
  * when a term built from the variable of interest uses it (educ × exper keeps exper), since leaving it out would change
- * the estimand, or when the model doesn't have it.
+ * the estimand, when it holds a 2SLS model's endogenous regressor, or when the model doesn't have it.
  */
 export function leftOut({ main, focusTerms, builtFrom }: Pick<Inputs, 'main' | 'focusTerms' | 'builtFrom'>, control: string[]): string[] | null {
   const gone = main.regressors.filter((term) => control.some((name) => builtFrom(name).has(term)));
-  return gone.length === 0 || gone.some((term) => focusTerms.has(term)) ? null : gone;
+  const kept = main.estimator.kind === '2sls' ? new Set([...focusTerms, main.estimator.endogenous]) : focusTerms;
+  return gone.length === 0 || gone.some((term) => kept.has(term)) ? null : gone;
 }
 
 function debatableRows(inputs: Inputs): Alternative[] {

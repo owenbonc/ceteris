@@ -409,6 +409,8 @@ SAMPLE_LOGS = {
     "401ksubs": {},
     "wagepan": {},
     "crime4": CRIME_LOGS,
+    "mroz": {"lwage": "wage"},
+    "card": {"lwage": "wage"},
 }
 
 
@@ -662,8 +664,8 @@ def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     assert data == (io.SAMPLES / f"{name}.csv").read_bytes()
 
 
-def test_the_samples_stay_under_two_megabytes_and_carry_the_package_licence_and_citation():
-    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 2_000_000
+def test_the_samples_stay_under_three_megabytes_and_carry_the_package_licence_and_citation():
+    assert sum(path.stat().st_size for path in io.SAMPLES.glob("*.csv")) < 3_000_000
     licence = (io.SAMPLES / "LICENSE.md").read_text()
     assert "MIT License" in licence
     assert "Introductory Econometrics: A Modern Approach" in licence

@@ -65,7 +65,7 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
   return [a.term, b.term];
 }
 
-type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman'>;
+type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman' | 'overid' | 'endogeneity'>;
 
 /** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
 const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
@@ -98,6 +98,18 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
     stat: 'F',
     null: { kind: 'text', text: 'fixed effects β = random effects β' },
     words: 'Fixed and random effects estimate the same slopes.',
+  },
+  overid: {
+    question: 'Do the instruments agree with each other? (overidentification)',
+    stat: 'χ²',
+    null: { kind: 'text', text: 'Cov(z, u) = 0 for every instrument z' },
+    words: 'Every instrument is unrelated to what the model leaves out.',
+  },
+  endogeneity: {
+    question: 'Do OLS and 2SLS differ? (endogeneity)',
+    stat: 'F',
+    null: { kind: 'text', text: 'OLS β = 2SLS β' },
+    words: 'OLS and 2SLS estimate the same slopes.',
   },
 };
 

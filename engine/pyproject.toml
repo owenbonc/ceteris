@@ -20,7 +20,8 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["pytest==9.2.0", "ruff==0.17.7", "wooldridge==0.5.0"]
+# linearmodels: the reference 2SLS's robust and clustered numbers are checked against (P2-15); the app never ships it.
+dev = ["linearmodels==7.1", "pytest==9.2.0", "ruff==0.17.7", "wooldridge==0.5.0"]
 
 [tool.uv]
 # The app loads the package from source; nothing is built or installed from here.
