@@ -279,7 +279,7 @@ def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instrumen
 def overidentified(fit: Ols, first: Ols, instruments: int) -> float | None:
     """The chi-squared statistic that 2SLS's instruments agree with one another, with one degree of freedom fewer than
     there are instruments: Sargan's under classical SEs, n times the R-squared of the residuals on every instrument and
-    regressor, and Wooldridge's (1995) robust score under HC1. None when the data can't give it."""
+    regressor, and Wooldridge's robust score under HC1. None when the data can't give it."""
     n, moves = len(fit.x), first.effects[-instruments:]
     # What the instruments hold beyond the fitted x and the other regressors.
     beyond = first.basis[:, -instruments:] @ np.linalg.qr(moves[:, None], mode="complete")[0][:, 1:]

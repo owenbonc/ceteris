@@ -43,13 +43,16 @@ from .regression.wald import (
     no_se,
     ols,
     orthonormal,
+    overidentified,
     panel_ols,
     powers_of_fitted,
     refined,
     scored,
+    second_stage,
     settled,
     sound,
     too_few_clusters,
+    two_stage,
     wald_f,
     white_regressors,
     with_powers,
@@ -60,7 +63,19 @@ _CONSTANTS = {"BLOCK_ROWS": BLOCK_ROWS, "CORRECT": CORRECT, "REFIT": REFIT}
 _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
-_RULE += [sound, combined, too_few_clusters, wald_f, adds, powers_of_fitted, with_powers, white_regressors]
+_RULE += [
+    second_stage,
+    two_stage,
+    overidentified,
+    sound,
+    combined,
+    too_few_clusters,
+    wald_f,
+    adds,
+    powers_of_fitted,
+    with_powers,
+    white_regressors,
+]
 _RULE += [lm_statistic, no_f, no_se, standardized, collinear_sets]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
@@ -213,6 +228,44 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
     )
 
 
+def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None, exclude=()):
+    """2SLS (Stata's ivregress 2sls, small), on the rows that have every variable of the model and every instrument,
+    with its first stage and its reduced form: the endogenous regressor, and the outcome, on the instruments and the
+    other regressors."""
+    names = list(dict.fromkeys([outcome, *regressors, *instruments, *([cluster] if cluster else [])]))
+    kept = frame.loc[~frame.index.isin(exclude), names]
+    rows = kept.dropna()
+    x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
+    on = x.drop(columns=endogenous).join(rows[instruments].astype(float))
+    groups = pd.factorize(rows[cluster])[0] if cluster else None
+
+    def run(y, x, classical, **more):
+        model = classical._replace(se=se, groups=groups)
+        return SimpleNamespace(y=y, x=x, se=se, groups=groups, model=model, classical=classical, hc3=None, **more)
+
+    def stage(name):
+        y = rows[name].astype(float)
+        return run(y, on, settled(ols(y.to_numpy(), on.to_numpy(), "classical", None), y.to_numpy()))
+
+    reduced, y = stage(outcome), x[endogenous]
+    classical, first = two_stage(
+        reduced.y.to_numpy(), stage(endogenous).classical, y.to_numpy(), x.columns.get_loc(endogenous), len(instruments)
+    )
+    lost = {name: int(kept[name].isna().sum()) for name in names}
+    return run(
+        reduced.y,
+        x,
+        classical,
+        estimator="2sls",
+        frame=frame,
+        cluster=cluster,
+        lost=lost,
+        instruments=instruments,
+        first=run(y, on, first),
+        reduced=reduced,
+    )
+
+
 def averages(data, units):
     """Each row's average over its unit."""
     return data.groupby(units).transform("mean")
@@ -352,16 +405,23 @@ def wald(fit, matrix, values=None, test="joint"):
     return f
 
 
+def terms_f(run, rows, test="joint"):
+    """The Wald F that the coefficients these rows pick are all zero, under the model's SEs with the classical one
+    beside it, or why there is none."""
+    own = wald_or_why(run.model, rows, test=test)
+    if "unavailable" in own:
+        return own
+    f = {"stat": own["statistic"], "p": own["p"], "df": [len(rows), run.model.df]}
+    return {**f, "classical": wald_or_why(run.classical, rows, test=test)}
+
+
 def overall_f(run):
-    """The Wald F of every slope under the model's SEs, with the classical and HC3 ones beside it, or why there is
-    none."""
+    """The Wald F of every slope, with the HC3 one beside it too."""
     slopes = np.eye(run.x.shape[1])[run.x.columns != "const"]
-    overall = wald_or_why(run.model, slopes, test="overall")
-    if "unavailable" in overall:
-        return overall
-    f = {"stat": overall["statistic"], "p": overall["p"], "df": [len(slopes), run.model.df]}
+    f = terms_f(run, slopes, test="overall")
+    if "unavailable" in f:
+        return f
     f["robust"] = run.se != "classical"
-    f["classical"] = wald_or_why(run.classical, slopes, test="overall")
     if run.hc3 is not None:
         f["hc3"] = wald_or_why(run.hc3, slopes, test="overall")
     return f
@@ -436,12 +496,9 @@ def zero_one(x):
     return [name for name in x.columns if set(x[name].unique()) == {0, 1}]
 
 
-def estimate(run, focus, unit, held, product=()):
-    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect, and
-    what a panel model says of its units. product: the two variables the variable of interest is the product of. When
-    both are 0/1 and in the model, its coefficient is the extra gap: how much one's gap differs between the other's
-    groups, in the outcome's units. Fixed effects' unit effects hold a variable that never changes within a unit.
-    A coefficient has a conclusion when the data can give every SE it rests on."""
+def coefficient_table(run):
+    """Each term's estimate with its SEs, t, p and interval. A coefficient has a conclusion when the data can give every
+    SE it rests on."""
     estimates, _, _ = combined(run.model, np.eye(run.x.shape[1]))
     classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
     coefs = []
@@ -456,6 +513,31 @@ def estimate(run, focus, unit, held, product=()):
             if "p" in coef.get("hc3", coef):
                 coef["conclusion"] = conclusion(coef)
         coefs.append(coef)
+    return coefs
+
+
+def on_instruments(run, count):
+    """A first stage's or reduced form's table, and the F of its last count terms, the instruments, together."""
+    return {"coefs": coefficient_table(run), "f": terms_f(run, np.eye(run.x.shape[1])[-count:])}
+
+
+def instrument_numbers(run):
+    """The first stage, with the instruments' own share of the endogenous regressor and whether they are weak by the
+    rule of thumb of 10 (Staiger and Stock's), and the reduced form."""
+    count, fit = len(run.instruments), run.first.classical
+    first, moved = on_instruments(run.first, count), float(fit.effects[-count:] @ fit.effects[-count:])
+    first["partialR2"] = moved / (moved + float(fit.residuals @ fit.residuals))
+    if "stat" in first["f"]:
+        first["weak"] = first["f"]["stat"] < 10
+    return {"firstStage": first, "reducedForm": on_instruments(run.reduced, count)}
+
+
+def estimate(run, focus, unit, held, product=()):
+    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect, and
+    what a panel model says of its units or 2SLS of its instruments. product: the two variables the variable of
+    interest is the product of. When both are 0/1 and in the model, its coefficient is the extra gap: how much one's
+    gap differs between the other's groups, in the outcome's units. Fixed effects' unit effects hold a variable that
+    never changes within a unit."""
     binary = zero_one(run.x)
     held_groups = binary
     if run.estimator == "fe":
@@ -468,7 +550,7 @@ def estimate(run, focus, unit, held, product=()):
         "n": len(run.y),
         "df": run.model.df,
         "rowsLost": run.lost,
-        "coefs": coefs,
+        "coefs": coefficient_table(run),
         "binary": binary,
         "f": overall_f(run),
         "seType": run.se,
@@ -481,6 +563,8 @@ def estimate(run, focus, unit, held, product=()):
         result["clusterBy"] = run.cluster
     if run.estimator == "ols":
         return {**result, "r2": run.model.r2, "adjR2": run.model.adjusted_r2}
+    if run.estimator == "2sls":
+        return {**result, **instrument_numbers(run)}
     return {**result, **panel_numbers(run)}
 
 
@@ -524,6 +608,40 @@ def normality(run):
     """Jarque-Bera: are the residuals' skewness and kurtosis those of a normal distribution?"""
     statistic, p, _, _ = jarque_bera(run.classical.residuals)
     return {"test": "jarqueBera", "statistic": float(statistic), "df": [2], "p": float(p)}
+
+
+def overid(run):
+    """Do the instruments agree with one another? Sargan's test under classical SEs and Wooldridge's robust score
+    test under HC1, as Stata's estat overid."""
+    spare = len(run.instruments) - 1
+    if not spare:
+        raise NoTest("One instrument: nothing in the data can test it. It rests on your reasoning.")
+    if run.se == "cluster":
+        raise NoTest("No overidentification test is defined here for clustered SEs.")
+    statistic = overidentified(run.model, run.first.classical, spare + 1)
+    if statistic is None:
+        raise NoTest(no_f("overid", run.se))
+    return {"test": "overid", "statistic": statistic, "df": [spare], "p": float(stats.chi2.sf(statistic, spare))}
+
+
+def endogeneity(run):
+    """Do OLS and 2SLS differ? The F of the first stage's residual added to OLS, as Stata's estat endogenous."""
+    x = np.column_stack([run.x, run.first.classical.residuals])
+    n, k = x.shape
+    if n <= k:
+        raise NoTest(
+            f"This test adds the first stage's residual to the equation, which makes {k} coefficients, so it needs "
+            f"more than {k} rows and has {n}."
+        )
+    y, residual = run.y.to_numpy(), np.eye(k)[-1:]
+    classical = settled(ols(y, x, "classical", None), y)
+    model = classical._replace(se=run.se, groups=run.groups)
+    return {
+        "test": "endogeneity",
+        **wald(model, residual, test="endogeneity"),
+        "df": [1, model.df],
+        "classical": wald(classical, residual, test="endogeneity"),
+    }
 
 
 def matrix(run, restrictions):
@@ -644,44 +762,57 @@ def hausman(run, time=None):
     return {**result, "textbook": {"statistic": statistic, "df": q, "p": float(stats.chi2.sf(statistic, q))}}
 
 
+def show_coefs(coefs, se):
+    table = pd.DataFrame(
+        {
+            "estimate": [c["estimate"] for c in coefs],
+            f"SE ({se})": [c.get("se") for c in coefs],
+            "t": [c.get("t") for c in coefs],
+            "p": [c.get("p") for c in coefs],
+            **({"HC3 SE": [c["hc3"].get("se") for c in coefs]} if "hc3" in coefs[0] else {}),
+        },
+        index=[c["term"] for c in coefs],
+        dtype=float,
+    )
+    print(table.to_string(float_format=lambda value: f"{value:.4g}", na_rep=""))
+    missing = {}
+    for c in coefs:
+        for column in (c, c.get("hc3", {})):
+            if "unavailable" in column:
+                missing.setdefault(column["unavailable"], []).append(c["term"])
+    for reason, terms in missing.items():
+        print(f"{', '.join(terms)}: {reason}")
+
+
 def show(name, record):
     """Prints a run's results to 4 significant figures; results holds them in full."""
     result = record["result"]
     print(f"\\n{name}")
     if "panel" in result:
         kind = "overall" if "r2" in result["panel"] else "within"
-        fitted = f"{result['panel']['units']} units, {kind} R-squared = {result['r2']:.4g}"
+        fitted = f", {result['panel']['units']} units, {kind} R-squared = {result['r2']:.4g}"
+    elif "firstStage" in result:
+        fitted = ""  # a 2SLS R-squared can be negative and doesn't measure fit
     else:
-        fitted = f"R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}"
+        fitted = f", R-squared = {result['r2']:.4g}, adjusted {result['adjR2']:.4g}"
     f = result["f"]
     overall = f", F = {f['stat']:.4g} (p = {f['p']:.4g})" if "stat" in f else ""
-    print(f"n = {result['n']}, {fitted}{overall}")
+    print(f"n = {result['n']}{fitted}{overall}")
     for test in (f, f.get("classical", {}), f.get("hc3", {})):
         if "unavailable" in test:
             print(test["unavailable"])
-    table = pd.DataFrame(
-        {
-            "estimate": [c["estimate"] for c in result["coefs"]],
-            f"SE ({result['seType']})": [c.get("se") for c in result["coefs"]],
-            "t": [c.get("t") for c in result["coefs"]],
-            "p": [c.get("p") for c in result["coefs"]],
-            **({"HC3 SE": [c["hc3"].get("se") for c in result["coefs"]]} if "hc3" in result["coefs"][0] else {}),
-        },
-        index=[c["term"] for c in result["coefs"]],
-        dtype=float,
-    )
-    print(table.to_string(float_format=lambda value: f"{value:.4g}", na_rep=""))
-    missing = {}
-    for c in result["coefs"]:
-        for column in (c, c.get("hc3", {})):
-            if "unavailable" in column:
-                missing.setdefault(column["unavailable"], []).append(c["term"])
-    for reason, terms in missing.items():
-        print(f"{', '.join(terms)}: {reason}")
+    show_coefs(result["coefs"], result["seType"])
     if "gap" in result:
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
         print(f"{term} is the extra gap: {gap}, in the outcome's units")
+    for key, title in (("firstStage", "First stage"), ("reducedForm", "Reduced form")):
+        if key in result:
+            f = result[key]["f"]
+            own = f.get("unavailable") or f"F of the instruments = {f['stat']:.4g} (p = {f['p']:.4g})"
+            share = f", partial R-squared = {result[key]['partialR2']:.4g}" if "partialR2" in result[key] else ""
+            print(f"{title}: {own}{share}")
+            show_coefs(result[key]["coefs"], result["seType"])
     for test in record["tests"]:
         numbers = "" if "unavailable" in test else f"statistic {test['statistic']:.4g}, p = {test['p']:.4g}"
         print(f"{test['test']}: {test.get('unavailable', numbers)}")
@@ -892,7 +1023,9 @@ def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_
     spec = run["spec"]
     estimator = spec["estimator"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
-    if estimator["kind"] != "ols":
+    if estimator["kind"] == "2sls":
+        title += f"2SLS with instruments for {estimator['endogenous']}: {', '.join(estimator['instruments'])}, "
+    elif estimator["kind"] != "ols":
         title += f"{_PANEL_ESTIMATORS[estimator['kind']]} by {estimator['unit']}, "
     title += f"{spec['se']} SEs"
     if spec["se"] == "cluster":
@@ -902,7 +1035,10 @@ def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_
     if run.get("note"):
         title += f" ({run['note']})"
     function, arguments = "fit", [*map(_literal, (spec["outcome"], spec["regressors"], spec["se"]))]
-    if estimator["kind"] != "ols":
+    if estimator["kind"] == "2sls":
+        function = "iv_fit"
+        arguments = [_literal(estimator["endogenous"]), _literal(estimator["instruments"]), *arguments]
+    if estimator["kind"] in _PANEL_ESTIMATORS:
         function, arguments = "panel_fit", [_literal(estimator["kind"]), _literal(estimator["unit"]), *arguments]
     elif spec["se"] == "cluster":
         arguments.append(f"cluster={_literal(spec['clusterBy'])}")
@@ -949,3 +1085,4 @@ def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
 
 
 _DIAGNOSTICS = {"reset": "reset", "breuschPagan": "breusch_pagan", "white": "white", "jarqueBera": "normality"}
+_DIAGNOSTICS |= {"overid": "overid", "endogeneity": "endogeneity"}

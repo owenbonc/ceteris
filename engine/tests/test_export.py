@@ -117,8 +117,12 @@ class Fixture:
         self.project["runs"].append(run)
         key = {"dataset": dataset["dataset"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
+        recipes = self.recipes(dataset["dataset"], clean)
+        read = {"focus": focus, "recipes": recipes}
+        if spec["estimator"]["kind"] == "2sls":
+            read["recorded"] = [{"name": name, "inputs": recipe["inputs"]} for name, recipe in recipes.items()]
         self.expected[run["id"]] = {
-            "result": ask("estimate", keyed | {"focus": focus, "recipes": self.recipes(dataset["dataset"], clean)}),
+            "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"test": test}) for test in tests],
         }
         return run
@@ -292,6 +296,66 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
     f.run(thread, "union", spec | {"excludeRows": [3, 10, 50]}, clean=clean, tests=hausman)
     script = check(f)
     assert "fixed effects by" in script and "linearmodels" not in script
+
+
+@pytest.mark.parametrize(
+    ("sample", "controls", "instruments", "cluster"),
+    [
+        ("mroz", ["exper", "expersq"], ["motheduc", "fatheduc", "huseduc"], "age"),
+        ("card", ["exper", "expersq", "black", "smsa", "south"], ["nearc2", "nearc4"], "KWW"),
+    ],
+)
+def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
+    tmp_path, sample, controls, instruments, cluster
+):
+    """Wooldridge Examples 15.5, 15.7 and 15.8 and CARD (P2-21), under every SE type 2SLS takes."""
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample(sample), {"column": "educ"}, small_sample=True)
+    built = {"id": "l", "name": "decades", "kind": "rescale", "inputs": ["exper"], "params": {"factor": 0.1}}
+    iv = {"outcome": "lwage", "regressors": [controls[0], "educ", *controls[1:]]}
+    for se in ({"se": "HC1"}, {"se": "classical"}, {"se": "cluster", "clusterBy": cluster}):
+        for own in (instruments, instruments[-1:]):
+            spec = iv | se | {"estimator": {"kind": "2sls", "endogenous": "educ", "instruments": own}}
+            smaller = f.run(thread, "educ", spec | {"regressors": ["educ"]}, terms=[built])
+            against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+            tests = [
+                {"kind": "overid"},
+                {"kind": "endogeneity"},
+                {"kind": "joint", "terms": controls},
+                {"kind": "linear", "combination": [{"term": "educ", "weight": 1}], "value": 0.1, "direction": "+"},
+                {"kind": "nested", "against": against},
+            ]
+            f.run(thread, "educ", spec, terms=[built], tests=tests)
+    f.run(thread, "educ", spec | {"excludeRows": [3, 10, 50]}, tests=tests[:2])
+    script = check(f)
+    assert "2SLS with instruments for educ: " in script and "linearmodels" not in script
+    out = printed(f)
+    assert "First stage: F of the instruments = " in out and "Reduced form: F of the instruments = " in out
+    assert "overid: One instrument: nothing in the data can test it." in out
+    assert "overid: No overidentification test is defined here for clustered SEs." in out
+    assert "endogeneity: statistic " in out
+
+
+def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path, wooldridge_data):
+    """Three instruments that vary in the same two clusters only, and too few rows for the endogeneity test."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("mroz").dropna(subset=["lwage"]).reset_index(drop=True)
+    noise = np.random.default_rng(8).normal(size=(2, len(frame)))
+    here = frame.index % 40 < 2
+    made = {"a": here * noise[0], "b": here * noise[1], "c": here * noise[0] * noise[1], "firm": frame.index % 40}
+    whole = f.dataset("few.csv", "csv", frame.assign(**made).to_csv(index=False).encode())
+    spec = {"outcome": "lwage", "regressors": ["educ"], "se": "cluster", "clusterBy": "firm"}
+    spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["a", "b", "c"]}
+    run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec)
+    assert "weak" not in f.expected[run["id"]]["result"]["firstStage"]
+    rows = f.dataset("rows.csv", "csv", wooldridge_data("mroz").iloc[20:24].to_csv(index=False).encode())
+    spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
+    spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
+    f.run(f.thread(rows, {"column": "educ"}, small_sample=True), "educ", spec, tests=[{"kind": "endogeneity"}])
+    check(f)
+    out = printed(f)
+    assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them together" in out
+    assert "endogeneity: This test adds the first stage's residual to the equation" in out
 
 
 def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp_path, wooldridge_data):
