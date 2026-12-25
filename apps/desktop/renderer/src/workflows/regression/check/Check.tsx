@@ -141,17 +141,17 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
         ];
   return (
     <div className="check-mde-all">
-    <dl className="tn check-mde-rows">
-      {rows.map(([label, kept, value, full = value]) => (
-        <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
-          <dt className="muted">
-            <span>{label}</span>
-            {kept}
-          </dt>
-          <dd>{value}</dd>
-        </div>
-      ))}
-    </dl>
+      <dl className="tn check-mde-rows">
+        {rows.map(([label, kept, value, full = value]) => (
+          <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
+            <dt className="muted">
+              <span>{label}</span>
+              {kept}
+            </dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
       {precision.weak && (
         <p className="small check-mde-weak">
           <Icon name="alert" small /> Weak instruments: built on a standard error that can’t be trusted <InfoLink entry="weak" />
