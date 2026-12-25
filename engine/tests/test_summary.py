@@ -28,6 +28,16 @@ def test_numeric_statistics_match_pandas_and_ignore_missing_values(wage2):
     assert histogram["shares"] == pytest.approx(native / wage2["feduc"].notna().sum(), rel=1e-12)
 
 
+@pytest.mark.parametrize("power", [-990, -530, 520, 990])
+def test_an_sd_and_a_correlation_are_the_same_in_any_units_beside_missing_values(wage2, power):
+    """A power of two changes no digit of a double, and the squares of these leave its range."""
+    frame = wage2[["feduc", "wage"]]
+    moved = frame.assign(feduc=np.ldexp(frame["feduc"] / 32, power))
+    kept, found = (summary.summarize(f, [{"name": "feduc", "kind": "numeric"}], list(f), []) for f in (frame, moved))
+    assert found["correlations"] == kept["correlations"]
+    assert found["columns"][0]["sd"] == np.ldexp(kept["columns"][0]["sd"] / 32, power)
+
+
 def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
     as_log, as_numeric = (
         summary.summarize(wage2, [{"name": "lwage", "kind": kind}], [], []) for kind in ("log", "numeric")

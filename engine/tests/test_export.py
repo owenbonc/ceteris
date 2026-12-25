@@ -38,7 +38,7 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # significant digits a double is sure of, and the 4 significant figures it prints.
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000", "2.8"}
 GENERATOR |= {"0.05"}
-GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
+GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "150", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
@@ -371,12 +371,17 @@ def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tm
     check(f)
     first, second = printed(f).split("\nRun ")[1:]
     assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 4
-    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 3
+    assert (
+        first.count(
+            "restrictions: The answer holds a number too large, too close to zero or undefined to state. Rescale"
+        )
+        == 3
+    )
     assert (
         first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
     )
     assert first.count("joint: statistic ") == 1
-    assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
+    assert "jarqueBera: The answer holds a number too large, too close to zero or undefined to state. Rescale" in second
     assert not re.search(r"\b(nan|inf)\b", first + second)
 
 

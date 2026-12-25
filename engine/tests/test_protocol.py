@@ -240,8 +240,8 @@ def test_a_result_holding_a_non_finite_number_is_refused_naming_its_term_in_word
         "ok": False,
         "error": {
             "kind": "bad-request",
-            "message": f"The answer holds a number too large or undefined to state{said}. Rescale the model's "
-            "variables so their values lie nearer 1, or leave out the one that is far off.",
+            "message": f"The answer holds a number too large, too close to zero or undefined to state{said}. "
+            "Rescale the model's variables so their values lie nearer 1, or leave out the one that is far off.",
         },
     }
 

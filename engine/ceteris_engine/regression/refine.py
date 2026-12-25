@@ -112,10 +112,9 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
     hypothesis = _written(restriction)
 
     def t(fit: Ols, *, one_sided: bool) -> dict:
-        (gap,), (se,), (given,) = combined(fit, matrix, values)
+        _, _, (statistic,), (given,) = combined(fit, matrix, values)
         if not given:
             raise EngineError("no-test", no_se(fit.se))
-        statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
@@ -232,7 +231,7 @@ def _combination(f: Fit, weights: dict[str, float]) -> Measure:
     row = np.array([[weights.get(name, 0.0) for name in f.sample.exog.columns]])
 
     def measure(fit: Ols) -> dict:
-        estimate, se, (given,) = combined(fit, row)
+        estimate, se, _, (given,) = combined(fit, row)
         reading = {"estimate": float(estimate[0])}
         if not given:
             return reading | {"unavailable": no_se(fit.se)}
@@ -276,16 +275,16 @@ def _turning_point(f: Fit, term: str, square: str) -> dict:
     """{"turningPoint": -b1 / (2 b2), "sharePast": the share of rows past it}, its SE by the delta method: that of the
     combination its gradient weighs. With a b2 of 0, only why there is none, under turningPoint."""
     terms = f.sample.exog.columns
-    (b1, b2), _, _ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
+    (b1, b2), *_ = combined(f.model, np.array([terms == term, terms == square], dtype=float))
     if b2 == 0:
         why = (
             f"There is no turning point, because the coefficient on {square} is 0: the effect of {term} is the same at "
             f"every value of {term}."
         )
         return {"turningPoint": {"unavailable": why}}
-    # Taken from 0, so that a b1 of 0 never gives -0.
-    point = float(0 - b1 / (2 * b2))
-    gradient = _combination(f, {term: -1 / (2 * b2), square: b1 / (2 * b2**2)})
+    # Taken from 0, so that a b1 of 0 never gives -0. Beside a b2 too large for a number it would read as 0.
+    point = float(0 - b1 / b2 / 2) if np.isfinite(b2) else np.nan
+    gradient = _combination(f, {term: -0.5 / b2, square: -point / b2})
 
     def measure(fit: Ols) -> dict:
         reading = gradient(fit) | {"estimate": point}
