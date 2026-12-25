@@ -597,9 +597,18 @@ function closeWithin(ms: number): Promise<void> {
 /** Holds the run in the bridge, refitting it after a reopen, then reveals it: the look is logged before any number shows. */
 async function reveal(runId: string): Promise<RunView> {
   await theBridge().estimate(current().project, runId);
-  const view = await theBridge().reveal(runId);
-  const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
-  if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  const markLogged = async () => {
+    const look = current().log.find((e): e is LookEntry => e.type === 'look' && e.runId === runId);
+    if (look && current().project.runs.find((r) => r.id === runId)?.lookedAt === undefined) await edit((project) => domain.markLooked(project, look));
+  };
+  const view = await theBridge()
+    .reveal(runId)
+    .catch(async (error: unknown) => {
+      // The view can fail with its look already logged, and why it failed is what the user is told.
+      await markLogged().catch(() => undefined);
+      throw error;
+    });
+  await markLogged();
   return view;
 }
 
