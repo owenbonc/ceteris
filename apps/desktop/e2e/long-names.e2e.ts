@@ -254,6 +254,8 @@ for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
         return Math.round(range.getClientRects()[0].left);
       })`);
       expect.soft(indent, 'a refusal starts where the table does').toEqual(indent.map(() => indent[0]));
+      const table = await page.locator('.rob-scroll').evaluate((el: { clientHeight: number; scrollHeight: number }) => [el.clientHeight, el.scrollHeight]);
+      expect.soft(table[0], 'the table shows several rows').toBeGreaterThanOrEqual(Math.min(150, table[1] ?? 0));
     });
     await detailed();
     await atEach(`${name.slice(0, 3)}-robustness-concise`, async () => { expect.soft(await sideways()).toEqual([]); });
