@@ -1,5 +1,4 @@
-// A run's interpretation helpers as the engine answers them, and what its variable of interest's effect is by them (5.7),
-// which Robustness and the Report share.
+// A run's readings (5.7), which Robustness and the Report share.
 import type { Dataset, HelperRequest, Project, Run, RunView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { columnRecipes, frameOf, nameNow } from '@ceteris/project';

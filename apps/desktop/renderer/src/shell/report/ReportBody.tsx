@@ -193,7 +193,6 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   };
   const named = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
   const { models, whereOf } = asTable(named.map(({ row }) => judged.get(row.run.id) ?? null));
-  // A line for each effect a row's reading gives (5.8), and one where the engine refused it.
   type Line = { row: RunData; label: string; effect: Read['effect'] | undefined; refused: string | undefined; holds: boolean | null | undefined };
   const labelled = named.flatMap(({ row, label }, i): Line[] => {
     const reads = models[i]?.reads ?? [];

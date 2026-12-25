@@ -377,7 +377,6 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   const { models, whereOf } = asTable([mainRow, ...rowsUnder].map((row) => row.judged));
   const table = [mainRow, ...rowsUnder].map((row, i) => ({ ...row, judged: models[i] ?? null }));
   const mains = table[0]?.judged?.reads ?? [];
-  // One read at 0 and at 1 is named for each.
   const nameOf = ({ label, judged }: Row, read: Read | undefined) => (read && judged && judged.reads.length > 1 ? `${label}, ${read.where}` : label);
   const { reasons, whyOf } = noSeReasons(
     useId(),
