@@ -162,6 +162,7 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     name = _text(p, "name")
     fmt = _choice(p, "format", FORMATS)
     digest = ""
+    estimate.forget()
     try:
         data = _bytes(p, "bytes")
         digest = hashlib.sha256(data).hexdigest()
@@ -179,6 +180,7 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
 
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
     name = _choice(p, "name", SAMPLES)
+    estimate.forget()
     data, table = io.read_sample(name)
     meta = _keep(hashlib.sha256(data).hexdigest(), _Dataset(table, name.upper(), "sample"))
     # JSON carries the file's bytes as base64, for the project to keep in data/ like any loaded file.
@@ -210,6 +212,7 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     dataset = _dataset(digest)
+    estimate.forget()
     cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
     built, warnings = terms.build_terms(cleaned, recipes)
     key = (digest, content_hash(blocks), content_hash(recipes))
