@@ -469,6 +469,39 @@ def test_a_calendar_years_powers_are_all_kept_whatever_its_level_and_the_number_
     assert raw["textbook"]["statistic"] == pytest.approx(start["textbook"]["statistic"], rel=1e-4)
 
 
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_no_number_of_rows_makes_a_calendar_years_fourth_power_pass_for_rounding(kind):
+    """The rows' and the units' variances, and so random effects' estimates, need every power the model holds."""
+    frame = trended(balanced=False)
+    trends = ["year", "year2", "year3", "year4"], ["t", "t2", "t3", "t4"]
+    raw, start = (
+        estimated(frame, panel_spec(kind, ["x", *powers]) | {"outcome": "y4"}, "x")["by"]["x"] for powers in trends
+    )
+    # The powers are near copies, so the slope keeps some rounding and its SE is left out.
+    assert raw["estimate"] == pytest.approx(start["estimate"], rel=1e-4)
+
+
+def test_no_number_of_rows_makes_a_small_change_beside_a_units_high_level_pass_for_rounding():
+    frame = trended(balanced=True)
+    levels = np.random.default_rng(5).integers(0, 10**11, 40_000)[frame.nr]
+    change = frame.x.round(0)
+    frame = frame.assign(change=change, high=levels + change)
+    high, low = (
+        estimated(frame, panel_spec("fe", [name, "t"]) | {"outcome": "y"}, name)["by"][name]
+        for name in ("high", "change")
+    )
+    assert high["estimate"] == pytest.approx(low["estimate"], rel=1e-6)
+    assert high["se"] == pytest.approx(low["se"], rel=1e-6)
+
+
+def test_a_term_one_unit_identifies_is_named_alone_beside_a_calendar_years_powers():
+    frame = trended(balanced=False)
+    frame = frame.assign(treated=((frame.nr == 7) & (frame.t > frame.t[frame.nr == 7].min())) * 1)
+    powers = ["year", "year2", "year3", "year4"]
+    error = refused(estimated, frame, panel_spec("re", ["x", "treated", *powers]) | {"outcome": "y"})
+    assert "7 identify treated, so" in error.message
+
+
 def test_random_effects_r_squareds_are_squared_correlations(few):
     native, _ = gls(few, with_constant(few))
     fitted = few[EXAMPLE_144] @ native.params[EXAMPLE_144]

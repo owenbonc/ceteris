@@ -316,6 +316,20 @@ def test_panel_models_beside_a_calendar_years_powers_rerun(tmp_path, balanced):
     check(f)
 
 
+def test_the_script_keeps_a_calendar_years_fourth_power_over_any_number_of_rows(tmp_path):
+    """The powers are near copies, so the two agree to less than check asks for."""
+    f = Fixture(tmp_path)
+    data = f.dataset("years.csv", "csv", trended(balanced=False).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "x"}, small_sample=False)
+    spec = panel_spec("re", ["x", "year", "year2", "year3", "year4"]) | {"outcome": "y4"}
+    run = f.run(thread, "x", spec, tests=[{"kind": "hausman", "time": "year"}])["id"]
+    script, engine = f.rerun()[1][run], f.expected[run]
+    same_share = pytest.approx(engine["result"]["panel"]["unitShare"], rel=1e-6)
+    assert script["result"]["panel"]["unitShare"] == same_share
+    same_textbook = pytest.approx(engine["tests"][0]["textbook"]["statistic"], rel=1e-2)
+    assert script["tests"][0]["textbook"]["statistic"] == same_textbook
+
+
 def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_on(tmp_path):
     f = Fixture(tmp_path)
     thread = f.thread(f.sample("wagepan"), {"column": "educ"}, small_sample=False)

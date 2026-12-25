@@ -233,16 +233,16 @@ def lengths(x):
     return np.maximum(*(np.linalg.norm(c, axis=0) for c in (centered(x), x * LAST_DIGITS / COLLINEAR)))
 
 
-def rounding(singular, rows):
-    """The singular value of columns scaled by lengths that rounding alone could leave."""
-    return max(singular[0], 1) * max(rows * np.finfo(float).eps, COLLINEAR)
+def rounding(singular):
+    """The singular value of columns scaled by lengths that rounding alone could leave, over any number of rows."""
+    return max(singular[0], 1) * COLLINEAR
 
 
 def project(y, x, sizes):
     """OLS's residual sum of squares and the rank of the columns x, which may be collinear. sizes: the columns'
     lengths before any transform, which their rounding is judged against."""
     left, singular, _ = np.linalg.svd(x.to_numpy() / np.where(sizes == 0, 1, sizes), full_matrices=False)
-    left = left[:, singular > rounding(singular, max(x.shape))]
+    left = left[:, singular > rounding(singular)]
     residuals = y.to_numpy() - left @ (left.T @ y.to_numpy())
     return float(residuals @ residuals), left.shape[1]
 
@@ -598,7 +598,7 @@ def hausman(run, time=None):
 
     def rank(r):
         singular = np.linalg.svd(r.to_numpy(), compute_uv=False)
-        return int((singular > rounding(singular, len(x))).sum()) if r.shape[1] else 0
+        return int((singular > rounding(singular)).sum()) if r.shape[1] else 0
 
     level = centered(moving)
     within = triangle(level - averages(level, units), lengths(moving))

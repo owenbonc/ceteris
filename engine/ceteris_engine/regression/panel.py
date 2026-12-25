@@ -89,9 +89,9 @@ def _sizes(exog: pd.DataFrame) -> np.ndarray:
     return np.maximum(*(np.linalg.norm(x, axis=0) for x in (_centered(exog), exog * LAST_DIGITS / COLLINEAR)))
 
 
-def _rounding(singular: np.ndarray, shape: tuple[int, ...]) -> float:
-    """The singular value of columns scaled by _sizes that rounding alone could leave."""
-    return max(singular[0], 1) * max(max(shape) * np.finfo(float).eps, COLLINEAR)
+def _rounding(singular: np.ndarray) -> float:
+    """The singular value of columns scaled by _sizes that rounding alone could leave, over any number of rows."""
+    return max(singular[0], 1) * COLLINEAR
 
 
 def _collinear_within(exog: pd.DataFrame, sizes: np.ndarray) -> list[list[str]]:
@@ -101,7 +101,7 @@ def _collinear_within(exog: pd.DataFrame, sizes: np.ndarray) -> list[list[str]]:
     x = exog.to_numpy()
     # QR first, so the SVD gives every null vector even when x has fewer rows than columns.
     _, singular, vt = np.linalg.svd(np.linalg.qr(x / np.where(sizes == 0, 1, sizes), mode="r"))
-    rank = int((singular > _rounding(singular, x.shape)).sum())
+    rank = int((singular > _rounding(singular)).sum())
     linked = np.abs(vt[rank:].T @ vt[rank:]) > 1e-8
     _, labels = connected_components(linked, directed=False)
     # By any link, since a term's own is its share squared: a period dummy's beside a calendar year is next to nothing.
@@ -186,7 +186,7 @@ def _project(endog: pd.Series, columns: pd.DataFrame, sizes: np.ndarray) -> _Pro
     the fit is the same whichever it drops. sizes: as _collinear_within takes them."""
     x, y = columns.to_numpy() / np.where(sizes == 0, 1, sizes), endog.to_numpy()
     u, singular, _ = np.linalg.svd(x, full_matrices=False)
-    u = u[:, singular > _rounding(singular, x.shape)]
+    u = u[:, singular > _rounding(singular)]
     residuals = y - u @ (u.T @ y)
     return _Projection(float(residuals @ residuals), u.shape[1])
 

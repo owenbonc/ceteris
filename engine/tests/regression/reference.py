@@ -39,8 +39,8 @@ def workers(wooldridge_data) -> pd.DataFrame:
 
 
 def trended(balanced: bool) -> pd.DataFrame:
-    """40,000 units over 4 years, y following x and a cubic trend: t counts the years from the panel's start and year
-    is the calendar's. Unbalanced, the units start in different years and miss some."""
+    """40,000 units over 4 years, y following x and a cubic trend and y4 a quartic one: t counts the years from the
+    panel's start and year is the calendar's. Unbalanced, the units start in different years and miss some."""
     rng = np.random.default_rng(4)
     units = 40_000
     rows = 4 * units
@@ -50,8 +50,9 @@ def trended(balanced: bool) -> pd.DataFrame:
     x = rng.normal(size=rows) + rng.normal(size=units)[nr] + 0.05 * t**3
     y = x + rng.normal(size=units)[nr] + t * (t - 1.5) * (t - 3) + rng.normal(size=rows)
     year = 1980 + t
-    powers = {"t": t, "t2": t**2, "t3": t**3, "year": year, "year2": year**2, "year3": year**3}
-    frame = pd.DataFrame({"nr": nr, "y": y, "x": x, **powers})
+    powers = {"t": t, "t2": t**2, "t3": t**3, "t4": t**4}
+    powers |= {"year": year, "year2": year**2, "year3": year**3, "year4": year**4}
+    frame = pd.DataFrame({"nr": nr, "y": y, "y4": y + t * (t - 2) * (t - 4) * (t - 6), "x": x, **powers})
     return frame if balanced else frame[rng.random(rows) < 0.8]
 
 
