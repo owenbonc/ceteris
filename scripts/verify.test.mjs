@@ -72,10 +72,14 @@ it.each([
   { end: 'a scan that finds something', message: 'holds made-up-7', signal: null, status: 1 },
   { end: 'Ctrl-C', message: 'nothing to find', signal: 'SIGINT', status: 130 },
   { end: 'a closed terminal', message: 'nothing to find', signal: 'SIGHUP', status: 129 },
+  { end: 'Ctrl-\\', message: 'nothing to find', signal: 'SIGQUIT', status: 131 },
+  { end: 'a closed pipe', message: 'nothing to find', signal: 'SIGPIPE', status: 141 },
   { end: 'a kill', message: 'nothing to find', signal: 'SIGTERM', status: 143 },
 ])('$end leaves no temp file of the secrets scan behind', async ({ message, signal, status }) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'verify-'));
-  const [made, scanning, patterns] = ['made', 'scanning', 'patterns'].map((name) => path.join(dir, name));
+  const made = path.join(dir, 'made');
+  const scanning = path.join(dir, 'scanning');
+  const patterns = path.join(dir, 'patterns');
   // Notes every path verify.sh makes, because macOS's mktemp ignores TMPDIR.
   writeFileSync(path.join(dir, 'mktemp'), `#!/bin/sh\n/usr/bin/mktemp "$@" | tee -a "${made}"\n`, { mode: 0o755 });
   // Holds the scan's first look for the personal patterns until the signal comes.
@@ -84,6 +88,9 @@ case " $* " in *' -f '*) [ -e "${scanning}" ] || { : >"${scanning}"; ${signal ? 
 exec /usr/bin/grep "$@"
 `;
   writeFileSync(path.join(dir, 'grep'), grep, { mode: 0o755 });
+  // Sends the signal again during the cleanup, as a second Ctrl-C would.
+  const rm = `#!/bin/sh\n${signal ? `kill -${signal.slice(3)} 0` : ''}\nexec /bin/rm "$@"\n`;
+  writeFileSync(path.join(dir, 'rm'), rm, { mode: 0o755 });
   writeFileSync(patterns, 'made-up-[0-9]\n');
   const author = ['-c', 'user.name=A', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false'];
   spawnSync('git', ['init', '-q', dir]);

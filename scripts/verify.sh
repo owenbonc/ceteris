@@ -5,10 +5,13 @@ cd "$(git rev-parse --show-toplevel)"
 tmp="$(mktemp -d)" || exit 1
 log="$tmp/log"
 failed=0
-trap 'rm -rf "$tmp"' EXIT
+# A second Ctrl-C would kill the rm.
+trap 'trap "" HUP INT QUIT PIPE TERM; rm -rf "$tmp"' EXIT
 # Without these, a signal skips the EXIT trap, and a part that handles Ctrl-C itself only fails and the next one starts.
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
+trap 'exit 141' PIPE
 trap 'exit 143' TERM
 
 step() {
