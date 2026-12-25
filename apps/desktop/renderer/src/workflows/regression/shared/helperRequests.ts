@@ -22,19 +22,19 @@ const builtOn = (name: string, regressors: string[], recipes: TermRecipe[], load
     return at < 0 ? [] : [{ term, times: factors.toSpliced(at, 1) }];
   });
 
-/** The one square or product name's whole effect is read from (5.5), or null when the model has none or no helper reads it all. */
-function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): { term: string; by: string } | null {
+/** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */
+function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
   const [only, ...more] = builtOn(name, regressors, recipes, loaded);
   if (!only || more.length > 0) return null;
   const recipe = recipeIn(only.term, recipes, loaded);
-  if (recipe?.kind === 'power' && recipe.inputs[0] === name && recipe.params.power === 2) return { term: only.term, by: name };
-  const by = recipe?.kind === 'interaction' ? recipe.inputs.find((input) => input !== name) : undefined;
-  return by !== undefined && recipe?.inputs.includes(name) && regressors.includes(by) ? { term: only.term, by } : null;
+  if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only.term : null;
+  if (recipe?.kind !== 'interaction' || !recipe.inputs.includes(name)) return null;
+  return recipe.inputs.some((other) => other !== name && regressors.includes(other)) ? only.term : null;
 }
 
 /** The variables that are 0 where name's own coefficient is its effect, when the model has terms built from it that no helper reads (5.7). */
 export const readWhereZero = (name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] =>
-  readFrom(name, regressors, recipes, loaded) ? [] : [...new Set(builtOn(name, regressors, recipes, loaded).flatMap((b) => b.times))];
+  readFrom(name, regressors, recipes, loaded) !== null ? [] : [...new Set(builtOn(name, regressors, recipes, loaded).flatMap((b) => b.times))];
 
 /**
  * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
@@ -51,7 +51,7 @@ export function helperRequests(
   const inModel = new Set(spec.regressors);
   const recipeOf = (name: string) => recipeIn(name, recipes, loaded);
   const isLog = (name: string) => recipeOf(name)?.kind === 'log';
-  const reads = (name: string, term: string) => readFrom(name, spec.regressors, recipes, loaded)?.term === term;
+  const reads = (name: string, term: string) => readFrom(name, spec.regressors, recipes, loaded) === term;
   const requests: HelperRequest[] = [];
   for (const name of spec.regressors) {
     const recipe = recipeOf(name);
