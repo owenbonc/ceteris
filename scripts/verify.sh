@@ -59,6 +59,8 @@ scan_secrets() {
 # The exact-arithmetic tests of test_fit.py take as long as all the others together, so the two halves run side by side.
 engine_checks() (
   cd engine && uv sync --frozen || exit 1
+  # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the halves starve each other.
+  export OPENBLAS_NUM_THREADS=1
   fit="$(mktemp)"
   uv run --frozen pytest -q tests/regression/test_fit.py >"$fit" 2>&1 &
   uv run --frozen pytest -q --ignore=tests/regression/test_fit.py
