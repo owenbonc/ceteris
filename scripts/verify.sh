@@ -3,6 +3,8 @@ set -u
 cd "$(git rev-parse --show-toplevel)"
 log="$(mktemp)"
 failed=0
+# Without this, a part that handles Ctrl-C itself only fails, and the next one starts.
+trap 'rm -f "$log"; exit 130' INT
 
 step() {
   name="$1"
@@ -63,6 +65,8 @@ engine_checks() (
   export OPENBLAS_NUM_THREADS=1
   fit="$(mktemp)"
   uv run --frozen pytest -q tests/regression/test_fit.py >"$fit" 2>&1 &
+  # A script's background command ignores Ctrl-C, so this half would run on to its end.
+  trap 'kill $!; rm -f "$fit"; exit 130' INT
   uv run --frozen pytest -q --ignore=tests/regression/test_fit.py
   rest=$?
   wait $!
