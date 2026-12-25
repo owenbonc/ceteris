@@ -121,15 +121,15 @@ export function Equation(props: EquationProps) {
     const box = line.current;
     const copy = measure.current;
     if (!box || !copy) return;
-    const widths = (selector: string) => [...copy.querySelectorAll<HTMLElement>(selector)].map((el) => el.offsetWidth);
+    // 1% over, since a chip's border keeps its width as the text steps down: a line a pixel too long cuts its short names.
+    const widths = (selector: string) => [...copy.querySelectorAll<HTMLElement>(selector)].map((el) => el.offsetWidth * 1.01);
     // The text steps down from the headline size to the body size before anything folds (5.5).
     const root = getComputedStyle(document.documentElement);
     const shrink = parseFloat(root.getPropertyValue('--text-md')) / parseFloat(root.getPropertyValue('--text-headline')) || 1;
     const decide = () => {
       const [fixed = 0] = widths('[data-m="fixed"]');
       const [more = 0] = widths('[data-m="more"]');
-      // A chip's border keeps its width as the text steps down: without a pixel each, the line would cut short names.
-      setLayout(fold(box.clientWidth - copy.querySelectorAll('.chip').length, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more, shrink));
+      setLayout(fold(box.clientWidth, fixed, widths('[data-m="flat"]'), widths('[data-m="group"]'), more, shrink));
     };
     decide();
     const observer = new ResizeObserver(decide);
