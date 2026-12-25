@@ -9,7 +9,7 @@ import pandas as pd
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
 from .io import cell
-from .regression.wald import scaled
+from .regression.wald import FAR, scaled
 
 
 def summarize(
@@ -21,7 +21,8 @@ def summarize(
         numbers(frame, name)
     values = frame[correlate].astype(float).to_numpy()
     matrix = pd.DataFrame(values).corr().to_numpy(copy=True)
-    for i in np.flatnonzero(scaled(values)[1]):
+    # Any number far from 1, not only a column's largest: the rows a pair shares can leave that one out.
+    for i in np.flatnonzero((np.abs(np.frexp(values)[1]) > FAR).any(axis=0)):
         for j in range(len(correlate)):
             both = values[~np.isnan(values[:, [i, j]]).any(axis=1)][:, [i, j]]
             matrix[i, j] = matrix[j, i] = pd.DataFrame(scaled(both)[0]).corr().iloc[0, 1]

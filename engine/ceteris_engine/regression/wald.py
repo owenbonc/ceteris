@@ -249,10 +249,10 @@ def stated(values: np.ndarray, powers: np.ndarray) -> np.ndarray:
     return np.where((values != 0) & (np.abs(found) < np.finfo(float).tiny), np.nan, found)
 
 
-def raised(factor: float, means: dict[str, float], powers: dict[str, int]) -> float:
-    """factor times each mean to its power, undefined where no double holds that, though it holds every part's."""
-    parts, twos = np.frexp([factor, *(means[name] for name in powers)])
-    exponents = [1, *powers.values()]
+def raised(factors: list[float], means: dict[str, float], powers: dict[str, int]) -> float:
+    """The product of factors and of each mean to its power, undefined where no double holds that."""
+    parts, twos = np.frexp(np.array([*factors, *(means[name] for name in powers)], dtype=float))
+    exponents = [1] * len(factors) + [*powers.values()]
     return float(stated(np.prod(parts**exponents), int(twos @ exponents)))
 
 
@@ -452,8 +452,11 @@ def whole(column: list) -> list[int]:
 def exact_sum(values: list[float]) -> Fraction:
     # Each pass gives what is left, rounded once, so a few passes leave exactly nothing.
     parts = []
-    while left := fsum([*values, *parts]):
-        parts.append(-left)
+    try:
+        while left := fsum([*values, *parts]):
+            parts.append(-left)
+    except OverflowError:  # a sum no double holds; fractions take many times longer
+        return sum(map(Fraction, values), Fraction())
     return -sum(map(Fraction, parts), Fraction())
 
 

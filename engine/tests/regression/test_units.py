@@ -15,8 +15,9 @@ from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
-from ceteris_engine.regression.estimate import estimate
+from ceteris_engine.regression.estimate import estimate, mde_form
 from ceteris_engine.regression.refine import helper, restriction_test
+from ceteris_engine.terms import build_terms
 
 TESTS = ("reset", "breuschPagan", "white", "jarqueBera")
 SCRIPT_TESTS = dict(zip(TESTS, ("reset", "breusch_pagan", "white", "normality"), strict=True))
@@ -332,7 +333,7 @@ def test_a_turning_point_whose_squares_coefficient_no_double_holds_is_never_give
 def test_a_detectable_effect_at_the_means_is_the_same_in_any_units(script, name):
     """The mean of x and of z to their powers each leave a double's range, though what they multiply to doesn't."""
     x, z, error = np.random.default_rng(4).normal(size=(3, 80)) / 4 + np.array([[2], [3], [0]])
-    held = [("both", 2.0, {"x": 1, "z": 2})]
+    held = [("both", [2], {"x": 1, "z": 2})]
     found = []
     for power in (0, 560, -560):
         frame = pd.DataFrame(
@@ -348,6 +349,38 @@ def test_a_detectable_effect_at_the_means_is_the_same_in_any_units(script, name)
             result = script["estimate"](run, "x", "level", held)
         found.append(np.ldexp(result["mde"]["value"], power))
         assert found[-1] == pytest.approx(found[0], rel=1e-9), power
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("power", [2, 3])
+@pytest.mark.parametrize("unit", [1e-110, 1e-160, 1e-200, 1e110, 1e200, 10**20])
+def test_a_detectable_effect_is_the_same_whatever_factor_rescales_a_power_of_its_variable(script, name, power, unit):
+    x, error = np.random.default_rng(4).normal(size=(2, 80)) + np.array([[3], [0]])
+    found = []
+    for factor in (1.0, unit):
+        rescale = {"id": "r", "name": "near", "kind": "rescale", "inputs": ["x"], "params": {"factor": factor}}
+        raised = {"id": "p", "name": "power", "kind": "power", "inputs": ["near"], "params": {"power": power}}
+        recipes, model = [rescale, raised], spec(["x", "power"], "HC1")
+        frame, _ = build_terms(pd.DataFrame({"x": x / factor, "y": x + x**power + error}), recipes)
+        if name == "engine":
+            result = estimate(frame, model, focus="x", small_sample=False, recipes=recipes, columns={})
+        else:
+            _, held = mde_form(model, "x", recipes=recipes, columns={})
+            run = script["fit"](frame, "y", ["x", "power"], "HC1", small_sample=False)
+            result = script["estimate"](run, "x", "level", [tuple(h) for h in held])
+        found.append(result["mde"]["value"] / factor)
+    assert found[1] == pytest.approx(found[0], rel=1e-9)
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_whites_test_finds_nothing_to_explain_beside_outcomes_whose_sum_passes_a_doubles_range(script, name):
+    x = np.repeat([0.0, 1.0], 20)
+    y = np.tile([1, 1.1, 1.2, 1.35], 10)
+    said = []
+    for size in (1.0, 1e307, 1.2e308):
+        design = Design("", y * size, x[:, None], np.arange(40), np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        said.append(answer(name, "white", design, script)[1])
+    assert said == [said[0]] * 3 and "fitted values are all the same" in said[0]
 
 
 def test_the_regressor_farthest_out_in_a_row_that_alone_fixes_its_slope_is_named_the_same_in_any_units():
