@@ -464,11 +464,13 @@ test('at a display scale of 150% a table in Check’s panel that fits its room s
   await openResult(await seed('scaled', 'HC1', 526, undefined, SETS));
   await step('Check').click();
   await detailed();
-  await size(1512, 945);
   await page.locator('.check-item').filter({ hasText: 'Influential' }).click({ timeout: 60_000 });
   await expect(page.locator('.check-peek .scroll-rows')).toHaveCount(1, { timeout: 60_000 });
-  const [[whole, cut] = []] = await rowsShown();
-  expect([whole, cut]).toEqual([await page.locator('.check-peek .scroll-rows tbody tr').count(), 0]);
+  const rows = await page.locator('.check-peek .scroll-rows tbody tr').count();
+  for (const height of [900, 945, 980]) {
+    await size(1512, height);
+    expect.soft(await rowsShown(), `at 1512 × ${String(height)}`).toEqual([[rows, 0]]);
+  }
 });
 
 test('several rows the engine refuses never squeeze Robustness’s table', async () => {
