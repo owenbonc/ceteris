@@ -1254,10 +1254,16 @@ describe('log first', () => {
     return { estimating, answer: () => { resolve(undefined); } };
   }
 
-  it.each(['estimate', 'builtFromFocus'])('an estimate whose project closed, with none open since, before the engine answered its %s says so and changes nothing (5.11)', async (waits) => {
+  it.each([
+    ['estimate', 'none'],
+    ['estimate', 'another'],
+    ['builtFromFocus', 'none'],
+    ['builtFromFocus', 'another'],
+  ])('an estimate whose project closed before the engine answered its %s, with %s open since, says so and changes nothing (5.11)', async (waits, since) => {
     const { estimating, answer } = await estimatingAt(waits);
     const { id } = session().project;
-    await store.actions.closeProject();
+    if (since === 'none') await store.actions.closeProject();
+    else await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
     answer();
     expect(await estimating).toBe('The project was closed before this finished, so nothing was changed.');
     expect(main.copies.get(id)?.project.runs).toEqual([]);

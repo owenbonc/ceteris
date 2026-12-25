@@ -49,17 +49,15 @@ const worded = (failures: Record<string, string>) => (error: unknown): string =>
 export const whyUnwritten = worded(WRITE_FAILURES);
 const whyUnread = worded(READ_FAILURES);
 
-/** Writes a file the user asked for elsewhere; a failure names it and says why. */
 export async function writeExport(file: string, data: Uint8Array | string): Promise<void> {
   await writeAtomic(file, data).catch((error: unknown) => {
     throw new Error(`Ceteris couldn’t write ${path.basename(file)}: ${whyUnwritten(error)}`, { cause: error });
   });
 }
 
-/** Reads a dataset's file; what: how a failure names it. */
-export const readDataset = (file: string, what: string): Promise<Buffer<ArrayBuffer>> =>
+export const readDataset = (file: string, named: string): Promise<Buffer<ArrayBuffer>> =>
   readFile(file).catch((error: unknown) => {
-    throw new Error(`Ceteris couldn’t read ${what}: ${whyUnread(error)}`, { cause: error });
+    throw new Error(`Ceteris couldn’t read ${named}: ${whyUnread(error)}`, { cause: error });
   });
 
 const queues = new Map<string, Promise<unknown>>();

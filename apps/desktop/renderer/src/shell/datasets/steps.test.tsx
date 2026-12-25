@@ -430,7 +430,6 @@ describe('Clean', () => {
     const line = await screen.findByTitle(/^\u2068الدخل\u2069 < 20 · /);
     expect(line.querySelector('bdi')?.textContent).toBe('الدخل');
     expect(line.getAttribute('title')?.replace(/[\u2068\u2069]/g, '')).toBe(line.textContent);
-    // Its controls' tooltips and accessible names keep the line's order too (section 10).
     const label = 'Filter: \u2068الدخل\u2069 < 20';
     expect(await expectIconButtonsTipped(screen.getByText('Pipeline').closest('section') ?? document.body)).toEqual(expect.arrayContaining([`Move ${label}`, label, `Delete ${label}`]));
   });

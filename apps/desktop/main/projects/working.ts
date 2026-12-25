@@ -74,16 +74,16 @@ export function workingCopies(userData: string) {
       if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
       return unread(error);
     });
-  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json')).catch(unread)) ?? '{"path":null}', 'where.json').path;
 
   /** A copy's content as bytes, its recipe with the id blanked. */
   const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
-    const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
+    const text = (await readText(file(projectId, 'log.jsonl')).catch(unread)) ?? '';
     const kept = whole(text);
-    parseJson(results, (await readText(file(projectId, 'results.json'))) ?? '{}', 'The working copy’s results.json');
+    parseJson(results, (await readText(file(projectId, 'results.json')).catch(unread)) ?? '{}', 'The working copy’s results.json');
     return { project: await project(projectId), path: await linked(projectId), log: parseLog(kept), kept: Buffer.byteLength(kept), cut: kept.length < text.length };
   };
 

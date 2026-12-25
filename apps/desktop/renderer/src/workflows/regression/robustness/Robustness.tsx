@@ -382,19 +382,20 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
   const domain: [number, number] = [Math.min(...ends), Math.max(...ends)];
   const hc3 = coefs.some((c) => c.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
-  const labels = [main, ...rows].map((row) => row.label);
+  const labels = [main, ...rows].map((row) => isolated(row.label, names));
   const line = (row: Row, kept: boolean | null | undefined) => {
+    const label = isolated(row.label, names);
     const isMain = row === main;
     const { coef, view } = row;
     const own = coef && !('unavailable' in coef) ? coef : null;
     const small = coef?.hc3 && !('unavailable' in coef.hc3) ? coef.hc3 : null;
     return (
       <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row" aria-label={isolated(row.label, names)}>
+        <th scope="row" aria-label={label}>
           <span className="rob-what">
             {isMain && <Icon name="lock" small />}
-            <span className="nm" title={isolated(row.label, names)}>
-              <Cut name={row.label} among={labels} />
+            <span className="nm" title={label}>
+              <Cut name={label} among={labels} />
             </span>
           </span>
         </th>

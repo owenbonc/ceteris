@@ -837,6 +837,14 @@ describe('a run whose project writes all failed (5.11)', () => {
     expect(after(null, { standard: true })).toEqual([]);
     expect(after('B', { standard: true })).toEqual([]);
     expect(after(null, { standard: false })).toEqual(['R']);
+
+    // One lost before it became a row was never one, whatever other rows the model has.
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4);
+    const { project } = story;
+    for (const [id, se] of [['Q', 'HC0'], ['R', 'HC2']] as const) story.apply(addRun(story.project, { run: run(id, ['educ'], { spec: spec(['educ'], { se }), parentId: 'A', createdAt: at(5) }), clean: [], terms: [], now: at(5), standard: true }));
+    story.promote('t1', 'Q', 6, true);
+    story.project = project;
+    expect(lost(story)).toEqual(['Q']);
   });
 
   it('whose estimand was lost with it is found under the one started in its place', () => {

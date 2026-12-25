@@ -313,12 +313,12 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
 
 function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
-  const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
+  const focuses = [...new Set(focus.filter((name) => name !== null))];
+  const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
   const names = [focusLabel, ...others.map(termLabel)];
-  const terms = [...focus.filter((name) => name !== null), ...others];
   const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
-      <th scope="row" className="nm" title={isolated(title, terms)} aria-label={isolated(title, terms)}>
+      <th scope="row" className="nm" title={title} aria-label={title}>
         {key === 'focus' ? <FocusName name={title} among={names} /> : <Cut name={title} among={names} />}
       </th>
       {runs.map((run, i) => (

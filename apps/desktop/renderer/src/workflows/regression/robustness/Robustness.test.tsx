@@ -106,7 +106,7 @@ describe('Robustness', () => {
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
 
-  test('two right-to-left names in what differs keep their order in the row’s tooltip and accessible name (section 10)', async () => {
+  test('two right-to-left names in what differs keep their order in the row, its tooltip and its accessible name (section 10)', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeClean(hash, () => [
       { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
@@ -118,6 +118,7 @@ describe('Robustness', () => {
     await kit.store.actions.promote(threadId, run.id, short.id);
     showRobustness(threadId);
     const row = await screen.findByTitle('Without \u2068خبرة\u2069, \u2068عمر\u2069');
+    expect(row.textContent).toBe(row.title);
     expect(row.closest('th')?.getAttribute('aria-label')).toBe(row.title);
   });
 

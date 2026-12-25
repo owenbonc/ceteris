@@ -529,9 +529,11 @@ describe('Helpers', () => {
     expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
   });
 
-  test('two right-to-left variables of interest compared keep their order in the row’s tooltip and accessible name', () => {
+  test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
     render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
-    expect(screen.getByTitle('\u2068خبرة\u2069 / \u2068عمر\u2069').getAttribute('aria-label')).toBe('\u2068خبرة\u2069 / \u2068عمر\u2069');
+    const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';
+    expect(screen.getByTitle(both).getAttribute('aria-label')).toBe(both);
+    expect(screen.getByTitle(both).textContent).toBe(both);
   });
 
   test('a right-to-left variable of interest read at a number keeps its order in the row’s tooltip and accessible name', () => {

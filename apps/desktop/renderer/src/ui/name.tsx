@@ -25,7 +25,6 @@ export const wordsWith = (text: string, names: readonly string[]): Words =>
     .sort((a, b) => b.length - a.length)
     .reduce<Words>((parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((rest, i) => (i === 0 ? [rest] : [{ name }, rest])) : [part])), [text]);
 
-/** The same as plain, of a sentence made as one string. */
 export const isolated = (text: string, names: readonly string[]): string => plain(wordsWith(text, names));
 
 /** A sentence made as one string, the right-to-left names in it isolated. */

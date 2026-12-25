@@ -575,6 +575,13 @@ describe('the words of a failed export or read (5.11)', () => {
     await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(`Ceteris couldn’t write returns.ctrs: ${said}. Your work is safe`);
   });
 
+  it.each(['log.jsonl', 'results.json', 'where.json'])('a save whose project’s own %s can’t be read says so in the app’s words', async (part) => {
+    await started();
+    vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (target === path.join(userData, 'working', 'p1', part) ? Promise.reject(systems('EACCES')) : fs.readFile(target, ...rest))) as typeof readFile);
+    saveTo(path.join(dir, 'returns.ctrs'));
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(new Error(UNCHECKED));
+  });
+
   it.each(['recipe.json', 'log.jsonl'])('a package whose project’s own %s can’t be read say so, not that it can’t be written', async (part) => {
     await started();
     vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (target === path.join(userData, 'working', 'p1', part) ? Promise.reject(systems('EACCES')) : fs.readFile(target, ...rest))) as typeof readFile);
@@ -1580,9 +1587,9 @@ describe('closing and quitting', () => {
     expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ project, log: entries });
   });
 
-  it('never lists a new project whose dataset couldn’t be written, even when its folder can’t go (5.11)', async () => {
+  it.each([`data/${hash}/wage1.csv`, 'log.jsonl'])('never lists a new project whose %s couldn’t be written, even when its folder can’t go (5.11)', async (part) => {
     const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
-    writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    writesFail(path.join(userData, 'working', 'p1', ...part.split('/')));
     vi.mocked(rm).mockImplementation((target, options) => (String(target).endsWith('.tmp') ? fs.rm(target, options) : Promise.reject(new Error('busy'))));
     await expect(invoke('project:create', { project, groupId: null, entries: [], data: { hash, name: 'wage1.csv', bytes: csv } })).rejects.toThrow(/^the disk is full$/);
     vi.mocked(rm).mockImplementation(fs.rm);
