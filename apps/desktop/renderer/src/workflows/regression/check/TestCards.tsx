@@ -286,48 +286,50 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
     <>
       <Lead card="mlr5" tests={tests} view={view} />
       {precision === 'full' && <ExpandedReadings card="mlr5" tests={tests} />}
-      <div className="duo check-mlr5">
-        <div className="stack">
-          <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
-          <p className="small">
-            No test picks the SE type <InfoLink entry="se" />
-          </p>
-        </div>
-        <section className="check-sec shrink">
-          <h3 className="check-lab">Standard errors</h3>
-          <RowScroll>
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Term</Th>
-                  {columns.map(({ se }) => (
-                    <Th key={se} num>
-                      {se === 'classical' ? 'Classical' : se}
-                    </Th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {view.coefs.map((c) => (
-                  <tr key={c.term}>
-                    <Td>{termLabel(c.term)}</Td>
-                    {columns.map(({ se, of }) => {
-                      const value = of(c);
-                      return (
-                        <Td key={se} num>
-                          {value !== undefined && seCell(value, f.value)}
-                        </Td>
-                      );
-                    })}
+      <div className="check-tables">
+        <div className="duo check-mlr5">
+          <div className="stack">
+            <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
+            <p className="small">
+              No test picks the SE type <InfoLink entry="se" />
+            </p>
+          </div>
+          <section className="check-sec shrink">
+            <h3 className="check-lab">Standard errors</h3>
+            <RowScroll>
+              <Table>
+                <thead>
+                  <tr>
+                    <Th>Term</Th>
+                    {columns.map(({ se }) => (
+                      <Th key={se} num>
+                        {se === 'classical' ? 'Classical' : se}
+                      </Th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </Table>
-          </RowScroll>
-        </section>
+                </thead>
+                <tbody>
+                  {view.coefs.map((c) => (
+                    <tr key={c.term}>
+                      <Td>{termLabel(c.term)}</Td>
+                      {columns.map(({ se, of }) => {
+                        const value = of(c);
+                        return (
+                          <Td key={se} num>
+                            {value !== undefined && seCell(value, f.value)}
+                          </Td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </Table>
+            </RowScroll>
+          </section>
+        </div>
+        {/* Under both columns, so a long reason never takes the table's room. */}
+        <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
       </div>
-      {/* Under both columns, so a long reason never takes the table's room. */}
-      <NoSeReasons rows={view.coefs.map((c) => ({ name: termLabel(c.term), ses: columns.map(({ of }) => of(c)) }))} />
       {precision === 'display' && (
         <ResidualPlot
           diagnose={diagnose}
