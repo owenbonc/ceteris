@@ -13,6 +13,7 @@ import platform
 import re
 import sys
 import time
+import traceback
 from collections import OrderedDict
 from collections.abc import Callable
 from typing import Any, NamedTuple
@@ -78,9 +79,8 @@ def respond(text: str, data: Any = None) -> str:
     response = handle(request)
     try:
         return _dumps(response)
-    except (TypeError, ValueError) as error:
-        body = {"kind": "internal", "message": f"The engine produced a result it can't send ({error})."}
-        return _dumps({"id": response["id"], "ok": False, "error": body})
+    except Exception as error:
+        return _dumps(_fault(response["id"], error))
 
 
 def handle(request: Any) -> dict[str, Any]:
@@ -107,8 +107,14 @@ def handle(request: Any) -> dict[str, Any]:
     except EngineError as error:
         return {"id": request_id, "ok": False, "error": error.body()}
     except Exception as error:
-        message = f"The engine hit an unexpected error ({type(error).__name__}: {error})."
-        return {"id": request_id, "ok": False, "error": {"kind": "internal", "message": message}}
+        return _fault(request_id, error)
+
+
+def _fault(request_id: str, error: Exception) -> dict[str, Any]:
+    """An error the code didn't expect, for the app's console: its type and the code it came through, never its text,
+    which can quote a number rule 5 hides."""
+    fault = f"{type(error).__name__}\n{''.join(traceback.format_tb(error.__traceback__))}"
+    return {"id": request_id, "ok": False, "error": {"kind": "internal", "fault": fault}}
 
 
 def _non_finite(value: Any) -> str | None:

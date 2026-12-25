@@ -12,6 +12,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
+from ceteris_engine.regression import wald
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
@@ -129,8 +130,8 @@ def region_dummies(rows: int = 200, seed: int = 0) -> pd.DataFrame:
 
 ADDS = "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
 NEITHER = (
-    f"{ADDS}neither adds anything new, within rounding, which happens when the fitted values take too few different "
-    "values, as in a model of one category's dummies. That isn't a fault in the model."
+    f"{ADDS}neither adds anything new, as when the fitted values take too few different values because the model has "
+    "only one category's dummies. That isn't a fault in the model."
 )
 
 
@@ -157,14 +158,26 @@ def test_reset_of_a_model_whose_fitted_values_are_all_the_same_says_its_powers_a
     assert refusal(frame, ["x"]) == NEITHER
 
 
+def test_powers_the_rows_leave_no_room_for_are_never_judged_again_with_the_fits_rounding_taken_out(monkeypatch):
+    """A raw year and its square over three years take three rows, as many as the model has columns. Taking the
+    rounding out costs seconds on a million rows and can't change what the rows say."""
+    rng, judged = np.random.default_rng(1), []
+    year = np.arange(90) % 3 + 2010.0
+    frame = pd.DataFrame({"year": year, "year2": year**2, "y": year + rng.normal(size=90)})
+    clear_powers = wald.clear_powers
+    monkeypatch.setattr(wald, "clear_powers", lambda *given: judged.append(given) or clear_powers(*given))
+    assert refusal(frame, ["year", "year2"]) == NEITHER
+    assert len(judged) == 1 and judged[0][0].drift > wald.LEFT * np.finfo(float).eps
+
+
 def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():
     """x takes three values, so a square of the fitted values fits any curve through them and a cube adds nothing."""
     rng = np.random.default_rng(1)
     x = np.arange(90) % 3.0
     frame = pd.DataFrame({"x": x, "y": x**2 + rng.normal(size=90)})
     assert refusal(frame, ["x"]) == (
-        f"{ADDS}only one of them adds anything new, within rounding, which happens when the fitted values take too few "
-        "different values for both, as when the only regressor takes three values. That isn't a fault in the model."
+        f"{ADDS}only one of them adds anything new, as when the fitted values take too few different values for both "
+        "because the only regressor takes three. That isn't a fault in the model."
     )
 
 
@@ -282,22 +295,20 @@ def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
     close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
 
 
-def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+def test_white_is_left_out_as_unsure_when_the_fitted_values_are_all_the_same_but_for_a_doubles_last_digit():
+    """0.1 and 0.7 have the mean of 0.2 and 0.6 in decimals and not as doubles, and the fit can't tell which it sees."""
     frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
     with pytest.raises(EngineError) as raised:
         diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
     assert raised.value.kind == "no-test"
-    assert raised.value.message == (
-        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
-        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
-    )
+    assert "rounding leaves it unsure how much the fitted values vary, if at all" in raised.value.message
 
 
-def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
+def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_unsure():
     x = np.column_stack([np.ones(40), np.arange(40.0)])
     y = np.tile([0.1, 0.7], 20)
     fit = ols(y, x, "classical", None)._replace(effects=np.zeros(2))
-    assert white_regressors(fit, y)[1] and with_powers(fit, y)[1] == NEITHER
+    assert ["unsure" in (why or "") for why in (white_regressors(fit, y)[1], with_powers(fit, y)[1])] == [True, True]
 
 
 def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
@@ -445,47 +456,71 @@ def exact_but_for(*rows: int, n: int = 12) -> tuple[pd.DataFrame, dict]:
     return pd.DataFrame({"y": y, "x": x}), {"outcome": "y", "regressors": ["x"], "se": "HC1"}
 
 
-NEEDS = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
+NEEDS = "A studentized residual is the row's residual in standard deviations estimated without that row. "
 
 
-def no_influence(frame: pd.DataFrame, model: dict) -> str:
-    with pytest.raises(EngineError) as raised:
-        diagnose(frame, model)
-    assert raised.value.kind == "no-test"
-    return raised.value.message
+def no_studentized(frame: pd.DataFrame, model: dict) -> tuple[str, list[int]]:
+    """Why some rows are given no studentized residual, and which. Check's other numbers are native statsmodels'."""
+    result = diagnose(frame, model)
+    fit = native(frame, model["outcome"], model["regressors"], "classical")
+    influence = fit.get_influence()
+    close(result["leverage"], influence.hat_matrix_diag.tolist())
+    # Native statsmodels leaves rounding where a row is fitted exactly.
+    assert result["cooks"] == pytest.approx(influence.cooks_distance[0].tolist(), rel=1e-8, abs=1e-12)
+    assert result["influential"]["rows"] == frame.index[influence.cooks_distance[0] > 4 / len(frame)].tolist()
+    exog = fit.model.exog
+    close([v["value"] for v in result["vif"]], [variance_inflation_factor(exog, i) for i in range(1, exog.shape[1])])
+    qq = ProbPlot(influence.resid_studentized_internal)
+    plotted = {
+        "fitted": fit.fittedvalues,
+        "residuals": fit.resid,
+        "skewness": stats.skew(fit.resid),
+        "kurtosis": stats.kurtosis(fit.resid, fisher=False),
+    }
+    for name, value in plotted.items():
+        assert result[name] == pytest.approx(np.asarray(value).tolist(), rel=1e-8, abs=1e-12), name
+    for name, value in (("theoretical", qq.theoretical_quantiles), ("sample", qq.sample_quantiles)):
+        assert result["qq"][name] == pytest.approx(value.tolist(), rel=1e-8, abs=1e-12), name
+    none = [row for row, value in zip(result["rows"], result["studentized"], strict=True) if value is None]
+    return result["noStudentized"], none
 
 
-def test_a_row_without_which_the_model_fits_exactly_is_refused_by_the_number_the_app_gives_it():
+def test_a_row_without_which_the_model_fits_exactly_has_no_studentized_residual_and_check_keeps_the_rest():
     frame, model = exact_but_for(7)
     reason = (
         f"{NEEDS}Without {{}} the model fits every other row exactly, within rounding, so there is no such standard "
         "deviation."
     )
-    assert no_influence(frame, model) == reason.format("row 8")
+    assert no_studentized(frame, model) == (reason.format("row 8"), [7])
     # A row keeps its number in the original file.
     frame.index = [*range(7), *range(1499, 1504)]
-    assert no_influence(frame, model) == reason.format("row 1,500")
+    assert no_studentized(frame, model) == (reason.format("row 1,500"), [1499])
     pair = frame.assign(pair=0.0)
     pair.iloc[[7, 9], 2] = 1.0
-    both = no_influence(pair, model | {"regressors": ["x", "pair"]})
-    assert both == reason.format("any one of rows 1,500 and 1,502")
+    both = no_studentized(pair, model | {"regressors": ["x", "pair"]})
+    assert both == (reason.format("any one of rows 1,500 and 1,502"), [1499, 1501])
 
 
 def test_a_row_without_which_rounding_hides_the_misfit_is_never_said_to_leave_an_exact_fit():
     frame, model = exact_but_for(7)
     frame["y"] += 1e-10 * np.random.default_rng(1).normal(size=len(frame))
-    assert no_influence(frame, model) == (
+    result = diagnose(frame, model)
+    assert result["noStudentized"] == (
         f"{NEEDS}Without row 8, rounding leaves it unsure how far the model is from fitting every other row exactly, "
         "so that standard deviation would be a guess."
     )
+    assert [value is None for value in result["studentized"]] == [row == 7 for row in range(12)]
 
 
-def test_with_one_degree_of_freedom_the_model_fits_exactly_without_any_row():
+def test_with_one_degree_of_freedom_no_row_has_a_studentized_residual_and_check_keeps_the_rest():
     rng = np.random.default_rng(3)
     frame = pd.DataFrame(rng.normal(size=(5, 3)), columns=["y", "a", "b"])
     model = {"outcome": "y", "regressors": ["a", "b"], "se": "classical"}
-    assert no_influence(frame[:4], model) == (
+    assert no_studentized(frame[:4], model) == (
         f"{NEEDS}The model has 3 coefficients and 4 rows, so without any one row it fits the others exactly, and there "
-        "is no such standard deviation."
+        "is no such standard deviation.",
+        [0, 1, 2, 3],
     )
-    assert np.isfinite(diagnose(frame, model)["studentized"]).all()
+    whole = diagnose(frame, model)
+    assert "noStudentized" not in whole
+    assert np.isfinite(whole["studentized"]).all()

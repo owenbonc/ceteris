@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
-import { EngineClient, type Restore, type WorkerLike } from './client';
+import { EngineClient, type EngineError, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
 import { largeFile } from './large-file.test-util';
 
@@ -43,7 +43,7 @@ beforeAll(async () => {
   bootMs = performance.now() - started;
 });
 
-const client = (restore: Restore) => new EngineClient({ restore, spawn: () => new InProcessWorker(engine) });
+const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
 
 /** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
@@ -626,6 +626,20 @@ describe('the engine in Pyodide', () => {
     expect(worst).toBeLessThan(1e-6);
   });
 
+  it('gives Check everything but the studentized residual of a row without which the model fits exactly, with the reason', async () => {
+    const engineClient = client(noRestore);
+    const lines = Array.from({ length: 12 }, (_, x) => `${String(2 + 3 * x + (x === 7 ? 5 : 0))},${String(x)}`);
+    const meta = await engineClient.request('loadDataset', { name: 'typo.csv', format: 'csv', bytes: new TextEncoder().encode(['y,x', ...lines].join('\n')) });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['x'], se: 'classical' as const };
+    const result = await engineClient.request('diagnose', { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec });
+    expect(result.studentized.map((value) => value === null)).toEqual(lines.map((_, x) => x === 7));
+    expect(result.noStudentized).toContain('Without row 8 the model fits every other row exactly, within rounding');
+    expect(result.vif).toEqual([{ term: 'x', value: 1, seFactor: 1 }]);
+    expect(result.influential.rows).toContain(7);
+    expect(result.cooks.every(Number.isFinite)).toBe(true);
+  });
+
   it('estimates a 0/1 outcome that never varies in two of four regions, its overall F left out with the reason, and refuses their joint test', async () => {
     const engineClient = client(noRestore);
     const lines = Array.from({ length: 200 }, (_, i) => `${String(i % 4 < 2 && i % 3 === 0 ? 1 : 0)},${[1, 2, 3].map((r) => String(i % 4 === r ? 1 : 0)).join(',')}`);
@@ -811,6 +825,55 @@ describe('the engine in Pyodide', () => {
       expect(records.at(-1)?.tests).toEqual([{ request: reset, result: { test: 'reset', unavailable: reason } }]);
       expect(await bridge.test(small, 'A', reset)).toEqual({ state: 'shown', test: 'reset', unavailable: reason, terms: [] });
     });
+  });
+
+  it('ends a hidden test in its own words when the engine hits a fault, is stopped or crashes, and never in Python’s, which can hold its number (rule 5, section 8)', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    let end: (worker: WorkerLike, answer: () => void) => void = () => undefined;
+    class EndingWorker extends InProcessWorker {
+      override postMessage(message: unknown): void {
+        const answer = () => { super.postMessage(message); };
+        if (requestEnvelope.parse(message).type === 'runTest') end(this, answer);
+        else answer();
+      }
+    }
+    const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new EndingWorker(engine) });
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const project = await ceoProject(engineClient, meta);
+    const looks = vi.fn(() => Promise.resolve());
+    const bridge = new Bridge({ engine: engineClient, appendLook: looks, record: () => Promise.resolve() });
+    await bridge.estimate(project, 'A');
+    const failure = () => bridge.test(project, 'A', { kind: 'joint', terms: ['sales', 'roe'] }).then(
+      (view) => view,
+      (error: unknown) => (error as EngineError).failure,
+    );
+
+    py.runPython(`
+from ceteris_engine.regression import refine
+answered = refine.restriction_test
+def broken(*args, **kwargs):
+    raise ValueError(f"no root near {answered(*args, **kwargs)}")
+refine.restriction_test = broken
+`);
+    try {
+      end = (_, answer) => { answer(); };
+      expect(await failure()).toEqual({ kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' });
+    } finally {
+      py.runPython('refine.restriction_test = answered');
+    }
+    const detail = JSON.stringify(logged.mock.calls);
+    expect(detail).toContain('ValueError');
+    expect(detail).toContain('in broken');
+    expect(detail).not.toMatch(/no root near|statistic|\d\.\d{3}/);
+
+    end = () => { engineClient.cancel(); };
+    expect(await failure()).toMatchObject({ kind: 'cancelled', message: expect.stringContaining('You stopped this before the engine answered.') as unknown });
+    end = (worker) => { worker.onerror?.({} as ErrorEvent); };
+    expect(await failure()).toMatchObject({ kind: 'internal', message: expect.stringContaining('The engine stopped before it could answer.') as unknown });
+    expect(looks).not.toHaveBeenCalled();
+
+    end = (_, answer) => { answer(); };
+    expect(await failure()).toEqual({ state: 'withheld', test: 'joint', terms: ['sales', 'roe'] });
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {

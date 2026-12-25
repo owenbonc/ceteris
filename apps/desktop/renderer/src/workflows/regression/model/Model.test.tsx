@@ -1086,8 +1086,9 @@ describe('Model', () => {
     expect(screen.getByText(/Equation changed since Run 2 \(\+ tenure\)/)).toBeTruthy();
   });
 
-  test('a small-sample model under HC3 shows its HC3 columns once', async () => {
+  test('a small-sample model under HC3 shows its HC3 columns once, and its note promises no HC3 column beside it', async () => {
     n = 187;
+    explanations = 'detailed';
     show(await ready());
     await add('exper');
     await estimate();
@@ -1097,6 +1098,8 @@ describe('Model', () => {
     });
     const heads = screen.getAllByRole('columnheader').map((h) => h.textContent);
     expect(new Set(heads).size).toBe(heads.length);
+    expect(page()).toContain('HC3 standard errors stay valid');
+    expect(page()).not.toContain('an HC3 column joins');
   });
 
   test('Model shows the run on screen the store holds: after relocking an earlier run and unlocking, that run', async () => {

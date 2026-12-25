@@ -66,7 +66,7 @@ function AboutPage() {
     engine.state === 'ready'
       ? `Python ${engine.versions.python}, pandas ${engine.versions.pandas}, statsmodels ${engine.versions.statsmodels}`
       : engine.state === 'failed'
-        ? `Couldn't start: ${engine.message}`
+        ? 'Couldn’t start'
         : null;
   return <About version={version} engine={running} update={<UpdateLine />} />;
 }

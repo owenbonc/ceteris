@@ -1,5 +1,5 @@
-// The engine's module worker: boots Pyodide from app://ceteris/pyodide/ and answers each request with one JSON response.
-import { requestEnvelope, type EngineErrorBody, type RequestEnvelope } from '@ceteris/contracts/engine';
+// The engine's module worker: boots Pyodide from app://ceteris/pyodide/ and answers each request with one JSON response, or fails as a whole (section 8).
+import { requestEnvelope, type RequestEnvelope } from '@ceteris/contracts/engine';
 import type * as Pyodide from 'pyodide';
 import { bootEngine } from './host';
 
@@ -9,21 +9,18 @@ const engine = (async () => {
   const { loadPyodide } = (await import(/* @vite-ignore */ `${indexURL}pyodide.mjs`)) as typeof Pyodide;
   return bootEngine(await loadPyodide({ indexURL }));
 })();
-// A failed boot is reported to each request as it arrives.
-engine.catch(() => undefined);
-
-const fail = (id: string, error: EngineErrorBody) => JSON.stringify({ id, ok: false, error });
+// The engine answers its own errors, so any other failure (a start that failed, Pyodide crashing) leaves one that can't
+// be trusted with another request: the client hears of it as the worker's error event and replaces the worker.
+self.onunhandledrejection = ({ reason }) => {
+  self.reportError(reason);
+};
 
 async function answer(envelope: RequestEnvelope) {
-  try {
-    self.postMessage(await (await engine).handle(envelope));
-  } catch (error) {
-    self.postMessage(fail(envelope.id, { kind: 'internal', message: `The engine couldn't answer: ${String(error)}` }));
-  }
+  self.postMessage(await (await engine).handle(envelope));
 }
 
 self.onmessage = ({ data }) => {
   const envelope = requestEnvelope.safeParse(data);
   if (envelope.success) void answer(envelope.data);
-  else self.postMessage(fail('', { kind: 'bad-request', message: 'The engine got a message that is not a request.' }));
+  else throw new Error('The engine got a message that is not a request.');
 };

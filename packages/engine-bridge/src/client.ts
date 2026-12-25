@@ -1,5 +1,5 @@
 // The typed request/response client: ids matched to responses, every response parsed with the contracts,
-// cancel by restarting the worker, and a lost dataset or pipeline re-sent from the project once.
+// a worker that died or was stopped replaced (section 8), and a lost dataset or pipeline re-sent from the project once.
 import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
 import {
   requests,
@@ -28,8 +28,8 @@ export type Restore = {
   pipeline(key: FrameKey): Promise<{ clean: CleanBlock[]; terms: TermRecipe[] }>;
 };
 
-/** cancelled: the request was dropped by cancel(); every other kind comes from the engine. */
-export type EngineFailure = EngineErrorBody | { kind: 'cancelled'; message: string };
+/** cancelled: the user stopped it. internal: a fault of the engine's or the app's. Every other kind is the engine's own answer. */
+export type EngineFailure = Exclude<EngineErrorBody, { kind: 'internal' }> | { kind: 'internal' | 'cancelled'; message: string };
 
 export class EngineError extends Error {
   readonly failure: EngineFailure;
@@ -40,6 +40,17 @@ export class EngineError extends Error {
   }
 }
 
+/** A fault of the app's: the user gets plain words, and the console the detail, which holds no value (rule 5). */
+function faulted(what: string, detail: string, message: string): EngineError {
+  console.error(what, detail);
+  return new EngineError({ kind: 'internal', message: `${message} The fault is in the app, not in your data, and your work is kept.` });
+}
+const broken = (what: string, { issues }: z.ZodError, message: string) => faulted(`${what} broke its contract:`, JSON.stringify(issues), message);
+const UNREAD = 'Ceteris couldn’t read the engine’s answer, so it shows none.';
+
+/** How long the engine may answer nothing before the user is offered Stop: no request ends by a clock (section 8). */
+const WAIT_MS = 10_000;
+
 type Pending = { settle: (response: ResponseEnvelope) => void; reject: (error: EngineError) => void };
 
 // Indexed by a generic request type, a mapped type keeps each schema tied to its own payload and result.
@@ -48,13 +59,18 @@ const schemas: { [T in RequestType]: { payload: z.ZodType<Payload<T>>; result: z
 export class EngineClient {
   readonly #spawn: () => WorkerLike;
   readonly #restore: Restore;
+  readonly #onWait: (waiting: boolean) => void;
   readonly #pending = new Map<string, Pending>();
   #worker: WorkerLike | null = null;
   #next = 0;
+  #timer: ReturnType<typeof setTimeout> | undefined;
+  #waiting = false;
 
-  constructor({ spawn, restore }: { spawn: () => WorkerLike; restore: Restore }) {
+  /** onWait: true once a request has waited WAIT_MS since the engine last answered, false once it answers or is replaced. */
+  constructor({ spawn, restore, onWait }: { spawn: () => WorkerLike; restore: Restore; onWait: (waiting: boolean) => void }) {
     this.#spawn = spawn;
     this.#restore = restore;
+    this.#onWait = onWait;
   }
 
   /** Starts the worker now, so the engine boots while the UI renders; a request starts it too. */
@@ -83,9 +99,12 @@ export class EngineClient {
     }
   }
 
-  /** A worker can't be interrupted mid-computation, so cancelling restarts it; every pending request fails as cancelled. */
+  /** The user's Stop: a worker can't be interrupted mid-computation, so it is replaced, and every waiting request fails. */
   cancel(): void {
-    this.#stop({ kind: 'cancelled', message: 'The calculation was cancelled.' });
+    // The answer can land just before the click does; the worker that gave it is fine.
+    if (this.#pending.size === 0) return;
+    this.#stop(new EngineError({ kind: 'cancelled', message: 'You stopped this before the engine answered. To run it again, ask again, or leave this step and come back: your work is kept.' }));
+    this.start();
   }
 
   async #resendDataset(hash: string): Promise<void> {
@@ -97,18 +116,22 @@ export class EngineClient {
   #send<T extends RequestType>(type: T, payload: Payload<T>): Promise<Result<T>> {
     const id = String(++this.#next);
     const schema = schemas[type].result;
-    const message = { id, type, payload: schemas[type].payload.parse(payload) };
+    const asked = schemas[type].payload.safeParse(payload);
+    if (!asked.success) return Promise.reject(broken(`A ${type} request`, asked.error, 'Ceteris couldn’t put this to the engine, so there is no answer.'));
+    const message = { id, type, payload: asked.data };
     return new Promise<Result<T>>((resolve, reject) => {
       const settle = (response: ResponseEnvelope) => {
         if (!response.ok) {
-          reject(new EngineError(response.error));
+          const { error } = response;
+          reject(error.kind === 'internal' ? faulted(`The engine failed on a ${type} request:`, error.fault, 'The engine couldn’t finish this, so there is no answer.') : new EngineError(error));
           return;
         }
         const result = schema.safeParse(response.result);
         if (result.success) resolve(result.data);
-        else reject(new EngineError({ kind: 'internal', message: `The engine's ${type} answer broke its contract: ${result.error.message}` }));
+        else reject(broken(`The engine's ${type} answer`, result.error, UNREAD));
       };
       this.#pending.set(id, { settle, reject });
+      if (this.#pending.size === 1) this.#restartWait();
       this.#ensureWorker().postMessage(message);
     });
   }
@@ -119,8 +142,9 @@ export class EngineClient {
     worker.onmessage = ({ data }) => {
       this.#receive(data);
     };
-    worker.onerror = ({ message }) => {
-      this.#stop({ kind: 'internal', message: `The engine stopped: ${message}` });
+    // The browser has already put what went wrong in the console.
+    worker.onerror = () => {
+      this.#stop(new EngineError({ kind: 'internal', message: 'The engine stopped before it could answer. Try again, or leave this step and come back: it starts afresh, and your work is kept.' }));
     };
     this.#worker = worker;
     return worker;
@@ -129,21 +153,39 @@ export class EngineClient {
   #receive(data: unknown): void {
     const response = responseEnvelope.safeParse(typeof data === 'string' ? parseJson(data) : null);
     if (!response.success) {
-      this.#stop({ kind: 'internal', message: "The engine sent a message the app can't read." });
+      this.#stop(broken("The engine's message", response.error, UNREAD));
       return;
     }
     const pending = this.#pending.get(response.data.id);
     if (!pending) return;
     this.#pending.delete(response.data.id);
+    this.#restartWait();
     pending.settle(response.data);
   }
 
-  #stop(failure: EngineFailure): void {
-    this.#worker?.terminate();
-    this.#worker = null;
+  #restartWait(): void {
+    clearTimeout(this.#timer);
+    this.#wait(false);
+    if (this.#pending.size > 0) this.#timer = setTimeout(() => { this.#wait(true); }, WAIT_MS);
+  }
+
+  #wait(waiting: boolean): void {
+    if (waiting === this.#waiting) return;
+    this.#waiting = waiting;
+    this.#onWait(waiting);
+  }
+
+  #stop(error: EngineError): void {
+    if (this.#worker) {
+      // What it sent before it ended can still arrive, and must not reach the worker that replaces it.
+      this.#worker.onmessage = this.#worker.onerror = null;
+      this.#worker.terminate();
+      this.#worker = null;
+    }
     const pending = [...this.#pending.values()];
     this.#pending.clear();
-    for (const { reject } of pending) reject(new EngineError(failure));
+    this.#restartWait();
+    for (const { reject } of pending) reject(error);
   }
 }
 

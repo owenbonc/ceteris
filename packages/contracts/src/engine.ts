@@ -113,8 +113,10 @@ export const diagnoseResult = z.strictObject({
   residuals: z.array(z.number()),
   leverage: z.array(z.number()),
   cooks: z.array(z.number()),
-  // Each row's residual in standard deviations, estimated without that row.
-  studentized: z.array(z.number()),
+  // Each row's residual in standard deviations, estimated without that row; null where that can't be stated (section 8).
+  studentized: z.array(z.number().nullable()),
+  // Why some rows have none.
+  noStudentized: z.string().optional(),
   // The rows whose Cook's distance is above the cut-off, 4/n (5.6).
   influential: z.strictObject({ cutoff: z.number(), rows: z.array(count) }),
   qq: z.strictObject({ theoretical: z.array(z.number()), sample: z.array(z.number()) }),
@@ -297,7 +299,7 @@ export type RequestType = keyof Requests;
 export type Payload<T extends RequestType> = z.infer<Requests[T]['payload']>;
 export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
 
-/** What the engine answers instead of a result: a kind the caller can branch on and a plain-English message. */
+/** What the engine answers instead of a result: a kind the caller can branch on and, but for its own faults, a plain-English message. */
 export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('bad-request'), message: name }),
   // The data can't give the test asked for under these SEs; the message says why. The bridge holds it as the test's result.
@@ -309,7 +311,8 @@ export const engineError = z.discriminatedUnion('kind', [
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),
-  z.strictObject({ kind: z.literal('internal'), message: name }),
+  // An error the engine's code didn't expect: where it happened, for the console only. The client writes the user's words (section 8).
+  z.strictObject({ kind: z.literal('internal'), fault: name }),
 ]);
 export type EngineErrorBody = z.infer<typeof engineError>;
 
