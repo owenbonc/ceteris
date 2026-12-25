@@ -105,8 +105,9 @@ export function workingCopies(userData: string) {
         },
       ),
 
-    async create(created: Project): Promise<void> {
+    async create(created: Project, data?: DataFile): Promise<void> {
       await mkdir(path.join(dir(created.id), 'data'), { recursive: true });
+      if (data) await this.addData(created.id, data);
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
@@ -209,7 +210,7 @@ export function workingCopies(userData: string) {
     },
 
     /** Keeps a dataset's bytes exactly as loaded, under data/<hash>/<its file name>. */
-    async addData(projectId: string, hash: string, name: string, bytes: Uint8Array): Promise<void> {
+    async addData(projectId: string, { hash, name, bytes }: DataFile): Promise<void> {
       const file = safeName(name);
       if (sha256(bytes) !== hash) throw new Error(`The bytes of ${name} don’t match its SHA-256 hash.`);
       if (await dataName(projectId, hash)) return;

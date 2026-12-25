@@ -494,12 +494,88 @@ describe('Robustness', () => {
     await waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); });
     step.unmount();
     showRobustness(threadId);
-    await waitFor(() => { expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical']); });
+    // The last line says a row is being added.
+    await waitFor(() => { expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', undefined]); });
     await settle();
     expect(adding()).toBeTruthy();
     resolve(undefined);
     await rowsIn(5);
     expect(asked.mock.calls.map(([, , spec]) => spec.excludeRows ?? spec.se)).toEqual(['classical', 'HC0', 'HC2', 'HC3', [7, 9]]);
+  });
+
+  test('back on the step while its rows are still being filled in, Retry waits for them before the influential points are found too (5.8)', async () => {
+    const { threadId } = await locked();
+    state.refuses = (spec) => spec.se === 'classical';
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    const step = showRobustness(threadId);
+    const retry = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' })?.disabled;
+    await waitFor(() => { expect(retry()).toBe(true); });
+    step.unmount();
+    const found = Promise.withResolvers<undefined>();
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      if (type === 'diagnose') await found.promise;
+      return request(type, payload);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(retry()).toBeDefined(); });
+    await settle();
+    expect(retry()).toBe(true);
+    expect(adding()).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => { expect(retry()).toBe(false); });
+    found.resolve(undefined);
+    await rowsIn(4);
+  });
+
+  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+
+  test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
+    await rowsIn(4);
+    expect(unadded()).toHaveLength(1);
+  });
+
+  test('a row the log can’t take the refusal of keeps its line, the others are filled in, and a notice says the report won’t name it', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    window.ceteris.invoke = ((channel: string, input: { entries: { type: string }[] }) =>
+      channel === 'project:appendLog' && input.entries.some((e) => e.type === 'rowRefused') ? Promise.reject(new Error('the disk is full')) : invoke(channel as 'project:appendLog', input as never)) as typeof invoke;
+    const Failure = () => <p data-testid="notice">{kit.store.useFailure()}</p>;
+    show(kit, `${threadId}/robustness`, <><Robustness threadId={threadId} /><Failure /></>);
+    const notice = () => screen.getByTestId('notice').textContent || null;
+    await rowsIn(4);
+    expect(refusals()).toEqual(['SE']);
+    expect(notice()).toEqual('Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full');
+    expect(unadded()).toEqual([]);
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
+    await rowsIn(5);
+    expect(notice()).toBeNull();
+  });
+
+  test('a refused row added from History as the same model with its terms in another order loses its line (5.8, 5.10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, { ...MAIN, se: 'HC2', regressors: [...MAIN.regressors].reverse() });
+    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    state.logs = () => { throw new Error('disk full'); };
+    showRobustness(threadId);
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: HC2' });
+    await waitFor(() => { expect(retry()).toBeTruthy(); });
+    await settle();
+    state.logs = () => undefined;
+    await pickEarlier();
+    await waitFor(() => { expect(rowNames()).toContain('SE: HC2'); });
+    await settle();
+    expect(retry()).toBeNull();
   });
 
   test('a row asked for while the others are being filled in is added after them', async () => {
@@ -602,6 +678,29 @@ describe('Robustness', () => {
     await reopen(closing);
     await filled(threadId, 5);
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
+  });
+
+  test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    window.ceteris.invoke = (async (channel: string, input: unknown) => {
+      if (channel === 'project:close') await promise;
+      return invoke(channel as 'project:close', input as never);
+    }) as typeof invoke;
+    const refusing = vi.spyOn(kit.store.actions, 'refuseRow');
+    const closing = kit.store.actions.closeProject();
+    showRobustness(threadId);
+    await waitFor(() => { expect(refusing).toHaveBeenCalledOnce(); });
+    const reopening = reopen(closing);
+    resolve(undefined);
+    await reopening;
+    await settle();
+    await expect(refusing.mock.results[0]?.value).rejects.toThrow('The project was closed before this finished');
+    expect(fail).not.toHaveBeenCalled();
+    expect(unadded()).toEqual([]);
   });
 
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {

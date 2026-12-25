@@ -3,7 +3,7 @@
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, refusedRows, renameLine, runName, sameSpec, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -13,6 +13,7 @@ import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
 import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { rowInputs, stillAsked } from '../../workflows/regression/robustness/alternatives';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -171,6 +172,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const coef = coefOf(row);
     return coef ? [{ coef, se: row.run.spec.se }] : [];
   });
+  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null);
+  const refused = inputs
+    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
+    : [];
   const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
@@ -273,6 +279,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
           {reasons}
         </>
       )}
+      {refused.map(({ spec, reason }, i) => (
+        <p key={i} className="small">
+          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: {reason}
+        </p>
+      ))}
     </section>
   );
 }
