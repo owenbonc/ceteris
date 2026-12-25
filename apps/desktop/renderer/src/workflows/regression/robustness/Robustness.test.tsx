@@ -479,7 +479,7 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     const { threadId, main } = await lockedOn('re');
     const before = structuredClone(state.written?.runs.find((r) => r.id === main));
     const view = await filled(threadId, 3);
-    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Without tenure; Estimator: fixed effects', 'Estimator: pooled OLS']);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: fixed effects; Without tenure', 'Estimator: pooled OLS']);
     expect(promotions().map((e) => e.standard)).toEqual([true, true, true]);
     const rows = state.written?.runs.filter((r) => r.id !== main);
     expect(rows?.map((r) => [r.spec.estimator, r.spec.se])).toEqual([
@@ -519,7 +519,7 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     expect(promotions()).toEqual([]);
     held.resolve(undefined);
     await rowsIn(3);
-    expect(rowNames()).toContain('Without tenure; Estimator: fixed effects');
+    expect(rowNames()).toContain('Estimator: fixed effects; Without tenure');
     expect(document.querySelector('.rob-refused')).toBeNull();
   });
 
@@ -545,6 +545,11 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     state.influential = [];
     await filled(threadId, 2);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
+    // Its Check has no Bad controls card to send anyone to.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
+    const debatable = await screen.findByRole('menuitem', { name: /^With and without a debatable control/ });
+    expect(debatable.getAttribute('aria-disabled')).toBe('true');
+    expect(debatable.textContent).toContain('mark one on Check while the model is OLS');
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
   });
 });

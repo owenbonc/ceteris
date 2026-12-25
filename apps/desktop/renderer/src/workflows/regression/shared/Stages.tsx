@@ -6,7 +6,7 @@ import { ExpandButton, Panel } from '../../../ui/card';
 import { formatCount } from '../../../ui/format';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { listed, oncePerSe, seName } from './hypothesis';
+import { oncePerSe, seName } from './hypothesis';
 import { CoefTable, formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -31,7 +31,6 @@ type Props = {
 
 const headed = (name: string, { f }: Stage) => ('stat' in f ? `${name} · F = ${formats().stat(f.stat)}` : name);
 
-/** A stage's table, the instruments first since they are what it is about. */
 function StageTable({ run, stage, instruments, classical, brief, precision }: Omit<Props, 'endogenous'> & { stage: Stage; precision?: Precision }) {
   const coefs = [...stage.coefs.filter((c) => instruments.includes(c.term)), ...stage.coefs.filter((c) => !instruments.includes(c.term))];
   return <CoefTable run={{ ...run, coefs: coefs.map((c) => ({ state: 'shown', ...c })) }} focus={null} classical={classical} brief={brief} precision={precision} />;
@@ -47,7 +46,7 @@ function StrengthTests({ run, first, endogenous, instruments, precision }: Omit<
       <p>
         <b>{instruments.length === 1 ? `Does the instrument move ${endogenous}?` : `Do the instruments move ${endogenous}?`}</b>{' '}
         <span className="muted">
-          {listed(instruments)}
+          {instruments.join(', ')}
           {instruments.length > 1 && ' together'}
         </span>
       </p>

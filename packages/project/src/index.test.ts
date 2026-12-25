@@ -1137,8 +1137,8 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(story.project.runs.map((r) => runName(story.project, r))).toEqual([
       'educ, exper',
       'Estimator: fixed effects',
-      '+ tenure; Estimator: random effects; SE: classical',
-      'Without educ; Estimator: pooled OLS',
+      'Estimator: random effects; + tenure; SE: classical',
+      'Estimator: pooled OLS; Without educ',
       'Unit: female; SE: clustered by female',
       'Renamed: married → person',
     ]);

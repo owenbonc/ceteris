@@ -43,10 +43,10 @@ type Engine = {
   request(type: 'fixedEffectsTerms', payload: { key: FrameKey; spec: ModelSpec; time: string | null }): Promise<FixedEffectsTerms>;
 };
 
-/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one. */
+/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one, and for 2SLS, which has no panel rows. */
 export async function askPanel(engine: Engine, key: FrameKey, main: ModelSpec, declared: Panel | null): Promise<PanelAnswer | undefined> {
   const panel = panelOf({ panel: declared, clean: [] }, main);
-  if (!panel) return undefined;
+  if (!panel || main.estimator.kind === '2sls') return undefined;
   const { unit, time } = panel;
   const spec: ModelSpec = { outcome: main.outcome, regressors: main.regressors, estimator: { kind: 'fe', unit }, se: 'cluster', clusterBy: unit };
   const refused = (error: unknown) => {

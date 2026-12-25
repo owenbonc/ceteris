@@ -412,7 +412,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.panel) && summaryRow('Estimator', (run) => estimatorLabel(run.estimator))}
+            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run) => estimatorLabel(run.estimator, runs.some((r) => r.panel) ? run.estimator : '2sls'))}
             {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}

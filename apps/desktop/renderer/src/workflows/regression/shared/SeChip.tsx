@@ -42,7 +42,7 @@ export function SeChip({
   columns: ClusterColumns;
   /** The unit of a fixed or random effects model, which takes only classical SEs or SEs clustered by it (P2.2). */
   unit?: string | null;
-  /** Whether the model is 2SLS, which takes HC1, classical or clustered SEs (P2.3). */
+  /** 2SLS takes only HC1, classical or clustered SEs (P2.3). */
   instruments?: boolean;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;

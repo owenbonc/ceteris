@@ -194,9 +194,10 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
         await expect(askPanel(failing(error), key, pooled, { unit: 'nr', time: null })).rejects.toBe(error);
     });
 
-    test('nothing for an OLS model on a dataset with no declared panel', async () => {
+    test('nothing for an OLS model on a dataset with no declared panel, nor for 2SLS on one, which has no panel rows', async () => {
       const { asked, engine: fake } = engine();
       expect(await askPanel(fake, key, main, null)).toBeUndefined();
+      expect(await askPanel(fake, key, { ...main, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }, { unit: 'nr', time: 'year' })).toBeUndefined();
       expect(asked).toEqual([]);
     });
   });

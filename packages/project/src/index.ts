@@ -706,11 +706,11 @@ export function runName(project: Project, run: Run): string {
   const gained = ivNow?.instruments.filter((name) => !ivThen?.instruments.includes(name)) ?? [];
   const lost = ivThen?.instruments.filter((name) => !ivNow?.instruments.includes(name)) ?? [];
   const changes = [
+    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, then.estimator.kind)}`,
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
-    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, then.estimator.kind)}`,
     ivNow !== null && ivThen !== null && ivNow.endogenous !== ivThen.endogenous && `Instruments for ${ivNow.endogenous}`,
     ivNow !== null && gained.length > 0 && `+ ${gained.length === 1 ? 'instrument' : 'instruments'}: ${gained.join(', ')}`,
     ivNow !== null && lost.length > 0 && `Without ${lost.length === 1 ? 'instrument' : 'instruments'}: ${lost.join(', ')}`,

@@ -350,6 +350,11 @@ describe('ResultsTable, several runs', () => {
     for (const number of ['43.21', '0.032', '0.312', '0.512', '65.43']) expect(document.querySelector('table')?.textContent).not.toContain(number);
   });
 
+  test('an OLS run beside a 2SLS one: a row says which is which', () => {
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
+    expect(cells(/^Estimator/)).toEqual(['OLS', '2SLS']);
+  });
+
   test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {
     table({ runs: [revealed('r1', 'schooling'), hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
     expect(cells(/^schooling \/ educ/)).toEqual(['0.432(0.005)', '(0.007)']);

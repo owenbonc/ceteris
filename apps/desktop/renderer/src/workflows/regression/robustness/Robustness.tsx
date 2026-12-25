@@ -205,9 +205,12 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     >
       <MenuItem
         icon="pin"
+        disabled={locked.spec.estimator.kind === '2sls'}
         hint={
           marked.length === 0
-            ? 'Mark one in the Bad controls card on Check'
+            ? locked.spec.estimator.kind === '2sls'
+              ? '2SLS has no Bad controls card: mark one on Check while the model is OLS'
+              : 'Mark one in the Bad controls card on Check'
             : `Marked in the Bad controls card: ${listed(marked.map((terms) => terms.join(', ')))}${kept.length > 0 ? `. ${listed(kept)} stays in: a term built from ${focus} uses it` : ''}`
         }
         onClick={() => {

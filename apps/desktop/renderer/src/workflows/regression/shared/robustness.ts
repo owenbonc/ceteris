@@ -44,5 +44,9 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
   };
 }
 
+/** A model in one line, as Result and the report head it. */
+export const equationLine = ({ outcome, regressors, estimator }: ModelSpec): string =>
+  `${outcome} on ${regressors.join(', ')}${estimator.kind === '2sls' ? ` · instruments: ${estimator.instruments.join(', ')}` : ''}`;
+
 /** A robustness row's label: what differs from the locked model (5.8). */
 export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });

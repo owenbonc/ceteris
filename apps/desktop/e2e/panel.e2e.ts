@@ -223,7 +223,7 @@ test('Robustness fills in the other estimators under a locked random effects mod
   await expect(page.locator('.result-headline')).toBeVisible({ timeout: 60_000 });
   await page.getByRole('button', { name: /Next: Robustness/ }).click();
   await expect(rowsUnder()).toHaveCount(4, { timeout: 120_000 });
-  await expect(rowsUnder().locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', /^Without educ, black, hisp, exper; Estimator: fixed effects$/, 'Estimator: pooled OLS']);
+  await expect(rowsUnder().locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', /^Estimator: fixed effects; Without educ, black, hisp, exper$/, 'Estimator: pooled OLS']);
   // Wooldridge's Table 14.2 on union: random effects 0.106, fixed effects 0.080, pooled OLS 0.182.
   for (const [i, estimate] of [[0, '0.106'], [1, '0.106'], [2, '0.080'], [3, '0.182']] as const) await expect(rowsUnder().nth(i)).toContainText(estimate);
   await expect(page.locator('.rob-refused')).toHaveCount(0);
