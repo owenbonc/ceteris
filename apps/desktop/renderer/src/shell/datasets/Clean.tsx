@@ -3,7 +3,7 @@
 // changes. A change after an estimand's first look says first that the report lists it as a sample change (rule 3).
 import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
 import { columnName, namesOnly } from '@ceteris/project';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../ui/card';
@@ -226,80 +226,56 @@ function Health({
       }
     >
       <ul className="cl-findings">
-        {found.map((finding) => (
-          <li key={findingKey(finding)} className={cx('cl-finding', findingKey(finding) === selected && 'cl-selected')}>
-            <Icon name={finding.kind === 'constant' ? 'info' : finding.handled ? 'check' : 'flag'} small />
-            {finding.kind === 'constant' ? (
-              <span className="cl-finding-text">{describe(finding, dataset.meta.rows, names)}</span>
-            ) : (
-              <button type="button" className="cl-finding-text cl-open" aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
-                {describe(finding, dataset.meta.rows, names)}
-              </button>
-            )}
-            {finding.kind === 'constant' ? (
-              <InfoLink entry="collinear" />
-            ) : finding.handled ? (
-              <span className="small muted cl-added">
-                <Icon name="check" small /> {KIND_NAMES[finding.block.kind]} added
-              </span>
-            ) : (
-              <Button icon="plus" className="cl-add" onClick={() => { onAdd(finding.block); }}>
-                {KIND_NAMES[finding.block.kind]}
-              </Button>
-            )}
-          </li>
-        ))}
+        {found.map((finding) => {
+          const { what, note } = describe(finding, dataset.meta.rows);
+          const text = (
+            <>
+              <b>{what.map((w, i) => (typeof w === 'string' ? w : <Name key={i} among={names}>{w.name}</Name>))}</b> · {note}
+            </>
+          );
+          return (
+            <li key={findingKey(finding)} className={cx('cl-finding', findingKey(finding) === selected && 'cl-selected')}>
+              <Icon name={finding.kind === 'constant' ? 'info' : finding.handled ? 'check' : 'flag'} small />
+              {finding.kind === 'constant' ? (
+                <span className="cl-finding-text">{text}</span>
+              ) : (
+                <button type="button" className="cl-finding-text cl-open" aria-label={`${plain(what)} · ${note}`} aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
+                  {text}
+                </button>
+              )}
+              {finding.kind === 'constant' ? (
+                <InfoLink entry="collinear" />
+              ) : finding.handled ? (
+                <span className="small muted cl-added">
+                  <Icon name="check" small /> {KIND_NAMES[finding.block.kind]} added
+                </span>
+              ) : (
+                <Button icon="plus" className="cl-add" onClick={() => { onAdd(finding.block); }}>
+                  {KIND_NAMES[finding.block.kind]}
+                </Button>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </Card>
   );
 }
 
-function describe(finding: Finding, rows: number, names: string[]): ReactNode {
+/** What was found, and a word on it. */
+function describe(finding: Finding, rows: number): { what: Words; note: string } {
+  const counted = (thing: string) => ('count' in finding ? `${formatCount(finding.count)} ${thing}${finding.count === 1 ? '' : 's'}` : '');
   switch (finding.kind) {
     case 'missing':
-      return (
-        <>
-          <b>
-            <Name among={names}>{finding.column}</Name>: {formatCount(finding.count)} missing value{finding.count === 1 ? '' : 's'}
-          </b>{' '}
-          · of {formatCount(rows)} rows
-        </>
-      );
+      return { what: [{ name: finding.column }, `: ${counted('missing value')}`], note: `of ${formatCount(rows)} rows` };
     case 'created':
-      return (
-        <>
-          <b>
-            <Name among={names}>{finding.column}</Name>: {formatCount(finding.count)} value{finding.count === 1 ? '' : 's'} made missing
-          </b>{' '}
-          · by Mark as missing
-        </>
-      );
+      return { what: [{ name: finding.column }, `: ${counted('value')} made missing`], note: 'by Mark as missing' };
     case 'code':
-      return (
-        <>
-          <b>
-            <Name among={names}>{finding.column}</Name>: {shown(finding.value)} on {formatCount(finding.count)} row{finding.count === 1 ? '' : 's'}
-          </b>{' '}
-          · likely a missing code
-        </>
-      );
+      return { what: [{ name: finding.column }, `: ${shown(finding.value)} on ${counted('row')}`], note: 'likely a missing code' };
     case 'duplicates':
-      return (
-        <>
-          <b>
-            {formatCount(finding.count)} duplicate row{finding.count === 1 ? '' : 's'}
-          </b>{' '}
-          · exact repeats
-        </>
-      );
+      return { what: [counted('duplicate row')], note: 'exact repeats' };
     case 'constant':
-      return (
-        <>
-          <b>
-            <Name among={names}>{finding.column}</Name> never varies
-          </b> · can’t enter a model
-        </>
-      );
+      return { what: [{ name: finding.column }, ' never varies'], note: 'can’t enter a model' };
   }
 }
 
