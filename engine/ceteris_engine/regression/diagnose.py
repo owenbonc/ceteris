@@ -12,7 +12,7 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import REFIT, corrected, lm_statistic, missed, ols, white_regressors, with_powers
+from .wald import CORRECT, REFIT, corrected, lm_statistic, ols, over, passes, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -150,14 +150,15 @@ class _Without(NamedTuple):
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
     others = np.delete(y, row)
     fit = ols(others, np.delete(x, row, axis=0), "classical", None)
-    own = solve_triangular(fit.triangle, x[row], trans="T")
-    own += solve_triangular(fit.triangle, missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    own = over(x[[row]], fit.triangle, solve_triangular(fit.triangle, x[[row]].T, trans="T").T, 1)[0]
     # Cook's distance divides by what the row's leverage leaves of 1, so it can be large while this is next to nothing.
     scaled = (y[row] - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
     # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
     # basis by up to 1e4 times what it does with every row.
-    fit, turn = corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
-    own = solve_triangular(turn, own, trans="T")
+    enough = CORRECT * min(abs(scaled), np.linalg.norm(fit.residuals))
+    fit = corrected(fit, others, passes(fit.condition, fit.length, enough))
+    if fit.turn is not None:
+        own = solve_triangular(fit.turn, own, trans="T")
     return _Without(
         gap=y[row] - fit.level - own @ fit.effects,
         spare=1 / (1 + own @ own),
