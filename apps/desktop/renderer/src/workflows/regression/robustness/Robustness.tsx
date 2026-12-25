@@ -38,26 +38,33 @@ type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | un
 type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
 const filling = new Map<string, Promise<void>>();
-/** The rows the engine refused, by locked run, with its reason: kept while the project is open, so none is retried unasked. */
+/** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
 const refused = new Map<string, { spec: ModelSpec; reason: string }[]>();
+/** Counts the projects closed, so rows still being filled in then go no further. */
+let closes = 0;
 onProjectClosed(() => {
+  closes++;
   refused.clear();
 });
 
 /**
- * Estimates and promotes each row in turn; one the engine refuses is kept with its reason and left out, with no run
- * and no look. The same rows asked for again while they are being filled in (a remount) wait on the same work.
+ * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. The same
+ * rows asked for again while they are being filled in (a remount) wait on the same work.
  */
 function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
-  const key = JSON.stringify([threadId, lockedId, rows]);
+  const opened = closes;
+  const key = JSON.stringify([opened, threadId, lockedId, rows]);
   const running =
     filling.get(key) ??
     (async () => {
       for (const { spec, standard } of rows) {
-        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined).catch((error: unknown) => {
+        try {
+          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        } catch (error) {
+          if (opened !== closes) return;
           refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason: plainMessage(error) }]);
-        });
-        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined).catch(actions.fail);
+        }
       }
     })().finally(() => filling.delete(key));
   filling.set(key, running);
@@ -243,7 +250,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             )}
             {refusals.map(({ spec, reason, label }) => (
               <p key={label} className="rob-refused small muted">
-                Couldn’t estimate {label}: {reason}{' '}
+                Couldn’t add {label}: {reason}{' '}
                 <Button
                   variant="quiet"
                   aria-label={`Retry ${label}`}

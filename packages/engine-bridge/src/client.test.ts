@@ -1,6 +1,6 @@
 import type { RequestEnvelope } from '@ceteris/contracts/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { EngineClient, EngineError, type Restore, type WorkerLike } from './client';
+import { EngineClient, EngineError, type Restore, type Waiting, type WorkerLike } from './client';
 
 const hash = (c: string) => c.repeat(64);
 const key = { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') };
@@ -41,7 +41,7 @@ const restoreNothing: Restore = {
 
 function client(answer: Answer | null, restore = restoreNothing) {
   const workers: FakeWorker[] = [];
-  const waits: boolean[] = [];
+  const waits: Waiting[] = [];
   const engine = new EngineClient({
     restore,
     onWait: (waiting) => waits.push(waiting),
@@ -248,17 +248,17 @@ describe('EngineClient', () => {
       vi.advanceTimersByTime(9_999);
       expect(waits).toEqual([]);
       vi.advanceTimersByTime(1);
-      expect(waits).toEqual([true]);
+      expect(waits).toEqual(['starting']);
       vi.advanceTimersByTime(3_600_000);
-      expect(waits).toEqual([true]);
+      expect(waits).toEqual(['starting']);
       expect(workers[0]?.terminated).toBe(false);
       const [request] = workers[0]?.held ?? [];
       if (!request) throw new Error('the request should be sent');
       workers[0]?.reply(ok(request, health));
       expect(await pending).toEqual(health);
-      expect(waits).toEqual([true, false]);
+      expect(waits).toEqual(['starting', false]);
       vi.advanceTimersByTime(60_000);
-      expect(waits).toEqual([true, false]);
+      expect(waits).toEqual(['starting', false]);
     });
 
     it('says nothing after an answer that came sooner', () => {
@@ -280,13 +280,33 @@ describe('EngineClient', () => {
       vi.advanceTimersByTime(6_000);
       void engine.request('healthCheck', { key });
       vi.advanceTimersByTime(4_000);
-      expect(waits).toEqual([true]);
+      expect(waits).toEqual(['starting']);
       const [first] = workers[0]?.held ?? [];
       if (!first) throw new Error('the request should be sent');
       workers[0]?.reply(ok(first, { versions, loadMs: 2900 }));
-      expect(waits).toEqual([true, false]);
+      expect(waits).toEqual(['starting', false]);
       vi.advanceTimersByTime(10_000);
-      expect(waits).toEqual([true, false, true]);
+      expect(waits).toEqual(['starting', false, 'working']);
+    });
+
+    it('says an engine that took another’s place is starting until it has started, then counts the 10 seconds afresh', () => {
+      vi.useFakeTimers();
+      const { engine, workers, waits } = client(null);
+      const started = { id: 'started', ok: true, result: null };
+      engine.request('healthCheck', { key }).catch(() => undefined);
+      workers[0]?.reply(started);
+      vi.advanceTimersByTime(10_000);
+      expect(waits).toEqual(['working']);
+      engine.cancel();
+      void engine.request('healthCheck', { key });
+      vi.advanceTimersByTime(10_000);
+      expect(waits).toEqual(['working', false, 'starting']);
+      workers[1]?.reply(started);
+      expect(waits).toEqual(['working', false, 'starting', false]);
+      vi.advanceTimersByTime(9_999);
+      expect(waits).toHaveLength(4);
+      vi.advanceTimersByTime(1);
+      expect(waits.at(-1)).toBe('working');
     });
 
     it('takes the word back when the user stops it or the worker dies', async () => {
@@ -296,13 +316,13 @@ describe('EngineClient', () => {
       vi.advanceTimersByTime(10_000);
       engine.cancel();
       await expect(stopped).rejects.toThrow();
-      expect(waits).toEqual([true, false]);
+      expect(waits).toEqual(['starting', false]);
       const died = engine.request('init', {});
       vi.advanceTimersByTime(10_000);
       workers[1]?.onerror?.({} as ErrorEvent);
       await expect(died).rejects.toThrow();
       vi.advanceTimersByTime(60_000);
-      expect(waits).toEqual([true, false, true, false]);
+      expect(waits).toEqual(['starting', false, 'starting', false]);
     });
   });
 

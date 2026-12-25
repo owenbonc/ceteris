@@ -835,21 +835,6 @@ export function lock(
   };
 }
 
-/**
- * Undoes the lock of runId made at lockedAt, whose result was never shown (rule 2), while it is still the estimand's last
- * lock-log entry: the lock log loses it and the lock goes back to the entry before, as locks() folds log.jsonl.
- */
-export function undoLock(project: Project, { threadId, runId, lockedAt, now }: { threadId: string; runId: string; lockedAt: string; now: string }): Change {
-  const { lockLog } = threadOf(project, threadId);
-  const last = lockLog.at(-1);
-  if (last?.runId !== runId || last.at !== lockedAt) return unchanged(project);
-  const kept = lockLog.slice(0, -1);
-  return {
-    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: kept.at(-1)?.runId ?? null, lockLog: kept })),
-    entries: [{ type: 'lockUndone', at: now, threadId, runId }],
-  };
-}
-
 /** The run's last lock in the estimand's lock log: when, with the cards left open and any reason; none for no run. */
 export const lastLock = (thread: Pick<Thread, 'lockLog'>, runId: string | null): Thread['lockLog'][number] | undefined =>
   runId === null ? undefined : thread.lockLog.findLast((entry) => entry.runId === runId);

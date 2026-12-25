@@ -27,8 +27,6 @@ const masked: ReadonlySet<RequestType> = new Set(['estimate', 'runTest', 'helper
 
 export type BridgeOptions = {
   engine: Pick<EngineClient, 'request' | 'cancel'>;
-  /** Appends the look to the working copy's log.jsonl and resolves once it is on disk. */
-  appendLook(entry: LookEntry): Promise<void>;
   /** Hands a run's full results to the project file, which is not blinded and keeps the tests recorded before (5.11). */
   record(runId: string, results: RunResults): Promise<void>;
   now?: () => string;
@@ -91,7 +89,6 @@ export class Bridge {
   readonly #held = new Map<string, Held>();
   // Runs whose look is logged, kept whole so a model differing only in SE type can show its estimates (rule 10).
   readonly #revealed = new Map<string, Run>();
-  readonly #revealing = new Map<string, Promise<void>>();
   // One fit in flight per run: a second caller waits for it, so a run is never fitted twice at once.
   readonly #holding = new Map<string, Promise<Held>>();
   // By frame key, hidden set and releases: a built frame's content never changes.
@@ -120,7 +117,6 @@ export class Bridge {
     this.#session++;
     this.#held.clear();
     this.#revealed.clear();
-    this.#revealing.clear();
     this.#holding.clear();
     const looked = new Set(log.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
     for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
@@ -200,29 +196,21 @@ export class Bridge {
     return this.#hidden(contextOf(project, runId), this.#session);
   }
 
-  /** The only way a hidden number reaches the UI: logs the run's first look, then returns its full view. */
-  async reveal(runId: string): Promise<RunView> {
+  /**
+   * The only way a hidden number reaches the UI. Whatever the view needs is asked of the engine first, so nothing can
+   * fail between the look and the view; log resolves once the run's first look is on disk.
+   */
+  async reveal(runId: string, log: (look: LookEntry) => Promise<void>): Promise<RunView> {
     const session = this.#session;
     const held = this.#held.get(runId);
     if (!held) throw new Error(`Run ${runId} must be estimated before it is revealed.`);
-    if (!this.#revealed.has(runId)) {
-      let logging = this.#revealing.get(runId);
-      if (!logging) {
-        const { run } = held.context;
-        logging = this.#options
-          .appendLook({ type: 'look', at: this.#now(), runId, threadId: run.threadId })
-          .then(() => {
-            if (session === this.#session) this.#revealed.set(runId, run);
-          })
-          .finally(() => {
-            if (session === this.#session) this.#revealing.delete(runId);
-          });
-        this.#revealing.set(runId, logging);
-      }
-      await logging;
-      this.#live(session);
-    }
-    return this.#view(held.context, held, session);
+    const { context, result } = held;
+    const { run } = context;
+    const hidden = await this.#hidden(context, session);
+    await log({ type: 'look', at: this.#now(), runId, threadId: run.threadId });
+    this.#live(session);
+    this.#revealed.set(runId, run);
+    return runView(run, this.#visibility(context), result, hidden);
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {

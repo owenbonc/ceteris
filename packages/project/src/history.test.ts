@@ -14,9 +14,7 @@ import {
   pickDataset,
   promote,
   sampleChanges,
-  threadLog,
   threadOf,
-  undoLock,
   unlock,
   type EstimandMarking,
 } from './index';
@@ -61,22 +59,6 @@ describe('the model label (5.10)', () => {
   it('switching straight from one locked model to another is the same as unlocking first', () => {
     const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7);
     expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 3 });
-  });
-
-  it('reads a lock that was undone as never made, whatever was locked before it (rule 2)', () => {
-    const undone = (story: Story, runId: string, minute: number) => {
-      story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now: at(minute), log: story.log }));
-      story.log.push({ type: 'lockUndone', at: at(minute), threadId: 't1', runId });
-      return story;
-    };
-    const chosen = () => threeRuns().lock('t1', 'A', 6).unlock('t1', 7).lock('t1', 'B', 8);
-    expect(modelLabel(undone(chosen(), 'C', 9).log, 't1')).toEqual(modelLabel(chosen().log, 't1'));
-    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6), 'B', 7).log, 't1')).toEqual({ kind: 'pre-specified' });
-    expect(modelLabel(undone(threeRuns().lock('t1', 'A', 6).unlock('t1', 7), 'B', 8).log, 't1')).toBeNull();
-    // An undo naming another run than the last lock's takes nothing back.
-    const story = chosen();
-    story.log.push({ type: 'lockUndone', at: at(9), threadId: 't1', runId: 'A' });
-    expect(threadLog(story.log, 't1').filter((e) => e.type === 'lock').map((e) => e.runId)).toEqual(['A', 'B']);
   });
 
   /** A locked, then the two standard rows the app makes for it. */
@@ -138,40 +120,24 @@ describe('the lock the log records (rule 2)', () => {
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  it('undoing a lock takes back that lock alone, never a later relock of the same run', () => {
-    const story = threeRuns().lock('t1', 'A', 6).lock('t1', 'B', 7).unlock('t1', 8).lock('t1', 'B', 9);
-    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(7), now: at(10) }));
-    expect(threadOf(story.project, 't1').lockedRunId).toBe('B');
-    expect(story.log.at(-1)?.type).toBe('lock');
-    story.apply(undoLock(story.project, { threadId: 't1', runId: 'B', lockedAt: at(9), now: at(11) }));
-    expect(threadOf(story.project, 't1')).toMatchObject({ lockedRunId: null, lockLog: [{ runId: 'A' }, { runId: 'B' }, { runId: null }] });
-    expect(locks(story.log, 't1')).toEqual(pick(threadOf(story.project, 't1')));
-  });
-
   const pick = ({ lockedRunId, lockLog }: { lockedRunId: string | null; lockLog: unknown[] }) => ({ lockedRunId, lockLog });
 
-  it('folds the log to the project’s lock and lock log under any order of locks, switches, unlocks, rows and late undos', () => {
+  it('folds the log to the project’s lock and lock log under any order of locks, switches, unlocks and rows', () => {
     for (let seed = 1; seed <= 400; seed++) {
       const next = random(seed);
       const choose = <T>(items: T[]): T | undefined => items[Math.floor(next() * items.length)];
       const story = threeRuns();
-      // Locks whose reveal is still pending, any of which may fail and be undone later, in any order.
-      const pending: { runId: string; lockedAt: string }[] = [];
       for (let step = 0; step < 30; step++) {
         const now = `2026-12-12T15:00:00.${String(step).padStart(3, '0')}Z`;
         const locked = threadOf(story.project, 't1').lockedRunId;
         const kind = next();
-        if (kind < 0.4) {
+        if (kind < 0.5) {
           const runId = choose(['A', 'B', 'C']) ?? 'A';
           story.apply(lock(story.project, { threadId: 't1', runId, openCards: [], now, log: story.log }));
-          if (story.log.at(-1)?.at === now) pending.push({ runId, lockedAt: now });
-        } else if (kind < 0.6) story.apply(unlock(story.project, { threadId: 't1', now }));
-        else if (kind < 0.7 && locked !== null) {
+        } else if (kind < 0.8) story.apply(unlock(story.project, { threadId: 't1', now }));
+        else if (locked !== null) {
           const runId = choose(['A', 'B', 'C'].filter((r) => r !== locked)) ?? 'A';
           story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now }));
-        } else if (pending.length > 0) {
-          const [undone] = pending.splice(Math.floor(next() * pending.length), 1);
-          if (undone) story.apply(undoLock(story.project, { threadId: 't1', ...undone, now }));
         }
         expect(locks(story.log, 't1'), `seed ${String(seed)}, step ${String(step)}`).toEqual(pick(threadOf(story.project, 't1')));
       }

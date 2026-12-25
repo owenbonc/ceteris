@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { Waiting } from '@ceteris/engine-bridge';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -14,11 +15,11 @@ vi.mock('./Settings', () => ({
 
 const bridge = vi.hoisted(() => {
   const init = Promise.withResolvers<unknown>();
-  return { init, onWait: (_: boolean): void => undefined, cancel: vi.fn(), request: vi.fn((type: string) => (type === 'init' ? init.promise : new Promise(() => undefined))) };
+  return { init, onWait: (_: Waiting): void => undefined, cancel: vi.fn(), request: vi.fn((type: string) => (type === 'init' ? init.promise : new Promise(() => undefined))) };
 });
 vi.mock('@ceteris/engine-bridge', async (original) => ({
   ...(await original<typeof import('@ceteris/engine-bridge')>()),
-  createBridge: (options: { onWait: (waiting: boolean) => void }) => Object.assign(bridge, { onWait: options.onWait }),
+  createBridge: (options: { onWait: (waiting: Waiting) => void }) => Object.assign(bridge, { onWait: options.onWait }),
 }));
 
 const menu: ((command: unknown) => void)[] = [];
@@ -66,14 +67,16 @@ test('a long wait for the engine shows a notice with Stop, over the step and ove
   render(<App />);
   engine.start();
   expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
-  act(() => { bridge.onWait(true); });
-  expect(screen.getByText(/The engine is still starting/)).toBeTruthy();
-  expect(screen.queryByText(/large dataset/)).toBeNull();
   await act(async () => {
     bridge.init.resolve({ versions: {}, loadMs: 1 });
     await Promise.resolve();
   });
+  act(() => { bridge.onWait('working'); });
   expect(screen.getByText(/hasn’t answered for 10 seconds/)).toBeTruthy();
+  // An engine that took the first one's place starts too, though the first was ready.
+  act(() => { bridge.onWait('starting'); });
+  expect(screen.getByText(/The engine is still starting/)).toBeTruthy();
+  expect(screen.queryByText(/large dataset/)).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
   expect(bridge.cancel).toHaveBeenCalledOnce();
 
