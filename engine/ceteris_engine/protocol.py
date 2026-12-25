@@ -313,8 +313,8 @@ def _same_estimator(a: dict[str, Any], b: dict[str, Any]) -> bool:
 
 def _run_test(p: dict[str, Any]) -> Any:
     test = _item(p.get("test"), "test", _TESTS)
-    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
-    kind = test["kind"]
+    spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
+    kind, read = test["kind"], {"recipes": held.recipes, "columns": columns}
     if kind == "hausman":
         if not _is_panel(spec):
             raise EngineError(
@@ -323,15 +323,15 @@ def _run_test(p: dict[str, Any]) -> Any:
             )
         return panel.hausman(held.frame, spec, time=test.get("time"))
     if kind != "nested" and _is_panel(spec):
-        return panel.run_test(held.frame, spec, test, smaller=None)
+        return panel.run_test(held.frame, spec, test, smaller=None, **read)
     if kind != "nested" and _is_iv(spec):
-        return iv.run_test(held.frame, spec, test, smaller=None)
+        return iv.run_test(held.frame, spec, test, smaller=None, **read)
     if kind in INSTRUMENT_TESTS:
         raise EngineError("bad-request", "This test is about a model's instruments, and this model has none.")
     if kind in DIAGNOSTICS:
         return diagnose.diagnostic_test(held.frame, spec, kind, small_sample=small_sample)
     if kind in RESTRICTIONS:
-        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample)
+        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample, **read)
     against = _object(test, "against")
     smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
     smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
@@ -341,9 +341,9 @@ def _run_test(p: dict[str, Any]) -> Any:
             "bad-request", "The runs use different estimators or instruments, so an F test can't compare them."
         )
     if _is_panel(spec):
-        return panel.run_test(held.frame, spec, test, smaller=smaller.frame)
+        return panel.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
     if _is_iv(spec):
-        return iv.run_test(held.frame, spec, test, smaller=smaller.frame)
+        return iv.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
     return refine.nested_test(
         held.frame,
         spec,
@@ -351,6 +351,7 @@ def _run_test(p: dict[str, Any]) -> Any:
         smaller_spec,
         against=_text(against, "runId"),
         small_sample=small_sample,
+        **read,
     )
 
 
@@ -657,8 +658,8 @@ def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
     if "clusterBy" in spec:
         _text(spec, "clusterBy")
     estimator = _item(spec.get("estimator"), "estimator", _ESTIMATORS)
-    if _is_panel(spec) and spec["se"] != "classical" and spec.get("clusterBy") != estimator["unit"]:
-        raise _bad("se", "classical or clustered by the estimator's unit for fixed and random effects")
+    if _is_panel(spec) and spec["se"] not in ("classical", "cluster"):
+        raise _bad("se", "classical or cluster for fixed and random effects")
     if _is_iv(spec):
         if spec["se"] not in ("classical", "HC1", "cluster"):
             raise _bad("se", "classical, HC1 or cluster for 2SLS")

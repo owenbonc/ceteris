@@ -20,7 +20,8 @@ from .clean import _OPS, BOOLS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
 from .export import _PANEL_ESTIMATORS, _comment, stored_name
 from .io import EXACT, iso_dates
-from .regression.panel import POSITIVE, SELF_FIT
+from .regression.panel import POSITIVE
+from .regression.wald import ALONE
 from .terms import built_columns
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}
@@ -278,7 +279,7 @@ program ceteris_transformed
         quietly regress `varlist' ceteris_one, noconstant
         predict double ceteris_leverage if e(sample), leverage
         egen double ceteris_fit = total(ceteris_leverage), by(ceteris_unit)
-        quietly levelsof ceteris_unit if ceteris_fit >= $self_fit, local(units)
+        quietly levelsof ceteris_unit if ceteris_fit >= $alone, local(units)
         foreach unit of local units {
             quietly regress `varlist' ceteris_one if ceteris_unit != `unit', noconstant
             local rank = e(rank)
@@ -543,7 +544,7 @@ def export_stata(project: Project) -> str:
     every run, in the order they were made."""
     title = _note(f"Ceteris do-file for the project {project['name']}.")
     patterns = {"infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "day": _DAY, "month": _MONTH}
-    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, positive=POSITIVE, self_fit=SELF_FIT, **patterns)]
+    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, positive=POSITIVE, alone=ALONE, **patterns)]
     threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
     built = None
@@ -561,6 +562,9 @@ def export_stata(project: Project) -> str:
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
         try:
+            spec, unit = run["spec"], run["spec"]["estimator"].get("unit")
+            if unit and spec["se"] == "cluster" and spec["clusterBy"] != unit:
+                raise _CannotWrite(f"its SEs are clustered by {spec['clusterBy']}, above {unit}.")
             if key != built:
                 clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))

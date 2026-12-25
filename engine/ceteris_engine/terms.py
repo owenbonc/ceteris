@@ -8,6 +8,7 @@ import pandas as pd
 from . import EngineError
 from .clean import column, meant, numbers
 from .contracts import TermRecipe
+from .regression.estimate import listed
 
 type Built = tuple[dict[str, pd.Series], list[str]]
 
@@ -117,11 +118,34 @@ def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
         columns[dummy["name"]] = hit.astype(float).where(known)
         if not hit.any():
             notes.append(f"{dummy['name']} matches no rows.")
-    unmatched = int((known & ~matched).sum())
-    if unmatched:
-        match, count = ("matches", "it counts") if unmatched == 1 else ("match", "they count")
-        notes.append(f"{_rows(unmatched)} {match} no group of {recipe['name']}, so {count} with the base group.")
+    unmatched = known & ~matched
+    marks = _marking(frame, frame.loc[unmatched, recipe["inputs"]])
+    marked = int(sum(marks.values()))
+    if marked:
+        match, them, count = ("matches", "it", "it counts") if marked == 1 else ("match", "them", "they count")
+        verb, those = ("marks", "that") if len(marks) == 1 else ("mark", "those")
+        notes.append(
+            f"{_rows(marked)} {match} no group of {recipe['name']}: {listed(list(marks))} {verb} {them}. Without "
+            f"{those} in the model {count} with the base group."
+        )
+    if rest := int(unmatched.sum()) - marked:
+        match, count = ("matches", "it counts") if rest == 1 else ("match", "they count")
+        notes.append(f"{_rows(rest)} {match} no group of {recipe['name']}, so {count} with the base group.")
     return columns, notes
+
+
+def _marking(frame: pd.DataFrame, rows: pd.DataFrame) -> dict[str, int]:
+    """The frame's 0/1 columns that are each 1 on every row of one of rows' groups and nowhere else, one a group, with
+    how many rows each marks."""
+    groups = rows.groupby(list(rows.columns), sort=False).ngroup()
+    sizes, found = groups.value_counts(), {}
+    for name in frame.columns if len(rows) else []:
+        ones = frame.index[frame[name].isin([1])]
+        if len(ones) and ones.isin(rows.index).all() and frame[name].dropna().isin([0, 1]).all():
+            group = groups[ones[0]]
+            if (groups[ones] == group).all() and len(ones) == sizes[group]:
+                found.setdefault(group, (name, len(ones)))
+    return dict(found.values())
 
 
 def _rescale(frame: pd.DataFrame, recipe: TermRecipe) -> Built:

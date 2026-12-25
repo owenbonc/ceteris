@@ -198,7 +198,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       const { kind } = spec.estimator;
       return {
         estimator: kind,
-        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0, unitShare: 0.4711 } }),
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, unitShare: 0.4711 } }),
         n,
         df: n - coefs.length,
         rowsLost: {},

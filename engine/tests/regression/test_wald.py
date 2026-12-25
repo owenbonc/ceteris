@@ -24,6 +24,7 @@ from exact import (
     panel_designs,
     still_designs,
 )
+from reference import PLAIN
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import panel
@@ -61,9 +62,9 @@ class Judged(NamedTuple):
 
     @property
     def few(self) -> bool:
-        """Whether the tested effects only some clusters' rows identify are as many as those clusters, or more."""
+        """Whether one cluster alone identifies a tested effect, or a few as many of them as they are, or more."""
         d = self.design
-        lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any() and len(d.restrictions) > 1
+        lone = d.family == "leverage" and self.spare < 1e-8 and d.restrictions[:, 1].any()
         return self.se == "cluster" and (d.few or bool(lone))
 
     @property
@@ -197,7 +198,7 @@ def together(request) -> Callable[..., float | str]:
 
     def typed(design: Design, se: str, places: int = 1) -> float | str:
         frame, regressors = framed(design)
-        names, cluster = ["const", *regressors], "firm" if se == "cluster" else None
+        names, cluster = ["const", *regressors], {"cluster": "firm"} if se == "cluster" else {}
         effects = design.family if design.keep is not None else None
         rows = [
             ([(name, float(w / places)) for name, w in zip(names, weights, strict=True) if w], float(value / places))
@@ -206,18 +207,20 @@ def together(request) -> Callable[..., float | str]:
         try:
             if script:
                 if effects:
-                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se)
+                    run = script["panel_fit"](frame, effects, "firm", "y", regressors, se, **cluster)
                 else:
-                    run = script["fit"](frame, "y", regressors, se, cluster=cluster)
+                    run = script["fit"](frame, "y", regressors, se, **cluster)
                 found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
                 return found.get("statistic", found.get("unavailable"))
-            spec = {"outcome": "y", "regressors": regressors, "se": se, "clusterBy": cluster}
+            spec = {"outcome": "y", "regressors": regressors, "se": se}
+            if cluster:
+                spec["clusterBy"] = "firm"
             test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
             asked = {"kind": "restrictions", "restrictions": test}
             if effects:
                 spec |= {"estimator": {"kind": effects, "unit": "firm"}}
-                return panel.run_test(frame, spec, asked, smaller=None)["statistic"]
-            return restriction_test(frame, spec, asked, small_sample=False)["statistic"]
+                return panel.run_test(frame, spec, asked, smaller=None, **PLAIN)["statistic"]
+            return restriction_test(frame, spec, asked, small_sample=False, **PLAIN)["statistic"]
         except EngineError as refused:
             return refused.message
         except Exception as error:

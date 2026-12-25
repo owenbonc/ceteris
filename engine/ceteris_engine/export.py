@@ -27,9 +27,21 @@ from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
-from .regression.estimate import COLLINEAR, LAST_DIGITS, collinear_sets, listed, mde_form, product_of, standardized
-from .regression.panel import SELF_FIT
+from .panel_data import periods_of
+from .regression.estimate import (
+    COLLINEAR,
+    LAST_DIGITS,
+    collinear_sets,
+    collinear_within,
+    independent,
+    listed,
+    mde_form,
+    product_of,
+    standardized,
+)
+from .regression.panel import between_units, within_ols
 from .regression.wald import (
+    ALONE,
     BLOCK_ROWS,
     CELLS,
     CORRECT,
@@ -37,13 +49,16 @@ from .regression.wald import (
     REFIT,
     TERMS,
     Ols,
+    between_ols,
     clear_powers,
     combined,
     corrected,
+    decided_by_one,
     exact_sum,
     exactly_added,
     in_blocks,
     lm_statistic,
+    lost_within,
     many_valued,
     mean,
     missed,
@@ -64,6 +79,7 @@ from .regression.wald import (
     too_few_clusters,
     two_stage,
     typed,
+    unit_averages,
     wald_f,
     white_regressors,
     whole,
@@ -72,6 +88,7 @@ from .regression.wald import (
 )
 
 _CONSTANTS = {
+    "ALONE": ALONE,
     "BLOCK_ROWS": BLOCK_ROWS,
     "CELLS": CELLS,
     "CORRECT": CORRECT,
@@ -79,14 +96,16 @@ _CONSTANTS = {
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
-_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "SELF_FIT": SELF_FIT}
+_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units, panel_ols, scored]
+_RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units]
+_RULE += [unit_averages, lost_within, between_ols, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
-_RULE += [sound, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued]
+_RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
+_RULE += [exact_sum, pivots, many_valued]
 _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
-_RULE += [collinear_sets, listed]
-_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
+_RULE += [collinear_sets, collinear_within, independent, listed, within_ols, between_units]
+_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
@@ -110,9 +129,10 @@ import json
 import platform
 import re
 import warnings
+from collections.abc import Callable
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
-from itertools import islice
+from itertools import islice, pairwise
 from math import fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
@@ -268,34 +288,6 @@ def changing(x, units):
     return [name for name, changes in x.groupby(units).nunique().gt(1).any().items() if changes]
 
 
-def centered(x):
-    """The columns less their means, but for the constant: a calendar year's level would hide its square and cube."""
-    return x - x.mean().where(x.columns != "const", 0)
-
-
-def lengths(x):
-    """The centered columns' lengths, each at least a small share of its level's."""
-    return np.maximum(*(np.linalg.norm(c, axis=0) for c in (centered(x), x * LAST_DIGITS / COLLINEAR)))
-
-
-def rounding(singular):
-    """The singular value of columns scaled by lengths that rounding alone could leave, over any number of rows."""
-    return max(singular[0], 1) * COLLINEAR
-
-
-def project(y, x, sizes):
-    """OLS's residual sum of squares and the rank of the columns x, which may be collinear. sizes: the columns'
-    lengths before any transform, which their rounding is judged against."""
-    left, singular, _ = np.linalg.svd(x.to_numpy() / np.where(sizes == 0, 1, sizes), full_matrices=False)
-    left = left[:, singular > rounding(singular)]
-    residuals = y.to_numpy() - left @ (left.T @ y.to_numpy())
-    return float(residuals @ residuals), left.shape[1]
-
-
-def transformed(x, units, keep):
-    return pd.DataFrame(within_units(x.to_numpy(), units, keep), x.index, x.columns)
-
-
 def coefficients(x, fit):
     return pd.Series(combined(fit, np.eye(x.shape[1]))[0], x.columns)
 
@@ -303,20 +295,19 @@ def coefficients(x, fit):
 def share_kept(run):
     """The share of its unit's average each row keeps, 1 less theta, which turns random effects' GLS into OLS."""
     row = run.row_variance
-    return np.sqrt(row / (row + np.bincount(run.groups) * run.unit_variance))[run.groups]
+    return np.sqrt(row / (row + np.bincount(run.units) * run.unit_variance))[run.units]
 
 
-def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
+def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exclude=()):
     """Fixed effects ("fe", the within estimator, Stata's xtreg, fe) or random effects ("re", GLS with the variance
-    components xtreg, re takes by default), on the rows that have every variable of the model and a unit."""
-    names = list(dict.fromkeys([outcome, *regressors, unit]))
+    components xtreg, re takes by default), on the rows that have every variable of the model, a unit and a
+    cluster."""
+    names = list(dict.fromkeys([outcome, *regressors, unit, *([cluster] if cluster else [])]))
     kept = frame.loc[~frame.index.isin(exclude), names]
     rows = kept.dropna()
     units = pd.factorize(rows[unit])[0]
     y, slopes = rows[outcome].astype(float), rows[regressors].astype(float)
-    n, count = len(y), int(units.max()) + 1
-    slopes_centered = centered(slopes)
-    ssr, rank = project(y - averages(y, units), slopes_centered - averages(slopes_centered, units), lengths(slopes))
+    within = within_ols(y, slopes, units)
     run = SimpleNamespace(
         estimator=estimator,
         frame=frame,
@@ -324,29 +315,28 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
         x=slopes if estimator == "fe" else sm.add_constant(slopes, has_constant="add"),
         se=se,
         unit=unit,
-        cluster=unit if se == "cluster" else None,
-        groups=units,
+        units=units,
+        cluster=cluster,
+        groups=pd.factorize(rows[cluster])[0] if cluster else units,
         exclude=exclude,
         lost={name: int(kept[name].isna().sum()) for name in names},
         hc3=None,
         # The variance of the error that changes from row to row.
-        row_variance=ssr / (n - count - rank),
+        row_variance=within.variance,
     )
     if estimator == "fe":
-        keep = np.zeros(n)
+        run.classical = within
     else:
-        means = centered(run.x).groupby(units).mean()
-        between, rank = project(y.groupby(units).mean(), means, lengths(run.x))
-        if count <= rank:
+        between = between_units(y, run.x, units)
+        if between.left < 1:
             raise NoTest(
                 f"Random effects needs more units than coefficients to tell the units' own variance from the rows': "
-                f"{unit} has {count} here. Leave some regressors out."
+                f"{unit} has {len(between.x)} here. Leave some regressors out."
             )
         share = run.row_variance * np.mean(1 / np.bincount(units))
-        run.unit_variance = max(0, between / (count - rank) - share)
-        keep = share_kept(run)
-    run.classical = panel_ols(run.y, run.x, units, keep)
-    run.model = run.classical._replace(se=se)
+        run.unit_variance = max(0, between.variance - share)
+        run.classical = panel_ols(run.y, run.x, units, share_kept(run))
+    run.model = run.classical._replace(se=se, groups=run.groups)
     if estimator == "fe":
         run.unit_variance = float((run.y - slopes @ coefficients(slopes, run.classical)).groupby(units).mean().var())
     return run
@@ -360,21 +350,22 @@ def squared_correlation(a, b):
 
 def panel_numbers(run):
     """The units, the R-squared the estimator reports and the units' share of the error variance."""
-    counts = np.bincount(run.groups)
+    counts = np.bincount(run.units)
     numbers = {
         "units": len(counts),
         "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())],
+        "belowMost": int((counts < counts.max()).sum()),
         "singletons": int((counts == 1).sum()),
         "unitShare": run.unit_variance / (run.unit_variance + run.row_variance),
     }
     if run.estimator == "fe":
         return {"r2": run.classical.r2, "panel": {**numbers, "absorbed": len(counts)}}
     slopes, params = run.x.drop(columns="const"), coefficients(run.x, run.model)
-    moving = changing(slopes, run.groups)
+    moving = changing(slopes, run.units)
     within, fitted = slopes[moving] @ params[moving], slopes @ params[slopes.columns]
     r2 = {
-        "within": squared_correlation(within - averages(within, run.groups), run.y - averages(run.y, run.groups)),
-        "between": squared_correlation(fitted.groupby(run.groups).mean(), run.y.groupby(run.groups).mean()),
+        "within": squared_correlation(within - averages(within, run.units), run.y - averages(run.y, run.units)),
+        "between": squared_correlation(fitted.groupby(run.units).mean(), run.y.groupby(run.units).mean()),
         "overall": squared_correlation(fitted, run.y),
     }
     return {"r2": r2["overall"], "panel": {**numbers, "r2": r2}}
@@ -430,15 +421,16 @@ def two_sided(t, df):
 
 def columns(fit):
     """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    estimates, ses, given = combined(fit, np.eye(fit.x.shape[1]))
+    own = np.eye(fit.x.shape[1])
+    estimates, ses, given = combined(fit, own)
     t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
     half = stats.t.isf(0.05 / 2, fit.df) * ses
-    rows = zip(given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
+    rows = zip(own, given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
     return [
         {"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]}
         if told
-        else {"unavailable": no_se(fit.se)}
-        for told, se, t, p, a, b in rows
+        else {"unavailable": no_se(fit, row)}
+        for row, told, se, t, p, a, b in rows
     ]
 
 
@@ -476,7 +468,7 @@ def mde(run, focus, unit, held):
     under = run.model if run.hc3 is None else run.hc3
     _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
-        return {"unavailable": no_se(under.se)}
+        return {"unavailable": no_se(under, weights.to_numpy())}
     se = float(se)
     detectable = 2.8 * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
@@ -545,7 +537,7 @@ def estimate(run, focus, unit, held, product=()):
     held_groups = binary
     if run.estimator == "fe":
         absent = run.frame.loc[run.x.index, [v for v in product if v not in run.x and v in run.frame]]
-        held_groups = binary + [v for v in zero_one(absent) if not changing(absent[[v]], run.groups)]
+        held_groups = binary + [v for v in zero_one(absent) if not changing(absent[[v]], run.units)]
     gap = None
     if product and set(product) <= set(held_groups):
         gap = {"term": focus, "of": product[1], "at": product[0]}
@@ -693,7 +685,7 @@ def linear(run, combination, value, direction=None):
     def t(fit, one_sided):
         (gap,), (se,), (given,) = combined(fit, rows, values)
         if not given:
-            raise NoTest(no_se(fit.se))
+            raise NoTest(no_se(fit, rows[0]))
         statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
@@ -709,43 +701,27 @@ def linear(run, combination, value, direction=None):
 
 def hausman(run, time=None):
     """Do the fixed and random effects estimates differ? The robust test: the unit averages of the regressors fixed
-    effects can estimate, added to random effects and tested together under SEs clustered by unit. The textbook test:
-    chi-squared from the two classical estimates. Both leave out what is the same for every unit in a period of time,
-    and any regressor whose averages the model already holds."""
+    effects can estimate, added to random effects and tested together under SEs clustered as the run's are, by unit when
+    those are classical. The textbook test: chi-squared from the two classical estimates. Both leave out what is the
+    same for every unit in a period of time, and any regressor whose averages the model already holds."""
     regressors = [name for name in run.x.columns if name != "const"]
 
-    def classical(estimator, names):
-        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.exclude)
+    def classical(estimator, names, frame):
+        return panel_fit(frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
 
-    random = classical("re", regressors)
-    x, units = random.x, random.groups
-    moving = x[changing(x, units)]
-
-    def triangle(columns, sizes):
-        """The columns' QR factor, which has the rank of the columns for any choice of them."""
-        r = np.linalg.qr(columns.to_numpy() / np.where(sizes == 0, 1, sizes), mode="r")
-        return pd.DataFrame(r, columns=columns.columns)
-
-    def rank(r):
-        singular = np.linalg.svd(r.to_numpy(), compute_uv=False)
-        return int((singular > rounding(singular)).sum()) if r.shape[1] else 0
-
-    level = centered(moving)
-    within = triangle(level - averages(level, units), lengths(moving))
-    held, compared = [], []
-    for name in moving:
-        if rank(within[[*held, name]]) > len(held):
-            held.append(name)
-    # A coefficient is fixed effects' own when no combination of the other regressors could stand in for it.
-    own = [name for name in held if rank(within.drop(columns=name)) < len(held)]
+    random = classical("re", regressors, run.frame)
+    x, units = random.x, random.units
+    held, involved = independent(regressors, lambda terms: collinear_within(x[terms], units))
+    # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
+    own = [name for name in held if name not in involved]
     if time is not None:
-        periods = run.frame.loc[x.index, time]
+        periods = periods_of(run.frame[time]).loc[x.index]
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
     means = averages(x[own], units).add_suffix(" average")
     both = pd.concat([x, means], axis=1)
-    added = list(x.columns)
+    added, compared = list(x.columns), []
     for name in own:
         if not collinear_sets(both[[*added, f"{name} average"]]):
             added.append(f"{name} average")
@@ -755,41 +731,23 @@ def hausman(run, time=None):
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
         )
-    q, count, k = len(compared), int(units.max()) + 1, len(added)
+    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, len(added)
     if count < k:
         raise NoTest(
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
-            f"{run.unit} need more units than that: {run.unit} has {count} here."
+            f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    turned = transformed(centered(both[added]), units, share_kept(random))
-    basis = np.linalg.qr(turned.to_numpy())[0]
-    # A unit whose rows alone identify a term makes its clustered SE near zero whatever the data.
-    for unit in np.flatnonzero(np.bincount(units, weights=(basis**2).sum(axis=1)) >= SELF_FIT):
-        here = units == unit
-        if np.linalg.norm(basis[here], 2) ** 2 < SELF_FIT:
-            continue
-        rest = triangle(turned[~here], lengths(both[added]))
-        alone = [name for name in added[1:] if rank(rest.drop(columns=name)) == rank(rest)] or added
-        lone = [name for name in compared if f"{name} average" in alone]
-        if lone:
-            value = run.frame.loc[x.index[np.argmax(here)], run.unit]
-            if isinstance(value, pd.Timestamp):
-                value = as_text(value)
-            elif isinstance(value, float) and value.is_integer():
-                value = int(value)
-            raise NoTest(
-                f"Only the rows of {run.unit} {value} identify {listed(lone)}, so SEs clustered by {run.unit} mean "
-                "nothing there, as when a dummy is 1 for one unit only. Leave the term out, or use classical SEs."
-            )
-    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster")
+    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
 
     def estimates(run):
         fit, rows = run.classical, run.x.columns.get_indexer(compared)
         turned = solve_triangular(fit.triangle, np.eye(len(fit.triangle))[rows].T, trans="T")
-        return turned.T @ fit.effects, turned.T @ turned * (fit.residuals @ fit.residuals / fit.left)
+        return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
-    (own_estimates, variance), (random_estimates, smaller) = estimates(classical("fe", held)), estimates(random)
+    # On random effects' rows: some may miss a regressor fixed effects leaves out.
+    fixed = classical("fe", held, run.frame.loc[x.index])
+    (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
     d, scale = own_estimates - random_estimates, np.sqrt(np.diag(variance))
     gap = (variance - smaller) / np.outer(scale, scale)
     if np.linalg.eigvalsh(gap)[0] <= 1e-10:
@@ -1088,7 +1046,7 @@ def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_
         arguments = [_literal(estimator["endogenous"]), _literal(estimator["instruments"]), *arguments]
     if estimator["kind"] in _PANEL_ESTIMATORS:
         function, arguments = "panel_fit", [_literal(estimator["kind"]), _literal(estimator["unit"]), *arguments]
-    elif spec["se"] == "cluster":
+    if spec["se"] == "cluster":
         arguments.append(f"cluster={_literal(spec['clusterBy'])}")
     if spec.get("excludeRows"):
         arguments.append(f"exclude={_literal(spec['excludeRows'])}")

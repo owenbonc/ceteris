@@ -36,6 +36,9 @@ class _LogForm(NamedTuple):
 # A reading under one fit's SEs: {estimate, se, ci}, or {estimate, unavailable} when the data can't give that SE.
 type Measure = Callable[[Ols], dict]
 
+# A null about an extra gap's coefficient alone in words (P2.1), as a clause; None for any other.
+type GapNull = Callable[[Restriction], str | None]
+
 _CONFOUNDER = " For a causal question, a confounder belongs in the model whatever its significance."
 
 
@@ -47,6 +50,31 @@ def _written(restriction: Restriction) -> str:
         sign = ("-" if weight < 0 else "") if not text else (" - " if weight < 0 else " + ")
         text += f"{sign}{size}{part['term']}"
     return f"{text} = {restriction['value']:g}"
+
+
+def _gap_null(
+    f: Fit, frame: pd.DataFrame, spec: ModelSpec, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
+) -> GapNull:
+    def words(restriction: Restriction) -> str | None:
+        (part, *others), value = restriction["combination"], restriction["value"]
+        if others or part["weight"] != 1:
+            return None
+        gap = extra_gap(f, frame, spec, part["term"], recipes=recipes, columns=columns)
+        if gap is None:
+            return None
+        of, at = gap["of"], gap["at"]
+        between = f"the gap between {of} = 1 and {of} = 0"
+        if value == 0:
+            return f"{between} is the same at {at} = 1 as at {at} = 0"
+        size = np.format_float_positional(value, trim="-")
+        return f"{between} differs by exactly {size} {spec['outcome']} between {at} = 1 and {at} = 0"
+
+    return words
+
+
+def _nulls(restrictions: list[Restriction], gap_null: GapNull) -> str:
+    text = ", ".join(gap_null(r) or _written(r) for r in restrictions)
+    return text[0].upper() + text[1:] if gap_null(restrictions[0]) else text
 
 
 def _matter(terms: list[str]) -> str:
@@ -90,7 +118,7 @@ def _reading(verdict: Conclusion, says: _Says, restrictions: list[Restriction]) 
     return says.passed + (_CONFOUNDER if _all_zero(restrictions) else "") + verdict.borderline
 
 
-def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> dict:
+def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says, gap_null: GapNull) -> dict:
     matrix, values = _matrix(f, restrictions)
     model = wald(f.model, matrix, values)
     hc3 = wald(f.hc3, matrix, values) if f.hc3 is not None else None
@@ -101,20 +129,19 @@ def _f_test(f: Fit, se: str, restrictions: list[Restriction], says: _Says) -> di
         "reading": _reading(verdict, says, restrictions),
         "conclusion": verdict.verdict(),
         "terms": _terms(restrictions),
-        "hypothesis": ", ".join(map(_written, restrictions)),
+        "hypothesis": _nulls(restrictions, gap_null),
         "classical": wald(f.classical, matrix, values),
         **({"hc3": hc3} if hc3 is not None else {}),
     }
 
 
-def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) -> dict:
+def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None, gap_null: GapNull) -> dict:
     matrix, values = _matrix(f, [restriction])
-    hypothesis = _written(restriction)
 
     def t(fit: Ols, *, one_sided: bool) -> dict:
         (gap,), (se,), (given,) = combined(fit, matrix, values)
         if not given:
-            raise EngineError("no-test", no_se(fit.se))
+            raise EngineError("no-test", no_se(fit, matrix[0]))
         statistic = gap / se
         result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
@@ -123,9 +150,17 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
         return result
 
     model, hc3 = t(f.model, one_sided=True), t(f.hc3, one_sided=True) if f.hc3 is not None else None
-    says = _Says(
-        f"The data reject {hypothesis} at the 5 percent level.",
-        f"No evidence at the 5 percent level against {hypothesis}.",
+    null = gap_null(restriction)
+    says = (
+        _Says(
+            f"The data reject {_written(restriction)} at the 5 percent level.",
+            f"No evidence at the 5 percent level against {_written(restriction)}.",
+        )
+        if null is None
+        else _Says(
+            f"The data reject, at the 5 percent level, that {null}.",
+            f"No evidence at the 5 percent level against the null that {null}.",
+        )
     )
     verdict = conclusion(model["p"], hc3, se)
     return {
@@ -135,34 +170,52 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None) ->
         "reading": _reading(verdict, says, [restriction]),
         "conclusion": verdict.verdict(),
         "terms": _terms([restriction]),
-        "hypothesis": hypothesis,
+        "hypothesis": _nulls([restriction], gap_null),
         "classical": t(f.classical, one_sided=False),
         **({"hc3": hc3} if hc3 is not None else {}),
     }
 
 
-def restriction_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool) -> TestResult:
+def restriction_test(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    test: TestRequest,
+    *,
+    small_sample: bool,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> TestResult:
     """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
     restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3. Raises
-    EngineError("no-test"), saying why, when the data can't give one of these."""
-    return test_of(fit(frame, spec, small_sample=small_sample), spec["se"], test)
+    EngineError("no-test"), saying why, when the data can't give one of these. recipes and columns: as helper reads
+    them, for an extra gap's null."""
+    return test_of(fit(frame, spec, small_sample=small_sample), frame, spec, test, recipes=recipes, columns=columns)
 
 
-def test_of(f: Fit, se: str, test: TestRequest) -> TestResult:
+def test_of(
+    f: Fit,
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    test: TestRequest,
+    *,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> TestResult:
     """restriction_test on a fitted model, whichever estimator fitted it."""
+    se, gap_null = spec["se"], _gap_null(f, frame, spec, recipes, columns)
     if test["kind"] == "linear":
-        return _t_test(f, se, test, test.get("direction"))
+        return _t_test(f, se, test, test.get("direction"), gap_null)
     if test["kind"] == "restrictions":
         says = _Says(
             "The data reject these restrictions together at the 5 percent level.",
             "No evidence at the 5 percent level against these restrictions together.",
         )
-        return {"test": "restrictions", **_f_test(f, se, test["restrictions"], says)}
+        return {"test": "restrictions", **_f_test(f, se, test["restrictions"], says, gap_null)}
     says = _Says(
         f"{_matter(test['terms'])} at the 5 percent level.",
         f"No evidence at the 5 percent level that {_matter(test['terms'])}.",
     )
-    return {"test": "joint", **_f_test(f, se, _zero(test["terms"]), says)}
+    return {"test": "joint", **_f_test(f, se, _zero(test["terms"]), says, gap_null)}
 
 
 def _zero(terms: list[str]) -> list[Restriction]:
@@ -177,6 +230,8 @@ def nested_test(
     *,
     against: str,
     small_sample: bool,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
 ) -> TestResult:
     """F test of spec's extra terms over smaller_spec, on spec's sample; the reading says when the smaller run used
     more rows. Raises EngineError("bad-request") when the runs don't nest, saying why."""
@@ -184,7 +239,7 @@ def nested_test(
     def fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
         return fit(frame, spec, small_sample=small_sample)
 
-    return nested_test_of(fitted, frame, spec, smaller, smaller_spec, against=against)
+    return nested_test_of(fitted, frame, spec, smaller, smaller_spec, against=against, recipes=recipes, columns=columns)
 
 
 def nested_test_of(
@@ -195,6 +250,8 @@ def nested_test_of(
     smaller_spec: ModelSpec,
     *,
     against: str,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
 ) -> TestResult:
     """nested_test on runs that fitted estimates."""
     if smaller_spec["outcome"] != spec["outcome"]:
@@ -238,7 +295,8 @@ def nested_test_of(
         f"{_matter(extra)} at the 5 percent level.{rows_note}",
         f"No evidence at the 5 percent level that {_matter(extra)}.{rows_note}",
     )
-    return {"test": "nested", **_f_test(f, spec["se"], _zero(extra), says), "against": against}
+    tested = _f_test(f, spec["se"], _zero(extra), says, _gap_null(f, frame, spec, recipes, columns))
+    return {"test": "nested", **tested, "against": against}
 
 
 def _with_ci(f: Fit, measure: Measure) -> dict:
@@ -255,7 +313,7 @@ def _combination(f: Fit, weights: dict[str, float]) -> Measure:
         estimate, se, (given,) = combined(fit, row)
         reading = {"estimate": float(estimate[0])}
         if not given:
-            return reading | {"unavailable": no_se(fit.se)}
+            return reading | {"unavailable": no_se(fit, row[0])}
         return reading | {"se": float(se[0]), "ci": interval(estimate, se, fit.df)[0].tolist()}
 
     return measure

@@ -8,7 +8,6 @@ import re
 import subprocess
 import sys
 import unicodedata
-from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -17,13 +16,13 @@ import patsy
 import pytest
 import scipy
 import statsmodels
-from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, trended, unbalanced
+from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, trended, unbalanced
 from test_io import XLS, dta, xlsx
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
-from ceteris_engine.regression.panel import SELF_FIT
+from ceteris_engine.regression.wald import ALONE
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -44,7 +43,7 @@ GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "1
 GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
-GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(SELF_FIT)}
+GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
@@ -128,7 +127,7 @@ class Fixture:
             read["recorded"] = [{"name": name, "inputs": recipe["inputs"]} for name, recipe in recipes.items()]
         self.expected[run["id"]] = {
             "result": ask("estimate", keyed | read),
-            "tests": [answer(keyed | {"test": test}) for test in tests],
+            "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
         }
         return run
 
@@ -272,13 +271,15 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
 @pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
 def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data, balanced):
     """Wooldridge Example 14.4 (P2-12): pooled OLS, fixed and random effects under both SE types, with every test, on
-    the bundled WAGEPAN sample and on an unbalanced cut of it whose unit column is renamed and misses values."""
+    the bundled WAGEPAN sample and on an unbalanced cut of it whose unit column is renamed and misses values, clustered
+    by each worker's region too, which some miss."""
     f = Fixture(tmp_path)
     if balanced:
         data, clean = f.sample("wagepan"), []
     else:
         frame = unbalanced(wooldridge_data("wagepan"))
-        csv = frame.assign(nr=frame.nr.where(frame.nr != frame.nr.iloc[0])).to_csv(index=False)
+        region = (frame.nr * 7919 % 40).where(frame.nr % 11 != 0)
+        csv = frame.assign(nr=frame.nr.where(frame.nr != frame.nr.iloc[0]), region=region).to_csv(index=False)
         data = f.dataset("cut.csv", "csv", csv.encode())
         clean = [{"id": "c", "enabled": True, "kind": "rename", "params": {"from": "nr", "to": "person"}}]
     unit = "nr" if balanced else "person"
@@ -298,9 +299,27 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
                 *([{"kind": "jarqueBera"}] if kind == "fe" else []),
             ]
             f.run(thread, "union", spec, clean=clean, tests=tests)
+            if kind != "ols" and se == "cluster" and not balanced:
+                f.run(thread, "union", spec | {"clusterBy": "region"}, clean=clean, tests=tests[:2] + hausman)
     f.run(thread, "union", spec | {"excludeRows": [3, 10, 50]}, clean=clean, tests=hausman)
     script = check(f)
     assert "fixed effects by" in script and "linearmodels" not in script
+
+
+def test_a_date_written_two_ways_is_one_period_to_a_rerun_hausman_test(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    odd = frame.nr % 2 == 1
+    date = frame.year.astype(str) + "-12-31" + np.where(odd, " 00:00", "")
+    frame = frame.assign(date=date, half=(odd & (frame.year >= 1984)) * 1)
+    thread = f.thread(
+        f.dataset("w.csv", "csv", frame.to_csv(index=False).encode()), {"column": "union"}, small_sample=False
+    )
+    run = f.run(
+        thread, "union", panel_spec("re", ["half", "union", *YEARS]), tests=[{"kind": "hausman", "time": "date"}]
+    )
+    assert f.expected[run["id"]]["tests"][0]["terms"] == ["half", "union"]
+    check(f)
 
 
 @pytest.mark.parametrize(
@@ -349,11 +368,15 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     noise = np.random.default_rng(8).normal(size=(2, len(frame)))
     here = frame.index % 40 < 2
     made = {"a": here * noise[0], "b": here * noise[1], "c": here * noise[0] * noise[1], "firm": frame.index % 40}
+    made["one"] = (frame.index % 40 == 3) * frame.motheduc
     whole = f.dataset("few.csv", "csv", frame.assign(**made).to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ"], "se": "cluster", "clusterBy": "firm"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["a", "b", "c"]}
     run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", spec)
     assert "weak" not in f.expected[run["id"]]["result"]["firstStage"]
+    alone = spec | {"estimator": spec["estimator"] | {"instruments": ["one"]}}
+    run = f.run(f.thread(whole, {"column": "educ"}, small_sample=False), "educ", alone)
+    assert "one cluster alone" in f.expected[run["id"]]["result"]["coefs"][1]["unavailable"]
     rows = f.dataset("rows.csv", "csv", wooldridge_data("mroz").iloc[20:24].to_csv(index=False).encode())
     spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
@@ -365,7 +388,7 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     check(f)
     out = printed(f)
     assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
-    assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them together" in out
+    assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them, as when" in out
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 
 
@@ -412,6 +435,17 @@ def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp
     assert "hausman, textbook: The textbook statistic can't be computed here" in printed(f)
 
 
+def test_a_rerun_textbook_hausman_test_compares_the_two_on_the_same_rows(tmp_path, wooldridge_data):
+    """Fixed effects leaves educ out, but not the rows that miss it."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame = frame.assign(educ=frame.educ.where(frame.nr % 3 != 0))
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    f.run(thread, "union", panel_spec("re", ["educ", *CHANGING]), tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+
+
 @pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
 def test_panel_models_beside_a_calendar_years_powers_rerun(tmp_path, balanced):
     f = Fixture(tmp_path)
@@ -447,31 +481,23 @@ def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_o
 
 def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wooldridge_data):
     """The engine's reason for three workers under three coefficients, for six under six slopes, for a dummy that only
-    one worker's rows identify, beside a missing worker or one known by a date too, and for one that the others' rows
-    hardly do; an answer for seven under six slopes, for nine and for a dummy that never changes."""
+    one worker's rows identify and for one that the others' rows hardly do; an answer for seven under six slopes, for
+    nine and for a dummy that never changes. Six regions are called groups."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
     first, treated = frame.nr.unique(), ((frame.nr == 45) & (frame.year >= 1984)) * 1
     hardly = treated + 1e-7 * np.random.default_rng(1).normal(size=len(frame)) * (frame.nr != 45)
-    frame = frame.assign(treated=treated, hardly=hardly, worker=(frame.nr == 45) * 1)
+    frame = frame.assign(treated=treated, hardly=hardly, worker=(frame.nr == 45) * 1, region=frame.nr * 7919 % 6)
     everyone, three, six, seven, nine = (
         f.dataset(f"{count}.csv", "csv", frame[frame.nr.isin(first[:count])].to_csv(index=False).encode())
         for count in (len(first), 3, 6, 7, 9)
     )
-    gap = f.dataset(
-        "gap.csv", "csv", frame.assign(nr=frame.nr.where(frame.nr != first[0])).to_csv(index=False).encode()
-    )
-    book = frame[frame.nr.isin(first[:20])][["nr", "year", "lwage", "treated", "union"]].astype(object)
-    book["nr"] = [date(2020, 1, 1) + timedelta(int(nr)) for nr in book.nr]
-    dates = f.dataset("dates.xlsx", "xlsx", xlsx([list(book.columns), *book.values.tolist()]))
-    alone = "Only the rows of nr {} identify {}, so SEs clustered by nr mean nothing there"
+    few = "These terms vary in too few of the clusters for clustered SEs to test them, as when a dummy is 1 for one"
     cases = [
-        ("fe", three, ["union", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
+        ("fe", three, ["expersq", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
         ("re", six, ["union", "hours", "expersq"], "The Hausman test adds 3 unit averages to the model, which makes 6"),
-        ("re", everyone, ["treated", "union"], alone.format(45, "treated")),
-        ("re", gap, ["treated", "union"], alone.format(45, "treated")),
-        ("re", dates, ["treated", "union"], alone.format("2020-02-15", "treated")),
-        ("re", everyone, ["hardly", "union"], alone.format(45, "hardly and union")),
+        ("re", everyone, ["treated", "union"], few),
+        ("re", everyone, ["hardly", "union"], few),
         ("re", seven, ["union", "hours", "expersq"], "statistic "),
         ("re", nine, ["union", "hours", "expersq"], "statistic "),
         ("re", everyone, ["worker", "union"], "statistic "),
@@ -480,10 +506,14 @@ def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wool
         thread = f.thread(data, {"column": regressors[0]}, small_sample=False)
         spec = panel_spec(kind, regressors, "classical")
         f.run(thread, regressors[0], spec, tests=[{"kind": "hausman", "time": "year"}])
+    spec = panel_spec("re", ["union", "hours", "expersq"]) | {"clusterBy": "region"}
+    thread = f.thread(everyone, {"column": "union"}, small_sample=False)
+    f.run(thread, "union", spec, tests=[{"kind": "hausman", "time": "year"}])
     check(f)
-    said = [line for line in printed(f).splitlines() if line.startswith("hausman: ")]
+    *said, above = [line for line in printed(f).splitlines() if line.startswith("hausman: ")]
     for line, (*_, start) in zip(said, cases, strict=True):
         assert line.startswith(f"hausman: {start}"), line
+    assert above.endswith("SEs clustered by region need more groups than that: region has 6 here.")
 
 
 def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):
@@ -520,6 +550,40 @@ def test_the_script_says_why_a_clustered_f_the_units_cannot_give_is_missing_too(
     assert sum(line.startswith("There is no overall F under clustered SEs: some regressors") for line in lines) == 6
     assert sum(line.startswith(f"joint: These terms {few} clustered SEs to test them") for line in lines) == 6
     assert sum(line.startswith("joint: statistic ") for line in lines) == 6
+
+
+def test_the_script_says_why_one_cluster_gives_a_term_no_se_and_carries_on(tmp_path, wooldridge_data):
+    """A dummy that is 1 in some of one worker's years: every estimator keeps its estimate, and the reason stands for
+    its SE and for the tests that rest on it."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    frame = frame.assign(treated=((frame.nr == 45) & (frame.year >= 1984)) * 1)
+    data = f.dataset("treated.csv", "csv", frame.to_csv(index=False).encode())
+    tests = [
+        {"kind": "linear", "combination": [{"term": "treated", "weight": 1}], "value": 0},
+        {"kind": "joint", "terms": ["treated", "union"]},
+        {"kind": "joint", "terms": ["expersq", "union"]},
+    ]
+    for kind in ("ols", "fe", "re"):
+        spec = panel_spec(kind, ["treated", "union", "expersq"])
+        spec["estimator"] = {"kind": "ols"} if kind == "ols" else spec["estimator"]
+        thread = f.thread(data, {"column": "treated"}, small_sample=False)
+        run = f.run(thread, "treated", spec, tests=tests)
+        result = f.expected[run["id"]]["result"]
+        coefs = {coef["term"]: coef for coef in result["coefs"]}
+        assert [term for term, coef in coefs.items() if "unavailable" in coef] == ["treated"]
+    # hours' own SE can be given, and that of its effect at the average of treated can't.
+    both = {"id": "th", "name": "both", "kind": "interaction", "inputs": ["treated", "hours"], "params": {}}
+    thread = f.thread(data, {"column": "hours"}, small_sample=False)
+    held = f.run(thread, "hours", panel_spec("re", ["hours", "both", "treated"]), terms=[both])
+    coefs = {coef["term"]: coef for coef in f.expected[held["id"]]["result"]["coefs"]}
+    assert "se" in coefs["hours"] and "unavailable" in f.expected[held["id"]]["result"]["mde"]
+    check(f)
+    lines, one = printed(f).splitlines(), "There is no clustered SE, because the rows of one cluster alone identify"
+    assert sum(line.startswith(f"treated: {one}") for line in lines) == 3
+    assert sum(line.startswith(f"linear: {one}") for line in lines) == 3
+    assert sum(line.startswith("joint: These terms vary in too few of the clusters") for line in lines) == 3
+    assert sum(line.startswith("joint: statistic ") for line in lines) == 3
 
 
 def test_the_script_gives_the_joint_f_of_regressors_of_very_different_scale(tmp_path):
@@ -899,7 +963,7 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
 def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tmp_path, wooldridge_data):
     f = Fixture(tmp_path)
     frame = unbalanced(wooldridge_data("wagepan"))
-    frame = frame.assign(wage=np.exp(frame.lwage), tiny=frame.hours * 1e-9).drop(columns="lwage")
+    frame = regions(frame).assign(wage=np.exp(frame.lwage), tiny=frame.hours * 1e-9).drop(columns="lwage")
     data = f.dataset("cut.csv", "csv", frame.to_csv(index=False).encode())
     log = {"id": "lw", "name": "lwage", "kind": "log", "inputs": ["wage"], "params": {"dropNonPositive": False}}
     both = {"id": "bu", "name": "both", "kind": "interaction", "inputs": ["black", "union"], "params": {}}
@@ -911,9 +975,11 @@ def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tm
         assert f.expected[gap]["result"].get("gap") == {"term": "both", "of": "union", "at": "black"}
         assert f.expected[rate]["result"]["mde"]["percentTooLarge"] is True
     f.run(gaps, "both", panel_spec("fe", ["both", "married"]), terms=[log, both])
+    # Clustered above the unit, in regions that hold black workers and others.
+    f.run(gaps, "both", panel_spec("fe", ["both", "union"]) | {"clusterBy": "region"}, terms=[log, both])
     check(f)
     _, rerun = f.rerun()
-    assert ["gap" in rerun[run["id"]]["result"] for run in f.project["runs"]] == [True, False, True, False, False]
+    assert ["gap" in rerun[run["id"]]["result"] for run in f.project["runs"]] == [True, False, True, False, False, True]
 
 
 def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wooldridge_data):

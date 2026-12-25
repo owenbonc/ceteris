@@ -163,11 +163,12 @@ IV_ASKED = {"spec": IV, "focus": "educ", "smallSample": False, "recipes": {}}
         ("applyPipeline", {"clean": [BAD_FILTER], "terms": []}, "clean[0].params.op"),
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
         ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
-        ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
+        ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}, "recipes": {}}, "test.terms"),
+        ("runTest", ASKED | {"test": {"kind": "reset"}}, "recipes"),
         *(
             (
                 "runTest",
-                ASKED | {"test": {"kind": "linear", "combination": [part], "value": 0}},
+                ASKED | {"test": {"kind": "linear", "combination": [part], "value": 0}, "recipes": {}},
                 "test.combination[0].weight",
             )
             for part in ({"term": "educ", "weight": weight} for weight in (np.inf, np.nan, 10**400))
@@ -204,8 +205,8 @@ IV_ASKED = {"spec": IV, "focus": "educ", "smallSample": False, "recipes": {}}
         ("estimate", IV_ASKED, "recorded"),
         ("estimate", IV_ASKED | {"recorded": [{"name": "lwage"}]}, "recorded[0].inputs"),
         ("diagnose", {"spec": FE | {"estimator": {"kind": "fe"}}}, "estimator.unit"),
-        ("diagnose", {"spec": FE | {"clusterBy": "year"}}, "se"),
-        ("runTest", ASKED | {"spec": FE, "test": {"kind": "hausman", "time": 1980}}, "test.time"),
+        ("diagnose", {"spec": {**SPEC, "estimator": FE["estimator"], "se": "HC1"}}, "se"),
+        ("runTest", ASKED | {"spec": FE, "test": {"kind": "hausman", "time": 1980}, "recipes": {}}, "test.time"),
         ("diagnose", {"spec": SPEC | {"estimator": {"kind": "re", "unit": "nr"}}}, "se"),
         ("healthCheck", {}, "panel"),
         ("healthCheck", {"panel": {"unit": "nr", "time": 1980}}, "panel.time"),
@@ -333,7 +334,7 @@ def test_check_follows_the_small_sample_flag_and_an_interaction_may_leave_its_va
         },
     }
     for small in (False, True):
-        reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}})["result"]
+        reset = ask("runTest", asked | {"smallSample": small, "test": {"kind": "reset"}, "recipes": {}})["result"]
         assert ("hc3" in reset) is small
     interaction = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
     response = ask("helper", asked | {"smallSample": False, "helper": interaction, "recipes": {}})
@@ -355,9 +356,9 @@ LOGS = {"kind": "logs", "term": "educ"}
     ("type_", "payload", "answers"),
     [
         ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}}, "estimate"),
-        ("runTest", {"smallSample": True, "test": JOINT}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "hausman"}}, "hausman"),
+        ("runTest", {"smallSample": True, "test": JOINT, "recipes": {}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}, "recipes": {}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "hausman"}, "recipes": {}}, "hausman"),
         ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
         ("diagnose", {}, "diagnose"),
     ],
@@ -375,10 +376,10 @@ def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
     [
         ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": []}, "estimate"),
         ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": None}, "estimate"),
-        ("runTest", {"smallSample": True, "test": JOINT}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "overid"}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "endogeneity"}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": JOINT, "recipes": {}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "overid"}, "recipes": {}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "endogeneity"}, "recipes": {}}, "run_test"),
+        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}, "recipes": {}}, "run_test"),
         ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
         ("diagnose", {}, "diagnose"),
     ],
@@ -391,7 +392,7 @@ def test_a_2sls_model_is_never_answered_with_ols_numbers(data_modules, monkeypat
 @pytest.mark.parametrize("kind", ["overid", "endogeneity"])
 @pytest.mark.parametrize(("spec", "says"), [(SPEC, "this model has none"), (FE, "")])
 def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modules, spec, says, kind):
-    response = ask("runTest", {"key": held_key(), "smallSample": False, "spec": spec, "test": {"kind": kind}})
+    response = ask("runTest", ASKED | {"key": held_key(), "spec": spec, "test": {"kind": kind}, "recipes": {}})
     assert response["error"]["kind"] == "bad-request" and says in response["error"]["message"]
 
 
@@ -404,7 +405,8 @@ def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(
 
 def nested_on(key: dict, spec: dict, against: dict) -> dict:
     run = {"runId": "A", "spec": against, "pipelineHash": key["pipeline"], "recipeHash": key["recipes"]}
-    return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": {"kind": "nested", "against": run}})
+    test = {"kind": "nested", "against": run}
+    return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": test, "recipes": {}})
 
 
 def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatch):
@@ -427,7 +429,7 @@ def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatc
 
 
 def test_the_hausman_test_is_refused_on_an_ols_model(data_modules):
-    response = ask("runTest", ASKED | {"key": held_key(), "test": {"kind": "hausman"}})
+    response = ask("runTest", ASKED | {"key": held_key(), "test": {"kind": "hausman"}, "recipes": {}})
     assert response["error"]["kind"] == "bad-request"
 
 
@@ -448,6 +450,31 @@ def test_summarize_says_whether_each_column_changes_within_a_unit_only_when_aske
     asked = ask("summarize", payload | {"unit": "educ"})["result"]["columns"]
     assert [column["unitConstant"] for column in asked] == [False, True]
     assert all("unitConstant" not in column for column in ask("summarize", payload)["result"]["columns"])
+
+
+@pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
+def test_a_test_of_an_extra_gap_words_its_null_by_the_loaded_columns_recipe(wooldridge_data, kind):
+    """black never changes within a worker, so fixed effects hold it."""
+    frame = wooldridge_data("wagepan")
+    frame = frame.assign(both=frame.black * frame.union)
+    dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, data=frame.to_csv(index=False).encode())["result"][
+        "hash"
+    ]
+    held = pipeline(dataset)
+    regressors = ["both", "union", *(["black"] if kind != "fe" else [])]
+    of = {"fe": {"unit": "nr"}, "re": {"unit": "nr"}, "2sls": {"endogenous": "union", "instruments": ["educ", "south"]}}
+    estimator = {"kind": kind} | of.get(kind, {})
+    spec = {"outcome": "lwage", "regressors": regressors, "estimator": estimator, "se": "cluster", "clusterBy": "nr"}
+    key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+    both = {"both": {"kind": "interaction", "inputs": ["black", "union"], "params": {}}}
+    asked = {"key": key, "spec": spec, "smallSample": False, "test": {"kind": "joint", "terms": ["both"]}}
+    same = "The gap between union = 1 and union = 0 is the same at black = 1 as at black = 0"
+    for recipes, null in ((both, same), ({}, "both = 0")):
+        assert ask("runTest", asked | {"recipes": recipes})["result"]["hypothesis"] == null
+    against = {"runId": "A", "spec": spec | {"regressors": regressors[1:]}}
+    against |= {"pipelineHash": key["pipeline"], "recipeHash": key["recipes"]}
+    nested = asked | {"test": {"kind": "nested", "against": against}, "recipes": both}
+    assert ask("runTest", nested)["result"]["hypothesis"] == same
 
 
 @pytest.mark.parametrize(("export", "head"), [("exportPython", "# -*- coding"), ("exportStata", "* Ceteris do-file")])

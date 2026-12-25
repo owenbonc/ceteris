@@ -197,7 +197,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           firstStage: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(0.2681)), f: { stat: weak ? 4.95 : 49.53, p: 0.00001, df: [spec.estimator.instruments.length, 423], classical: { statistic: 55.4, p: 0.00001 } }, partialR2: 0.2076, weak },
           reducedForm: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(SECRET.reduced)), f: { stat: SECRET.reducedF, p: 0.0777, df: [spec.estimator.instruments.length, 423], classical: { statistic: SECRET.reducedF, p: 0.0777 } } },
         }),
-        ...((kind === 'fe' || kind === 're') && { panel: { units: 545, rowsPerUnit: [8, 8, 8], singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
+        ...((kind === 'fe' || kind === 're') && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
         n: rows,
         df: rows - coefs.length,
         rowsLost: {},

@@ -127,6 +127,22 @@ def test_an_unbalanced_panels_shape_counts_repeats_and_rows_without_a_unit_or_ti
     }
 
 
+def test_a_date_written_two_ways_is_one_period():
+    """The pandas text of midnight, beside the date alone."""
+    times = ["2020-01-31", "2020-02-29", "2020-01-31 00:00:00"]
+    frame = firms([(firm, time) for firm in ("a", "b") for time in times]).drop(index=5)
+    shape = panel_data.panel_shape(frame, PANEL)["periods"]
+    assert (shape["count"], shape["balanced"], shape["repeats"]) == (2, True, {"count": 2, "rows": [0, 2]})
+    assert panel_data.repeated_rows(frame, [], PANEL) == {"count": 2, "rows": [0, 2], "handled": False}
+    kept = block("filter", column="year", op="!=", value="2020-01-31")
+    assert panel_data.repeated_rows(frame, [kept], PANEL)["handled"]
+    # So the pair doesn't tell every row apart, and does once no firm has the date twice.
+    assert suggested(pd.concat([frame, frame.assign(firm=frame.firm + "2")])) is None
+    assert (
+        suggested(firms([(firm, time) for firm, time in zip("aabb", [*times[:2], *times[1:]], strict=True)])) == PANEL
+    )
+
+
 def test_a_panel_without_a_time_column_or_a_unit_has_a_shape_too():
     assert panel_data.panel_shape(firms(GRID), PANEL | {"time": None})["periods"] is None
     empty = panel_data.panel_shape(firms([(None, 1), (None, 2)]), PANEL)

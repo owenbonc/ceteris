@@ -153,6 +153,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
   const releases: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const estimateRecipes: Record<string, ColumnRecipe>[] = [];
+  const testRecipes: Record<string, ColumnRecipe>[] = [];
   const recordedRecipes: Payload<'estimate'>['recorded'][] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
@@ -189,6 +190,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
           panel: {
             units: 25,
             rowsPerUnit: [7, 8, 9],
+            belowMost: 12,
             singletons: 1,
             unitShare: secret(),
             ...(spec.estimator.kind === 'fe' ? { absorbed: 24 } : { r2: { within: secret(), between: secret(), overall: secret() } }),
@@ -200,6 +202,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     },
     runTest: (payload) => {
       const { test, smallSample } = payload;
+      testRecipes.push(payload.recipes);
       const refusal = refuse(payload);
       if (refusal) throw new EngineError(refusal);
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
@@ -233,6 +236,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     releases,
     helperRecipes,
     estimateRecipes,
+    testRecipes,
     recordedRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
@@ -365,7 +369,7 @@ describe('a fixed or random effects model (P2.2)', () => {
   const byUnit = { se: 'cluster', clusterBy: 'nr' } as const;
   const fe = (id: string) => makeRun(id, { spec: { estimator: { kind: 'fe', unit: 'nr' }, ...byUnit } });
   const re = (id: string) => makeRun(id, { spec: { estimator: { kind: 're', unit: 'nr' }, ...byUnit } });
-  const counts = { units: 25, rowsPerUnit: [7, 8, 9], singletons: 1 };
+  const counts = { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1 };
 
   it.each([
     ['fixed', fe, { ...counts, absorbed: 24 }],
@@ -896,7 +900,9 @@ describe('a loaded column built from the focus', () => {
     const project = makeProject([run], { focus: { column: 'age' }, columns: columnsOf({ agesq: power('age') }), terms: [], pipelines: { [hash('h')]: [toYears] }, recipes: { [hash('c')]: [] } });
     expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ years: 'hidden', agesq: 'hidden' });
     await bridge.helper(project, 'A', { kind: 'quadratic', term: 'years', square: 'agesq' });
+    await bridge.test(project, 'A', { kind: 'joint', terms: ['agesq'] });
     expect(engine.helperRecipes).toEqual([{ agesq: power('years') }]);
+    expect(engine.testRecipes).toEqual([{ agesq: power('years') }]);
     expect(engine.estimateRecipes).toEqual([{ agesq: power('years') }]);
   });
 
