@@ -999,6 +999,8 @@ describe('log first', () => {
       expect(project.threads[0]?.lockedRunId).toBeNull();
       expect(log.slice(-2)).toMatchObject([{ type: 'lock', runId: run.id }, { type: 'lockUndone', runId: run.id }]);
       expect(modelLabel(log, threadId)).toBeNull();
+      // Reopening shows any run with a lookedAt.
+      expect(project.runs[0]?.lookedAt).toBeUndefined();
     }
     expect(saved?.log).toEqual(session().log);
     // Locking again shows the result, logged as the estimand's first look.
@@ -1278,16 +1280,16 @@ describe('log first', () => {
     expect(lookedAt(session().project)).toBe(lookTime);
     expect(lookedAt(main.copies.get(session().project.id)?.project)).toBe(lookTime);
     expect(lockOf(threadId)).toBe(action === 'lock' ? b : a);
+    expect(await store.actions.runView(b)).toMatchObject({ visibility: 'revealed' });
 
     lookNow = '2026-12-12T15:05:00.000Z';
     engine.intercept(() => false, () => Promise.resolve());
     await act();
     expect(looks()).toEqual([lookTime]);
     expect(lookedAt(session().project)).toBe(lookTime);
-    expect(await store.actions.runView(b)).toMatchObject({ visibility: 'revealed' });
   });
 
-  it('says why the view failed, not that marking its look failed too, and the look still shows (rules 5, 6)', async () => {
+  it('says why the view failed, not that writing its lookedAt failed too, and the run keeps it (rules 5, 6)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ']));
     await viewUnanswered(threadId, run.id, 'cancelled');
