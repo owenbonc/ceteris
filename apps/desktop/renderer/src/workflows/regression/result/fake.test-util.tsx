@@ -99,6 +99,8 @@ export const state = {
   firstF: 49.53 as number | string,
   /** What fixed effects can't hold of an equation on the panel (P2.2); a string: why neither panel estimator can use it, null: no answer. */
   unheld: { neverChange: [], collinear: [] } as FixedEffectsTerms | string | null,
+  /** Holds the answer on what fixed effects can't hold until it settles. */
+  weighing: Promise.resolve() as Promise<unknown>,
   /** The rows that repeat a unit and period. */
   repeats: 0,
   /** What opening a project file answers. */
@@ -313,7 +315,7 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
               if (type === 'fixedEffectsTerms' && typeof state.unheld === 'string') throw new bridge.EngineError({ kind: 'bad-request', message: state.unheld });
-              resolve(engine(type, payload));
+              resolve(type === 'fixedEffectsTerms' ? state.weighing.then(() => engine(type, payload)) : engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -351,6 +353,7 @@ export async function setUp(): Promise<Kit> {
     firstF: 49.53,
     noTest: null,
     unheld: { neverChange: [], collinear: [] },
+    weighing: Promise.resolve(),
     repeats: 0,
     opens: null,
   });

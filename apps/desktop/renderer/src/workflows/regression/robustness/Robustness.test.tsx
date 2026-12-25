@@ -507,6 +507,22 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     expect(state.asked.filter((a) => a.type === 'estimate').some((a) => (a.payload.spec as ModelSpec).estimator.kind === 'fe')).toBe(false);
   });
 
+  test('no row is tried before the panel’s answer is in, since fixed effects would be asked for terms it can’t hold', async () => {
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
+    const held = Promise.withResolvers<undefined>();
+    state.weighing = held.promise;
+    const { threadId } = await lockedOn('re');
+    showRobustness(threadId);
+    await settle();
+    await settle();
+    expect(rowNames()).toEqual(['Main result (locked)', undefined]);
+    expect(promotions()).toEqual([]);
+    held.resolve(undefined);
+    await rowsIn(3);
+    expect(rowNames()).toContain('Without tenure; Estimator: fixed effects');
+    expect(document.querySelector('.rob-refused')).toBeNull();
+  });
+
   test('without the panel’s answer the other rows are filled in, it says so, and Retry adds the rest', async () => {
     state.unheld = null;
     const { threadId } = await lockedOn('re');
