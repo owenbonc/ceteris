@@ -806,6 +806,30 @@ describe('the engine in Pyodide', () => {
     expect(Math.abs((await joint(['loud', 'copy'])) - 0.27916965814763967)).toBeLessThan(1e-5);
   });
 
+  it('gives a slope listed before two copies 2 ** -36 apart, and RESET beside them, as exact arithmetic does', async () => {
+    const engineClient = client(noRestore);
+    let state = 7;
+    const draw = () => {
+      state = (state * 48271) % 2147483647;
+      return ((state % 2049) - 1024) / 256;
+    };
+    const lines = Array.from({ length: 100 }, () => {
+      const [first, own, apart, noise] = [draw(), draw(), draw(), draw()];
+      const copied = first + own;
+      return [first + copied + apart + noise / 1024, first, copied, copied + 2 ** -36 * apart].map(String).join(',');
+    });
+    const bytes = new TextEncoder().encode(['y,first,copied,copy', ...lines].join('\n'));
+    const meta = await engineClient.request('loadDataset', { name: 'copies.csv', format: 'csv', bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const spec = { outcome: 'y', regressors: ['first', 'copied', 'copy'], se: 'classical' as const };
+    const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+    const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'first', recipes: {} });
+    // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these.
+    expect(Math.abs((coefs.find((c) => c.term === 'first')?.estimate ?? NaN) - 1.0001777598617683)).toBeLessThan(1e-9);
+    const reset = await engineClient.request('runTest', { ...asked, test: { kind: 'reset' } });
+    expect(Math.abs(reset.statistic - 0.4380430687594568)).toBeLessThan(1e-9);
+  });
+
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {
     const at = '2026-12-13T00:00:00.000Z';
     const regions = ['south', 'east', 'west'];

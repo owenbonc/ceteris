@@ -25,6 +25,9 @@ CORRECT = 1e-8
 # With its rounding taken out, a fit's fitted values lie off the regressors' span by at most this many of a double's
 # last digits of the outcome's length, under 1 as measured on a million rows; within the span they can be 200 off.
 LEFT = 8
+# The most exact products that take a fit's rounding out. Each leaves what was there times the condition number and a
+# double's precision: as measured up to the largest condition number a model can have, a third changes no number.
+PASSES = 2
 # With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
 # 0.05 s on a million rows of three arms.
 CELLS = 100
@@ -66,6 +69,9 @@ class Ols(NamedTuple):
     x: np.ndarray
     basis: np.ndarray
     triangle: np.ndarray
+    # x is basis @ turn @ triangle, or basis @ triangle where this is None, until corrected. The two are kept apart
+    # because their product would round away some of what sets near copies apart, and with it other terms' slopes.
+    turn: np.ndarray | None
     condition: float
     # How far rounding moves the fitted values off the regressors' span, as a share of the outcome's length.
     drift: float
@@ -138,6 +144,7 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
         x=x,
         basis=basis,
         triangle=triangle,
+        turn=None,
         condition=condition,
         drift=float(np.finfo(float).eps * condition),
         level=float(level),
@@ -156,30 +163,55 @@ def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray
     return np.vstack([np.array([[sumprod(row, column) for column in columns] for row in block]) for block in blocks])
 
 
-def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
-    """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
-    numbers rest on. And fit's own basis, but for that, as the new one @ turn."""
-    if fit.rounding < CORRECT * smallest:
-        return fit, np.eye(len(fit.triangle))
-    columns = fit.basis + solve_triangular(fit.triangle, missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+def over(rows: np.ndarray, triangle: np.ndarray, found: np.ndarray, count: int) -> np.ndarray:
+    """rows times the inverse of triangle, from found, which is that but for rounding: this many passes take it out."""
+    for _ in range(count):
+        found = found + solve_triangular(triangle, missed(rows, found, triangle).T, trans="T", check_finite=False).T
+    return found
+
+
+def passes(condition: float, length: float, enough: float) -> int:
+    """How many exact products bring the rounding of a length, on regressors of this condition number, under enough."""
+    share = np.finfo(float).eps * condition
+    count, left = 0, share * length
+    while count < PASSES and left >= enough:
+        count, left = count + 1, left * share
+    return count
+
+
+def corrected(fit: Ols, y: np.ndarray, count: int) -> Ols:
+    """fit of y with what rounding turned its basis by taken out, by this many passes."""
+    if not count:
+        return fit
+    columns = over(fit.x, fit.triangle, fit.basis, count)
     basis, turn = in_blocks(columns)
     # On these columns, which span the regressors: near copies among those would bring the rounding back.
     effects, residuals = refined(y - fit.level, basis, columns, turn)
     return fit._replace(
         basis=basis,
-        triangle=turn @ fit.triangle,
+        turn=turn,
         drift=float(LEFT * np.finfo(float).eps),
         effects=effects,
         residuals=residuals,
         leverage=(basis**2).sum(axis=1),
-    ), turn
+    )
 
 
 def settled(fit: Ols, y: np.ndarray) -> Ols:
     """fit of y with the rounding that would show in its numbers taken out."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
+    return corrected(fit, y, passes(fit.condition, fit.length, CORRECT * least * np.linalg.norm(fit.residuals)))
+
+
+def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
+    """For each row of weights a column, whose product with fit's effects is that row @ coefficients."""
+    found = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
+    if fit.turn is None:
+        return found
+    # Solving rounds as the basis did, so where that was taken out this is too.
+    found = over(weights, fit.triangle, found.T, passes(fit.condition, 1, np.finfo(float).eps)).T
+    return solve_triangular(fit.turn, found, trans="T", check_finite=False)
 
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
@@ -236,7 +268,7 @@ def combined(
     """Each row of weights @ coefficients less its value (zeros when None), exactly 0 when that is smaller than its own
     rounding and next to nothing beside its SE, its SE under fit's SEs, and whether the data can give that SE."""
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
-    turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
+    turned = directions(fit, weights)
     lengths = np.linalg.norm(turned, axis=0)
     unit = turned / lengths
     scores, correction = scored(fit, unit)
@@ -309,7 +341,7 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it. Restrictions that share a coefficient are as solved gives them."""
     q = len(restrictions)
-    turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
+    turned, mix = np.linalg.qr(directions(fit, restrictions))
     target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T", check_finite=False)
     scores, correction = scored(fit, turned)
@@ -423,7 +455,7 @@ def powers_of_fitted(
     cells = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum()
     room = cells - (fit.basis if beside is None else beside).shape[1]
     if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
-        powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
+        powers, sure = clear_powers(corrected(fit, y, 1), exponents, beside, enough)
     if not all(sure[:room]) and cells <= CELLS and many_valued(fit.x).sum() <= TERMS:
         added = exactly_added(fit.x, y, exponents, beside is not None)
         room = room if added is None else added
@@ -431,8 +463,9 @@ def powers_of_fitted(
 
 
 def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
-    """The regressors of this fit of y with the square and cube of the fitted values added, for RESET, and why it can't
-    test them, if it can't."""
+    """The constant and the basis of this fit of y with the square and cube of the fitted values added, for RESET, and
+    why it can't test them, if it can't. The powers' F is the one they have beside the regressors, which span the same,
+    but near copies among those would leave it too little precision."""
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
@@ -444,7 +477,7 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     # RESET's F moves by about rounding / share, so above this cut it is within 1e-5 of the exact one.
     powers, new = powers_of_fitted(fit, y, [2, 3], None, 5e5)
     if all(new):
-        return np.column_stack([fit.x, powers]), None
+        return np.column_stack([fit.x[:, 0], fit.basis[:, 1:], powers]), None
     if new == [None, False]:
         return fit.x, (
             "RESET adds the square and cube of the fitted values to the model and tests the two together. Here at most "
@@ -533,8 +566,8 @@ def no_f(test: str, se: str) -> str:
     if test == "reset":
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
-            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some "
-            "regressors are almost an exact combination of others."
+            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or the "
+            "two are almost an exact combination of the regressors."
         )
     example, far = "one term is almost an exact combination of others", ""
     if se == "cluster":

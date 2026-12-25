@@ -33,12 +33,14 @@ from .regression.wald import (
     CELLS,
     CORRECT,
     LEFT,
+    PASSES,
     REFIT,
     TERMS,
     Ols,
     clear_powers,
     combined,
     corrected,
+    directions,
     exact_sum,
     exactly_added,
     in_blocks,
@@ -49,6 +51,8 @@ from .regression.wald import (
     no_se,
     ols,
     orthonormal,
+    over,
+    passes,
     pivots,
     powers_of_fitted,
     refined,
@@ -64,9 +68,9 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, typed, solved]
-_RULE += [wald_f, clear_powers, whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers]
-_RULE += [white_regressors, lm_statistic, no_f, no_se]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, directions, scored]
+_RULE += [sound, combined, typed, solved, wald_f, clear_powers, whole, exact_sum, pivots, many_valued, exactly_added]
+_RULE += [powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -514,8 +518,8 @@ def export_python(project: Project) -> str:
             ).strip(),
             rule="\n\n".join(
                 [
-                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}"
-                    f"\nTERMS = {TERMS}\n",
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}"
+                    f"\nPASSES = {PASSES}\nREFIT = {REFIT}\nTERMS = {TERMS}\n",
                     *map(inspect.getsource, _RULE),
                 ]
             ).strip(),
