@@ -1,4 +1,4 @@
-import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type LogEntry, type LookEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type LogEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
@@ -255,29 +255,24 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
 }
 
 function setup({
-  appendLook = () => Promise.resolve(),
   record = () => Promise.resolve(),
   built = {},
   noF,
   refuse,
-}: { appendLook?: (entry: LookEntry) => Promise<void>; record?: () => Promise<void>; built?: Record<string, string[]>; noF?: NoF; refuse?: Refuse } = {}) {
+}: { record?: () => Promise<void>; built?: Record<string, string[]>; noF?: NoF; refuse?: Refuse } = {}) {
   const engine = fakeEngine(built, noF, refuse);
-  const looks: LookEntry[] = [];
   const records: [string, RunResults][] = [];
   const bridge = new Bridge({
     engine,
-    appendLook: async (entry) => {
-      await appendLook(entry);
-      looks.push(entry);
-    },
     record: async (runId, results) => {
       await record();
       records.push([runId, results]);
     },
     now: () => at,
   });
-  return { bridge, engine, looks, records };
+  return { bridge, engine, records };
 }
+const logged = () => Promise.resolve();
 
 /** Every number anywhere in a view, however deep. */
 function numbersIn(value: unknown): number[] {
@@ -391,7 +386,7 @@ describe('a fixed or random effects model (P2.2)', () => {
     const { bridge, engine } = setup();
     const project = makeProject([run('A'), run('B')]);
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const { fit, panel } = await bridge.estimate(project, 'B');
     if (fit.state !== 'estimate') throw new Error(`fit is ${fit.state}`);
     expect(fit.r2).toBeGreaterThan(1000);
@@ -410,17 +405,15 @@ describe('a fixed or random effects model (P2.2)', () => {
       [re('A'), fe('B')],
       [fe('A'), ols('B')],
     ] as const) {
-      const { bridge, looks } = setup();
+      const { bridge } = setup();
       const project = makeProject([seen, next]);
       await bridge.estimate(project, 'A');
-      await bridge.reveal('A');
+      await bridge.reveal('A', logged);
       const view = await bridge.estimate(project, 'B');
       expect(view.visibility).toBe('hidden');
       expect(leaks(view)).toEqual([]);
       expect(leaks(await bridge.test(project, 'B', joint(['educ'])))).toEqual([]);
-      expect(looks.map((look) => look.runId)).toEqual(['A']);
-      expect((await bridge.reveal('B')).visibility).toBe('revealed');
-      expect(looks.map((look) => look.runId)).toEqual(['A', 'B']);
+      expect((await bridge.reveal('B', logged)).visibility).toBe('revealed');
     }
   });
 
@@ -439,7 +432,7 @@ describe('a fixed or random effects model (P2.2)', () => {
     await bridge.estimate(project, 'B');
     for (const [i, id] of ['A', 'B'].entries()) {
       const full = records[i]?.[1].result;
-      const { fit, panel } = await bridge.reveal(id);
+      const { fit, panel } = await bridge.reveal(id, logged);
       const { r2, unitShare, ...shown } = full?.panel ?? {};
       expect(fit).toEqual({ state: 'shown', r2: full?.r2, f: full?.f, panel: { ...(r2 && { r2 }), unitShare } });
       expect(panel).toEqual(shown);
@@ -447,7 +440,7 @@ describe('a fixed or random effects model (P2.2)', () => {
   });
 
   it('shows the Hausman test in full before the look: it has no sign and no coefficient (rule 5)', async () => {
-    const { bridge, looks } = setup();
+    const { bridge } = setup();
     const project = makeProject([fe('A')]);
     const view = await bridge.test(project, 'A', { kind: 'hausman' });
     expect(view).toMatchObject({ state: 'shown', test: 'hausman', df: [3, 544], textbook: { df: 3 } });
@@ -455,7 +448,6 @@ describe('a fixed or random effects model (P2.2)', () => {
     if (view.state !== 'shown' || 'unavailable' in view || !view.textbook || !('statistic' in view.textbook)) throw new Error('withheld');
     for (const x of [view.statistic, view.p, view.textbook.statistic, view.textbook.p]) expect(x).toBeGreaterThan(1000);
     expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
-    expect(looks).toEqual([]);
   });
 });
 
@@ -465,7 +457,7 @@ describe('a 2SLS model (P2.3)', () => {
   const terms = ['const', 'exper', 'motheduc', 'fatheduc'];
 
   it('shows the first stage before the look, and that there is a reduced form only through reveal, its F included (rule 5, P2-16)', async () => {
-    const { bridge, looks, records } = setup();
+    const { bridge, records } = setup();
     const project = makeProject([iv('A')]);
     const view = await bridge.estimate(project, 'A');
     expect(leaks(view)).toEqual([]);
@@ -475,9 +467,8 @@ describe('a 2SLS model (P2.3)', () => {
     expect(view.firstStage).toEqual(full?.firstStage);
     expect(view.firstStage?.coefs.map((c) => c.term)).toEqual(terms);
     expect(view).not.toHaveProperty('reducedForm');
-    expect(looks).toEqual([]);
 
-    const shown = await bridge.reveal('A');
+    const shown = await bridge.reveal('A', logged);
     expect(shown.reducedForm).toEqual(full?.reducedForm);
     expect(shown.reducedForm?.coefs.map((c) => c.term)).toEqual(terms);
     expect(shown.fit).toEqual({ state: 'shown', f: full?.f });
@@ -487,7 +478,7 @@ describe('a 2SLS model (P2.3)', () => {
     const { bridge } = setup();
     const project = makeProject([iv('A'), iv('B', { se: 'classical' }), iv('C', { estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } })]);
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const sameModel = await bridge.estimate(project, 'B');
     expect(sameModel.visibility).toBe('estimate');
     expect(sameModel.firstStage).toBeDefined();
@@ -499,10 +490,9 @@ describe('a 2SLS model (P2.3)', () => {
   });
 
   it('shows both tests of the instruments before the look: they have no sign and name no coefficient', async () => {
-    const { bridge, looks } = setup();
+    const { bridge } = setup();
     const project = makeProject([iv('A')]);
     for (const kind of ['overid', 'endogeneity'] as const) expect(await bridge.test(project, 'A', { kind })).toMatchObject({ state: 'shown', test: kind });
-    expect(looks).toEqual([]);
   });
 
   it('sends the engine every recipe the loaded columns have or had, under the run’s names, with a 2SLS model alone', async () => {
@@ -523,7 +513,7 @@ describe('a 2SLS model (P2.3)', () => {
     const project = makeProject([iv('A'), iv('B', { regressors: ['educ'] })]);
     const later = { ...project, datasets: project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: [{ name: 'motheduc', kind: 'numeric' as const, recipe: { kind: 'other' as const, inputs: ['educ'], params: {} } }] } })) };
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     await bridge.estimate(later, 'A');
     await bridge.estimate(later, 'B');
     expect(engine.recordedRecipes.slice(1)).toEqual([null, [{ name: 'motheduc', inputs: ['educ'] }]]);
@@ -816,7 +806,7 @@ describe('a loaded column built from the focus', () => {
     expect(leaks(estimate)).toEqual([]);
     expect(withheld.map((view) => view.state)).toEqual(Array(withheld.length).fill('withheld'));
     expect(controls.map((view) => view.state)).toEqual(['shown', 'shown']);
-    const revealed = await bridge.reveal('A');
+    const revealed = await bridge.reveal('A', logged);
     expect(revealed.coefs.find((c) => c.term === 'agesq')).toMatchObject({ state: 'shown', conclusion: { significant: true } });
     expect(revealed.fit.state).toBe('shown');
     expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'age', square: 'agesq' })).state).toBe('shown');
@@ -934,49 +924,59 @@ describe('a loaded column built from the focus', () => {
 });
 
 describe('reveal', () => {
-  it('logs the look before returning the full result, once', async () => {
-    const { bridge, looks } = setup();
-    await bridge.estimate(makeProject([makeRun('A')]), 'A');
-    const view = await bridge.reveal('A');
-    expect(looks).toEqual([{ type: 'look', at, runId: 'A', threadId: 't1' }]);
+  it('returns the full result only once the look is logged', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const log = vi.fn(() => promise);
+    const revealing = bridge.reveal('A', log);
+    await vi.waitFor(() => { expect(log.mock.calls).toEqual([[{ type: 'look', at, runId: 'A', threadId: 't1' }]]); });
+    expect(leaks(await bridge.estimate(project, 'A'))).toEqual([]);
+    resolve(undefined);
+    const view = await revealing;
     expect(view.visibility).toBe('revealed');
     expect(view.coefs.every((c) => c.state === 'shown')).toBe(true);
     expect(view.fit.state).toBe('shown');
-    await bridge.reveal('A');
-    expect(looks).toHaveLength(1);
   });
 
-  it('logs one look when two reveals of a run race', async () => {
-    const { bridge, looks } = setup();
-    await bridge.estimate(makeProject([makeRun('A')]), 'A');
-    await Promise.all([bridge.reveal('A'), bridge.reveal('A')]);
-    expect(looks).toHaveLength(1);
+  it('asks the engine for all the view needs before the look (rule 5)', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    const release = engine.gate('builtFromFocus');
+    const estimating = bridge.estimate(project, 'A');
+    await vi.waitFor(() => { expect(engine.calls).toContain('builtFromFocus'); });
+    const log = vi.fn(logged);
+    const revealing = bridge.reveal('A', log);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(log).not.toHaveBeenCalled();
+    release();
+    await Promise.all([estimating, revealing]);
+    expect(log).toHaveBeenCalledOnce();
   });
 
   it('releases nothing when the log append fails, and works once it succeeds', async () => {
-    let fail = true;
-    const { bridge, looks } = setup({ appendLook: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
+    const { bridge } = setup();
     const project = makeProject([makeRun('A')]);
     await bridge.estimate(project, 'A');
-    await expect(bridge.reveal('A')).rejects.toThrow('disk full');
+    await expect(bridge.reveal('A', () => Promise.reject(new Error('disk full')))).rejects.toThrow('disk full');
     expect(leaks(await bridge.estimate(project, 'A'))).toEqual([]);
     expect(leaks(await bridge.test(project, 'A', joint(['educ'])))).toEqual([]);
-    fail = false;
-    expect((await bridge.reveal('A')).visibility).toBe('revealed');
-    expect(looks).toHaveLength(1);
+    expect((await bridge.reveal('A', logged)).visibility).toBe('revealed');
   });
 
   it('refuses a run it has not estimated', async () => {
-    const { bridge, looks } = setup();
-    await expect(bridge.reveal('nope')).rejects.toThrow('estimated');
-    expect(looks).toEqual([]);
+    const { bridge } = setup();
+    const log = vi.fn(logged);
+    await expect(bridge.reveal('nope', log)).rejects.toThrow('estimated');
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('releases the run’s tests and helpers on the focus too', async () => {
     const { bridge } = setup();
     const project = makeProject([makeRun('A')]);
     expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('withheld');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     expect((await bridge.test(project, 'A', joint(['educ']))).state).toBe('shown');
     expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'educ', square: 'educsq' })).state).toBe('shown');
   });
@@ -985,7 +985,7 @@ describe('reveal', () => {
     const { bridge } = setup();
     const run = makeRun('A');
     await bridge.estimate(makeProject([run]), 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     expect((await bridge.estimate(makeProject([run]), 'A')).visibility).toBe('revealed');
 
     const reopened = makeProject([{ ...run, lookedAt: at }, makeRun('B', { spec: { regressors: ['educ'] } })]);
@@ -995,14 +995,12 @@ describe('reveal', () => {
   });
 
   it('counts a look the log holds as looked at, even when the project file missed it', async () => {
-    const { bridge, looks } = setup();
+    const { bridge } = setup();
     const project = makeProject([makeRun('A'), makeRun('B', { spec: { se: 'HC3' } })]);
     const log: LogEntry[] = [{ type: 'look', at, runId: 'A', threadId: 't1' }];
     bridge.open(project, log);
     expect((await bridge.estimate(project, 'A')).visibility).toBe('revealed');
     expect((await bridge.estimate(project, 'B')).visibility).toBe('estimate');
-    await bridge.reveal('A');
-    expect(looks).toEqual([]);
   });
 });
 
@@ -1016,15 +1014,15 @@ describe('another project opening', () => {
     release();
     await expect(stale).rejects.toThrow('opened');
     expect(records).toEqual([]);
-    await expect(bridge.reveal('A')).rejects.toThrow('estimated');
+    await expect(bridge.reveal('A', logged)).rejects.toThrow('estimated');
   });
 
   it('drops a reveal that started before it: the run stays hidden in the new session', async () => {
     const appended = Promise.withResolvers<undefined>();
-    const { bridge } = setup({ appendLook: () => appended.promise });
+    const { bridge } = setup();
     const project = makeProject([makeRun('A')]);
     await bridge.estimate(project, 'A');
-    const stale = bridge.reveal('A');
+    const stale = bridge.reveal('A', () => appended.promise);
     bridge.open(project, []);
     appended.resolve(undefined);
     await expect(stale).rejects.toThrow('opened');
@@ -1070,7 +1068,7 @@ describe('a model after a look', () => {
     const { bridge } = setup();
     const project = makeProject([makeRun('A'), makeRun('C', change)]);
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const changed = await bridge.estimate(project, 'C');
     expect(changed.visibility).toBe('hidden');
     expect(leaks(changed)).toEqual([]);
@@ -1080,7 +1078,7 @@ describe('a model after a look', () => {
     const { bridge } = setup();
     const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const view = await bridge.estimate(project, 'E');
     expect(view.visibility).toBe('estimate');
     const educ = view.coefs.find((c) => c.term === 'educ');
@@ -1097,7 +1095,7 @@ describe('a model after a look', () => {
     const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
     const before = await bridge.estimate(project, 'A');
     expect(before.fit).toEqual({ state: 'hidden' });
-    expect(await bridge.reveal('A')).toMatchObject({ fit: { state: 'shown', f: noF } });
+    expect(await bridge.reveal('A', logged)).toMatchObject({ fit: { state: 'shown', f: noF } });
     const after = await bridge.estimate(project, 'E');
     expect(after.visibility).toBe('estimate');
     expect(after.fit).not.toHaveProperty('f');
@@ -1126,7 +1124,7 @@ describe('a model after a look', () => {
       recipes: { [hash('c')]: recipes, [hash('i')]: terms },
     });
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const view = await bridge.estimate(project, 'E');
     expect(view.visibility).toBe(state);
     expect(states(view).educ).toBe(state);
@@ -1150,7 +1148,7 @@ describe('a model after a look', () => {
       pipelines: { [hash('b')]: [], [hash('h')]: clean },
     });
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const view = await bridge.estimate(project, 'E');
     expect(view.visibility).toBe(state);
     if (state === 'hidden') expect(leaks(view)).toEqual([]);
@@ -1166,7 +1164,7 @@ describe('a coefficient’s conclusion, which gives its significance away', () =
     const project = makeProject([makeRun('A'), makeRun('E', { spec: { se: 'HC3' } })]);
     const hidden = await bridge.estimate(project, 'A');
     expect(concluded(hidden)).toEqual(shownOnly);
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     const estimateOnly = await bridge.estimate(project, 'E');
     expect(estimateOnly.visibility).toBe('estimate');
     expect(concluded(estimateOnly)).toEqual(shownOnly);
@@ -1181,7 +1179,7 @@ describe('a test’s conclusion, which gives its verdict away', () => {
     const withheld = await bridge.test(project, 'A', joint(['educ']));
     expect(withheld).toEqual({ state: 'withheld', test: 'joint', terms: ['educ'] });
     expect(await bridge.test(project, 'A', joint(['exper']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     expect(await bridge.test(project, 'E', joint(['educ']))).not.toHaveProperty('conclusion');
     expect(await bridge.test(project, 'A', joint(['educ']))).toMatchObject({ state: 'shown', conclusion: { significant: true, borderline: false } });
   });
@@ -1300,7 +1298,7 @@ describe('the project file', () => {
 
   it('keeps a held run hidden and its hidden test unrecorded when the engine stops or is stopped, and answers it withheld when asked again', async () => {
     let failure: EngineFailure | null = null;
-    const { bridge, engine, records, looks } = setup({ refuse: () => failure });
+    const { bridge, engine, records } = setup({ refuse: () => failure });
     const project = makeProject([makeRun('A')]);
     const before = await bridge.estimate(project, 'A');
     for (const kind of ['cancelled', 'stopped', 'internal'] as const) {
@@ -1310,7 +1308,6 @@ describe('the project file', () => {
     expect(await bridge.estimate(project, 'A')).toEqual(before);
     expect(engine.calls.filter((type) => type === 'estimate')).toHaveLength(1);
     expect(records).toHaveLength(1);
-    expect(looks).toEqual([]);
     failure = null;
     expect(await bridge.test(project, 'A', joint(['educ', 'exper']))).toEqual({ state: 'withheld', test: 'joint', terms: ['educ', 'exper'] });
   });
@@ -1320,7 +1317,7 @@ describe('the project file', () => {
     const { bridge, engine, records } = setup({ record: () => (fail ? Promise.reject(new Error('disk full')) : Promise.resolve()) });
     const project = makeProject([makeRun('A')]);
     await expect(bridge.estimate(project, 'A')).rejects.toThrow('disk full');
-    await expect(bridge.reveal('A')).rejects.toThrow('estimated');
+    await expect(bridge.reveal('A', logged)).rejects.toThrow('estimated');
     fail = false;
     await bridge.estimate(project, 'A');
     expect(engine.calls).toEqual(['estimate', 'estimate', 'builtFromFocus']);
@@ -1408,7 +1405,7 @@ describe('a test the engine refuses', () => {
     const cannotView = cannot.bridge.test(project, 'A', test);
     await expect(cannotView).resolves.toStrictEqual(answered);
     expect(cannot.records.at(-1)?.[1].tests).toEqual([{ request: test, result: { test: 'nested', unavailable: why } }]);
-    await cannot.bridge.reveal('A');
+    await cannot.bridge.reveal('A', logged);
     expect(await cannot.bridge.test(project, 'A', test)).toEqual({ state: 'shown', test: 'nested', unavailable: why, terms: ['educsq100'] });
 
     const refused = setup({ refuse: () => badRequest });
@@ -1417,7 +1414,7 @@ describe('a test the engine refuses', () => {
     // Not recorded, and only the store, which lists a run's tests, can ask whether it was refused.
     expect(refused.records.flatMap(([, { tests }]) => tests)).toEqual([]);
     expect([refused.bridge.refused(await refusedView), cannot.bridge.refused(await cannotView)]).toEqual([true, false]);
-    await refused.bridge.reveal('A');
+    await refused.bridge.reveal('A', logged);
     await expect(refused.bridge.test(project, 'A', test)).rejects.toThrow(why);
   });
 
@@ -1448,13 +1445,12 @@ describe('a helper the engine refuses', () => {
   const withheld = { state: 'withheld', kind: 'quadratic', terms: ['educ', 'educsq'] };
 
   it.each(['bad-request', 'no-test'] as const)('reads as withheld while rule 5 hides its terms, with no look and nothing recorded (%s); the reason shows after the look', async (kind) => {
-    const { bridge, looks, records } = setup({ refuse: () => ({ kind, message: why }) });
+    const { bridge, records } = setup({ refuse: () => ({ kind, message: why }) });
     const project = makeProject([makeRun('A')]);
     await expect(bridge.helper(project, 'A', square)).resolves.toStrictEqual(withheld);
     expect(await setup().bridge.helper(project, 'A', square)).toStrictEqual(withheld);
-    expect(looks).toEqual([]);
     expect(JSON.stringify(records)).not.toContain(why);
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     await expect(bridge.helper(project, 'A', square)).rejects.toThrow(why);
   });
 
@@ -1462,7 +1458,7 @@ describe('a helper the engine refuses', () => {
     const { bridge } = setup({ refuse: () => ({ kind: 'bad-request', message: why }) });
     const project = makeProject([makeRun('A'), makeRun('B', { spec: { se: 'HC3' } })]);
     await bridge.estimate(project, 'A');
-    await bridge.reveal('A');
+    await bridge.reveal('A', logged);
     await expect(bridge.helper(project, 'B', square)).resolves.toStrictEqual(withheld);
   });
 

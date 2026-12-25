@@ -13,11 +13,9 @@
 .ds-card .card-title {
   display: flex;
   align-items: baseline;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  column-gap: var(--space-2);
   min-width: 0;
-}
-.ds-card .card-title .sub {
-  white-space: nowrap;
 }
 .sub {
   font-weight: 400;
@@ -246,6 +244,7 @@
   color: var(--bad);
   font-size: var(--text-sm);
   padding: var(--space-2) 0;
+  overflow-wrap: anywhere;
 }
 .grid-error .btn {
   display: flex;
@@ -472,6 +471,7 @@ th > .su-name {
   gap: var(--space-1);
 }
 .cl-pipeline {
+  container-type: inline-size;
   flex: 1 1 auto;
   min-height: 260px;
 }
@@ -517,6 +517,16 @@ th > .su-name {
   font-weight: 600;
 }
 .cl-row-text > .nm {
+  max-width: 100%;
+}
+/* what the block did follows its settings, on a line of its own where they fill the first */
+.cl-detail {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: var(--space-1);
+  max-width: 100%;
+}
+.cl-title {
   max-width: 100%;
 }
 .cl-open {
@@ -603,6 +613,23 @@ th > .su-name {
 }
 .cl-used {
   font-weight: 600;
+}
+/* a narrow card keeps the words and the counts, and leaves out the bars that draw them */
+@container (max-width: 400px) {
+  .cl-row {
+    grid-template-columns: auto minmax(0, 1fr) auto 24px;
+    column-gap: var(--space-2);
+    padding-inline: var(--space-3);
+  }
+  .cl-block {
+    grid-template-columns: auto auto minmax(0, 1fr) auto auto 24px;
+  }
+  .cl-block > .cl-count {
+    grid-column: 5;
+  }
+  .cl-bar {
+    display: none;
+  }
 }
 .cl-warn {
   color: var(--amber);

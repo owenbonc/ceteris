@@ -103,7 +103,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     let live = true;
     actions.runView(locked.id).then((next) => {
       if (live) setView(next);
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };

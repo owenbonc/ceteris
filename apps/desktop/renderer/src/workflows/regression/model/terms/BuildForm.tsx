@@ -58,6 +58,7 @@ function focusTerms(project: Project, dataset: Dataset): Set<string> {
   return new Set([...estimandNames(project, dataset, 'focus')].flatMap((focus) => [...builtFrom(focus, dataset.terms, built)]));
 }
 
+const rowCount = (rows: number) => `${formatCount(rows)} row${rows === 1 ? '' : 's'}`;
 const pickOptions = (variables: Variable[]) => variables.map((v) => ({ value: v.name, label: v.name, ...(v.description ? { hint: v.description } : {}) }));
 
 export function BuildForm({
@@ -277,7 +278,7 @@ function SingleForm({
       )}
       {draft.kind === 'log' && logRefused && draft.dropNonPositive && draft.input && (
         <p className="small">
-          Leaves out the {formatCount(refused)} rows where {draft.input} is zero or less.
+          Leaves out the {rowCount(refused)} where {draft.input} is zero or less.
           {outcomes.has(draft.input) && <b> As the outcome, that selects the sample on y.</b>}
         </p>
       )}
@@ -345,7 +346,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
       <p className="build-warn" role="alert">
         <Icon name="alert" small />
         <b>
-          {formatCount(rows)} rows have {input} of zero or less: no log.
+          {rowCount(rows)} {rows === 1 ? 'has' : 'have'} {input} of zero or less: no log.
         </b>
         <InfoLink entry="logs" />
       </p>
@@ -356,7 +357,7 @@ function LogRefused({ input, rows, outcome, onLeaveOut, onLevels }: { input: str
         <button type="button" className="log-option" onClick={onLeaveOut}>
           <Icon name="x" />
           <span>
-            <b>Leave those {formatCount(rows)} rows out</b>
+            <b>Leave {rows === 1 ? 'that' : `those ${formatCount(rows)}`} row{rows === 1 ? '' : 's'} out</b>
             <span className="small muted">{outcome ? `${input} is an outcome: leaving rows out selects the sample on y` : `Only rows where ${input} is above zero`}</span>
           </span>
           <Icon name="chev" small />

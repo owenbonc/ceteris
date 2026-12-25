@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from ceteris_engine import EngineError, clean, protocol
+from ceteris_engine.io import read_file
 
 # A survey with each problem the health check looks for: missing cells, a -99 code among incomes, "NA" text among
 # numbers, a real category "None", two exact duplicate rows and a column that never varies.
@@ -308,3 +309,140 @@ def test_a_block_the_data_cant_take_is_refused_in_plain_english(bad):
     with pytest.raises(EngineError) as raised:
         clean.apply_pipeline(frame, [bad])
     assert raised.value.kind == "bad-request"
+
+
+def kept(text: str, column: str, op: str, value) -> list[int]:
+    """The rows a filter keeps of a CSV, by their place in the file."""
+    frame = io_read(text)
+    return clean.apply_pipeline(frame, [block("filter", {"column": column, "op": op, "value": value})])[
+        0
+    ].index.tolist()
+
+
+def io_read(text: str) -> pd.DataFrame:
+    return read_file(text.encode(), "csv").frame
+
+
+NUMBERS_AND_NA = "income\n10\n9\nNA\n100\n"
+
+
+@pytest.mark.parametrize("op", ["<", "<=", ">", ">="])
+def test_a_filter_never_puts_text_in_order_since_10_comes_before_9_there(op):
+    with pytest.raises(EngineError) as raised:
+        kept(NUMBERS_AND_NA, "income", op, "9")
+    assert (raised.value.kind, str(raised.value)) == (
+        "bad-request",
+        "The filter puts income in order, but it holds text, where 10 comes before 9. Mark what isn't a number or a "
+        "date in it as missing first, or compare with = or ≠.",
+    )
+    assert kept(NUMBERS_AND_NA, "income", "==", "9") == [1]
+    assert kept(NUMBERS_AND_NA, "income", "!=", "NA") == [0, 1, 3]
+
+
+DATES = 'day\n2020-01-05\n2020-02-01\n""\n2021-01-01\n'
+
+
+@pytest.mark.parametrize("stored", ["text", "datetime"])
+def test_a_filter_compares_dates_in_order_however_the_file_stores_them(stored):
+    frame = io_read(DATES)
+    if stored == "datetime":
+        frame["day"] = pd.to_datetime(frame["day"])
+
+    def rows(op: str, value) -> list[int]:
+        return clean.apply_pipeline(frame, [block("filter", {"column": "day", "op": op, "value": value})])[
+            0
+        ].index.tolist()
+
+    assert rows("<", "2020-02-01") == [0]
+    assert rows(">=", "2020-02") == [1, 3]
+    assert rows("==", "2020-01-05") == [0]
+    assert rows("!=", "2020-01-05") == [1, 3]
+    for value in ["1/2/2020", "soon", 2020]:
+        with pytest.raises(EngineError) as raised:
+            rows("<", value)
+        assert raised.value.kind == "bad-request"
+        assert "2020-01-31" in str(raised.value)
+
+
+def test_a_column_that_is_not_all_dates_is_refused_as_text_however_far_down_the_other_value_is():
+    text = "day\n" + "2020-01-05\n" * 150 + "NA\n"
+    with pytest.raises(EngineError) as raised:
+        kept(text, "day", ">", "2020-01-01")
+    assert "Mark what isn't a number or a date in it as missing first" in str(raised.value)
+    marked = [block("markMissing", {"columns": ["day"], "values": ["NA"]})]
+    marked.append(block("filter", {"column": "day", "op": ">", "value": "2020-01-01"}, "b2"))
+    assert len(clean.apply_pipeline(io_read(text), marked)[0]) == 150
+
+
+def test_a_date_marked_missing_is_matched_in_a_column_stored_as_dates():
+    frame = pd.DataFrame({"day": pd.to_datetime(["2020-01-05", "2020-02-01"])})
+    marked, _ = clean.apply_pipeline(
+        frame, [block("markMissing", {"columns": ["day"], "values": ["2020-02-01T00:00:00"]})]
+    )
+    assert marked["day"].isna().tolist() == [False, True]
+
+
+def test_clean_compares_a_long_whole_number_by_every_digit():
+    ids = "id\n9007199254740992\n9007199254740993\n5\n-9007199254740993\n-9007199254740992\n"
+    assert kept(ids, "id", "==", "9007199254740993") == [1]
+    assert kept(ids, "id", ">", "9007199254740992") == [1]
+    assert kept(ids, "id", "==", "-9007199254740993") == [3]
+    # Beside a fraction, which would turn the whole list into doubles.
+    mark = block("markMissing", {"columns": ["id"], "values": ["9007199254740993", 0.5]})
+    marked, effects = clean.apply_pipeline(io_read(ids), [mark])
+    assert marked["id"].isna().tolist() == [False, True, False, False, False]
+    assert effects[0]["changed"] == 1
+
+
+def test_an_infinite_value_is_a_likely_missing_code_and_its_block_marks_it():
+    frame = io_read("ratio,x\n1.5,1\ninf,2\n-inf,3\ninf,4\n2,5\n")
+    found = [
+        (c["column"], c["value"], c["count"], c["nearest"], c["handled"])
+        for c in clean.health_check(frame, [])["codes"]
+    ]
+    assert found == [("ratio", "inf", 2, None, False), ("ratio", "-inf", 1, None, False)]
+    mark = block("markMissing", {"columns": ["ratio"], "values": ["inf"]})
+    marked, effects = clean.apply_pipeline(frame, [mark])
+    assert effects[0]["changed"] == 2
+    both = block("markMissing", {"columns": ["ratio"], "values": ["inf", "-inf"]})
+    assert clean.apply_pipeline(frame, [both])[1][0]["changed"] == 3
+    assert marked["ratio"].isna().tolist() == [False, True, False, True, False]
+    assert [c["handled"] for c in clean.health_check(frame, [mark])["codes"]] == [True, False]
+
+
+def test_numbers_left_once_a_text_code_is_marked_are_the_file_s_to_the_last_digit():
+    rng = np.random.default_rng(1)
+    values = [repr(float(v)) for v in rng.uniform(0, 1e6, 2000)]
+    frame = io_read("x\n" + "\n".join([*values, "NA"]) + "\n")
+    marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["x"], "values": ["NA"]})])
+    assert marked["x"].tolist()[:-1] == [float(v) for v in values]
+
+
+@pytest.mark.parametrize(("yes", "no"), [("TRUE", "FALSE"), ("True", "False"), ("true", "false")])
+def test_true_and_false_left_once_a_text_code_is_marked_are_one_and_zero(yes, no):
+    frame = io_read(f"union\n{yes}\n{no}\nNA\n{yes}\n")
+    marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["union"], "values": ["NA"]})])
+    assert marked["union"].dropna().tolist() == [1, 0, 1]
+
+
+@pytest.mark.parametrize(
+    ("values", "value"),
+    [("TRUE FALSE NA TRUE", "TRUE"), ("true false NA true", "true"), ("2 1 NA 2", "2"), ("0.1 7 NA 0.1", "0.1")],
+)
+def test_a_text_value_still_filters_the_column_once_a_marked_code_leaves_it_numbers(values, value):
+    frame = io_read("g\n" + "\n".join(values.split()) + "\n")
+    mark = block("markMissing", {"columns": ["g"], "values": ["NA"]})
+    keep = block("filter", {"column": "g", "op": "==", "value": value}, "b2")
+    assert clean.apply_pipeline(frame, [mark, keep])[0].index.tolist() == [0, 3]
+
+
+def test_true_is_no_number_in_a_column_that_holds_more_than_one_and_zero():
+    with pytest.raises(EngineError) as raised:
+        kept("educ\n0\n1\n12\n", "educ", "==", "TRUE")
+    assert "which holds numbers" in str(raised.value)
+
+
+def test_a_column_may_be_called_self():
+    frame = io_read("self,x\n1,2\n-99,3\n")
+    marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["self"], "values": [-99]})])
+    assert marked["self"].isna().tolist() == [False, True]

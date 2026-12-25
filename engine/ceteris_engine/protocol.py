@@ -11,6 +11,7 @@ import hashlib
 import json
 import platform
 import re
+import sys
 import time
 import traceback
 from collections import OrderedDict
@@ -499,7 +500,7 @@ type _Shape = _Is | _Each | dict[str, _Shape]
 
 
 def _number(value: Any) -> bool:
-    return isinstance(value, int | float) and not isinstance(value, bool)
+    return isinstance(value, int | float) and not isinstance(value, bool) and abs(value) <= sys.float_info.max
 
 
 def _one_of(*options: Any) -> _Is:

@@ -1,5 +1,6 @@
 import type { Cell, ColumnKind, ColumnRecipe, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { columnName, columnRecipes, freeName, refOf, sameValue } from '@ceteris/project';
+import { plain, type Words } from '../../../../ui/name';
 
 /** A variable as the pickers, tray and details card show it. name: its name in the built frame. */
 export type Variable = {
@@ -85,23 +86,26 @@ export function interactionKind(a: Variable, b: Variable): string {
 }
 
 /** What a group of a dummies recipe is: one value per input, as "female = 1, married = 0". */
-export const groupText = (inputs: readonly string[], values: readonly Cell[]) => inputs.map((input, i) => `${input} = ${String(values[i])}`).join(', ');
+export const groupWords = (inputs: readonly string[], values: readonly Cell[]): Words => inputs.flatMap((input, i) => [...(i === 0 ? [] : [', ']), { name: input }, ` = ${String(values[i])}`]);
+export const groupText = (inputs: readonly string[], values: readonly Cell[]) => plain(groupWords(inputs, values));
 
 /** A recipe in words, as the details card and the pickers show it. */
-export function recipeText(recipe: TermRecipe): string {
+export function recipeWords(recipe: TermRecipe): Words {
+  const [a = '', b = ''] = recipe.inputs;
   switch (recipe.kind) {
     case 'log':
-      return `log of ${recipe.inputs[0]}${recipe.params.dropNonPositive ? `, leaving out rows where ${recipe.inputs[0]} is zero or less` : ''}`;
+      return ['log of ', { name: a }, ...(recipe.params.dropNonPositive ? [', leaving out rows where ', { name: a }, ' is zero or less'] : [])];
     case 'power':
-      return `${recipe.params.power === 2 ? 'square' : 'cube'} of ${recipe.inputs[0]}`;
+      return [`${recipe.params.power === 2 ? 'square' : 'cube'} of `, { name: a }];
     case 'interaction':
-      return `${recipe.inputs[0]} × ${recipe.inputs[1]}`;
+      return [{ name: a }, ' × ', { name: b }];
     case 'dummies':
-      return `dummies from ${recipe.inputs.join(', ')}; base group ${groupText(recipe.inputs, recipe.params.base)}`;
+      return ['dummies from ', ...recipe.inputs.flatMap((name, i) => (i === 0 ? [{ name }] : [', ', { name }])), '; base group ', ...groupWords(recipe.inputs, recipe.params.base)];
     case 'rescale':
-      return `${recipe.inputs[0]} × ${String(recipe.params.factor)}`;
+      return [{ name: a }, ` × ${String(recipe.params.factor)}`];
   }
 }
+export const recipeText = (recipe: TermRecipe) => plain(recipeWords(recipe));
 
 /** What a variable is, in a few words, for a menu row: its description, its group or its recipe. */
 export function variableHint(v: Variable): string | undefined {

@@ -46,7 +46,13 @@ async function harness() {
     breaks = count;
   };
   const requested = () => sent.flatMap((c) => (c.command === 'openRequested' ? [c.request] : []));
-  return { opening, requests, sent, contents, listen, breakSends, requested };
+  /** The page is replaced, and the new one listens. */
+  const reloaded = (event: string) => {
+    contents.emit(event);
+    contents.emit('did-navigate');
+    listen();
+  };
+  return { opening, requests, sent, contents, listen, reloaded, breakSends, requested };
 }
 const unknown = 'That file was already opened, or was never asked for.';
 
@@ -85,29 +91,26 @@ test('a send that throws doesn’t stop the files asked for after it', async () 
 });
 
 test('a request the page was sent but never took reaches the reloaded page once, and is gone once taken', async () => {
-  const { requests, contents, listen, requested } = await harness();
+  const { requests, reloaded, listen, requested } = await harness();
   listen();
   await requests.request(path.join(dir, 'wages.ctrs'));
   const [first] = requested();
-  contents.emit('did-start-loading');
-  listen();
+  reloaded('did-start-loading');
   listen();
   expect(requested()).toEqual([first, first]);
   expect(requests.take(first ?? '')).toBe(path.join(dir, 'wages.ctrs'));
-  contents.emit('render-process-gone');
-  listen();
+  reloaded('render-process-gone');
   expect(requested()).toEqual([first, first]);
   expect(() => requests.take(first ?? '')).toThrow(unknown);
 });
 
 test('a request the page drops, as when the open project couldn’t close, is gone and never sent again', async () => {
-  const { requests, contents, listen, requested } = await harness();
+  const { requests, reloaded, listen, requested } = await harness();
   listen();
   await requests.request(path.join(dir, 'wages.ctrs'));
   const [first] = requested();
   requests.drop(first ?? '');
-  contents.emit('did-start-loading');
-  listen();
+  reloaded('did-start-loading');
   expect(requested()).toEqual([first]);
   expect(() => requests.take(first ?? '')).toThrow(unknown);
 });
@@ -175,7 +178,10 @@ test('a file asked for while the page reloads waits for the new page to listen',
   listen();
   contents.emit('did-start-loading');
   await requests.request(path.join(dir, 'wages.ctrs'));
+  // The old page's word that it listens, still on its way as the reload began.
+  listen();
   expect(sent).toEqual([]);
+  contents.emit('did-navigate');
   listen();
   expect(sent.map((c) => c.command)).toEqual(['openRequested']);
 });

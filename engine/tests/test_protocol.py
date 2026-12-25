@@ -164,6 +164,14 @@ IV_ASKED = {"spec": IV, "focus": "educ", "smallSample": False, "recipes": {}}
         ("applyPipeline", {"clean": [], "terms": [NO_POWER]}, "terms[0].params.power"),
         ("applyPipeline", {"clean": [], "terms": [NO_DUMMY_ID]}, "terms[0].params.dummies[0].id"),
         ("runTest", ASKED | {"test": {"kind": "joint", "terms": "educ"}}, "test.terms"),
+        *(
+            (
+                "runTest",
+                ASKED | {"test": {"kind": "linear", "combination": [part], "value": 0}},
+                "test.combination[0].weight",
+            )
+            for part in ({"term": "educ", "weight": weight} for weight in (np.inf, np.nan, 10**400))
+        ),
         ("helper", ASKED | {"helper": {"kind": "quadratic", "term": "educ"}, "recipes": {}}, "helper.square"),
         ("helper", ASKED | {"helper": {"kind": "logs", "term": "educ"}, "recipes": ["lwage"]}, "recipes"),
         (

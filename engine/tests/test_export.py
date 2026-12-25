@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,7 @@ from test_io import XLS, dta, xlsx
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
+from ceteris_engine.regression.panel import SELF_FIT
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -33,15 +35,18 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's factor, power, size and percent,
 # the conclusion's 5 percent level, the leverage that is 1 within rounding, the rows to a block of its QR, the rounding
 # a fit is settled from, the leverage that counts in it and the rows to a block of its exact product, the most an F may
-# carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows, the envelopes
-# it is always given in, how far above rounding a power adds something and up to where it adds nothing, up to where
-# squared residuals vary by rounding alone, how small a share of them that must be and the level it is refused from, the
-# columns that are collinear or never vary within rounding, the rows to a block of their correlations and the terms they
-# take seconds for, a missing-value code, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+# carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows and terms, the
+# envelopes it is always given in, how far above rounding a power adds something, up to where squared residuals vary by
+# rounding alone, how small a share of them that must be and the level it is refused from, the columns that are
+# collinear or never vary within rounding, the rows to a block of their correlations and the terms they take seconds
+# for, a missing-value code, the significant digits a double is sure of, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000", "2.8"}
+GENERATOR |= {"0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-12", "0.0"}
-GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR)}
+GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(SELF_FIT)}
+# UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
+GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -53,11 +58,11 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 
 
 def answer(payload: dict) -> dict:
-    """A test's result as the bridge holds it: the engine's answer, or its reason when the data can't give one."""
+    """A listed test's result as the bridge holds it: the engine's answer, or its reason when it refuses one."""
     response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
     if response["ok"]:
         return response["result"]
-    assert response["error"]["kind"] in ("no-test", "nothing-to-compare"), response
+    assert response["error"]["kind"] in ("no-test", "nothing-to-compare", "bad-request"), response
     return {"test": payload["test"]["kind"], "unavailable": response["error"]["message"]}
 
 
@@ -364,6 +369,38 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 
 
+def test_units_the_file_writes_in_other_ways_stay_apart_and_rerun(tmp_path, wooldridge_data):
+    """Workers known by whole numbers too long for a double, past an int64's too, by dates, and with one of them a code
+    that Clean marks missing give the numbers of the same workers counted from 0."""
+    frame = unbalanced(wooldridge_data("wagepan"))[["nr", "year", "lwage", *CHANGING]]
+    frame = frame[frame.nr.isin(frame.nr.unique()[:80])]
+    count = pd.Series(pd.factorize(frame.nr)[0], frame.index)
+    days = pd.Timestamp("2020-01-01") + pd.to_timedelta(count, "D")
+    written = {
+        "long": 2**53 + count,
+        "longer": (10**20 + count.astype(object)).astype(str),
+        "date": days.dt.strftime("%Y-%m-%d"),
+        "code": count.where(count > 0, -99),
+    }
+    f = Fixture(tmp_path)
+    data = f.dataset("units.csv", "csv", frame.assign(count=count, **written).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    clean = [{"id": "c", "enabled": True, "kind": "markMissing", "params": {"columns": ["code"], "values": [-99]}}]
+    clean += [{"id": "m", "enabled": True, "kind": "dropMissing", "params": {"columns": ["code"]}}]
+    for kind in ("fe", "re"):
+        tests = [{"kind": "hausman", "time": "year"}]
+        for steps, units in (([], ["count", "long", "longer", "date"]), (clean, ["count", "code"])):
+            runs = []
+            for unit in units:
+                spec = panel_spec(kind, CHANGING) | {"estimator": {"kind": kind, "unit": unit}, "clusterBy": unit}
+                runs.append(f.expected[f.run(thread, "union", spec, clean=steps, tests=tests)["id"]])
+            for run in runs[1:]:
+                assert run["result"]["panel"]["units"] == 80 - len(steps) // 2
+                same(run["result"]["coefs"], runs[0]["result"]["coefs"])
+                assert run["tests"][0]["statistic"] == pytest.approx(runs[0]["tests"][0]["statistic"], rel=1e-8)
+    check(f)
+
+
 def test_a_textbook_hausman_statistic_that_cannot_be_computed_reruns_as_such(tmp_path, wooldridge_data):
     f = Fixture(tmp_path)
     frame = wooldridge_data("wagepan")
@@ -406,6 +443,47 @@ def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_o
     out = printed(f)
     assert "hausman: The fixed and random effects estimates have nothing to compare: " in out
     assert "joint: statistic " in out
+
+
+def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wooldridge_data):
+    """The engine's reason for three workers under three coefficients, for six under six slopes, for a dummy that only
+    one worker's rows identify, beside a missing worker or one known by a date too, and for one that the others' rows
+    hardly do; an answer for seven under six slopes, for nine and for a dummy that never changes."""
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan")
+    first, treated = frame.nr.unique(), ((frame.nr == 45) & (frame.year >= 1984)) * 1
+    hardly = treated + 1e-7 * np.random.default_rng(1).normal(size=len(frame)) * (frame.nr != 45)
+    frame = frame.assign(treated=treated, hardly=hardly, worker=(frame.nr == 45) * 1)
+    everyone, three, six, seven, nine = (
+        f.dataset(f"{count}.csv", "csv", frame[frame.nr.isin(first[:count])].to_csv(index=False).encode())
+        for count in (len(first), 3, 6, 7, 9)
+    )
+    gap = f.dataset(
+        "gap.csv", "csv", frame.assign(nr=frame.nr.where(frame.nr != first[0])).to_csv(index=False).encode()
+    )
+    book = frame[frame.nr.isin(first[:20])][["nr", "year", "lwage", "treated", "union"]].astype(object)
+    book["nr"] = [date(2020, 1, 1) + timedelta(int(nr)) for nr in book.nr]
+    dates = f.dataset("dates.xlsx", "xlsx", xlsx([list(book.columns), *book.values.tolist()]))
+    alone = "Only the rows of nr {} identify {}, so SEs clustered by nr mean nothing there"
+    cases = [
+        ("fe", three, ["union", "hours"], "Random effects needs more units than coefficients to tell the units' own"),
+        ("re", six, ["union", "hours", "expersq"], "The Hausman test adds 3 unit averages to the model, which makes 6"),
+        ("re", everyone, ["treated", "union"], alone.format(45, "treated")),
+        ("re", gap, ["treated", "union"], alone.format(45, "treated")),
+        ("re", dates, ["treated", "union"], alone.format("2020-02-15", "treated")),
+        ("re", everyone, ["hardly", "union"], alone.format(45, "hardly and union")),
+        ("re", seven, ["union", "hours", "expersq"], "statistic "),
+        ("re", nine, ["union", "hours", "expersq"], "statistic "),
+        ("re", everyone, ["worker", "union"], "statistic "),
+    ]
+    for kind, data, regressors, _ in cases:
+        thread = f.thread(data, {"column": regressors[0]}, small_sample=False)
+        spec = panel_spec(kind, regressors, "classical")
+        f.run(thread, regressors[0], spec, tests=[{"kind": "hausman", "time": "year"}])
+    check(f)
+    said = [line for line in printed(f).splitlines() if line.startswith("hausman: ")]
+    for line, (*_, start) in zip(said, cases, strict=True):
+        assert line.startswith(f"hausman: {start}"), line
 
 
 def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):
@@ -530,6 +608,55 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
         assert row == ["south", "0"]  # the SE, t and p left empty
     [row] = [line.split() for line in classical.splitlines() if line.startswith("south ")]
     assert (row[1], row[3], row[4]) == ("0", "0", "1")  # a sound SE's t of 0 and p of 1
+
+
+def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
+    """Restrictions that repeat or cancel, a weight too close to zero, a value whose F no number holds, and residuals
+    whose fourth powers none does."""
+    f = Fixture(tmp_path)
+    a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
+    frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
+    data = f.dataset("far.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "a"}, small_sample=True)
+
+    def equals(value: float, *weights: tuple[str, float]) -> dict:
+        return {"combination": [{"term": term, "weight": weight} for term, weight in weights], "value": value}
+
+    tests = [
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 0.1)), equals(0, ("a", 0.3))]},
+        # Seven times the first is the second as typed, but not in doubles.
+        {
+            "kind": "restrictions",
+            "restrictions": [equals(0, ("a", 2.3), ("b", 2.7)), equals(0, ("a", 16.1), ("b", 18.9))],
+        },
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 1e-320))]},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1e-200))]},
+        {"kind": "joint", "terms": ["a", "a"]},
+        {"kind": "linear", **equals(0, ("a", 1), ("a", -1))},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1)), equals(0, ("b", 1))]},
+        # Only the classical F beside it passes the largest number a double holds.
+        {"kind": "restrictions", "restrictions": [equals(1.85e153, ("a", 1))]},
+        {"kind": "joint", "terms": ["a", "b"]},
+    ]
+    f.run(
+        thread, "a", {"outcome": "y", "regressors": ["a", "b"], "estimator": {"kind": "ols"}, "se": "HC1"}, tests=tests
+    )
+    f.run(
+        thread,
+        "a",
+        {"outcome": "huge", "regressors": ["a", "b"], "estimator": {"kind": "ols"}, "se": "HC1"},
+        tests=DIAGNOSTICS,
+    )
+    check(f)
+    first, second = printed(f).split("\nRun ")[1:]
+    assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 4
+    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 3
+    assert (
+        first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
+    )
+    assert first.count("joint: statistic ") == 1
+    assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
+    assert not re.search(r"\b(nan|inf)\b", first + second)
 
 
 def synthetic(rows: int = 230) -> pd.DataFrame:
@@ -707,6 +834,38 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
             terms=TERMS[-1:],
         )
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
+
+
+def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(tmp_path):
+    f = Fixture(tmp_path)
+    rows = ["id;day;wage;self;union;ratio"]
+    for i in range(80):
+        wage = "NA" if i % 9 == 0 else str(5 + (i * 7) % 11 + i / 10)
+        union = "NA" if i % 11 == 0 else str(i % 2 == 0).upper()
+        day = f"20{10 + i % 9}-0{1 + i % 8}-15"
+        ratio = "inf" if i % 13 == 0 else i % 5
+        rows.append(f"{9007199254740993 + i};{day};{wage};{(i * 3) % 7};{union};{ratio}")
+    data = f.dataset("careful.csv", "csv", "\n".join(rows).encode("utf-16"))
+    clean = [
+        {"id": f"c{i}", "enabled": True, "kind": kind, "params": params}
+        for i, (kind, params) in enumerate(
+            [
+                ("markMissing", {"columns": ["wage", "union"], "values": ["NA"]}),
+                ("markMissing", {"columns": ["ratio"], "values": ["inf"]}),
+                ("markMissing", {"columns": ["self"], "values": [6]}),
+                ("filter", {"column": "day", "op": ">=", "value": "2011-01-01"}),
+                ("filter", {"column": "id", "op": "!=", "value": "9007199254740996"}),
+            ]
+        )
+    ]
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    model = {"outcome": "wage", "regressors": ["union", "self", "ratio"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    f.run(thread, "union", model, clean=clean)
+    member = {"dummies": [{"id": "m", "name": "member", "values": ["TRUE"]}], "base": ["FALSE"]}
+    terms = [{"id": "u", "name": "member", "kind": "dummies", "inputs": ["union"], "params": member}]
+    thread = f.thread(data, {"term": "u", "dummy": "m"}, small_sample=False)
+    f.run(thread, "member", model | {"regressors": ["member", "self"]}, clean=clean, terms=terms)
+    check(f)
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):

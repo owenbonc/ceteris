@@ -156,6 +156,7 @@ def test_near_copies_that_estimate_have_their_vifs(apart):
 def test_near_copies_alike_to_12_digits_or_more_are_refused_and_named(apart):
     for check in (False, True):
         error = refusal(copies(apart), check=check)
+        assert error is not None
         assert error.fields["terms"] == ["x1", "x2"]
         assert error.message.startswith("Perfectly collinear: x1 and x2.")
 

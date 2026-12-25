@@ -3,19 +3,20 @@
 import type { Dataset, Thread, VariableRef } from '@ceteris/contracts';
 import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
-import { actions, engine, plainMessage } from '../../state';
+import { actions, engine } from '../../state';
 import { Button } from '../../ui/buttons';
 import { Skeleton } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
-import { Name, Said, plain } from '../../ui/name';
-import { useRequest } from '../datasets/requests';
+import { Cut, Line, Name, plain } from '../../ui/name';
+import { failureOf, useAskedAgain, useRequest, type Failure } from '../datasets/requests';
+import { TryAgain } from '../datasets/TryAgain';
 import { builtTerms, parents, type BuiltTerm, type Releasable } from './estimand';
 
 /** terms: null until first known; pending: the list shown may still grow, so No others waits. */
-export type Built = { terms: BuiltTerm[] | null; error: string | null; pending: boolean };
+export type Built = { terms: BuiltTerm[] | null; error: Failure | null; pending: boolean };
 
 /**
  * The terms built from the variable of interest (focus, its frame name) on the dataset's current frame: rule 5's hidden
@@ -27,7 +28,8 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
   const columns = dataset ? datasetColumns(dataset, dataset.clean) : [];
   const key = asking && frame.data ? { dataset: dataset.meta.hash, pipeline: frame.data.pipelineHash, recipes: frame.data.recipeHash } : null;
   const id = key ? JSON.stringify([key, focus, columns]) : null;
-  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Releasable } | { id: string; error: string } | null>(null);
+  const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Releasable } | { id: string; error: Failure } | null>(null);
+  const [asks, setAsks] = useState(0);
   useEffect(() => {
     if (id === null || !key || !dataset || focus === undefined) return;
     let live = true;
@@ -49,16 +51,21 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
           if (live) setFound({ id, focus, ...answer });
         },
         (error: unknown) => {
-          if (live) setFound({ id, error: plainMessage(error) });
+          if (live) setFound({ id, error: failureOf(error) });
         },
       );
     return () => {
       live = false;
     };
-  }, [id]);
+  }, [id, asks]);
+  const unfound = found?.id === id && 'error' in found ? found.error : null;
+  useAskedAgain(unfound, () => {
+    setFound(null);
+    setAsks((n) => n + 1);
+  });
   if (!dataset || focus === undefined) return { terms: null, error: null, pending: true };
   const recorded = builtFrom(focus, dataset.terms, columns);
-  const error = frame.error?.message ?? (found?.id === id && 'error' in found ? found.error : null);
+  const error = frame.error ?? unfound;
   if (error !== null) return { terms: builtTerms(dataset, focus, recorded), error, pending: false };
   if (found && 'hidden' in found && found.id === id) return { terms: builtTerms(dataset, focus, found.hidden, found.releasable), error: null, pending: false };
   const staleForFocus = found && 'hidden' in found && found.focus === focus ? found : null;
@@ -68,8 +75,8 @@ export function useBuiltTerms(dataset: Dataset | undefined, focus: string | unde
 
 const loadedName = (t: BuiltTerm) => ('column' in t.ref ? t.ref.column : t.name);
 
-/** The section under the variable of interest. asks: No others is still to press for this variable on this dataset. */
-export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; built: Built; asks: boolean }) {
+/** The section under the variable of interest. names: every variable's, which a cut one must not read like. asks: No others is still to press for this variable on this dataset. */
+export function OtherTerms({ dataset, thread, focus, focusRef, names, built, asks }: { dataset: Dataset; thread: Thread; focus: string; focusRef: VariableRef; names: string[]; built: Built; asks: boolean }) {
   const { terms, error } = built;
   const listed = new Set(terms?.map((t) => t.name));
   // A column is named by its loaded-file name, a built term by its name in the frame, as 5.1's recipes are.
@@ -91,16 +98,16 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
   }, [pressed, asks]);
   return (
     <section className="est-built" aria-labelledby={heading}>
-      <h2 id={heading} className="est-built-title">
-        Are there other terms built from <span className="nm">{focus}</span>?
+      <h2 id={heading} className="est-built-title" aria-label={`Are there other terms built from ${focus}?`}>
+        Are there other terms built from <Name among={names}>{focus}</Name>?
       </h2>
       <p className="est-built-why small muted">
-        Their results stay hidden with <Name>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />
+        Their results stay hidden with <Name among={names}>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />
       </p>
       {error !== null && (
         <p className="est-built-error small" role="note">
           <Icon name="alert" small />
-          <span>Couldn’t check the data, so only recorded recipes are listed: {error}</span>
+          <span>Couldn’t check the data, so only recorded recipes are listed: {error.message} <TryAgain failure={error} /></span>
         </p>
       )}
       {terms === null ? (
@@ -127,10 +134,10 @@ export function OtherTerms({ dataset, thread, focus, focusRef, built, asks }: { 
                 />
               )}
               <span className="nm" title={t.name}>
-                {t.name}
+                <Cut name={t.name} among={names} />
               </span>
               <span className="muted small nm" title={plain(t.reason)}>
-                <Said words={t.reason} />
+                <Line words={t.reason} among={names} />
               </span>
             </li>
           ))}
