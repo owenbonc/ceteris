@@ -507,8 +507,9 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await neverScrollsAsAWhole(page.locator('.check-x-body'));
     await lastReasonShows();
     await page.keyboard.press('Escape');
-    await expect(page.locator('.check-x-body')).toHaveCount(0);
-    await page.keyboard.press('Escape');
+    await expect(page.locator('.xcard')).toHaveCount(0);
+    // Focus is back on Expand, whose tooltip would take a second Escape.
+    await peek().getByRole('button', { name: 'Close' }).click();
     await expect(peek()).toHaveCount(0);
   }
   await page.getByRole('button', { name: 'Detailed explanations' }).click();
