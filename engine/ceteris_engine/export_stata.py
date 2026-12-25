@@ -1350,23 +1350,37 @@ def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     lines = [_known([x], compared=True)]
-    date = iso_dates(value) if isinstance(value, str) else pd.NaT
-    forms = {}
+    date = _date(value)
     if not pd.isna(date):
-        midnight = date == date.normalize()
-        if op not in ("==", "!=") and not midnight:
+        if op not in ("==", "!=") and date != date.normalize():
             raise _CannotWrite(f"one of its steps puts {params['column']} in order around a time of day.")
-        if midnight and _number_in(value) is None:
-            lines.append(f"ceteris_dates {x}")
-            # By ceteris_form. No month is a day but its first.
-            forms = {1: f"{date:%Y-%m-%d}", 2: f"{date:%Y-%m}" if date.day == 1 else f"{date:%Y-%m-%d}"}
-        else:
-            lines.append(f"ceteris_dates {x}, another")
+        lines.append(f"ceteris_dates {x}{'' if _as_day(value) else ', another'}")
     before, compared = _meant(data, x, value)
-    for form, written in forms.items():
+    return [*lines, *before, f"keep if {x} {op} {_in_form(value, compared)} & !missing({x})"]
+
+
+def _date(value: str | float) -> pd.Timestamp:
+    """A value as the date the app takes it for beside a column of dates; NaT for what isn't one."""
+    return iso_dates(value) if isinstance(value, str) else pd.NaT
+
+
+def _as_day(value: str | float) -> bool:
+    """Whether a value is a date that the forms ceteris_dates tells apart can write."""
+    date = _date(value)
+    return not pd.isna(date) and date == date.normalize() and _number_in(value) is None
+
+
+def _in_form(value: str | float, compared: str, form: str = "ceteris_form") -> str:
+    """compared, a value as code, or its date as the column writes dates, by the scalar form that ceteris_dates left."""
+    if not _as_day(value):
+        return compared
+    date = _date(value)
+    # No month is a day but its first.
+    forms = {1: f"{date:%Y-%m-%d}", 2: f"{date:%Y-%m}" if date.day == 1 else f"{date:%Y-%m-%d}"}
+    for number, written in forms.items():
         if written != value:
-            compared = f"cond(ceteris_form == {form}, {_text(written)}, {compared})"
-    return [*lines, *before, f"keep if {x} {op} {compared} & !missing({x})"]
+            compared = f"cond({form} == {number}, {_text(written)}, {compared})"
+    return compared
 
 
 def _as_stored(data: _Data, x: str, value: float) -> str:
@@ -1464,12 +1478,17 @@ def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
     columns = [_own(data, name, list(values)) for name, values in zip(inputs, groups, strict=True)]
     lines = [_note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
     lines.append(_known(columns, compared=True))
+    for place, x in enumerate(columns, 1):
+        dates = [value for dummy in dummies if not pd.isna(_date(value := dummy["values"][place - 1]))]
+        if dates:
+            lines.append(f"ceteris_dates {x}{'' if all(map(_as_day, dates)) else ', another'}")
+            lines.append(f"scalar ceteris_form{place} = ceteris_form")
     for dummy in dummies:
         hits = []
         for place, (x, value) in enumerate(zip(columns, dummy["values"], strict=True), 1):
             before, compared = _meant(data, x, value, place)
             lines += before
-            hits.append(f"{x} == {compared}")
+            hits.append(f"{x} == {_in_form(value, compared, f'ceteris_form{place}')}")
         lines.append(
             f"generate double {data.names[dummy['name']]} = ({' & '.join(hits)}) if !missing({', '.join(columns)})"
         )
