@@ -366,6 +366,7 @@ def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
     ("type_", "payload", "answers"),
     [
         ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": []}, "estimate"),
+        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": None}, "estimate"),
         ("runTest", {"smallSample": True, "test": JOINT}, "run_test"),
         ("runTest", {"smallSample": True, "test": {"kind": "overid"}}, "run_test"),
         ("runTest", {"smallSample": True, "test": {"kind": "endogeneity"}}, "run_test"),
@@ -380,10 +381,10 @@ def test_a_2sls_model_is_never_answered_with_ols_numbers(data_modules, monkeypat
 
 
 @pytest.mark.parametrize("kind", ["overid", "endogeneity"])
-@pytest.mark.parametrize("spec", [SPEC, FE])
-def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modules, spec, kind):
+@pytest.mark.parametrize(("spec", "says"), [(SPEC, "this model has none"), (FE, "")])
+def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modules, spec, says, kind):
     response = ask("runTest", {"key": held_key(), "smallSample": False, "spec": spec, "test": {"kind": kind}})
-    assert response["error"]["kind"] == "bad-request"
+    assert response["error"]["kind"] == "bad-request" and says in response["error"]["message"]
 
 
 def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(data_modules, monkeypatch):
@@ -406,7 +407,10 @@ def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatc
     turned = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc", "motheduc"]}}
     assert nested_on(key, IV, turned)["result"] == {"rows": 3}
     fewer = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc"]}}
-    others = [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}}), (IV, SPEC), (IV, fewer)]
+    both = IV | {"regressors": ["educ", "exper"]}
+    other = both | {"estimator": IV["estimator"] | {"endogenous": "exper"}}
+    others = [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}})]
+    others += [(IV, SPEC), (IV, fewer), (both, other)]
     for spec, against in others:
         assert nested_on(key, spec, against)["error"] == {
             "kind": "bad-request",

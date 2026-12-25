@@ -378,10 +378,10 @@ export const requests = {
   },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers. recorded: with 2SLS and
   // only it, every recipe the loaded columns have or had, by which the engine refuses an instrument that holds the outcome
-  // or the endogenous regressor (P2.3).
+  // or the endogenous regressor (P2.3); null for a model already looked at, which isn't judged again.
   estimate: {
     payload: z
-      .strictObject({ ...keyed, focus: name, recipes, recorded: z.array(z.strictObject({ name, inputs: z.array(name) })).optional() })
+      .strictObject({ ...keyed, focus: name, recipes, recorded: z.array(z.strictObject({ name, inputs: z.array(name) })).nullable().optional() })
       .refine((p) => (p.spec.estimator.kind === '2sls') === (p.recorded !== undefined), 'recorded comes with 2SLS, and only it'),
     result: estimateResult,
   },

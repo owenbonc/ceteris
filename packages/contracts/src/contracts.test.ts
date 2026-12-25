@@ -412,6 +412,7 @@ describe('engine messages', () => {
     const iv = { ...example86, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] } };
     const recorded = [{ name: 'lwage', inputs: ['wage'] }];
     expect(payload.safeParse({ ...asked, spec: iv, recorded }).success).toBe(true);
+    expect(payload.safeParse({ ...asked, spec: iv, recorded: null }).success).toBe(true);
     expect(payload.safeParse({ ...asked, spec: iv }).success).toBe(false);
     expect(payload.safeParse({ ...asked, spec: example86, recorded }).success).toBe(false);
   });

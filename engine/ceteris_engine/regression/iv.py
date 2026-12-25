@@ -114,7 +114,7 @@ def estimate(
     focus: str,
     recipes: list[TermRecipe],
     columns: dict[str, ColumnRecipe],
-    recorded: list[BuiltColumn],
+    recorded: list[BuiltColumn] | None,
 ) -> EstimateResult:
     """2SLS of spec's outcome on its regressors, with t and F tests on n - k degrees of freedom, or clusters - 1.
 
@@ -122,11 +122,13 @@ def estimate(
     instruments together (f: {stat, p, df, classical}) of its regression on the instruments and the other regressors
     under spec's SE type; and in firstStage partialR2, the instruments' own share of the endogenous regressor, and
     weak, whether f is under 10, when the data give f. No hc3 column: rule 10 gives it to OLS alone. focus, recipes and
-    columns: as estimate.estimate reads them. recorded: every recipe the loaded columns have or had.
+    columns: as estimate.estimate reads them. recorded: every recipe the loaded columns have or had,
+    or None for a model already looked at, whose instruments aren't judged again.
     Raises EngineError("bad-instrument", terms=[...]) as refuse_bad_instruments does, and EngineError("collinear",
     terms=[...]) for collinear regressors or instruments (2SLS.3).
     """
-    refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded)
+    if recorded is not None:
+        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded)
     model = _model(frame, spec)
     count, stage = len(spec["estimator"]["instruments"]), model.first.classical
 

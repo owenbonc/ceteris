@@ -630,8 +630,11 @@ def _is_iv(spec: dict[str, Any]) -> bool:
     return spec["estimator"]["kind"] == "2sls"
 
 
-def _recorded(p: dict[str, Any]) -> list[BuiltColumn]:
-    """Every recipe the loaded columns have or had, without which no first stage is shown (P2.3)."""
+def _recorded(p: dict[str, Any]) -> list[BuiltColumn] | None:
+    """Every recipe the loaded columns have or had, without which no first stage is shown, or None for a model already
+    looked at (P2.3)."""
+    if "recorded" in p and p["recorded"] is None:
+        return None
     recorded = _list(p, "recorded")
     for i, built in enumerate(recorded):
         _check(built, _RECORDED, f"recorded[{i}]")

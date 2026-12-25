@@ -67,7 +67,7 @@ class Ols(NamedTuple):
     effects: np.ndarray  # y's coefficients on the basis
     residuals: np.ndarray
     leverage: np.ndarray
-    # or "fe" or "re", whose y and x are panel_ols's transform of the data, or "2sls", whose x is two_stage's
+    # or "fe" or "re", whose y and x are panel_ols's transform of the data
     estimator: str = "ols"
 
     @property
@@ -232,7 +232,6 @@ def two_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments:
     """2SLS of y under classical SEs, from its first stage: the classical fit of x on the constant, the other regressors
     and, last, the instruments. The result's x holds what the first stage fits in x's place, column place among the
     regressors, and its residuals are y's from the equation with x itself. And the first stage it rests on."""
-    y = np.asarray(y, dtype=float)
     fit = second_stage(y, first, x, place, instruments)
     # As settled judges a fit: where rounding would show in this one's numbers, it is taken out of the basis.
     least = (1 - first.leverage).min(initial=1, where=1 - first.leverage >= REFIT)
@@ -272,7 +271,6 @@ def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instrumen
         effects=turn.T @ np.append(effects[:others], slope * size),
         residuals=left - slope * first.residuals + added @ (effects[-instruments:] - slope * moves),
         leverage=(basis**2).sum(axis=1),
-        estimator="2sls",
     )
 
 

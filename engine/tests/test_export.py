@@ -301,8 +301,8 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
 @pytest.mark.parametrize(
     ("sample", "controls", "instruments", "cluster"),
     [
-        ("mroz", ["exper", "expersq"], ["motheduc", "fatheduc", "huseduc"], "age"),
-        ("card", ["exper", "expersq", "black", "smsa", "south"], ["nearc2", "nearc4"], "KWW"),
+        ("mroz", ["exper", "expersq"], [["motheduc", "fatheduc"], ["motheduc", "fatheduc", "huseduc"]], "age"),
+        ("card", ["exper", "expersq", "black", "smsa", "south"], [["nearc4"], ["nearc2", "nearc4"]], "KWW"),
     ],
 )
 def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
@@ -314,7 +314,7 @@ def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
     built = {"id": "l", "name": "decades", "kind": "rescale", "inputs": ["exper"], "params": {"factor": 0.1}}
     iv = {"outcome": "lwage", "regressors": [controls[0], "educ", *controls[1:]]}
     for se in ({"se": "HC1"}, {"se": "classical"}, {"se": "cluster", "clusterBy": cluster}):
-        for own in (instruments, instruments[-1:]):
+        for own in instruments:
             spec = iv | se | {"estimator": {"kind": "2sls", "endogenous": "educ", "instruments": own}}
             smaller = f.run(thread, "educ", spec | {"regressors": ["educ"]}, terms=[built])
             against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
@@ -331,13 +331,14 @@ def test_every_2sls_run_reruns_with_its_first_stage_reduced_form_and_tests(
     assert "2SLS with instruments for educ: " in script and "linearmodels" not in script
     out = printed(f)
     assert "First stage: F of the instruments = " in out and "Reduced form: F of the instruments = " in out
-    assert "overid: One instrument: nothing in the data can test it." in out
+    assert ("overid: One instrument: nothing in the data can test it." in out) == (sample == "card")
     assert "overid: No overidentification test is defined here for clustered SEs." in out
     assert "endogeneity: statistic " in out
 
 
 def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path, wooldridge_data):
-    """Three instruments that vary in the same two clusters only, and too few rows for the endogeneity test."""
+    """Three instruments that vary in the same two clusters only, and too few rows for the endogeneity
+    test, and an instrument beside a near copy of itself."""
     f = Fixture(tmp_path)
     frame = wooldridge_data("mroz").dropna(subset=["lwage"]).reset_index(drop=True)
     noise = np.random.default_rng(8).normal(size=(2, len(frame)))
@@ -352,8 +353,13 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     spec = {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "classical"}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc"]}
     f.run(f.thread(rows, {"column": "educ"}, small_sample=True), "educ", spec, tests=[{"kind": "endogeneity"}])
+    twin = frame.assign(twin=frame.motheduc + 1e-9 * noise[0])
+    twins = f.dataset("twins.csv", "csv", twin.to_csv(index=False).encode())
+    spec = spec | {"estimator": {"kind": "2sls", "endogenous": "educ", "instruments": ["motheduc", "twin"]}}
+    f.run(f.thread(twins, {"column": "educ"}, small_sample=True), "educ", spec, tests=[{"kind": "overid"}])
     check(f)
     out = printed(f)
+    assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
     assert "First stage: These terms vary in too few of the clusters for clustered SEs to test them together" in out
     assert "endogeneity: This test adds the first stage's residual to the equation" in out
 

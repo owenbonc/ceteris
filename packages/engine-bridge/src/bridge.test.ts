@@ -517,6 +517,20 @@ describe('a 2SLS model (P2.3)', () => {
     await bridge.estimate(project, 'B');
     expect(engine.recordedRecipes).toEqual([[{ name: 'lwage', inputs: ['pay'] }, { name: 'hours', inputs: ['pay', 'tenure'] }], undefined]);
   });
+
+  it('asks for the instruments to be judged until the look, and never after it, so a recipe recorded later takes back nothing seen (rule 5)', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([iv('A'), iv('B', { regressors: ['educ'] })]);
+    const later = { ...project, datasets: project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: [{ name: 'motheduc', kind: 'numeric' as const, recipe: { kind: 'other' as const, inputs: ['educ'], params: {} } }] } })) };
+    await bridge.estimate(project, 'A');
+    await bridge.reveal('A');
+    await bridge.estimate(later, 'A');
+    await bridge.estimate(later, 'B');
+    expect(engine.recordedRecipes.slice(1)).toEqual([null, [{ name: 'motheduc', inputs: ['educ'] }]]);
+    bridge.open({ ...later, runs: later.runs.map((r) => ({ ...r, lookedAt: at })) }, []);
+    await bridge.estimate(later, 'B');
+    expect(engine.recordedRecipes.at(-1)).toBeNull();
+  });
 });
 
 describe('a rename', () => {

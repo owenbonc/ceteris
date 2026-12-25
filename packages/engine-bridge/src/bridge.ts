@@ -252,7 +252,10 @@ export class Bridge {
       ...keyed(context),
       focus: context.focus,
       recipes: context.recipesNow,
-      ...(context.run.spec.estimator.kind === '2sls' && { recorded: context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })) }),
+      ...(context.run.spec.estimator.kind === '2sls' && {
+        // A recipe recorded after the look must not take back what was seen (rule 5).
+        recorded: this.#revealed.has(context.run.id) ? null : context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })),
+      }),
     });
     this.#live(session);
     // Under the rule, the run's tests, with any the replaced fit ran that the project hasn't recorded yet, are run

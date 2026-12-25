@@ -517,7 +517,7 @@ def coefficient_table(run):
 
 
 def on_instruments(run, count):
-    """A first stage's or reduced form's table, and the F of its last count terms, the instruments, together."""
+    """The instruments are the last count terms."""
     return {"coefs": coefficient_table(run), "f": terms_f(run, np.eye(run.x.shape[1])[-count:])}
 
 

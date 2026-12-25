@@ -4,6 +4,7 @@ an outcome (rule 4).
 """
 
 from collections.abc import Callable, Iterable
+from copy import copy
 from typing import Literal
 
 import numpy as np
@@ -27,8 +28,19 @@ _ROUNDED_VALUES = 10
 def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = ()) -> BuiltFromFocusResult:
     """built: the frame's other columns, in its order, built from focus or from a column found built from it, after the
     releases; releasable: those only the releasable rule hides with nothing released (5.1)."""
+    return relations(frame)(focus, released)
+
+
+def relations(frame: pd.DataFrame) -> Callable[..., BuiltFromFocusResult]:
+    """built_from on one frame, whose columns are read once however many times it is asked."""
+    read = _Columns(frame)
+    return lambda focus, released=(): _found(read, focus, released)
+
+
+def _found(read: _Columns, focus: list[str], released: Iterable[str]) -> BuiltFromFocusResult:
+    frame = read.frame
     seeds = [name for name in focus if name in frame.columns]
-    columns = _Columns(frame, seeds)
+    columns = read.asked(seeds)
     exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
     hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
     free = set(released)
@@ -121,7 +133,7 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame, seeds: list[str]) -> None:
+    def __init__(self, frame: pd.DataFrame) -> None:
         self.frame = frame
         counts = self.counts = frame.nunique()
         self.varying = [name for name in frame.columns if counts[name] > 1]
@@ -134,9 +146,6 @@ class _Columns:
         self.errors = _error(self.values, self.places)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
-        self.seen = np.zeros(len(frame), dtype=bool)
-        for name in seeds:
-            self.seen |= self._present(name)
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
         whole = {name: bool((values % 1 == 0).all()) for name, values in present.items()}
         self.binary = [name for name in self.varying if name in self.index and np.isin(present[name], (0, 1)).all()]
@@ -144,7 +153,15 @@ class _Columns:
         self.codes: dict[str, np.ndarray] = {}
         self.support: dict[str, np.ndarray] = {}
         self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
-        self.kinds: dict[tuple[str, str], _Kind] = {}
+
+    def asked(self, seeds: list[str]) -> _Columns:
+        """These columns, with what they read of the frame, about seeds: a relation depends on the rows seeds reach."""
+        columns = copy(self)
+        columns.seen = np.zeros(len(self.frame), dtype=bool)
+        for name in seeds:
+            columns.seen |= self._present(name)
+        columns.kinds = {}
+        return columns
 
     def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
         hidden, fresh = set(start), list(start)
