@@ -9,7 +9,7 @@ from typing import Any, Literal, NamedTuple
 import pandas as pd
 
 type FileFormat = Literal["csv", "xlsx", "xls", "dta"]
-type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4"]
+type SampleName = Literal["wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4", "mroz", "card"]
 type ColumnKind = Literal["numeric", "log", "binary", "categorical", "text", "date"]
 type DiagnosticTest = Literal["reset", "breuschPagan", "white", "jarqueBera"]
 

@@ -10,13 +10,13 @@ from pathlib import Path
 import pandas as pd
 import wooldridge
 
-SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4")
+SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4", "mroz", "card")
 OUT = Path(__file__).resolve().parents[1] / "ceteris_engine" / "samples"
 PACKAGE = Path(wooldridge.__file__).parent
 
 LICENCE = """# Sample datasets
 
-WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN and CRIME4 are data sets from the textbook
+WAGE1, WAGE2, GPA1, HPRICE1, CEOSAL1, 401KSUBS, WAGEPAN, CRIME4, MROZ and CARD are data sets from the textbook
 
 J.M. Wooldridge (2019) *Introductory Econometrics: A Modern Approach*, Cengage Learning, 7th edition.
 

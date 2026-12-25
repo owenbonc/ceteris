@@ -315,6 +315,8 @@ SAMPLE_LOGS = {
     "401ksubs": {},
     "wagepan": {},
     "crime4": CRIME_LOGS,
+    "mroz": {"lwage": "wage"},
+    "card": {"lwage": "wage"},
 }
 
 

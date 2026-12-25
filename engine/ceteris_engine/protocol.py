@@ -32,7 +32,7 @@ from .contracts import BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Ta
 from .regression import diagnose, estimate, panel, refine  # noqa: E402
 
 FORMATS = ("csv", "xlsx", "xls", "dta")
-SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4")
+SAMPLES = ("wage1", "wage2", "gpa1", "hprice1", "ceosal1", "401ksubs", "wagepan", "crime4", "mroz", "card")
 SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
 DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
 RESTRICTIONS = ("joint", "linear", "restrictions")
