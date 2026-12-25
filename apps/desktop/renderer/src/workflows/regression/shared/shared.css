@@ -489,3 +489,58 @@
 .cut.card-note-name {
   max-width: 28ch;
 }
+
+/* 2SLS's first stage and reduced form (P2.3): the header is the target that opens and closes the card, under its buttons. */
+.stage {
+  flex: none;
+  container-type: inline-size;
+}
+.stage > .card-head {
+  position: relative;
+}
+.stage .panel-fold {
+  position: static;
+}
+.stage .panel-fold::after {
+  inset: 0;
+}
+/* Shrinking on a press would pull the target from under the pointer. */
+.card.stage .panel-fold:active {
+  scale: none;
+}
+.stage .card-actions > :not(.panel-fold) {
+  z-index: 1;
+}
+.stage-table {
+  overflow-x: auto;
+  padding: 0 18px;
+}
+.stage-strength {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 10px 18px var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.stage-strength > p {
+  overflow-wrap: anywhere;
+}
+.stage-strength .tl-stats :is(th, td) {
+  white-space: nowrap;
+}
+/* A side card's two columns of numbers leave the names less than the results table's own least. */
+@container (max-width: 360px) {
+  .stage-table .res-table :is(td, th):first-child {
+    min-width: 64px;
+  }
+  .stage-strength .tl-stats :is(th, td) {
+    padding-right: 0;
+  }
+  .stage-strength .tl-stats :is(th, td):not(:first-child) {
+    padding-left: var(--space-3);
+  }
+}
+.stage-division {
+  flex: none;
+}

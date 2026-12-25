@@ -1,7 +1,7 @@
 import type { FixedEffectsTerms, ModelSpec } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { EngineError } from '@ceteris/engine-bridge';
-import { askPanel, automaticRows, rowsLeftOut } from './alternatives';
+import { askPanel, automaticRows, leftOutLines, rowsLeftOut } from './alternatives';
 
 const main: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure', 'tenursq'], estimator: { kind: 'ols' }, se: 'HC1' };
 const built = (term: string) => new Set(term === 'tenure' ? ['tenure', 'tenursq'] : term === 'exper' ? ['exper', 'educXexper'] : [term]);
@@ -111,6 +111,10 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
     expect(specs(classical)[0]).toEqual({ ...classical, ...byUnit });
   });
 
+  test('a panel model clustered above its unit has its classical SEs and those clustered by unit as rows', () => {
+    expect(specs({ ...random, se: 'cluster', clusterBy: 'region' })).toEqual([{ ...equation, estimator: { kind: 're', unit: 'nr' }, se: 'classical' }, random, fixed, pooled]);
+  });
+
   test('a panel model’s rows keep its own unit, whatever the dataset’s panel is now', () => {
     expect(specs(fixed, { panel: { ...panel, unit: 'id' } })).toEqual(specs(fixed));
     expect(specs(fixed, { panel: undefined })).toEqual(specs(fixed));
@@ -194,9 +198,10 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
         await expect(askPanel(failing(error), key, pooled, { unit: 'nr', time: null })).rejects.toBe(error);
     });
 
-    test('nothing for an OLS model on a dataset with no declared panel', async () => {
+    test('nothing for an OLS model on a dataset with no declared panel, nor for 2SLS on one, which has no panel rows', async () => {
       const { asked, engine: fake } = engine();
       expect(await askPanel(fake, key, main, null)).toBeUndefined();
+      expect(await askPanel(fake, key, { ...main, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }, { unit: 'nr', time: 'year' })).toBeUndefined();
       expect(asked).toEqual([]);
     });
   });
@@ -208,6 +213,21 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
       { estimator: 'fe', why: 'repeated-periods', rows: 6 },
       { estimator: 're', why: 'repeated-periods', rows: 6 },
     ]);
+  });
+
+  test('each row that can’t exist reads as one line, shared by the two estimators when the reason is', () => {
+    const declared = { unit: 'nr', time: 'year' };
+    expect(leftOutLines([{ estimator: 'fe', why: 'focus-never-changes', terms: ['educ'] }], declared)).toEqual(['No fixed effects row: educ never changes within nr, so fixed effects can’t estimate it.']);
+    expect(leftOutLines([{ estimator: 'fe', why: 'focus-held', terms: ['exper'] }], declared)).toEqual([
+      'No fixed effects row: the period dummies already hold exper once each nr has its own effect, so fixed effects can’t estimate it.',
+    ]);
+    expect(leftOutLines([{ estimator: 'fe', why: 'collinear', sets: [['exper', 'age']] }], declared)).toEqual([
+      'No fixed effects row: once each nr has its own effect, exper and age are collinear, and which to leave out is your choice.',
+    ]);
+    const both = (['fe', 're'] as const).map((estimator) => ({ estimator, why: 'repeated-periods' as const, rows: 1200 }));
+    expect(leftOutLines(both, declared)).toEqual(['No fixed effects or random effects row: 1,200 rows repeat a pair of nr and year, which neither estimator can use.']);
+    expect(leftOutLines([{ estimator: 'fe', why: 'refused', reason: 'Every nr has one row here.' }], declared)).toEqual(['No fixed effects row: Every nr has one row here.']);
+    expect(leftOutLines([], declared)).toEqual([]);
   });
 
   test('the locked model is never one of its own rows, and is left as it was', () => {

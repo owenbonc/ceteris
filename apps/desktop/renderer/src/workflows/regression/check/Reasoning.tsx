@@ -11,11 +11,12 @@ import { Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
+import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { debatableOf } from './answers';
-import { reasonedStatus, type PanelReasoningId, type ReasoningId } from './cards';
+import { reasonedStatus, type IvReasoningId, type PanelReasoningId, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
@@ -23,25 +24,27 @@ type Answers = Record<string, unknown>;
 export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
 
 /** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
-export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId | PanelReasoningId): Saved {
-  const stored = cards.find((c) => c.card === id);
-  const answers = stored?.answers ?? {};
-  const reasoned = reasonedStatus(cards, id) === 'reasoned';
-  const note = stored?.note ?? '';
+export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId | PanelReasoningId | IvReasoningId): Saved {
+  const read = (from: CardState[]) => {
+    const stored = from.find((c) => c.card === id);
+    return { answers: stored?.answers ?? {}, reasoned: reasonedStatus(from, id) === 'reasoned', note: stored?.note ?? '' };
+  };
   return {
     id,
-    answers,
-    reasoned,
-    note,
+    ...read(cards),
     save(change) {
-      const nextNote = (change.note ?? note).trim();
-      const card: CardState = {
-        card: id,
-        status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
-        answers: { ...answers, ...change.answers },
-        ...(nextNote && { note: nextNote }),
-      };
-      attempt(actions.setCard(threadId, card));
+      attempt(
+        actions.setCard(threadId, (now) => {
+          const { answers, reasoned, note } = read(now);
+          const nextNote = (change.note ?? note).trim();
+          return {
+            card: id,
+            status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
+            answers: { ...answers, ...change.answers },
+            ...(nextNote && { note: nextNote }),
+          };
+        }),
+      );
     },
   };
 }
@@ -91,7 +94,7 @@ export function Verdict({ saved, children }: { saved: Saved; children: ReactNode
 }
 
 /** The footer's primary until pressed: the symbol changes only when it is pressed, and pressing again takes the mark back. */
-export function MarkReasoned({ saved }: { saved: Saved }) {
+export function MarkReasoned({ saved }: { saved: Pick<Saved, 'reasoned' | 'save'> }) {
   return (
     <Button
       variant={saved.reasoned ? 'secondary' : 'primary'}
@@ -133,7 +136,8 @@ export function Selection({
   const [fewest, , most] = view?.panel?.rowsPerUnit ?? [0, 0, 0];
   const leaving = pick(saved.answers.leaving, ['no', 'yes', 'unsure'] as const);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
-  const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
+  // A panel estimator clusters by its unit or a column above it, and either answers the unit's grouping (P2.2).
+  const clustered = view?.seType === 'cluster' && groups !== null && (view.clusterBy === groups || view.panel !== undefined) && view.clusterBy;
   return (
     <>
       <SelectionDiagram />
@@ -240,7 +244,7 @@ export function Selection({
         {groups !== null && (
           <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
             {clustered
-              ? `This model already uses cluster-robust SEs by ${groups}.`
+              ? `This model already uses cluster-robust SEs by ${clustered}.`
               : `Observations come in groups by ${groups}: cluster-robust SEs by ${groups} suit this model. Pick them in Model's SE type.`}{' '}
           </Notice>
         )}
@@ -308,7 +312,7 @@ function Fraction({ top, bottom }: { top: string; bottom: string }) {
 }
 
 /** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). */
-export function Omitted({ saved, focus, outcome, over }: { saved: Saved; focus: string; outcome: string; over?: string }) {
+export function Omitted({ saved, focus, outcome, over, onInstrument }: { saved: Saved; focus: string; outcome: string; over?: string; onInstrument?: () => void }) {
   const candidates = candidatesOf(saved.answers);
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
@@ -450,6 +454,12 @@ export function Omitted({ saved, focus, outcome, over }: { saved: Saved; focus: 
         <Icon name="alert" small />
         <span>With other regressors: approximate; the sign can flip.</span>
       </p>
+      {onInstrument && (
+        <p className="small check-instrument">
+          If you can’t measure it or hold it fixed, a variable that moves {focus} for unrelated reasons can stand in: <Button onClick={onInstrument}>Use an instrument</Button>
+          <InfoLink entry="instruments" />
+        </p>
+      )}
       <Verdict saved={saved}>
         {bias === 'upward' ? (
           <>

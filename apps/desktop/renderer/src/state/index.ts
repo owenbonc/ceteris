@@ -689,7 +689,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
 /** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. */
 async function specOn(dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
   const panel = domain.panelNow(dataset);
-  const periods = panel?.time && draft.estimator !== 'ols' ? (await engine.request('panelShape', { key, panel })).periods : null;
+  const periods = panel?.time && (draft.estimator === 'fe' || draft.estimator === 're') ? (await engine.request('panelShape', { key, panel })).periods : null;
   const made = domain.specToEstimate(dataset, draft, periods?.repeats.count ?? 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;
@@ -1147,11 +1147,16 @@ export const actions = {
     return view;
   },
 
+  /** A test's answer without listing it among the run's own, for the report's Hausman test (P2.2). */
+  readTest: (runId: string, test: TestRequest): Promise<TestView> => theBridge().test(current().project, runId, test),
+
   runHelper: (runId: string, helper: HelperRequest): Promise<HelperView> => theBridge().helper(current().project, runId, helper),
 
   noteRun: (runId: string, note: string): Promise<void> => edit((project) => domain.noteRun(project, { runId, note })),
 
-  setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
+  /** change: from the cards as they are once every edit before it is in, so two quick answers never undo each other. */
+  setCard: (threadId: string, change: (cards: CardState[]) => CardState): Promise<void> =>
+    edit((project) => domain.setCard(project, { threadId, card: change(domain.threadOf(project, threadId).cards) })),
 
   /**
    * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why

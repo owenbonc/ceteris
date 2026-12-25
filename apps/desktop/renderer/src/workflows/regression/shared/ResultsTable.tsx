@@ -124,7 +124,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
+    [!panel || (run.estimator === 'fe' && run.seType === 'classical') ? 'Residual df' : run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : 'Units − 1 (df for t)', formatCount(run.df)],
   ];
   const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
@@ -222,12 +222,14 @@ export type CoefTableProps = {
   unit?: string | null;
   /** Only the variable of interest's row, under the headings: Result's line under its reading (5.7). */
   only?: boolean;
+  /** Only the estimates and their SEs, in a card too narrow for every column. */
+  brief?: boolean;
   classical?: boolean;
   precision?: Precision;
 };
 
 /** The coefficients under their headings, the interval as two columns under one heading (section 10). */
-export function CoefTable({ run, focus, unit = null, only = false, classical = false, precision }: CoefTableProps) {
+export function CoefTable({ run, focus, unit = null, only = false, brief = false, classical = false, precision }: CoefTableProps) {
   const f = formats(precision);
   const small = hc3Column(run);
   const showClassical = classical && run.seType !== 'classical';
@@ -241,7 +243,7 @@ export function CoefTable({ run, focus, unit = null, only = false, classical = f
     { head: seHead(run) },
     ...(small ? [{ head: 'SE (HC3)' }] : []),
     ...(showClassical ? [{ head: 'SE (classical)' }] : []),
-    ...(small
+    ...(brief ? [] : small
       ? [{ head: `p (${seName(run.seType)})` }, { head: 'p (HC3)' }, { head: '[95% conf. interval, HC3]', span: 2 }]
       : [{ head: 't' }, { head: 'p' }, { head: '[95% conf. interval]', span: 2 }]),
   ];
@@ -263,9 +265,7 @@ export function CoefTable({ run, focus, unit = null, only = false, classical = f
     const cells: ReactNode[] = [
       coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
       ...ses.map((x) => x !== undefined && seCell(x, (n) => num(n, f.value))),
-      ...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]),
-      num(ci?.[0], f.value),
-      num(ci?.[1], f.value),
+      ...(brief ? [] : [...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]), num(ci?.[0], f.value), num(ci?.[1], f.value)]),
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
@@ -413,7 +413,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.panel) && summaryRow('Estimator', (run) => estimatorLabel(run.estimator))}
+            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run) => estimatorLabel(run.estimator, runs.some((r) => r.panel) ? run.estimator : '2sls'))}
             {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}

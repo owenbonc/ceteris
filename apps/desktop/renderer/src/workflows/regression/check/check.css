@@ -105,6 +105,18 @@
   min-width: 0;
   line-height: 1.4;
 }
+.check-mde-all {
+  min-width: 0;
+}
+.check-mde-weak {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.check-mde-weak > .icon {
+  color: var(--amber);
+  flex: none;
+}
 .check-mde-row {
   display: contents;
 }
@@ -581,6 +593,9 @@
 .dg-dashed {
   stroke-dasharray: 4 4;
 }
+.dg-open {
+  fill: none;
+}
 .dg-dotted {
   stroke-dasharray: 1.5 4;
   stroke-linecap: round;
@@ -646,4 +661,30 @@
 }
 .hausman-sets {
   display: block;
+}
+
+/* 2SLS.4's instruments side by side, one under the other where the peek is narrow (P2.3). */
+.iv-asks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-5);
+}
+.iv-ask,
+.iv-ask .field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.iv-ask {
+  gap: var(--space-3);
+  min-width: 0;
+}
+.iv-ask h3 {
+  overflow-wrap: anywhere;
+}
+.check-instrument {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
 }

@@ -149,7 +149,7 @@ export function OtherTerms({ dataset, thread, focus, focusRef, names, built, ask
           <Button
             onClick={() => {
               setPressed(true);
-              attempt(actions.setCard(thread.id, confirmCard(thread)));
+              attempt(actions.setCard(thread.id, () => confirmCard(thread)));
             }}
           >
             No others

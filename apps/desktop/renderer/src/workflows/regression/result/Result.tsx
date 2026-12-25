@@ -3,7 +3,7 @@
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
 import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
+import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, modelLabel, panelNow, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -19,10 +19,14 @@ import {
   ASKS,
   CoefTable,
   DataChanged,
+  Division,
+  FirstStageCard,
   Helpers,
+  ReducedFormCard,
   ResultsTable,
   TestBuilder,
   TestList,
+  Weak,
   atDummyValues,
   formats,
   estimatorLabel,
@@ -41,6 +45,7 @@ import {
   type Precision,
   type ShownCoef,
   type TestOf,
+  equationLine,
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
@@ -93,6 +98,8 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
   const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const [tests, setTests] = useRunTests(locked);
   const outcome = locked.spec.outcome;
+  const iv = locked.spec.estimator.kind === '2sls' ? locked.spec.estimator : null;
+  const equation = equationLine(locked.spec);
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
@@ -161,6 +168,8 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         focus={focus}
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors]}
         se={locked.spec.se}
+        moved={iv?.endogenous ?? null}
+        small={thread.smallSample && locked.spec.estimator.kind !== 'ols' ? locked.spec.estimator.kind : null}
         expected={direction}
         precision={precision}
       />
@@ -174,8 +183,8 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
             className="result-reading"
             title={
               <span className="result-spec">
-                <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
-                  {outcome} on {locked.spec.regressors.join(', ')}
+                <span className="nm" title={equation}>
+                  {equation}
                 </span>
                 {(panelNow(dataset) || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
@@ -312,6 +321,13 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
               />
             )}
           </div>
+          {shown && iv && (
+            <>
+              <Division run={shown} {...iv} />
+              <FirstStageCard run={shown} endogenous={iv.endogenous} instruments={iv.instruments} classical={classical} />
+              <ReducedFormCard run={shown} instruments={iv.instruments} classical={classical} />
+            </>
+          )}
         </StepBody>
         <Margin>
           <Teach title="Reading the result">
@@ -322,6 +338,12 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
             <Teach title="HC3 decides">
               The estimand has a model under 250 rows, so the conclusion follows HC3, the more cautious standard error, decided before you looked.
               {locked.spec.se !== 'HC3' && ` When ${seLabel} and HC3 disagree at 5 percent, the result is borderline.`} <InfoLink entry="se" />
+            </Teach>
+          )}
+          {iv && (
+            <Teach title="Two regressions behind 2SLS">
+              The first stage explains {iv.endogenous} by the instruments and the other regressors. The reduced form explains {outcome} by the same, and waited for the lock because with one
+              instrument the result is the one divided by the other. <InfoLink entry="firststage" />
             </Teach>
           )}
           <Teach title="Hypothesis tests">
@@ -431,6 +453,8 @@ function Reading({
   focus,
   names,
   se,
+  moved,
+  small,
   expected,
   precision,
 }: {
@@ -443,6 +467,10 @@ function Reading({
   /** Every variable the line can name. */
   names: string[];
   se: Run['spec']['se'];
+  /** A 2SLS model's endogenous regressor. */
+  moved: string | null;
+  /** The estimator of a model with no HC3 to follow in a small-sample estimand (rule 10). */
+  small: 'fe' | 're' | '2sls' | null;
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
 }) {
@@ -462,6 +490,14 @@ function Reading({
   const line = `${size} · ${significance}${rescale ? `. ${rescaleHint(focus)}` : ''}`;
   return (
     <div className="result-read">
+      {run.firstStage?.weak && (
+        <p className="result-flag result-warn small">
+          <Icon name="alert" small />
+          <span>
+            <Weak /> <InfoLink entry="weak" />
+          </span>
+        </p>
+      )}
       <p className="result-headline">{precision === 'display' ? <ShortNames text={line} names={names} /> : line}</p>
       {'unavailable' in verdict && <p className="small muted">{verdict.unavailable}</p>}
       <div className="result-row small">
@@ -478,6 +514,14 @@ function Reading({
             HC3 · under 250 rows <InfoLink entry="se" />
           </span>
         )}
+        {small && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small />
+            <span>
+              Small sample: a model here has under 250 rows, so read this {estimatorName(small, small)} model’s p value and interval with more care
+            </span>
+          </span>
+        )}
         {expected && (
           <span className="result-flag muted">
             Expected {signWord(expected)}, found {foundSign(coef.estimate)} <InfoLink entry="question" />
@@ -492,6 +536,7 @@ function Reading({
             : verdict.significant
               ? `The data reject that ${focus} has no effect at the 5 percent level; the interval gives the range of effects the data are consistent with.`
               : `The data can’t tell this effect from zero at the 5 percent level; the interval shows how large it could still be.`}
+        {moved && ` With instruments, the effect is the one for the units whose ${moved} the instruments move.`}
       </Teach>
     </div>
   );

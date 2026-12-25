@@ -96,6 +96,13 @@
   display: flex;
   flex-direction: column;
 }
+/* With the first stage under them the table and the tests take their own height and the step scrolls (P2.3). */
+.result:has(> .stage) > .model-results {
+  flex: none;
+}
+.result:has(> .stage) > .model-results > :first-child {
+  height: auto;
+}
 /* The focus row under the reading: the results table's headings and one row, kept tight so the full table keeps its rows. */
 .result-row .res-table :is(th, td) {
   padding-block: 3px;

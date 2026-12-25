@@ -383,7 +383,7 @@ async function ready() {
   return threadId;
 }
 /** No others on the estimand's page (5.4). */
-const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
+const confirm = (threadId: string) => store.actions.setCard(threadId, () => confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 const types = (log: LogEntry[]) => log.map((e) => e.type);
 
@@ -749,6 +749,18 @@ describe('a dataset’s panel (P2.2)', () => {
     await store.actions.setPanel(file, panel);
     expect(declared()).toEqual(panel);
     expect(engine.of('panelShape').at(-1)?.panel).toEqual({ unit: 'exper', time: 'schooling' });
+  });
+
+  it('asks the panel about repeats only for the estimators they stop, so 2SLS on a panel never waits for it (P2.3)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const checks = engine.of('panelShape').length;
+    engine.intercept((type) => type === 'estimate', () => Promise.reject(new Error('Asked to estimate.')));
+    const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow('Asked to estimate.');
+    await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['exper'] });
+    expect(engine.of('panelShape')).toHaveLength(checks);
+    await estimate('fe');
+    expect(engine.of('panelShape')).toHaveLength(checks + 1);
   });
 
   it('keeps pooled OLS as the choice when it reopens a run made before the panel was declared (P2.2)', async () => {
@@ -1654,7 +1666,7 @@ describe('log first', () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     const release = main.hold('project:write', () => true);
-    const carded = store.actions.setCard(threadId, { card: 'ovb', status: 'not-checked', answers: {} });
+    const carded = store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'not-checked', answers: {} }));
     await vi.waitFor(() => {
       expect(main.sent('project:write').some((input) => (input.project as Project).threads[0]?.cards.length === 1)).toBe(true);
     });
@@ -2478,7 +2490,7 @@ describe('saving and reopening', () => {
     expect(session().project.id).not.toBe(first.project.id);
     expect(session().path).not.toBe(first.path);
     expect(main.files.get(first.path ?? '')?.project.id).toBe(first.project.id);
-    await store.actions.setCard(threadId, { card: 'ovb', status: 'reasoned', answers: {} });
+    await store.actions.setCard(threadId, () => ({ card: 'ovb', status: 'reasoned', answers: {} }));
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
 

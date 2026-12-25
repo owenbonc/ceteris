@@ -115,6 +115,9 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
 
 const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: Diagnostic }> => test.kind in DIAGNOSTICS;
 
+/** What stands for the textbook Hausman statistic when the engine can't compute it (P2.2). */
+export const NO_TEXTBOOK = 'Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite';
+
 /** The statistic a test reports: t for a linear test, F for joint, restrictions and nested, the diagnostics' own. */
 export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');
 
