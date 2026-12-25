@@ -944,7 +944,7 @@ dl.rule dd {
   display: none;
 }
 /* A tick box or radio button's label: a press across 24px reaches the 13px drawn. */
-.tick {
+.tick-box {
   display: inline-grid;
   place-items: center;
   flex: none;

@@ -413,7 +413,7 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* the expanded view: padded, never scrolling as a whole; MLR.3 opens wide, its two tables side by side */
+/* the expanded view: padded; MLR.3 opens wide, its two tables side by side */
 .check-x .xcard-body {
   display: flex;
   flex-direction: column;

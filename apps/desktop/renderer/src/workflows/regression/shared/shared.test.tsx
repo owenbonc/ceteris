@@ -7,6 +7,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
+import { noSeReasons } from './noSe';
 import { ResultsTable, testsUnderWideTable } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
@@ -518,6 +519,13 @@ describe('Helpers', () => {
         <Helpers helpers={items} seType="HC1" binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
+
+  test('two right-to-left names in one row’s name are isolated each, so a list of them keeps its order', () => {
+    const { reasons } = noSeReasons('why', [{ name: 'Run 2: Without خبرة, عمر', ses: [{ unavailable: 'no HC1 SE' }] }], ['خبرة', 'عمر']);
+    const { container } = render(reasons);
+    expect(container.textContent).toBe('Run 2: Without خبرة, عمر: no HC1 SE');
+    expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
+  });
 
   test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {
     const isolated = () => [...document.querySelectorAll('bdi')].map((name) => name.textContent);

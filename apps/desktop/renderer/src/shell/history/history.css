@@ -30,7 +30,7 @@
   align-items: center;
   gap: var(--space-2);
 }
-.hist-line > .tick {
+.hist-line > .tick-box {
   margin-inline: -2px;
 }
 .hist-name {

@@ -541,8 +541,20 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   expect.soft(await beyond('.res-scroll', 'Height'), 'the full table’s rows').toBeLessThanOrEqual(0);
   const table = page.locator('.res-scroll');
   await table.evaluate((el: { scrollLeft: number; scrollWidth: number }) => { el.scrollLeft = el.scrollWidth; });
-  const [box, term] = [await table.boundingBox(), await table.getByRole('rowheader').first().boundingBox()];
+  expect.soft(await beyond('.res-scroll', 'Width'), 'the full table scrolls sideways').toBeGreaterThan(0);
+  const [box, term] = [await table.boundingBox(), await table.locator('tbody').getByRole('rowheader').first().boundingBox()];
   expect.soft((term?.x ?? 0) - (box?.x ?? 0), 'the terms stay beside the numbers').toBeGreaterThanOrEqual(0);
+
+  await step('Model').click();
+  await expect(table).toBeVisible();
+  expect.soft(await beyond('.res-scroll', 'Height'), 'Model’s table scrolls').toBeGreaterThan(0);
+  await table.evaluate((el: { scrollTop: number }) => { el.scrollTop = 20; });
+  const covered = await page.evaluate<string[]>(`[...document.querySelectorAll('.res-scroll thead > tr > :first-child')].flatMap((cell) => {
+    const { left, top, height } = cell.getBoundingClientRect();
+    const drawn = document.elementFromPoint(left + 10, top + height / 2);
+    return drawn?.closest('tbody') ? [drawn.textContent] : [];
+  })`);
+  expect.soft(covered, 'terms drawn over Model’s pinned heading').toEqual([]);
 
   await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
   await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
@@ -567,6 +579,10 @@ test('at 200% zoom an expanded Check card never cuts anything off', async () => 
     await expect(page.locator('.check-x-body')).toBeVisible();
     expect.soft(await beyond('.check-x .xcard-body', 'Height'), name).toBeLessThanOrEqual(0);
     for (const [whole] of await rowsShown('.check-x')) expect.soft(whole, `${name}: whole rows`).toBeGreaterThan(0);
+    if (name.startsWith('MLR.3')) {
+      const [first, second] = await page.locator('.check-x .check-two > *').evaluateAll((all: { getBoundingClientRect: () => { top: number; bottom: number } }[]) => all.map((el) => el.getBoundingClientRect()));
+      expect.soft(second?.top, 'MLR.3’s tables stack').toBeGreaterThanOrEqual(first?.bottom ?? Infinity);
+    }
     await page.locator('.check-x').getByRole('button', { name: 'Close' }).click();
     await expect(page.locator('.check-x')).toHaveCount(0);
     await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();

@@ -123,7 +123,7 @@ export function OtherTerms({ dataset, thread, focus, focusRef, names, built, ask
           {terms.map((t) => (
             <li key={t.name}>
               {t.releasable && (
-                <label className="tick">
+                <label className="tick-box">
                   <input
                     type="checkbox"
                     aria-label={`Hide ${t.name} with ${focus} until the lock`}

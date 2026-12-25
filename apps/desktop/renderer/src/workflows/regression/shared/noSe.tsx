@@ -31,9 +31,9 @@ export const describedBy =
 
 /**
  * Each reason once, after the rows it is about, and what links a marked cell to its own. id: unique in the page; ses:
- * the SE columns the table shows of a row.
+ * the SE columns the table shows of a row; among: the column names a row's own name can hold.
  */
-export function noSeReasons(id: string, rows: { name: string; ses: (Se | undefined)[] }[]): { reasons: ReactNode; whyOf: ReturnType<typeof describedBy> } {
+export function noSeReasons(id: string, rows: { name: string; ses: (Se | undefined)[] }[], among = rows.map(({ name }) => name)): { reasons: ReactNode; whyOf: ReturnType<typeof describedBy> } {
   const reasons = new Map<string, Set<string>>();
   for (const { name, ses } of rows)
     for (const se of ses) if (typeof se === 'object') reasons.set(se.unavailable, (reasons.get(se.unavailable) ?? new Set()).add(name));
@@ -43,7 +43,7 @@ export function noSeReasons(id: string, rows: { name: string; ses: (Se | undefin
       <div className="no-se">
         {[...reasons].map(([why, names], i) => (
           <p key={why} id={`${id}-${String(i)}`} className="small muted">
-            <Sentence text={few([...names])} names={[...names]} />: {why}
+            <Sentence text={few([...names])} names={among} />: {why}
           </p>
         ))}
       </div>

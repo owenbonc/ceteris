@@ -180,6 +180,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const coef = view?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
     return { run, label, coef, view };
   };
+  const names = namesOf(project);
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
@@ -278,7 +279,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </p>
             )}
             <div className="rob-scroll" role="group" aria-label="Robustness table">
-              <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
+              <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} names={names} />
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -300,7 +301,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             <div className="rob-refusals" aria-live="polite">
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">
-                  Couldn’t add <Sentence text={label} names={namesOf(project)} />: {reason}{' '}
+                  Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
                   <Button
                     variant="quiet"
                     aria-label={`Retry ${label}`}
@@ -369,7 +370,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             <b>{summary.lead}</b> {summary.rest}
           </p>
         )}
-        <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
+        <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} names={names} precision="full" />
       </ExpandView>
     </>
   );
@@ -379,11 +380,12 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
  * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
  * type, and HC3's SE and p in their own columns wherever rule 10 puts them. Why the data can't give an SE is under it.
  */
-function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; precision?: Precision }) {
+function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
   const f = formats(precision);
   const { reasons, whyOf } = noSeReasons(
     useId(),
     [main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] })),
+    names,
   );
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));

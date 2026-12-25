@@ -41,6 +41,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
   const runs = project?.runs.filter((r) => r.threadId === threadId) ?? [];
   if (!project || !thread || runs.length < 2) return null;
   const number = (run: Run) => runs.indexOf(run) + 1;
+  const names = namesOf(project);
   const locked = thread.lockedRunId;
   // The locked model's robustness rows (5.8); rows added under an earlier lock belong to that model.
   const isRow = (runId: string) => locked !== null && (thread.robustness[locked] ?? []).some((row) => row.runId === runId);
@@ -84,7 +85,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
           return (
             <li key={run.id} className="hist-row">
               <div className="hist-line">
-                <label className="tick" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
+                <label className="tick-box" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
                   <input
                     type="checkbox"
                     aria-label={`Compare Run ${n}`}
@@ -96,7 +97,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
                   />
                 </label>
                 <span className={cx('hist-name small', isCurrent && 'hist-current')} title={runName(project, run)}>
-                  <Sentence text={runName(project, run)} names={namesOf(project)} />
+                  <Sentence text={runName(project, run)} names={names} />
                 </span>
                 <IconButton
                   icon="pen"

@@ -545,7 +545,7 @@ function DummiesForm({
                       {asFocus && (
                         <td className="build-focus">
                           {!isBase && (
-                            <label className="tick">
+                            <label className="tick-box">
                               <input
                                 type="radio"
                                 name={tableId}

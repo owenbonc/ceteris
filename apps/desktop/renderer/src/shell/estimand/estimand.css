@@ -197,7 +197,7 @@
   max-height: calc(6 * 1.5em + 5 * var(--space-2));
   overflow: auto;
 }
-.est-built-list:has(.tick) {
+.est-built-list:has(.tick-box) {
   max-height: calc(6 * 24px + 5 * var(--space-2));
 }
 .est-built-list > li {
@@ -213,11 +213,11 @@
   white-space: nowrap;
 }
 /* a row with a tick takes the whole line, so its longer reason reads in full */
-.est-built-list > li:has(.tick) {
+.est-built-list > li:has(.tick-box) {
   grid-column: 1 / -1;
   flex-wrap: nowrap;
 }
-.est-built-list .tick {
+.est-built-list .tick-box {
   align-self: center;
 }
 .est-built-list > li > .nm:first-of-type {
@@ -225,7 +225,7 @@
   flex: none;
   max-width: 100%;
 }
-.est-built-list > li > .tick + .nm {
+.est-built-list > li > .tick-box + .nm {
   max-width: 60%;
 }
 .est-built-actions {

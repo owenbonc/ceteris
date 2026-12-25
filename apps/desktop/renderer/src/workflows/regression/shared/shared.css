@@ -32,7 +32,8 @@
 .res-table thead {
   position: sticky;
   top: 0;
-  z-index: 1;
+  /* Over a pinned Term column too. */
+  z-index: 2;
   background: var(--surface);
 }
 .res-table th[scope='row'] {

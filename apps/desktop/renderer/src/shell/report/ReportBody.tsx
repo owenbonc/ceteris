@@ -9,7 +9,7 @@ import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
-import { Sentence } from '../../ui/name';
+import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
 import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
@@ -32,11 +32,14 @@ export function Context({ data }: { data: ReportData }) {
       <ul className="rep-list small">
         {project.datasets.map((d) => (
           <li key={d.meta.hash}>
-            <b>{d.meta.name}</b> · {formatCount(d.meta.rows)} rows
+            <b>
+              <Name>{d.meta.name}</Name>
+            </b>{' '}
+            · {formatCount(d.meta.rows)} rows
             {d.overlap.map((o) => (
               <span key={o.with}>
                 {' · '}
-                {o.share === null ? `its rows couldn’t be compared with ${name(o.with)}` : `shares ${formatPercent(o.share)} of its rows with ${name(o.with)}`}
+                {o.share === null ? 'its rows couldn’t be compared with' : `shares ${formatPercent(o.share)} of its rows with`} <Name>{name(o.with)}</Name>
               </span>
             ))}
             <br />
@@ -47,7 +50,7 @@ export function Context({ data }: { data: ReportData }) {
       </ul>
       {chance.map((c) => (
         <p key={`${c.outcome}:${c.focus}`} className="small">
-          Exploratory estimands of {c.focus} on {c.outcome}: {c.line}
+          <Sentence text={`Exploratory estimands of ${c.focus} on ${c.outcome}: ${c.line}`} names={[c.focus, c.outcome]} />
         </p>
       ))}
     </section>
@@ -160,6 +163,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const { thread, runs } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
+  const names = namesOf(data.project);
   const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
   const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
   const main = coefOf(locked);
@@ -188,6 +192,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
       const [coef, hc3] = [coefOf(row), hc3Of(row)];
       return { name: label, ses: [coef && seIn(coef), hc3 && seIn(hc3)] };
     }),
+    names,
   );
   const line = (row: RunData, label: string, i: number) => {
     const coef = coefOf(row);
@@ -196,7 +201,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     return (
       <tr key={row.run.id}>
         <th scope="row">
-          <Sentence text={label} names={namesOf(data.project)} />
+          <Sentence text={label} names={names} />
         </th>
         <Td>{runSe(row)}</Td>
         {cells(coef).map((cell, at) => (
@@ -275,6 +280,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
 function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread } = estimand;
   const changes = sampleChanges(data.log, thread.id);
+  const names = namesOf(data.project);
   const releases = data.log.filter((e): e is Extract<LogEntry, { type: 'release' }> => e.type === 'release' && e.threadId === thread.id);
   const nameIn = (hash: string, column: string) => {
     const clean = data.project.datasets.find((d) => d.meta.hash === hash)?.clean;
@@ -297,12 +303,12 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
         {list(
           changes.map((c, i) => (
             <li key={i}>
-              <Sentence text={blockLine(c.block)} names={namesOf(data.project)} /> · {c.change} at {dateAndTime(c.at)}
+              <Sentence text={blockLine(c.block)} names={names} /> · {c.change} at {dateAndTime(c.at)}
             </li>
           )),
         )}
         <Teach>Clean changes made after the first look can change the sample, so the report lists them (rule 3).</Teach>
-        {renamed && <p className="small"><Sentence text={renamed} names={namesOf(data.project)} /></p>}
+        {renamed && <p className="small"><Sentence text={renamed} names={names} /></p>}
       </section>
       {releases.length > 0 && (
         <section className="rep-sec">
@@ -325,6 +331,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
+  const names = namesOf(data.project);
   return (
     <section className="rep-sec rep-models" data-copy>
       <div className="rep-head">
@@ -347,11 +354,13 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
             <tr key={row.run.id}>
               <th scope="row">Run {row.number}</th>
               <Td>
-                <Sentence text={runName(data.project, row.run)} names={namesOf(data.project)} />
+                <Sentence text={runName(data.project, row.run)} names={names} />
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
               <Td>{runSe(row)}</Td>
-              <Td>{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
+              <Td>
+                <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
+              </Td>
               <Td className="tn">
                 {row.run.lookedAt ? (
                   <>
@@ -372,7 +381,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           <div key={row.run.id} className="rep-run" data-copy>
             <div className="rep-head">
               <h4>
-                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={namesOf(data.project)} />
+                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
               </h4>
               <CopyTableButton />
             </div>
