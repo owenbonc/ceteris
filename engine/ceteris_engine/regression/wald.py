@@ -21,7 +21,7 @@ REFIT = 1e-3
 # again for each fit without a row.
 CORRECT = 1e-8
 # With its rounding taken out, a fit's fitted values are off by at most this many of a double's last digits of the
-# outcome's length: 0.5 to 1.5 as measured on up to a million rows, natively and in Pyodide.
+# outcome's length: under 5 as measured on up to a million rows, natively and in Pyodide.
 LEFT = 8
 
 
@@ -264,51 +264,46 @@ def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None)
     return float((solve_triangular(root, gap, trans="T") ** 2).sum() / correction / q)
 
 
-def adds(share: float, rounding: float, nothing: float, enough: float) -> bool | None:
-    """Whether a column whose new part is this share of its length adds something: it does when that is enough times
-    rounding, about how far the column itself is off, and doesn't when it is below nothing, the most that rounding
-    alone leaves, and nothing is under 7e-7: a share is a singular value, at least a column's own new part over the
-    square root of 2, so that a column which adds a millionth of its length is never said to add none. None when
-    rounding leaves it unsure."""
-    if share > enough * rounding:
-        return True
-    return False if share < nothing < 7e-7 else None
+def clear_powers(
+    fit: Ols, exponents: list[int], beside: np.ndarray | None, enough: float
+) -> tuple[np.ndarray, list[bool]]:
+    """The standardized fitted values of this fit raised to each exponent, and whether a first, a second and so on of
+    these columns adds to beside, the fit's own basis when None, enough times what rounding could have made of it. None
+    does when the fitted values themselves vary by less than that."""
+    basis = fit.basis if beside is None else beside
+    fitted = fit.basis @ fit.effects
+    size, rows = np.linalg.norm(fitted), len(fitted)
+    # Taking a fit's rounding out can leave the square of it, and a decimal outcome is no exact double, so its level's
+    # rounding can fake a column: both add to the doubt.
+    rounding = fit.drift * fit.length + np.finfo(float).eps * (
+        fit.condition * fit.rounding + abs(fit.level) * np.sqrt(rows)
+    )
+    if size <= enough * rounding:
+        return np.empty((rows, 0)), [False] * len(exponents)
+    z = fitted / fitted.std()
+    powers = np.column_stack([z**exponent for exponent in exponents])
+    new = powers / np.linalg.norm(powers, axis=0)
+    new = new - basis @ (basis.T @ new)
+    return powers, [bool(share * size > enough * rounding) for share in np.linalg.svd(new, compute_uv=False)]
 
 
 def powers_of_fitted(
     fit: Ols, y: np.ndarray, exponents: list[int], beside: np.ndarray | None, enough: float
 ) -> tuple[np.ndarray, list[bool | None]]:
     """The standardized fitted values of this fit of y raised to each exponent, and whether a first, a second and so on
-    of these columns adds something to beside, the fit's own basis when None, as adds says: when the fitted values never
-    vary, none does. The fitted values take at most one value per distinct row of x, so once the basis has as many
-    columns as there are such rows less one, at most one more adds something, and with as many as the rows none does,
-    exactly and whatever rounding makes of them. A fit that keeps more rounding than corrected leaves says only that a
-    column adds something: where it isn't sure of that, the columns are those of the fit with its rounding taken out."""
-    basis = fit.basis if beside is None else beside
-    fitted = fit.basis @ fit.effects
-    size, rows = np.linalg.norm(fitted), len(fitted)
-    # A decimal outcome is no exact double, and its level's rounding can hide or fake a column. So it adds to the doubt,
-    # and a column adds nothing only within the fit's own, and only where the level's is under what fit.rounding allows.
-    moved, level = fit.drift * fit.length, np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
-    # Taking a fit's rounding out can leave the square of it: that adds to the doubt, never to what reads as nothing.
-    rounding = moved + np.finfo(float).eps * fit.condition * fit.rounding + level
-    nothing = 10 * np.sqrt(rows) * moved if level < np.sqrt(rows) * fit.rounding else 0
-    varies = adds(size / fit.length, rounding / fit.length, nothing / fit.length, enough)
-    if varies:
-        z = fitted / fitted.std()
-        powers = np.column_stack([z**exponent for exponent in exponents])
-        new = powers / np.linalg.norm(powers, axis=0)
-        new = new - basis @ (basis.T @ new)
-        shares = np.linalg.svd(new, compute_uv=False)
-        new = [adds(share, rounding / size, nothing / size, enough) for share in shares]
-    else:
-        powers, new = np.empty((rows, 0)), [varies] * len(exponents)
-    if not all(new):
-        room = rows - pd.DataFrame(fit.x).duplicated().sum() - basis.shape[1]
-        if not all(new[: max(room, 0)]) and fit.drift > LEFT * np.finfo(float).eps:
-            return powers_of_fitted(corrected(fit, y, 0)[0], y, exponents, beside, enough)
-        new = [found if i < room else False for i, found in enumerate(new)]
-    return powers, new
+    of these columns adds something to beside, the fit's own basis when None: None when rounding leaves that unsure.
+    That one adds nothing is said only by the rows, since a column that adds less than rounding shows can't be told
+    from none: the fitted values take at most one value per distinct row of x, so once the basis has as many columns
+    as there are such rows less one, at most one more adds something, and with as many as the rows none does. A fit
+    that keeps more rounding than corrected leaves is judged again with it taken out, where that could change the
+    answer."""
+    powers, sure = clear_powers(fit, exponents, beside, enough)
+    if all(sure):
+        return powers, sure
+    room = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum() - (fit.basis if beside is None else beside).shape[1]
+    if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
+        powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
+    return powers, [(found or None) if i < room else False for i, found in enumerate(sure)]
 
 
 def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
@@ -333,11 +328,11 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
             "combination of others, or the fitted values barely vary or take almost too few different values."
         )
     why = (
-        "only one of them adds anything new, within rounding, which happens when the fitted values take too few "
-        "different values for both, as when the only regressor takes three values"
+        "only one of them adds anything new, because the fitted values take too few different values for both, as when "
+        "the only regressor takes three values"
         if any(new)
-        else "neither adds anything new, within rounding, which happens when the fitted values take too few different "
-        "values, as in a model of one category's dummies"
+        else "neither adds anything new, because the fitted values take too few different values, as in a model of one "
+        "category's dummies"
     )
     return fit.x, (
         "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
@@ -351,12 +346,7 @@ def white_regressors(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     constant = np.ones((len(fit.x), 1))
     # White's statistic moves by more than RESET's F, so it takes a higher cut to be within 1e-5 of the exact one.
     powers, (varies, square) = powers_of_fitted(fit, y, [1, 2], constant / np.sqrt(len(constant)), 5e6)
-    if varies is False:
-        return constant, (
-            "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are "
-            "all the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
-        )
-    if varies is None:
+    if not varies:
         return constant, (
             "White's test asks whether the squared residuals change with the fitted values and their square. Here "
             "rounding leaves it unsure how much the fitted values vary, if at all, as when they barely vary, the "

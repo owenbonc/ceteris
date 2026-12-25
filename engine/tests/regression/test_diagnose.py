@@ -12,6 +12,7 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
+from ceteris_engine.regression import wald
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.wald import ols, white_regressors, with_powers
 
@@ -129,8 +130,8 @@ def region_dummies(rows: int = 200, seed: int = 0) -> pd.DataFrame:
 
 ADDS = "RESET adds the square and cube of the fitted values to the model and tests the two together. Here "
 NEITHER = (
-    f"{ADDS}neither adds anything new, within rounding, which happens when the fitted values take too few different "
-    "values, as in a model of one category's dummies. That isn't a fault in the model."
+    f"{ADDS}neither adds anything new, because the fitted values take too few different values, as in a model of one "
+    "category's dummies. That isn't a fault in the model."
 )
 
 
@@ -157,14 +158,26 @@ def test_reset_of_a_model_whose_fitted_values_are_all_the_same_says_its_powers_a
     assert refusal(frame, ["x"]) == NEITHER
 
 
+def test_powers_the_rows_leave_no_room_for_are_never_judged_again_with_the_fits_rounding_taken_out(monkeypatch):
+    """A raw year and its square over three years take three rows, as many as the model has columns. Taking the
+    rounding out costs seconds on a million rows and can't change what the rows say."""
+    rng, judged = np.random.default_rng(1), []
+    year = np.arange(90) % 3 + 2010.0
+    frame = pd.DataFrame({"year": year, "year2": year**2, "y": year + rng.normal(size=90)})
+    clear_powers = wald.clear_powers
+    monkeypatch.setattr(wald, "clear_powers", lambda *given: judged.append(given) or clear_powers(*given))
+    assert refusal(frame, ["year", "year2"]) == NEITHER
+    assert len(judged) == 1 and judged[0][0].drift > wald.LEFT * np.finfo(float).eps
+
+
 def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():
     """x takes three values, so a square of the fitted values fits any curve through them and a cube adds nothing."""
     rng = np.random.default_rng(1)
     x = np.arange(90) % 3.0
     frame = pd.DataFrame({"x": x, "y": x**2 + rng.normal(size=90)})
     assert refusal(frame, ["x"]) == (
-        f"{ADDS}only one of them adds anything new, within rounding, which happens when the fitted values take too few "
-        "different values for both, as when the only regressor takes three values. That isn't a fault in the model."
+        f"{ADDS}only one of them adds anything new, because the fitted values take too few different values for both, "
+        "as when the only regressor takes three values. That isn't a fault in the model."
     )
 
 
@@ -282,22 +295,20 @@ def test_white_on_three_fitted_values_keeps_two_degrees_of_freedom():
     close([result["statistic"], result["p"]], [pagan["statistic"], pagan["p"]])
 
 
-def test_white_is_refused_when_the_fitted_values_are_all_the_same():
+def test_white_is_left_out_as_unsure_when_the_fitted_values_are_all_the_same():
+    """A slope of exactly 0 can't be told from one that rounding hides, so the fit never says they are the same."""
     frame = pd.DataFrame({"x": np.tile([0.0, 0.0, 1.0, 1.0], 20), "y": np.tile([0.1, 0.7, 0.2, 0.6], 20)})
     with pytest.raises(EngineError) as raised:
         diagnostic_test(frame, {"outcome": "y", "regressors": ["x"], "se": "HC1"}, "white", small_sample=False)
     assert raised.value.kind == "no-test"
-    assert raised.value.message == (
-        "White's test asks whether the squared residuals change with the fitted values. Here the fitted values are all "
-        "the same, within rounding, so there is nothing to compare. That isn't a fault in the model."
-    )
+    assert "rounding leaves it unsure how much the fitted values vary, if at all" in raised.value.message
 
 
-def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_nothing_to_add():
+def test_fitted_values_that_never_vary_even_by_rounding_leave_white_and_reset_unsure():
     x = np.column_stack([np.ones(40), np.arange(40.0)])
     y = np.tile([0.1, 0.7], 20)
     fit = ols(y, x, "classical", None)._replace(effects=np.zeros(2))
-    assert white_regressors(fit, y)[1] and with_powers(fit, y)[1] == NEITHER
+    assert "unsure" in white_regressors(fit, y)[1] and "unsure" in with_powers(fit, y)[1]
 
 
 def test_breusch_pagan_finds_nothing_in_squared_residuals_that_never_vary():
