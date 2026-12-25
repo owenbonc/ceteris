@@ -176,7 +176,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         df: [2, 522],
         p: 0.00001,
         reading: 'tenure and tenursq matter together at the 5 percent level.',
-        classical: { statistic: 19.32, p: 0.00001 },
+        classical: { statistic: 19.32, df: [2, 522], p: 0.00001 },
         conclusion: { significant: true, borderline: false },
       };
     }

@@ -42,6 +42,7 @@ def test_reset_matches_native_statsmodels_under_the_models_se_type_with_the_clas
     close(result["p"], float(model.pvalue))
     close(result["classical"]["statistic"], float(np.squeeze(plain.fvalue)))
     close(result["classical"]["p"], float(plain.pvalue))
+    assert result["classical"]["df"] == [2, 515]
     assert "hc3" not in result
     assert result["conclusion"] == {"significant": bool(model.pvalue < 0.05), "borderline": False}
 
@@ -93,7 +94,8 @@ def test_reset_under_cluster_ses_is_the_cluster_robust_f_on_the_powers_of_the_fi
         augmented, "lwage", [*regressors, "I(yhat**2)", "I(yhat**3)"], "cluster", groups=panel["nr"].to_numpy()
     )
     reference = fit.f_test("I(yhat ** 2) = 0, I(yhat ** 3) = 0")
-    assert result["df"] == [2, 544]
+    # 545 men over 8 years, less 4 coefficients and the 2 powers, for the classical F.
+    assert (result["df"], result["classical"]["df"]) == ([2, 544], [2, 4354])
     close(result["statistic"], float(np.squeeze(reference.fvalue)))
     close(result["p"], float(reference.pvalue))
 

@@ -134,8 +134,8 @@ const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest
   reading: `reading ${String(secret())}`,
   ...(terms && { terms }),
   oneSidedP: secret(),
-  classical: { statistic: secret(), p: secret() },
-  hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
+  classical: { statistic: secret(), df: [2, 520], p: secret() },
+  hc3: { statistic: secret(), df: [2, 520], p: secret(), oneSidedP: secret() },
   conclusion: { significant: true, borderline: false },
 });
 
@@ -174,7 +174,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
         r2: secret(),
         adjR2: secret(),
-        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), df: [2, 520], p: secret() }, hc3: { statistic: secret(), df: [2, 520], p: secret() } },
         seType: spec.se,
         // Marks which small-sample setting the result was estimated under.
         mde: { value: smallSample ? 0.0123 : 0.0456, se: 0.0074, unit: 'percent', at: { educ: 12.56 } },
