@@ -185,7 +185,9 @@ function CheckStep({
         );
       })
       .catch((error: unknown) => {
-        if (live) setViewFailed({ state: 'failed', message: plainMessage(error) });
+        // Once the user has left, the next step has nothing to do with this failure.
+        if (!live) return;
+        setViewFailed({ state: 'failed', message: plainMessage(error) });
         actions.fail(error);
       });
     diagnoseOnce({ key, spec: run.spec }).then(
@@ -196,9 +198,14 @@ function CheckStep({
         if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
       },
     );
-    engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then((next) => {
-      if (live) setCleaned(next.meta.rows);
-    }, actions.fail);
+    engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then(
+      (next) => {
+        if (live) setCleaned(next.meta.rows);
+      },
+      (error: unknown) => {
+        if (live) actions.fail(error);
+      },
+    );
     return () => {
       live = false;
     };
