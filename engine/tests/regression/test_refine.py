@@ -758,6 +758,7 @@ def test_a_reading_that_would_leave_a_term_of_its_variable_out_is_refused_naming
     assert asked(["x", "z", "xz"], product) is None and asked(["x", "xsq"], square) is None
     assert asked(["x", "z", "w"], {"kind": "logs", "term": "x"}) is None
     assert asked(["x", "z", "xz", "xw", "w"], {"kind": "logs", "term": "xz"}) is None
+    assert asked(["xsq", "z", "xz"], {"kind": "logs", "term": "xsq"}) is None  # x*z isn't built from x squared
 
 
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):
