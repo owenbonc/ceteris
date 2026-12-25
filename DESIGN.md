@@ -274,6 +274,7 @@ The project lifts after 4px into a flat pill under the pointer: white, a hairlin
 ### Model's equation and tray
 - **The line** is one row whose text steps down from 18px (`--text-headline`) to 13px (`--text-md`) before any term folds into a group chip; chips and separators are sized in em so the whole line scales together.
 - **Dragging a variable** lifts it flat; where it will land, its neighbours part around a dashed slot (1.5px action blue, 10px corners). The tray, as a drop target for a term dragged out, takes a 2px dashed action-blue outline inside its edge.
+- **A term that stopped the estimate** takes an amber (#946000) border and an amber alert symbol after its name, matching the note at the card's top.
 - **Search** is a 28px pill with a magnifier that opens into a box in place on a click, Tab or "/" (width over 200ms, `--ease-turn`), and closes once empty and left.
 - **Step tokens** in `model.css`: `--tray-label` 118px (the section labels' column), `--tray-height` 210px (the tray before it scrolls), `--tray-search` 224px (the open search box).
 
