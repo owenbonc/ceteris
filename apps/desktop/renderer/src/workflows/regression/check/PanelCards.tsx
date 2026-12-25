@@ -94,6 +94,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
   const { textbook } = test;
   const rejects = test.conclusion.significant;
   const [verdict, then] = verdictWords(kind, rejects, unit);
+  // Never under fixed effects, which refuses such a variable of interest.
   const silent = left?.never.includes(focus) ?? false;
   const compared = test.terms ?? [];
   return (
@@ -108,10 +109,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
       )}
       <p className="read">
         {silent ? (
-          <>
-            <b>For the other regressors, {rejects ? 'the robust test rejects: the two estimates differ.' : 'no evidence that the two estimates differ.'}</b>
-            {kind === 'fe' && <> <Sentence words={then} /></>}
-          </>
+          <b>For the other regressors, {rejects ? 'the robust test rejects: the two estimates differ.' : 'no evidence that the two estimates differ.'}</b>
         ) : (
           <>
             <b>{verdict}</b> <Sentence words={then} />
@@ -187,7 +185,7 @@ export function HandledBySes({ card, view, unit }: { card: keyof typeof ASSUMED;
   );
 }
 
-/** What a panel card's row says in Check's list; the Hausman card's is hausmanFinding. */
+/** FE.5's, RE.5's and FE.6's row in Check's list. */
 export const handledFinding = (seType: RunView['seType'], unit: string) => (seType === 'cluster' ? `Handled by the SEs clustered by ${unit}` : 'Classical SEs assume it');
 
 const YES_NO = [
