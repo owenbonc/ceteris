@@ -27,13 +27,10 @@ export const logEntry = z.discriminatedUnion('type', [
     // without the flag, and from then it is theirs, which the 5.10 label counts.
     standard: z.literal(true).optional(),
   }),
-  // The first showing of a run's hidden result, appended by the bridge's reveal before it returns any hidden number.
+  // The first showing of a run's hidden result, appended with the lock or row that shows it before the bridge returns any hidden number.
   z.strictObject({ ...at, type: z.literal('look'), runId: id, threadId: id }),
   z.strictObject({ ...at, type: z.literal('lock'), threadId: id, runId: id, openCards: z.array(id), reason: z.string().optional() }),
   z.strictObject({ ...at, type: z.literal('unlock'), threadId: id, runId: id }),
-  // The estimand's last lock, of runId, taken back because its look could not be logged, so its result was never shown:
-  // a reversal, not a decision, so the 5.10 label reads the estimand as it was before that lock (rule 2).
-  z.strictObject({ ...at, type: z.literal('lockUndone'), threadId: id, runId: id }),
   // lockedRunId: the locked run the row was added under; standard: the app filled the row in (5.8), not the user.
   z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id, lockedRunId: id, standard: z.literal(true).optional() }),
   // The Estimand page's tick on a column the data show only by nesting (5.4): released false is a tick back, or with
