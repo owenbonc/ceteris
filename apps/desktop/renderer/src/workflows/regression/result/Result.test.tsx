@@ -217,6 +217,18 @@ describe('Result', () => {
     expect(within(await screen.findByRole('dialog')).getByText('عمر', { selector: '.result-headline bdi' })).toBeTruthy();
   });
 
+  test('two right-to-left regressors keep their order in the tooltip of the model’s line (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    expect(await screen.findByTitle('lwage on educ, \u2068خبرة\u2069, \u2068عمر\u2069')).toBeTruthy();
+  });
+
   test('5.7: a variable named only for the average the effect is read at is isolated, and cut, like the model’s own', async () => {
     const threadId = await ready(kit);
     const long = 'years_of_tenure_at_the_current_employer';

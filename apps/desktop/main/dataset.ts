@@ -1,7 +1,7 @@
 import type { FileFormat, PickedFile } from '@ceteris/contracts';
 import { dialog, type BrowserWindow } from 'electron';
-import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { readDataset } from './projects/files';
 
 const formats: Record<string, FileFormat> = { '.csv': 'csv', '.xlsx': 'xlsx', '.xls': 'xls', '.dta': 'dta' };
 
@@ -14,5 +14,6 @@ export async function pickDataset(window: BrowserWindow): Promise<PickedFile | n
   const file = filePaths[0];
   const format = file && formats[path.extname(file).toLowerCase()];
   if (canceled || !file || !format) return null;
-  return { name: path.basename(file), format, bytes: await readFile(file) };
+  const name = path.basename(file);
+  return { name, format, bytes: await readDataset(file, name) };
 }

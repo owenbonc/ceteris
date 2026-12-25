@@ -226,7 +226,7 @@ test('an estimand set after another’s look says it is exploratory while it is 
   });
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   const { project, entries } = story();
-  await invoke(page, 'project:create', { project: createProject({ id: 'later', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke(page, 'project:create', { project: createProject({ id: 'later', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'later', hash: sha(first), name: 'first.csv', bytes: first });
   await invoke(page, 'project:addData', { projectId: 'later', hash: sha(second), name: 'second.csv', bytes: second });
   await invoke(page, 'project:appendLog', { projectId: 'later', entries });
@@ -334,7 +334,7 @@ test('releasing a nested control shows its result before the lock, through the e
   project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
   const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));
-  await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'schools', hash, name: 'schools.csv', bytes: schools });
   await invoke(page, 'project:appendLog', { projectId: 'schools', entries });
   await invoke(page, 'project:write', { project });

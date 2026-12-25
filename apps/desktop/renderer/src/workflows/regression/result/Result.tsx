@@ -12,7 +12,7 @@ import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Sentence, isRightToLeft, shortened, wordsWith } from '../../../ui/name';
+import { Sentence, isRightToLeft, isolated, shortened, wordsWith } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import {
@@ -106,6 +106,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
   const outcome = locked.spec.outcome;
   const iv = locked.spec.estimator.kind === '2sls' ? locked.spec.estimator : null;
   const equation = equationLine(locked.spec);
+  const equationNames = [outcome, ...locked.spec.regressors, ...(iv?.instruments ?? [])];
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
@@ -199,8 +200,8 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
             name="Result"
             title={
               <span className="result-spec">
-                <span className="nm" title={equation}>
-                  <Sentence text={equation} names={[outcome, ...locked.spec.regressors, ...(iv?.instruments ?? [])]} />
+                <span className="nm" title={isolated(equation, equationNames)}>
+                  <Sentence text={equation} names={equationNames} />
                 </span>
                 {(panelNow(dataset) || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>

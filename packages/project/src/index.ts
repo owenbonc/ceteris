@@ -656,13 +656,18 @@ export function findRun(project: Project, key: ModelKey): Run | undefined {
 /**
  * The runs the log has and the project doesn't, no save after them having gone through (5.11), but for a model estimated
  * again since. Its snapshots went with it, so any later run of the same spec counts, on the data as it then was; one
- * whose estimand was lost too is estimated again under a new one.
+ * whose estimand was lost too is estimated again under a new one. A row the app filled in counts only as one of the model
+ * now locked: Robustness fills it in again, and under no other model does anyone ask for it.
  */
 export function lostRuns(project: Project, log: LogEntry[]): Set<string> {
   const held = new Set(project.runs.map((r) => r.id));
   const again = (lost: Extract<LogEntry, { type: 'run' }>, later: LogEntry[]) =>
     later.some((e) => e.type === 'run' && held.has(e.runId) && sameSpec(e.spec, lost.spec) && (e.threadId === lost.threadId || !project.threads.some((t) => t.id === lost.threadId)));
-  return new Set(log.flatMap((e, i) => (e.type === 'run' && !held.has(e.runId) && !again(e, log.slice(i + 1)) ? [e.runId] : [])));
+  const asked = ({ runId, threadId }: Extract<LogEntry, { type: 'run' }>) => {
+    const locked = project.threads.find((t) => t.id === threadId)?.lockedRunId;
+    return !appMade(log, runId) || log.some((e) => e.type === 'robustness' && e.runId === runId && e.lockedRunId === locked);
+  };
+  return new Set(log.flatMap((e, i) => (e.type === 'run' && !held.has(e.runId) && asked(e) && !again(e, log.slice(i + 1)) ? [e.runId] : [])));
 }
 
 const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({

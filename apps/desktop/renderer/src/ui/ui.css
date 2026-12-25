@@ -206,6 +206,7 @@
   font-size: var(--text-md);
   font-weight: 600;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 .card-actions {
   margin-left: auto;

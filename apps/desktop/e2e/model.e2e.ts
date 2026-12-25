@@ -105,7 +105,7 @@ async function seed(): Promise<string> {
   });
   // The project opens on its last estimand, so the one on Model comes last.
   const project: Project = { ...ran.project, threads: [...ran.project.threads].reverse() };
-  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:create', { project: created, groupId: null, entries: [] });
   await invoke('project:addData', {
     projectId: created.id,
     hash,

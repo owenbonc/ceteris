@@ -7,7 +7,7 @@ import { access, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
-import { serial, sha256, withExtension, writeAtomic } from './files';
+import { serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
 import { libraryFile } from './library';
 import { workingCopies, type WorkingCopy } from './working';
 
@@ -19,26 +19,14 @@ export type ProjectContext = { userData: string; window: () => BrowserWindow | n
 
 type EngineVersions = ChannelInput<'project:save'>['versions'];
 
-const WRITE_FAILURES: Record<string, string> = {
-  ENOENT: 'its folder is gone',
-  ENOSPC: 'the disk is full',
-  EACCES: 'Ceteris isn’t allowed to write there',
-  EPERM: 'Ceteris isn’t allowed to write there',
-  EROFS: 'Ceteris isn’t allowed to write there',
-  EBUSY: 'another program has the file open',
-};
-const why = (error: unknown): string => {
-  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
-  return WRITE_FAILURES[code] ?? (error instanceof Error ? error.message : String(error));
-};
 /** Fails a change to the open project's copy with only why: the renderer says what wasn't saved. */
 const plainly = (error: unknown): never => {
-  throw new Error(why(error), { cause: error });
+  throw new Error(whyUnwritten(error), { cause: error });
 };
 
 /** Ceteris's own records of a project couldn't be written; wrote: the project file already written, null when it has none. */
 const unrecorded = (wrote: string | null, error: unknown, next: string) =>
-  new Error(`Ceteris ${wrote === null ? '' : `wrote ${path.basename(wrote)}, but `}couldn’t update its own records: ${why(error)}. Your project is still open${next}`, { cause: error });
+  new Error(`Ceteris ${wrote === null ? '' : `wrote ${path.basename(wrote)}, but `}couldn’t update its own records: ${whyUnwritten(error)}. Your project is still open${next}`, { cause: error });
 
 /** Why an open failed, then what it kept apart first: opening the file again finds nothing left to say it of. */
 const alsoKept = (error: unknown, apart: string | null) =>
@@ -89,7 +77,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     try {
       await writeCtrs(projectId, target, analysis, versions);
     } catch (error) {
-      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${why(error)}. Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
+      throw new Error(`Ceteris couldn’t write ${path.basename(target)}: ${whyUnwritten(error).replace(/\.?$/, '.')} Your work is safe in Ceteris: use File › Save As to save it somewhere else.`, { cause: error });
     }
   }
 
@@ -258,11 +246,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'groups:delete': ({ groupId }) => library.deleteGroup(groupId),
     'groups:move': ({ projectId, groupId }) => library.move(projectId, groupId),
 
-    async 'project:create'({ project, groupId, data }) {
+    async 'project:create'({ project, groupId, entries, data }) {
       await inCopy(project.id, async () => {
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
         try {
-          await working.create(project, data);
+          await working.create(project, entries, data);
           if (groupId !== null) await library.move(project.id, groupId);
           await library.opened(project, null, now());
         } catch (error) {
@@ -399,7 +387,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         const files = await shared(projectId, analysis, versions);
         files['report.html'] = report;
         files['README.txt'] = replicationReadme(version, analysis);
-        await writeAtomic(target, await pack(files));
+        await writeExport(target, await pack(files));
         return target;
       }),
 

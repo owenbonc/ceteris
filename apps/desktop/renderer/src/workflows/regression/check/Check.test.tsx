@@ -205,7 +205,7 @@ function fakeMain() {
   return {
     async invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
-      if (channel === 'project:write') {
+      if (channel === 'project:create' || channel === 'project:write') {
         if (writing) await writing;
         written = (parsed as { project: Project }).project;
       }
@@ -469,6 +469,7 @@ describe('Check', () => {
     const isolated = (rows: string) => [...document.querySelectorAll(`${rows} dd bdi`)].map((name) => name.textContent);
     expect(bar()).toContain('at the average عمر (17.023) and the average دخل (3.000)');
     expect(isolated('.decision-bar')).toEqual(['عمر', 'دخل']);
+    expect(document.querySelector('.decision-bar .check-mde-row')?.getAttribute('title')).toContain('at the average \u2068عمر\u2069 (17.023) and the average \u2068دخل\u2069 (3.000)');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
     await waitFor(() => {
       expect(isolated('.check-mde-full')).toEqual(['عمر', 'دخل']);
@@ -1826,6 +1827,19 @@ describe('Check', () => {
     const { debatableControls } = await import('./index');
     expect(debatableControls(written?.threads[0]?.cards ?? [], 'ols')).toEqual([{ column: 'tenure' }]);
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark tenure as debatable' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  test('two right-to-left terms of one control keep their order where Bad controls names it (section 10)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]);
+    await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'مربع', kind: 'power', inputs: ['خبرة'], params: { power: 2 } }]);
+    await store.actions.estimate(threadId, draftOf(model(['educ', 'خبرة', 'مربع'])));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    expect(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Is \u2068خبرة\u2069, \u2068مربع\u2069 a channel of educ?' })).toBeTruthy();
   });
 
   test('criterion 24: MLR.2 suggests cluster-robust SEs by the grouping column the user names, and No grouping column takes it back', async () => {
