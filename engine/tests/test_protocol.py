@@ -424,8 +424,12 @@ def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(da
     asked = {"key": held_key(), "spec": IV, "instrument": "fatheduc", "recipes": recipes, "recorded": recorded}
     assert ask("judgeInstrument", asked) == {"id": "r1", "ok": True, "result": None}
     assert ask("judgeInstrument", asked | {"recorded": None})["ok"]
-    held = {"recipes": [], "columns": recipes}
-    assert seen == [(3, IV, "fatheduc", held | {"recorded": each}) for each in (recorded, None)]
+    square = {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}}
+    key = asked["key"]
+    built = ask("applyPipeline", {"dataset": key["dataset"], "clean": [], "terms": [square]})["result"]
+    assert ask("judgeInstrument", asked | {"key": key | {"recipes": built["recipeHash"]}})["ok"]
+    read = [{"recorded": recorded}, {"recorded": None}, {"recorded": recorded, "recipes": [square]}]
+    assert seen == [(3, IV, "fatheduc", {"recipes": [], "columns": recipes} | each) for each in read]
     for wrong in ({"instrument": "huseduc"}, {"instrument": ""}, {"spec": SPEC}, {"recorded": [{}]}, {"recipes": None}):
         assert ask("judgeInstrument", asked | wrong)["error"]["kind"] == "bad-request"
     del asked["recorded"]

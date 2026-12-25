@@ -111,11 +111,11 @@ def refuse_bad_instruments(
     refuse_unusable(spec, only)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
-    # Refuses a variable the data lacks or can't be a number, which has no relation to judge.
+    # First, so that a variable the data lacks, or that is no number, is refused as that.
     rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
-    # Estimate refuses a dummy for one row for that row.
-    single = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
-    shown_by = relations(frame.drop(columns=list(single)))
+    # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
+    one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
+    shown_by = relations(frame.drop(columns=list(one_row)))
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
@@ -150,7 +150,7 @@ def refuse_bad_instruments(
     holding = _built(lambda focus: shown_by(focus, chance), sources, inputs, releasable=True)
 
     def shows_outcome(name: str) -> bool:
-        if name in single:
+        if name in one_row:
             return False
         found = shown_by([name])
         return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])

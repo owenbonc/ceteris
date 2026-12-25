@@ -383,7 +383,8 @@ export const requests = {
     result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
   },
   // spec: the 2SLS model with the variable just dropped, instrument, among its instruments; recipes and recorded: as
-  // estimate takes them. null, or a bad-instrument or collinear error with the reason estimate would give (P2.3).
+  // estimate takes them. null, or a bad-instrument, collinear or bad-request error with the reason estimate would give
+  // (P2.3).
   judgeInstrument: {
     payload: z
       .strictObject({ key: frameKey, spec: modelSpec, instrument: name, recipes, recorded })

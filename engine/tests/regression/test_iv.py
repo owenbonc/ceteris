@@ -657,7 +657,7 @@ def test_judging_an_instrument_blames_it_for_nothing_the_rest_of_the_model_does(
         spec = iv_spec(regressors, instruments)
         assert judged(frame, spec, "motheduc") is None
         assert refused(estimated, frame, spec).kind in ("bad-instrument", "collinear")
-    assert judged(frame.head(4), iv_spec(["educ", *CONTROLS], PARENTS), "motheduc") is None
+    assert judged(frame.head(3), iv_spec(["educ", *CONTROLS], PARENTS), "motheduc") is None
 
 
 def test_a_variable_the_data_no_longer_has_is_named(mroz):
@@ -928,6 +928,22 @@ def test_a_control_whose_few_repeats_fall_inside_a_rare_outcomes_groups_by_chanc
     assert refused(estimated, scored, spec, "ceoten", {}, []).fields == {"terms": ["salary"]}
 
 
+@pytest.mark.parametrize("nests", [False, True])
+def test_a_nesting_in_what_the_outcome_is_built_from_counts_as_one_in_the_outcome_does(nests):
+    """30 pairs, two of which have the outcome, say little of it, but of a tier each pair shares they say all."""
+    rng = np.random.default_rng(8)
+    own, z, noise = np.arange(30).repeat(2), *rng.normal(size=(2, 60))
+    tier = rng.permutation(30)[own] % 3 if nests else rng.integers(0, 3, 60)
+    y = np.isin(own, (4, 21)) * 1.0
+    frame = pd.DataFrame({"y": y, "tier": tier, "own": own * 7 % 31, "x": z + noise, "z": z})
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    recorded = [{"name": "y", "inputs": ["tier"]}]
+    if nests:
+        assert refused(estimated, frame, spec, "x", {}, recorded).fields == {"terms": ["own"]}
+    else:
+        assert allowed(frame, spec, "x", {}, recorded)["n"] == 60
+
+
 def test_a_number_that_a_rare_school_level_outcome_holds_past_chance_is_refused():
     """Each school's own number, where one school in ten has the outcome, whichever they are."""
     frame = schools().assign(rare=lambda rows: rows.place.isin([103, 117, 122, 141, 150, 158]) * 1.0)
@@ -1077,6 +1093,17 @@ def test_an_instrument_that_moves_the_regressor_beside_near_copies_is_not_said_n
         frame = pd.DataFrame({"w": w, "copy": w + 2.0**-40 * gap, "z": z, "x": z + u, "y": u + e})
         spec = iv_spec(["x", "w", "copy"], ["z"], endogenous="x", outcome="y")
         assert "kind" in allowed(frame, spec, "x", {}, None)["firstStage"]["f"]
+
+
+@pytest.mark.parametrize(("move", "refuses"), [(2.0**-46, False), (2.0**-51, True)])
+def test_an_instrument_moves_the_regressor_from_four_times_a_doubles_precision(move, refuses):
+    z, w = np.tile([-1.0, 1], 32), np.tile([-1.0, -1, 1, 1], 16)
+    frame = pd.DataFrame({"x": w + move * z, "z": z, "y": w + np.random.default_rng(1).normal(size=64)})
+    spec = iv_spec(["x"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert "doesn't move x at all" in refused(estimated, frame, spec, "x", {}, None).message
+    else:
+        assert "unavailable" in allowed(frame, spec, "x", {}, None)["by"]["x"]
 
 
 def test_an_instrument_that_moves_only_the_last_digits_of_a_regressor_at_a_high_level_is_refused():

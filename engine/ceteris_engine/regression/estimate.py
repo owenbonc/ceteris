@@ -447,8 +447,12 @@ def identifying_units(
         return None
     held, weighed = x[dummies], weights[:, x.columns.isin(dummies)]
     tested = [x[name] for name in dummies]
-    # A category's dummies are never 1 together. Each row here marks one dummy and those never 1 with it.
-    for own in np.unique((held.T @ held).to_numpy() * (1 - np.eye(len(dummies))) == 0, axis=0):
+    # A category's dummies are never 1 together: each dummy's set takes in the others, the most common first.
+    apart, sets = (held.T @ held).to_numpy() == 0, np.eye(len(dummies), dtype=bool)
+    for own in sets:
+        for other in np.argsort(-held.sum().to_numpy(), kind="stable"):
+            own[other] |= apart[other, own].all()
+    for own in np.unique(sets, axis=0):
         base = 1 - held.loc[:, own].sum(axis=1)
         # Weighing one category's dummies against each other alone says nothing of the group they leave out.
         if base.min() >= 0 and not np.allclose(weighed[:, own].sum(axis=1), 0):

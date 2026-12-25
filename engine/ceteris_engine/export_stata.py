@@ -1375,7 +1375,6 @@ def _in_form(value: str | float, compared: str, form: str = "ceteris_form") -> s
     if not _as_day(value):
         return compared
     date = _date(value)
-    # No month is a day but its first.
     forms = {1: f"{date:%Y-%m-%d}", 2: f"{date:%Y-%m}" if date.day == 1 else f"{date:%Y-%m-%d}"}
     for number, written in forms.items():
         if written != value:

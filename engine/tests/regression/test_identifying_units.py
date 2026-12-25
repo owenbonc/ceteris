@@ -114,6 +114,9 @@ def test_a_test_of_all_of_a_categorys_dummies_has_one_count_whichever_group_is_t
     # Beside a dummy that crosses the category too, whose own scarcer side is 30 firms.
     frame["odd"] = frame.firm % 2.0
     assert joint(frame, kind, "b", "c", "odd") == joint(frame, kind, "odd", "a", "b") == 4
+    # And beside products with it, each of which overlaps one of the category's dummies.
+    frame = frame.assign(b_odd=frame.b * frame.odd, c_odd=frame.c * frame.odd)
+    assert joint(frame, kind, "b", "c", "b_odd", "c_odd") == 4
 
 
 @pytest.mark.parametrize("kind", ["ols", "re", "2sls"])
