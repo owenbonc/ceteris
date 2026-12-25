@@ -578,22 +578,22 @@ def test_the_exact_product_holds_a_block_of_rows_as_python_numbers_at_a_time():
 
 def test_checks_numbers_inside_the_envelope_are_the_exact_ones(judged):
     """Leverage, Cook's distance and the studentized residual per row, and each regressor's VIF. A model that fits
-    every row but one exactly has none, since that row's studentized residual is infinite."""
+    every row but one exactly gives that row no studentized residual, since it is infinite, and the rest as ever."""
     wrong = []
     for case in judged:
         if case.design.difficulty >= ENVELOPE:
             continue
         frame, regressors = framed(case.design)
         cooks, studentized = case.exact.influence()
-        if np.isinf(studentized).any():
-            with pytest.raises(EngineError, match="the model fits every other row exactly"):
-                diagnose(frame, spec(regressors, "classical"))
-            continue
         result = diagnose(frame, spec(regressors, "classical"))
+        infinite = np.isinf(studentized)
+        assert [value is None for value in result["studentized"]] == infinite.tolist()
+        assert ("the model fits every other row exactly" in result.get("noStudentized", "")) == infinite.any()
+        given = np.array([0 if value is None else value for value in result["studentized"]])
         found = {
             "leverage": (np.array(result["leverage"]), case.exact.leverage().astype(float)),
             "cooks": (np.array(result["cooks"]), cooks),
-            "studentized": (np.abs(result["studentized"]), studentized),
+            "studentized": (np.abs(given), np.where(infinite, 0, studentized)),
             "vif": (np.array([v["value"] for v in result["vif"]]), case.exact.vifs().astype(float)),
         }
         for name, (value, exact) in found.items():

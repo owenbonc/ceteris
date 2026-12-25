@@ -167,58 +167,71 @@ def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
 
 class _Influence(NamedTuple):
     studentized_with_row: np.ndarray
-    studentized_without_row: np.ndarray
+    studentized_without_row: list[float | None]
+    no_studentized: str | None  # why some rows have none
     cooks: np.ndarray
 
 
 def _influence(s: Sample) -> _Influence:
-    """Raises EngineError("no-test") when the model fits every row but one exactly, within rounding, or rounding leaves
-    that unsure."""
+    """A row has no studentized residual estimated without it when the model fits every other row exactly, within
+    rounding, or rounding leaves that unsure (section 8)."""
     fit, y = s.classical, s.endog.to_numpy()
     n, k = fit.x.shape
-    needs = "Check's plots and tables need each row's residual in standard deviations estimated without that row. "
-    if fit.df == 1:
-        raise EngineError(
-            "no-test",
-            f"{needs}The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, "
-            "and there is no such standard deviation.",
-        )
     residuals, spare = fit.residuals, 1 - fit.leverage
     ssr = residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * residuals
     exact, unsure = [], []
-    for i in np.flatnonzero(np.minimum(ssr_without_row / ssr, spare) < REFIT):
+    # With one degree of freedom every row leaves an exact fit, and only its leverage says whether to fit again.
+    near = spare if fit.df == 1 else np.minimum(ssr_without_row / ssr, spare)
+    for i in np.flatnonzero(near < REFIT):
         without = _without(fit.x, y, i)
         gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
         length = np.sqrt(without.ssr)
         # Up to 1e6 times the fit's rounding plus 1e5 times the level's, the studentized residual can be over 1e-5 off.
         if length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
-            exact.append(s.exog.index[i])
+            exact.append(i)
         elif length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
-            unsure.append(s.exog.index[i])
-    if exact or unsure:
-        rows = exact or unsure
-        where = f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(rows)}"
-        raise EngineError(
-            "no-test",
-            f"{needs}{where} the model fits every other row exactly, within rounding, so there is no such standard "
-            "deviation."
-            if exact
-            else f"{needs}{where}, rounding leaves it unsure how far the model is from fitting every other row "
-            "exactly, so that standard deviation would be a guess.",
+            unsure.append(i)
+    if fit.df == 1:
+        none = np.ones(n, dtype=bool)
+        why = [
+            f"The model has {k} coefficients and {n} rows, so without any one row it fits the others exactly, and "
+            "there is no such standard deviation."
+        ]
+    else:
+        none = np.isin(np.arange(n), exact + unsure)
+        endings = (
+            " the model fits every other row exactly, within rounding, so there is no such standard deviation.",
+            ", rounding leaves it unsure how far the model is from fitting every other row exactly, so that standard "
+            "deviation would be a guess.",
         )
+        why = [
+            f"Without {'any one of ' if len(rows) > 1 else ''}{listed_rows(s.exog.index[rows].tolist())}{ending}"
+            for rows, ending in zip((exact, unsure), endings, strict=True)
+            if rows
+        ]
     scaled = gaps * np.sqrt(spare)
     with_row = scaled / np.sqrt(ssr / fit.df)
-    without_row = scaled / np.sqrt(ssr_without_row / (fit.df - 1))
-    return _Influence(with_row, without_row, with_row**2 * (1 - spare) / spare / k)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        without_row = scaled / np.sqrt(ssr_without_row / (fit.df - 1))
+    return _Influence(
+        with_row,
+        [None if gone else value for gone, value in zip(none, without_row.tolist(), strict=True)],
+        " ".join(
+            ["A studentized residual is the row's residual in standard deviations estimated without that row.", *why]
+        )
+        if why
+        else None,
+        with_row**2 * (1 - spare) / spare / k,
+    )
 
 
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Residuals against fitted values with their skewness and kurtosis, Q-Q points of the studentized residuals,
     VIF per term with its square root (how many times wider the SE is), the most correlated pairs of regressors,
     leverage, Cook's distance and the studentized residual (estimated without the row) per row, and the rows whose
-    Cook's distance is above 4/n (5.6)."""
+    Cook's distance is above 4/n (5.6). noStudentized: why some rows' studentized residual is None."""
     s = sample(frame, spec)
     influence, fit = _influence(s), s.classical
     qq = ProbPlot(influence.studentized_with_row)
@@ -236,7 +249,7 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "residuals": fit.residuals.tolist(),
         "leverage": fit.leverage.tolist(),
         "cooks": cooks.tolist(),
-        "studentized": influence.studentized_without_row.tolist(),
+        "studentized": influence.studentized_without_row,
         "influential": {"cutoff": cutoff, "rows": [row for row, d in zip(rows, cooks, strict=True) if d > cutoff]},
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
@@ -246,4 +259,5 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
             {"terms": [a, b], "correlation": r}
             for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
         ],
+        **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

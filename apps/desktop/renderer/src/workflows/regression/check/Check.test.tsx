@@ -33,6 +33,17 @@ let written: Project | undefined;
 // Tests the engine refuses or fails on, by kind, each with the error it answers.
 let refused: Record<string, EngineFailure> = {};
 let diagnoseRefusal: EngineFailure | null = null;
+// Why the last row has no studentized residual, when the engine leaves it out.
+let noStudentized: string | null = null;
+// The statistics a test carries beside the model's own, by kind, as the engine sends them (rule 10).
+let beside: Record<string, { classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } }> = {};
+// The VIFs diagnose sends.
+const VIFS = [
+  { term: 'educ', value: 1.138, seFactor: 1.067 },
+  { term: 'years_of_schooling', value: 1.2, seFactor: 1.095 },
+  { term: 'exper', value: 14.21, seFactor: 3.77 },
+];
+let vif = VIFS;
 // The minimum detectable effect the engine answers, and the loaded columns' recipes each estimate request sent.
 let mde: RunView['mde'] | null = null;
 let sentRecipes: unknown[] = [];
@@ -104,7 +115,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       const failure = refused[test.kind];
       if (failure) throw new (await import('@ceteris/engine-bridge')).EngineError(failure);
       const { p: value, rejects } = p[test.kind] ?? { p: 0.5, rejects: false };
-      return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, conclusion: { significant: rejects, borderline: false } };
+      return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, ...beside[test.kind], conclusion: { significant: rejects, borderline: false } };
     }
     case 'diagnose':
       if (checking) await checking;
@@ -115,18 +126,15 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         residuals: [0.1, -0.2, 0.15, -0.05],
         leverage: [0.1, 0.2, 0.3, 0.9],
         cooks: [0.01, 0.6, 0.03, 2.5],
-        studentized: [0.5, -1.2, 0.8, 3.141],
+        studentized: [0.5, -1.2, 0.8, noStudentized === null ? 3.141 : null],
         // The engine's cut-off and rows, which 4/n here (1) would not give: Check reads them, never works them out.
         influential: { cutoff: 0.5, rows: [11, 13] },
         qq: { theoretical: [-1, 0, 1, 2], sample: [-1.1, 0, 0.9, 2.2] },
         skewness: 0.7654,
         kurtosis: 5.678,
-        vif: [
-          { term: 'educ', value: 1.138, seFactor: 1.067 },
-          { term: 'years_of_schooling', value: 1.2, seFactor: 1.095 },
-          { term: 'exper', value: 14.21, seFactor: 3.77 },
-        ],
+        vif,
         pairs,
+        ...(noStudentized !== null && { noStudentized }),
       };
     default:
       throw new Error(`not implemented: ${type}`);
@@ -183,6 +191,9 @@ beforeEach(async () => {
   p = {};
   refused = {};
   diagnoseRefusal = null;
+  noStudentized = null;
+  beside = {};
+  vif = VIFS;
   inferred = [];
   focus = 'educ';
   zeroOne = ['female'];
@@ -256,7 +267,7 @@ const statusOf = (name: string) => within(row(name)).getAllByRole('img', { hidde
 async function settled() {
   await waitFor(() => {
     expect(statusOf('MLR.6 Normality')).not.toBe('Not checked');
-    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toMatch(/^Highest VIF|^VIF didn't finish/);
+    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toMatch(/^No exact combination|^VIF didn't finish/);
   });
 }
 
@@ -431,12 +442,31 @@ describe('Check', () => {
       return [...(line?.cells ?? [])].map((c) => c.textContent);
     };
     const mark = 'can’t be given';
+    // SE (HC1), SE (HC3), SE (classical), as the results table orders them.
     noSe = { classical: why };
-    expect(await cellsOf()).toEqual(['educ', mark, '0.007', '0.011']);
+    expect(await cellsOf()).toEqual(['educ', '0.007', '0.011', mark]);
     noSe = { own: why };
-    expect(await cellsOf()).toEqual(['educ', '0.007', mark, '0.011']);
+    expect(await cellsOf()).toEqual(['educ', mark, '0.011', '0.007']);
     noSe = { hc3: why };
-    expect(await cellsOf()).toEqual(['educ', '0.007', '0.007', mark]);
+    expect(await cellsOf()).toEqual(['educ', '0.007', mark, '0.007']);
+  });
+
+  test.each([
+    ['classical', { own: true, classical: true }, ['can’t be given', '0.011']],
+    ['HC3', { own: true, hc3: true }, ['can’t be given', '0.007']],
+  ] as const)('MLR.5’s SE table marks a %s model’s SE the data can’t give in its one column (rule 10, section 8)', async (se, without, ses) => {
+    n = 120;
+    const why = `There is no ${se} SE.`;
+    noSe = Object.fromEntries(Object.keys(without).map((column) => [column, why]));
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se });
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const peek = within(await screen.findByRole('dialog'));
+    const line = peek.getByText('educ', { selector: 'td' }).closest('tr');
+    expect([...(line?.cells ?? [])].map((c) => c.textContent)).toEqual(['educ', ...ses]);
+    expect(peek.getAllByText(`educ: ${why}`)).toHaveLength(1);
   });
 
   test('5.7: a 0/1 variable of interest’s detectable effect compares its two groups, and no hidden number of it shows before the lock', async () => {
@@ -922,6 +952,114 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['mlr1', 'mlr3', 'mlr2', 'mlr4', 'mlr5', 'mlr6']);
   });
 
+  test.each([
+    ['classical', ['classical', 'HC3'], ['Term', 'Classical', 'HC3']],
+    ['HC3', ['HC3', 'classical'], ['Term', 'HC3', 'Classical']],
+    ['HC1', ['HC1', 'HC3', 'classical'], ['Term', 'HC1', 'HC3', 'Classical']],
+  ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors, the model's own first, then HC3, then classical", async (se, resetRows, seColumns) => {
+    n = 120;
+    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se });
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.1 Linear'));
+    const mlr1 = await screen.findByRole('dialog');
+    const cells = (table: HTMLElement) => within(table).getAllByRole('row').map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
+    expect(cells(within(mlr1).getByRole('table')).slice(1).map((r) => r[1])).toEqual(resetRows);
+    await user.click(row('MLR.5 Homo'));
+    await waitFor(() => {
+      expect(peekTitle()).toContain('MLR.5 Homoskedasticity');
+    });
+    const [, ses] = within(screen.getByRole('dialog')).getAllByRole('table');
+    expect(cells(ses as HTMLElement)[0]).toEqual(seColumns);
+  });
+
+  test('rule 10: from 250 rows MLR.5’s standard errors have no HC3 column', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, model(['educ', 'exper']));
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.5 Homo'));
+    const [, ses] = within(await screen.findByRole('dialog')).getAllByRole('table');
+    expect(within(ses as HTMLElement).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Term', 'HC1', 'Classical']);
+  });
+
+  test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
+    n = 40;
+    p = { reset: { p: 0.554, rejects: false } };
+    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { ...model(['educ', 'exper']), se: 'classical' });
+    show(threadId);
+    await settled();
+    expect(row('MLR.1 Linear').textContent).toContain('RESET p = 0.627');
+    await userEvent.setup().click(row('MLR.1 Linear'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe('RESET finds no missing nonlinearity (p\u00a0=\u00a00.627, n\u00a0=\u00a040).');
+  });
+
+  test("5.6: MLR.3's row says what its tick is for, no exact combination, before the highest VIF, however large", async () => {
+    vif = [
+      { term: 'year', value: 39_399_827_339_671.19, seFactor: 6_276_928.18 },
+      { term: 'year2', value: 39_399_000_000_000, seFactor: 6_276_862.27 },
+    ];
+    show(await ready());
+    await settled();
+    expect(statusOf('MLR.3 No perfect')).toBe('Looks fine');
+    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe('No exact combination · highest VIF 39,399,827,339,671.19');
+    await userEvent.setup().click(row('MLR.3 No perfect'));
+    expect((await screen.findByRole('dialog')).textContent).toContain('Highest VIF 39,399,827,339,671.19 · year · a precision cost, not a violation');
+  });
+
+  test('5.6: coming back to Check on the same run shows its plots and tables without asking the engine again, so a lock lists no card as still checking', async () => {
+    const threadId = await ready();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const first = show(threadId);
+    await settled();
+    first.unmount();
+    // A test or diagnose asked of the engine now would never answer.
+    checking = new Promise(() => undefined);
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).not.toContain('still checking');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(lock).toHaveBeenCalledTimes(1);
+    });
+    expect(lock.mock.calls[0]?.[2]).toEqual(['mlr2', 'mlr4']);
+  });
+
+  test("5.6: another model's plots and tables are asked for, never answered with the last model's", async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await settled();
+    first.unmount();
+    vif = VIFS.map((v) => ({ ...v, value: v.value * 2 }));
+    await store.actions.estimate(threadId, model([focus, 'exper']));
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe('No exact combination · highest VIF 28.42');
+    });
+  });
+
+  test("5.6: plots and tables that failed are asked for again on coming back to Check", async () => {
+    diagnoseRefusal = { kind: 'internal', message: 'The engine stopped.' };
+    const threadId = await ready();
+    const first = show(threadId);
+    await settled();
+    expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe("VIF didn't finish");
+    first.unmount();
+    diagnoseRefusal = null;
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toBe('No exact combination · highest VIF 14.21');
+    });
+  });
+
   /** Opens MLR.1 from its row, then its expanded view, checking each says lead and why, with no table, dash or loading state. */
   async function mlr1Says(user: ReturnType<typeof userEvent.setup>, lead: string, why: string) {
     await user.click(row('MLR.1 Linear'));
@@ -983,6 +1121,27 @@ describe('Check', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain("MLR.1 Linear in parameters · RESET didn't finish");
     expect(dialog.textContent).not.toContain('still checking');
+  });
+
+  test('a row whose studentized residual the engine leaves out has an empty cell with the reason under the table, and the VIFs and plots still show (5.6)', async () => {
+    noStudentized = 'A studentized residual is the row’s residual in standard deviations estimated without that row. Without row 14 the model fits every other row exactly, within rounding, so there is no such standard deviation.';
+    const threadId = await ready();
+    show(threadId);
+    await settled();
+    await waitFor(() => {
+      expect(row('MLR.3 No perfect').querySelector('.check-found')?.textContent).toMatch(/highest VIF 14\.21$/i);
+    });
+    expect(statusOf('MLR.3 No perfect')).toBe('Looks fine');
+    expect(row('Influential points').textContent).toContain('2 above the cut-off');
+    const user = userEvent.setup();
+    await user.click(row('Influential points'));
+    const influence = await screen.findByRole('dialog');
+    // Nothing shows in the cell; a screen reader, which would say only "blank", is told why.
+    const withheld = within(influence).getByRole('row', { name: 'row 14 0.900 2.500 can’t be stated' });
+    expect(withheld.lastElementChild?.firstElementChild?.className).toBe('sr-said');
+    expect(within(influence).getByRole('row', { name: /^row 12 0.200 0.600 .1.200$/ })).toBeTruthy();
+    expect(within(influence).getByText(noStudentized)).toBeTruthy();
+    expect(within(influence).getByRole('img', { name: /2 rows lie above it/ })).toBeTruthy();
   });
 
   test('when diagnose fails, no card that reads it keeps loading or looks fine: each says what went wrong, and the tests still answer', async () => {
@@ -1109,7 +1268,7 @@ describe('Check', () => {
     const found = () => row('MLR.3 No perfect').querySelector('.check-found')?.textContent;
     if (order === 'after')
       await waitFor(() => {
-        expect(found()).toBe('Highest VIF 14.21');
+        expect(found()).toBe('No exact combination · highest VIF 14.21');
       });
     act(failView);
     await waitFor(() => {
