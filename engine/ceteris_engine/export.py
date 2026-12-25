@@ -24,8 +24,9 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS
+from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .regression.estimate import mde_form, product_of
 from .regression.wald import (
     BLOCK_ROWS,
@@ -78,6 +79,8 @@ _RULE = [
 ]
 _RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
 _RULE += [lm_statistic, no_f, no_se]
+_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
+_READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -95,14 +98,17 @@ $title
 #     python analysis.py
 # Run it in the unzipped project folder, beside data/.
 
+import csv
 import platform
+import re
 import warnings
 from fractions import Fraction
-from io import BytesIO
+from io import BytesIO, TextIOWrapper
+from itertools import islice
 from math import fsum, sumprod
 from pathlib import Path
 from types import SimpleNamespace
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -141,11 +147,7 @@ def load(hash, name, fmt):
     """A dataset as Ceteris reads it: only empty cells count as missing."""
     data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
-        try:
-            frame = read_csv(data, "utf-8-sig")
-        except UnicodeDecodeError:
-            # Excel on Windows saves CSV in its own code page.
-            frame = read_csv(data, "cp1252")
+        frame = read_csv(data)
     elif fmt in ("xlsx", "xls"):
         frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
     else:
@@ -156,38 +158,18 @@ def load(hash, name, fmt):
             frame = pd.read_stata(BytesIO(data), convert_categoricals=False)
     frame.columns = [str(name) for name in frame.columns]
     for name in frame.columns:
-        frame[name] = tidy(frame[name])
+        frame[name] = unify(frame[name])
     return frame
 
 
-def read_csv(data, encoding):
-    # pandas' default float parser rounds differently on different processors; round_trip is exact everywhere.
-    return pd.read_csv(
-        BytesIO(data), encoding=encoding, keep_default_na=False, na_values=[""], float_precision="round_trip"
-    )
-
-
-def tidy(column):
-    """Value labels become their values, true and false become 1 and 0, and empty text is missing."""
-    if isinstance(column.dtype, pd.CategoricalDtype):
-        column = column.astype(column.cat.categories.dtype)
-    if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
-        return column.astype(float if column.hasnans else int)
-    if pd.api.types.is_string_dtype(column) or column.dtype == object:
-        return column.mask(column == "")
-    return column
+$reading
 
 
 def mark_missing(frame, columns, values):
     """The values become missing; a text column left holding only numbers becomes a number column."""
     frame = frame.copy()
     for name in columns:
-        column = frame[name].mask(frame[name].isin(values))
-        if not (pd.api.types.is_numeric_dtype(column) or pd.api.types.is_datetime64_any_dtype(column)):
-            parsed = pd.to_numeric(column, errors="coerce")
-            if parsed.notna().sum() == column.notna().sum():
-                column = parsed
-        frame[name] = column
+        frame[name] = without(frame[name], values)
     return frame
 
 
@@ -195,7 +177,7 @@ def dummy(frame, columns, values):
     """1 where each column has its value, 0 elsewhere, and missing where any of the columns is missing."""
     hit = pd.Series(True, index=frame.index)
     for name, value in zip(columns, values, strict=True):
-        hit &= frame[name] == value
+        hit &= frame[name] == meant(frame[name], value)
     return hit.astype(float).where(frame[columns].notna().all(axis=1))
 
 
@@ -515,6 +497,12 @@ def export_python(project: Project) -> str:
             python=versions["python"],
             pins=pins,
             versions=json.dumps(versions, indent=4),
+            reading="\n\n".join(
+                [
+                    f"EXACT = {EXACT}\nLONG_WHOLE = {LONG_WHOLE!r}\nBOOLS = {BOOLS}\n",
+                    *map(inspect.getsource, _READING),
+                ]
+            ).strip(),
             rule="\n\n".join(
                 [
                     f"BLOCK_ROWS = {BLOCK_ROWS}\nCELLS = {CELLS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}"
@@ -594,14 +582,14 @@ def _drop_missing(frame: str, params: dict[str, Any]) -> str:
 
 
 def _filter(frame: str, params: dict[str, Any]) -> str:
-    values = f"{frame}[{_literal(params['column'])}]"
     op = params["op"]
     # The comparison is the one value from the project written as code, so it must be one of the engine's own.
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     return (
         f"# A missing value meets no condition, so the filter keeps only rows known to meet it.\n"
-        f"{frame} = {frame}[({values} {op} {_literal(params['value'])}) & {values}.notna()]"
+        f"values, value = comparable({frame}[{_literal(params['column'])}], {_literal(params['value'])})\n"
+        f"{frame} = {frame}[(values {op} value) & values.notna()]"
     )
 
 

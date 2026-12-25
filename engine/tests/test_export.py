@@ -39,6 +39,8 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "25", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
+# UTF-16, x86, ISO 8601, midnight, and the longest whole number and the digits of one that travel as text.
+GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -501,6 +503,38 @@ def test_dta_and_xlsx_datasets_load_as_the_engine_reads_them(tmp_path):
             thread, "south", {"outcome": "wage", "regressors": ["age", "union", "south"], "se": "HC1"}, terms=TERMS[-1:]
         )
     assert re.search(r"^#     pip install .* python-calamine==\d", check(f), re.M)
+
+
+def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(tmp_path):
+    f = Fixture(tmp_path)
+    rows = ["id;day;wage;self;union;ratio"]
+    for i in range(80):
+        wage = "NA" if i % 9 == 0 else str(5 + (i * 7) % 11 + i / 10)
+        union = "NA" if i % 11 == 0 else str(i % 2 == 0).upper()
+        day = f"20{10 + i % 9}-0{1 + i % 8}-15"
+        ratio = "inf" if i % 13 == 0 else i % 5
+        rows.append(f"{9007199254740993 + i};{day};{wage};{(i * 3) % 7};{union};{ratio}")
+    data = f.dataset("careful.csv", "csv", "\n".join(rows).encode("utf-16"))
+    clean = [
+        {"id": f"c{i}", "enabled": True, "kind": kind, "params": params}
+        for i, (kind, params) in enumerate(
+            [
+                ("markMissing", {"columns": ["wage", "union"], "values": ["NA"]}),
+                ("markMissing", {"columns": ["ratio"], "values": ["inf"]}),
+                ("markMissing", {"columns": ["self"], "values": [6]}),
+                ("filter", {"column": "day", "op": ">=", "value": "2011-01-01"}),
+                ("filter", {"column": "id", "op": "!=", "value": "9007199254740996"}),
+            ]
+        )
+    ]
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    model = {"outcome": "wage", "regressors": ["union", "self", "ratio"], "se": "HC1"}
+    f.run(thread, "union", model, clean=clean)
+    member = {"dummies": [{"id": "m", "name": "member", "values": ["TRUE"]}], "base": ["FALSE"]}
+    terms = [{"id": "u", "name": "member", "kind": "dummies", "inputs": ["union"], "params": member}]
+    thread = f.thread(data, {"term": "u", "dummy": "m"}, small_sample=False)
+    f.run(thread, "member", model | {"regressors": ["member", "self"]}, clean=clean, terms=terms)
+    check(f)
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):

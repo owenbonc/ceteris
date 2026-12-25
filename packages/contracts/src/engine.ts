@@ -59,7 +59,7 @@ const findingRows = { count, rows: z.array(count).max(100), handled: z.boolean()
  */
 export const healthReport = z.strictObject({
   missing: z.array(z.strictObject({ column: name, ...findingRows })),
-  // nearest: the other value closest to a numeric code; null for text.
+  // nearest: the other value closest to a numeric code; null for text or an infinity.
   codes: z.array(z.strictObject({ column: name, value: cell, nearest: z.number().nullable(), ...findingRows })),
   duplicates: z.strictObject(findingRows),
   constant: z.array(name),

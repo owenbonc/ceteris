@@ -137,3 +137,23 @@ def test_a_refused_log_reaches_the_app_as_a_typed_error_naming_the_column_and_ro
     log = recipe("log", "lwage", ["wage"], {"dropNonPositive": False})
     error = ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": [log]})["error"]
     assert (error["kind"], error["column"], error["rows"]) == ("log-nonpositive", "wage", 1)
+
+
+def test_a_dummy_s_group_is_matched_as_the_column_holds_it_not_as_the_app_writes_it():
+    ids = pd.Series([9007199254740993, 9007199254740992, 9007199254740993])
+    params = {"dummies": [{"id": "d", "name": "big", "values": ["9007199254740993"]}], "base": [9007199254740992]}
+    built, warnings = terms.build_terms(pd.DataFrame({"id": ids}), [recipe("dummies", "ids", ["id"], params)])
+    assert (built["big"].tolist(), warnings) == ([1, 0, 1], [])
+
+
+def test_a_dummy_built_on_text_holds_once_clean_leaves_the_column_numbers():
+    params = {"dummies": [{"id": "d", "name": "member", "values": ["TRUE"]}], "base": ["FALSE"]}
+    frame = pd.DataFrame({"union": [1.0, 0.0, np.nan, 1.0]})
+    built, warnings = terms.build_terms(frame, [recipe("dummies", "u", ["union"], params)])
+    assert built["member"].isna().tolist() == [False, False, True, False]
+    assert (built["member"].dropna().tolist(), warnings) == ([1, 0, 1], [])
+
+
+def test_a_term_may_be_called_self():
+    built, _ = terms.build_terms(pd.DataFrame({"x": [1.0, 2.0]}), [recipe("power", "self", ["x"], {"power": 2})])
+    assert built["self"].tolist() == [1, 4]
