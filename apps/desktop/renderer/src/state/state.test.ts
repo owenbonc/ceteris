@@ -1021,6 +1021,18 @@ describe('log first', () => {
     expect(session()).toEqual(before);
   });
 
+  it('a dataset whose bytes are still being kept when another project opens is left out of it, silently (5.11)', async () => {
+    await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
+    const held = main.hold('project:addData', (input) => input.hash === file);
+    const adding = store.actions.addDataset(wage1);
+    await vi.waitFor(() => { expect(main.sent('project:addData').at(-1)?.hash).toBe(file); });
+    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
+    const before = session();
+    held();
+    expect(await adding).toBeNull();
+    expect(session()).toEqual(before);
+  });
+
   it('a lock made while the small-sample rule switches on is refit under it before its look, so what it shows needs no engine after (rules 5, 10)', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;

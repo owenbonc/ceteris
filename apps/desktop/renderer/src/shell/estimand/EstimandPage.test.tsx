@@ -342,10 +342,19 @@ describe('other terms built from the variable of interest', () => {
     });
     const user = page(ready({ column: 'female' }));
     const again = await within(section()).findByRole('button', { name: 'Try again' });
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const { request } = store.engine;
+    store.engine.request.mockImplementationOnce(async (...asked) => {
+      await promise;
+      return request(...asked);
+    });
     engine({ female: ['marrfem'] });
     again.focus();
     await user.keyboard('{Enter}');
     expect(document.activeElement).toBe(section());
+    // Gone as it is pressed, before the answer comes.
+    expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+    resolve(undefined);
     await waitFor(async () => { expect(await rows()).toHaveLength(2); });
     expect(screen.queryByText(/Couldn’t check the data/)).toBeNull();
     expect(document.activeElement).toBe(section());
