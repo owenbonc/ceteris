@@ -36,6 +36,7 @@ export {
   estimandMarking,
   locks,
   modelLabel,
+  rowsOf,
   sampleChanges,
   threadLog,
   type EstimandMarking,
@@ -155,6 +156,22 @@ export function changeClean(
     ({ change, block }): LogEntry => ({ type: 'sampleChange', at: now, dataset, pipelineHash, change, block }),
   );
   return { project: updateDataset(project, dataset, (d) => ({ ...d, clean, terms })), entries };
+}
+
+/**
+ * A text column Clean's Mark as missing leaves only numbers takes the type its frame shows, and so does one that is text
+ * again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
+ */
+export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
+  const own = datasetOf(project, dataset);
+  const kindIn = (columns: ColumnMeta[], name: string) => columns.find((c) => c.name === name)?.kind;
+  const holdsNumbers = (kind: ColumnKind) => kind === 'numeric' || kind === 'log' || kind === 'binary';
+  return own.meta.columns.reduce((next, { name }) => {
+    const was = kindIn(before, columnName(name, clean));
+    const is = kindIn(after, columnName(name, own.clean));
+    if (!was || !is || holdsNumbers(was) === holdsNumbers(is)) return next;
+    return setColumnType(next, { dataset, column: name, type: { kind: is === 'log' ? 'numeric' : is } });
+  }, project);
 }
 
 /**
@@ -832,21 +849,6 @@ export function lock(
       reached: lockedSteps(t.reached),
     })),
     entries: [{ type: 'lock', at: now, threadId, runId, openCards, ...why }],
-  };
-}
-
-/**
- * Undoes the lock of runId made at lockedAt, whose result was never shown (rule 2), while it is still the estimand's last
- * lock-log entry: the lock log loses it and the lock goes back to the entry before, as locks() folds log.jsonl.
- */
-export function undoLock(project: Project, { threadId, runId, lockedAt, now }: { threadId: string; runId: string; lockedAt: string; now: string }): Change {
-  const { lockLog } = threadOf(project, threadId);
-  const last = lockLog.at(-1);
-  if (last?.runId !== runId || last.at !== lockedAt) return unchanged(project);
-  const kept = lockLog.slice(0, -1);
-  return {
-    project: updateThread(project, threadId, (t) => ({ ...t, lockedRunId: kept.at(-1)?.runId ?? null, lockLog: kept })),
-    entries: [{ type: 'lockUndone', at: now, threadId, runId }],
   };
 }
 

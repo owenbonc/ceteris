@@ -2,9 +2,11 @@
 // of the engine (5.1).
 import type { Cell, FrameKey } from '@ceteris/contracts';
 import { useEffect, useRef, useState } from 'react';
-import { engine, plainMessage } from '../../state';
+import { engine } from '../../state';
 import { Skeleton } from '../../ui/card';
 import { formatCount } from '../../ui/format';
+import { failureOf, useAskedAgain, type Failure } from './requests';
+import { TryAgain } from './TryAgain';
 
 const ROW = 35;
 const PAGE = 200;
@@ -17,7 +19,8 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
+  const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
   // Wide enough for the last row's number.
@@ -59,17 +62,23 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
       // A page that lands after scrolling on is still kept; one for a frame no longer shown is dropped.
       engine.request('rows', { key: frame, offset: page * PAGE, limit: PAGE, ...(positions && { positions }) }).then(
         ({ positions, values }) => {
-          if (shownFrame.current === asking) setPages((held) => new Map(held).set(page, { positions, values }));
+          if (shownFrame.current !== asking) return;
+          setError(null);
+          setPages((held) => new Map(held).set(page, { positions, values }));
         },
         (failure: unknown) => {
           if (shownFrame.current !== asking) return;
           asked.current.delete(page);
-          setError(plainMessage(failure));
+          setError(failureOf(failure));
         },
       );
     }
     // frameId stands for the frame.
-  }, [first, last, frameId]);
+  }, [first, last, frameId, asks]);
+  useAskedAgain(error, () => {
+    setError(null);
+    setAsks((n) => n + 1);
+  });
 
   const rows: { index: number; position: number | null; values: (Cell | null)[] | null }[] = [];
   for (let index = first; index < last; index++) {
@@ -80,7 +89,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
 
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
-      {error && <p className="grid-error" role="alert">{error}</p>}
+      {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
       <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
         <colgroup>
           <col style={{ width: rowWidth }} />
@@ -121,8 +130,16 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   );
 }
 
+const digits = (value: number) => String(value).replace(/e.*$|[-.]/g, '').replace(/^0+/, '').length;
+
 /**
- * A data value as the file holds it; a missing value is an empty cell. Fractions show 7 significant figures, so a value a
- * file stored in single precision (3.0999999 for 3.1) reads as written; whole numbers show in full.
+ * A data value as the file holds it; a missing value is an empty cell. A fraction a file stored in single precision reads
+ * as it was written, 3.1: from a .dta file it is a single exactly (3.0999999046325684), from text 8 or 9 digits (3.0999999).
  */
-const shown = (value: Cell | null) => (value === null ? '' : typeof value === 'number' && !Number.isInteger(value) ? String(Number(value.toPrecision(7))) : String(value));
+function shown(value: Cell | null): string {
+  if (value === null) return '';
+  if (typeof value !== 'number' || Number.isInteger(value)) return String(value);
+  const short = Number(value.toPrecision(7));
+  const single = Math.fround(value) === value || (digits(value) <= 9 && digits(value) - digits(short) >= 2 && !Number.isInteger(short));
+  return String(single && Math.fround(short) === Math.fround(value) ? short : value);
+}

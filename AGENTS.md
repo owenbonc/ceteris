@@ -63,7 +63,7 @@ pnpm lint
 pnpm test                 # vitest, including the engine inside Pyodide in Node (needs pnpm build or fetch-pyodide first)
 pnpm e2e                  # Playwright against the built app
 (cd engine && uv run --frozen pytest)
-scripts/verify.sh         # the definition of done; `secrets` runs only the history scan (the pre-push hook)
+scripts/verify.sh         # the definition of done; part names run only those (CI's jobs; `secrets` is the pre-push hook)
 scripts/agent-setup.sh <base-ref>                   # first step in every agent worktree: reset to the base, identity, install
-node scripts/merge-gate.mjs <pr> owenbonc/ceteris   # the only way a PR merges: Review lines filled, CI green
+node scripts/merge-gate.mjs <pr> owenbonc/ceteris   # the only way a PR merges: Review lines filled, every CI job present and green
 ```

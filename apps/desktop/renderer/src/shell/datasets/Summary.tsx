@@ -20,6 +20,7 @@ import { Table, Td, Th } from '../../ui/table';
 import { Histogram, Scatter } from './charts';
 import { frameKinds, isNumberKind, leadingPair } from './logic';
 import { usePipeline, useRequest } from './requests';
+import { TryAgain } from './TryAgain';
 import './datasets.css';
 
 type Format = (x: number) => string;
@@ -51,7 +52,8 @@ export function Summary({ dataset: hash }: { dataset: string }) {
     frame.data && shownPair && numbers.includes(shownPair.x) && numbers.includes(shownPair.y) ? { key: frame.data.key, columns: [], correlate: [shownPair.y, shownPair.x], scatter: [[shownPair.x, shownPair.y]] } : null,
   );
   if (!session || !dataset) return null;
-  const error = frame.error ?? stats.error ?? table.error ?? scatter.error;
+  const errors = [frame, stats, table, scatter].flatMap((asked) => asked.error ?? []);
+  const error = errors.find((e) => e.unanswered) ?? errors[0];
   const firstEstimand = session.project.threads.find((t) => t.dataset === hash);
   const summaryOf = (name: string) => stats.data?.columns.find((c) => c.name === name);
   return (
@@ -61,7 +63,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
           Look at each column before modelling it: its spread, its skew and any odd values. A correlation is measured with nothing held fixed, so it is not the
           effect a regression estimates.
         </Teach>
-        {error && <p className="grid-error" role="alert">{error}</p>}
+        {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
         <div className={shownPair ? 'su-grid su-paired' : 'su-grid'}>
           {shownPair && (
             <PairCard
@@ -125,9 +127,10 @@ function PairCard({
   const range = (c: ColumnSummary | undefined): [number, number] | null => (c?.kind === 'numeric' && c.min !== null && c.max !== null ? [c.min, c.max] : null);
   const xRange = range(xs);
   const yRange = range(ys);
+  const unplotted = [ys, xs].find((c) => c?.kind === 'numeric' && range(c) === null);
   const choose = options.map((value) => ({ value, label: value }));
   const reading = (format: Format) =>
-    r === null ? (result ? 'Raw correlation undefined: a column never varies' : null) : (
+    unplotted ? null : r === null ? (result ? 'Raw correlation undefined: a column never varies' : null) : (
       <>
         Raw correlation <b className="tn">{format(r)}</b>
       </>
@@ -147,7 +150,12 @@ function PairCard({
       onExpand={() => { setOpen(true); }}
     >
       <div className="su-plot">
-        {points && xRange && yRange ? <Scatter x={pair.x} y={pair.y} xs={points.xs} ys={points.ys} xRange={xRange} yRange={yRange} /> : <Skeleton height={140} />}
+        {unplotted ? (
+          <p className="pad muted small">
+            <Name>{unplotted.name}</Name>
+            {unplotted.count === 0 ? ' has no values to plot.' : ' holds an infinite value. Mark it as missing in Clean to plot it.'}
+          </p>
+        ) : points && xRange && yRange ? <Scatter x={pair.x} y={pair.y} xs={points.xs} ys={points.ys} xRange={xRange} yRange={yRange} /> : <Skeleton height={140} />}
       </div>
       <p className="su-foot small">
         <span>{reading(formatValue)}</span>
@@ -305,8 +313,9 @@ function DistributionTable({ column }: { column: Extract<ColumnSummary, { kind: 
         </tr>
       </thead>
       <tbody>
-        {rows.map((row) => (
-          <tr key={row.label}>
+        {rows.map((row, i) => (
+          // Bars too narrow for 8 digits to tell apart share a label.
+          <tr key={i}>
             <Td className="nm">{row.label}</Td>
             <Td num>{formatCount(row.count)}</Td>
             <Td num>{formatFull(row.share)}</Td>

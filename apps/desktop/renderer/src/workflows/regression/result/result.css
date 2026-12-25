@@ -43,10 +43,22 @@
   padding: var(--space-3) 18px var(--space-4);
 }
 .result-headline {
+  position: relative;
   font-size: var(--text-headline);
   font-weight: 600;
   text-wrap: balance;
   font-variant-numeric: tabular-nums;
+}
+.result-whole {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  user-select: none;
+}
+.result-name {
+  overflow-wrap: anywhere;
 }
 .result-flags {
   display: flex;

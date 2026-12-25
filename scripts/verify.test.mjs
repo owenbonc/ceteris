@@ -1,0 +1,127 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { jobNames } from './merge-gate.mjs';
+
+const root = path.join(import.meta.dirname, '..');
+const read = (/** @type {string} */ file) => readFileSync(path.join(root, file), 'utf8');
+
+it('CI’s jobs together run every part of verify.sh, and every shard of the end-to-end suite', () => {
+  const all = /^all='(.+)'$/m.exec(read('scripts/verify.sh'))?.[1]?.split(' ') ?? [];
+  const run = jobNames(read('.github/workflows/ci.yml')).flatMap((name) => name.split(' '));
+  const total = Number(run.find((part) => part.startsWith('e2e:'))?.split('/')[1]);
+  const shards = Array.from({ length: total }, (_, i) => `e2e:${i + 1}/${total}`);
+  expect(all).toContain('e2e');
+  expect(total).toBeGreaterThan(0);
+  expect([...new Set(run)].sort()).toEqual([...all.filter((part) => part !== 'e2e'), ...shards].sort());
+});
+
+it('a part verify.sh doesn’t have is an error, never a pass', () => {
+  expect(spawnSync('scripts/verify.sh', ['lnit'], { cwd: root }).status).toBe(64);
+});
+
+it('Ctrl-C stops both halves of the engine tests, and the parts after them', async () => {
+  const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const pidFiles = ['fit', 'rest'].map((half) => path.join(bin, half));
+  // Stands in for uv: each half of the tests notes its pid and runs until it is stopped.
+  const uv = `#!/bin/sh
+case "$*" in
+  *--ignore=*) half=rest ;;
+  *pytest*) half=fit ;;
+  *) exit 0 ;;
+esac
+echo $$ >"${bin}/$half.tmp" && mv "${bin}/$half.tmp" "${bin}/$half"
+exec sleep 60
+`;
+  writeFileSync(path.join(bin, 'uv'), uv, { mode: 0o755 });
+  // Its own process group, which is what Ctrl-C signals.
+  const verify = spawn('scripts/verify.sh', ['engine', 'lnit'], {
+    cwd: root,
+    detached: true,
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+  });
+  const group = -Number(verify.pid);
+  let output = '';
+  verify.stdout.on('data', (chunk) => (output += chunk));
+  verify.stderr.on('data', (chunk) => (output += chunk));
+  const closed = once(verify, 'close');
+  try {
+    await vi.waitFor(() => expect(pidFiles.every((file) => existsSync(file))).toBe(true), 5000);
+    process.kill(group, 'SIGINT');
+    await once(verify, 'exit');
+    for (const file of pidFiles) {
+      await vi.waitFor(() => expect(() => process.kill(Number(readFileSync(file, 'utf8')), 0), file).toThrow('ESRCH'));
+    }
+    await closed;
+    expect(output).not.toContain('no part lnit');
+  } finally {
+    try {
+      process.kill(group, 'SIGKILL');
+    } catch {
+      // The group is already gone.
+    }
+    rmSync(bin, { recursive: true });
+  }
+}, 15_000);
+
+it.each([
+  { end: 'a clean scan', message: 'nothing to find', signal: null, status: 0 },
+  { end: 'a scan that finds something', message: 'holds made-up-7', signal: null, status: 1 },
+  { end: 'Ctrl-C', message: 'nothing to find', signal: 'SIGINT', status: 130 },
+  { end: 'a closed terminal', message: 'nothing to find', signal: 'SIGHUP', status: 129 },
+  { end: 'Ctrl-\\', message: 'nothing to find', signal: 'SIGQUIT', status: 131 },
+  { end: 'a closed pipe', message: 'nothing to find', signal: 'SIGPIPE', status: 141 },
+  { end: 'a kill', message: 'nothing to find', signal: 'SIGTERM', status: 143 },
+])('$end leaves no temp file of the secrets scan behind', async ({ message, signal, status }) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'verify-'));
+  const made = path.join(dir, 'made');
+  const scanning = path.join(dir, 'scanning');
+  const patterns = path.join(dir, 'patterns');
+  // Notes every path verify.sh makes, because macOS's mktemp ignores TMPDIR.
+  writeFileSync(path.join(dir, 'mktemp'), `#!/bin/sh\n/usr/bin/mktemp "$@" | tee -a "${made}"\n`, { mode: 0o755 });
+  // Holds the scan's first look for the personal patterns until the signal comes.
+  const grep = `#!/bin/sh
+case " $* " in *' -f '*) [ -e "${scanning}" ] || { : >"${scanning}"; ${signal ? 'exec sleep 60' : ':'}; } ;; esac
+exec /usr/bin/grep "$@"
+`;
+  writeFileSync(path.join(dir, 'grep'), grep, { mode: 0o755 });
+  // Sends the signal again during the cleanup, as a second Ctrl-C would.
+  const rm = `#!/bin/sh\n${signal ? `kill -${signal.slice(3)} 0` : ''}\nexec /bin/rm "$@"\n`;
+  writeFileSync(path.join(dir, 'rm'), rm, { mode: 0o755 });
+  writeFileSync(patterns, 'made-up-[0-9]\n');
+  const author = ['-c', 'user.name=A', '-c', 'user.email=a@example.com', '-c', 'commit.gpgsign=false'];
+  spawnSync('git', ['init', '-q', dir]);
+  spawnSync('git', ['-C', dir, ...author, 'commit', '-q', '--allow-empty', '-m', message]);
+  const verify = spawn(path.join(root, 'scripts/verify.sh'), ['secrets'], {
+    cwd: dir,
+    detached: true,
+    stdio: 'ignore',
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PERSONAL_PATTERNS: patterns },
+  });
+  const exited = once(verify, 'exit');
+  const paths = () => readFileSync(made, 'utf8').trim().split('\n');
+  try {
+    let modes = [0o700];
+    if (signal) {
+      await vi.waitFor(() => expect(existsSync(scanning)).toBe(true), 5000);
+      modes = paths().map((file) => statSync(file).mode & 0o777);
+      process.kill(-Number(verify.pid), signal);
+    }
+    const [code] = await exited;
+    expect(existsSync(scanning)).toBe(true);
+    expect(paths().filter((file) => existsSync(file))).toEqual([]);
+    expect(code).toBe(status);
+    expect(new Set(modes)).toEqual(new Set([0o700]));
+  } finally {
+    try {
+      process.kill(-Number(verify.pid), 'SIGKILL');
+    } catch {
+      // The group is already gone.
+    }
+    for (const file of existsSync(made) ? paths() : []) rmSync(file, { recursive: true, force: true });
+    rmSync(dir, { recursive: true });
+  }
+}, 15_000);

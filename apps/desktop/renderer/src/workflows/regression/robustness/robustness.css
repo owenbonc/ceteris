@@ -15,6 +15,7 @@
 .rob-scroll {
   flex: 0 1 auto;
   min-height: 0;
+  position: relative;
   overflow: auto;
   padding: 0 18px;
 }
@@ -107,6 +108,29 @@
   flex: none;
   padding: var(--space-2) 18px;
   border-top: 1px solid var(--line);
+}
+/* In a narrow card the gaps tighten and what differs takes the room the numbers leave, so every column fits (5.8). */
+@container (max-width: 1099px) {
+  .rob-table.tbl :is(td, th):not(:first-child) {
+    width: 1%;
+    padding-inline: var(--space-2);
+  }
+  .rob-table.tbl :is(td, th):first-child {
+    min-width: 150px;
+    max-width: 0;
+    padding-right: var(--space-1);
+  }
+  .rob-table :is(td, th[scope='row']) {
+    font-size: var(--text-sm);
+  }
+}
+@container (max-width: 780px) {
+  .rob-table.tbl :is(td, th):not(:first-child) {
+    padding-inline: var(--space-1);
+  }
+  .rob-table .rob-plot {
+    display: none;
+  }
 }
 /* A standard error's marker wraps, so its column stays about as wide as a number's. */
 .rob-table .res-waits {

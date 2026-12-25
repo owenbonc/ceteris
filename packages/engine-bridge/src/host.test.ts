@@ -22,9 +22,8 @@ class InProcessWorker implements WorkerLike {
   onerror: WorkerLike['onerror'] = null;
   constructor(private readonly engine: Engine) {}
   postMessage(message: unknown): void {
-    void this.engine.handle(requestEnvelope.parse(message)).then((data) => {
-      this.onmessage?.(new MessageEvent('message', { data }));
-    });
+    const reply = (data: string) => { this.onmessage?.(new MessageEvent('message', { data })); };
+    this.engine.handle(requestEnvelope.parse(message), reply).catch(() => { this.onerror?.({} as ErrorEvent); });
   }
   terminate(): void {}
 }
@@ -44,6 +43,7 @@ beforeAll(async () => {
 });
 
 const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
+const looked = () => Promise.resolve();
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
 
 /** A CEOSAL1 project on the loaded dataset: one estimand on sales, run A with lsales and its square, built by the engine. */
@@ -123,6 +123,40 @@ describe('the engine in Pyodide', () => {
     await expect(engineClient.request('loadDataset', { name: 'headers.csv', format: 'csv', bytes: headers })).rejects.toThrow('The CSV file has column names but no rows.');
   });
 
+  it.each([
+    ['as it crosses to Python', () => { vi.spyOn(py, 'toPy').mockImplementationOnce(() => { throw new RangeError('Maximum call stack size exceeded'); }); }],
+    ['in Python', () => undefined],
+  ])('blames the file whose reading stops the engine %s, too large or damaged, rather than offer the same try again, and starts afresh (5.1)', async (_, arrange) => {
+    arrange();
+    const workers: InProcessWorker[] = [];
+    const engineClient = new EngineClient({
+      restore: noRestore,
+      onWait: () => undefined,
+      spawn: () => {
+        const worker = new InProcessWorker(engine);
+        workers.push(worker);
+        return worker;
+      },
+    });
+    // 1 kB, but a cell in its last row and column makes a sheet of 17 billion cells.
+    const stray = new Uint8Array(readFileSync(new URL('../../../engine/tests/fixtures/stray-cell.xlsx', import.meta.url)));
+    const load = engineClient.request('loadDataset', { name: 'stray.xlsx', format: 'xlsx', bytes: stray });
+    const other = engineClient.request('init', {}).catch((error: unknown) => error);
+    await expect(load).rejects.toMatchObject({
+      failure: { kind: 'unreadable-file', message: 'The engine stopped while reading stray.xlsx, which is probably too large for it, or damaged. Try a file with fewer rows or columns.' },
+    });
+    await other;
+    expect(await engineClient.request('loadSample', { name: 'wage1' })).toMatchObject({ meta: { rows: 526 } });
+    expect(workers).toHaveLength(2);
+  });
+
+  it('ends on a file that stopped it with an error that holds none of Python’s words, which can quote the file', async () => {
+    vi.spyOn(py, 'toPy').mockImplementationOnce(() => { throw new RangeError('no room for Ana Secret'); });
+    const ended: unknown = await engine.handle({ id: '1', type: 'loadDataset', payload: { name: 'wages.csv', format: 'csv', bytes: csv } }, () => undefined).catch((error: unknown) => error);
+    expect(ended).toEqual(new Error('Reading a file stopped the engine: RangeError'));
+    expect((ended as Error).cause).toBeUndefined();
+  });
+
   it('loads a bundled sample whose hash is the SHA-256 of the bytes it returns', async () => {
     const { meta, bytes } = await client(noRestore).request('loadSample', { name: 'wage1' });
     expect(meta).toMatchObject({ name: 'WAGE1', format: 'sample', rows: 526 });
@@ -152,7 +186,7 @@ describe('the engine in Pyodide', () => {
     const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
     const columns = meta.columns.map((c) => (c.name === 'lsales' ? { name: c.name, kind: 'numeric' as const } : c));
     const project = await ceoProject(engineClient, { ...meta, columns });
-    const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
     const view = await bridge.estimate(project, 'A');
     expect(Object.fromEntries(view.coefs.map((c) => [c.term, c.state]))).toEqual({ const: 'shown', sales: 'hidden', lsales: 'hidden', lsalessq: 'hidden', roe: 'shown' });
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'lsales' })).state).toBe('withheld');
@@ -194,7 +228,7 @@ describe('the engine in Pyodide', () => {
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: cut.hash, clean: [], terms });
       const run = { id: `${threadId}-A`, threadId, createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       const estimated = recordRun(project, { run, clean: [], terms, n: cut.rows, now: at }).project;
-      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
       const view = await bridge.estimate(estimated, run.id);
       return {
         coefs: Object.fromEntries(view.coefs.map((c) => [c.term, c.state])),
@@ -254,7 +288,7 @@ describe('the engine in Pyodide', () => {
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lwage', regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
     }
-    const bridgeOn = () => new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+    const bridgeOn = () => new Bridge({ engine: engineClient, record: () => Promise.resolve() });
     const binnedFromExper = (project: Project) => setColumnRecipe(project, { dataset: wage1.hash, column: 'experbin', recipe: { kind: 'other', inputs: ['exper'], params: {} } });
 
     it('infers expersq as the square of exper and leaves experbin to be named', () => {
@@ -274,7 +308,7 @@ describe('the engine in Pyodide', () => {
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['expersq'] })).state).toBe('withheld');
       expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('withheld');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['tenursq'] })).state).toBe('shown');
-      const revealed = await bridge.reveal('A');
+      const revealed = await bridge.reveal('A', looked);
       expect(revealed.coefs.find((c) => c.term === 'expersq')).toHaveProperty('conclusion.significant');
       expect(revealed.fit.state).toBe('shown');
       expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
@@ -303,7 +337,7 @@ describe('the engine in Pyodide', () => {
         project = recordRun(project, { run: { id: 'B', threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean, terms: [], n: wage1.rows, now: at }).project;
         const bridge = bridgeOn();
         await bridge.estimate(project, 'A');
-        const seen = await bridge.reveal('A');
+        const seen = await bridge.reveal('A', looked);
         return { seen, view: await bridge.estimate(project, 'B') };
       };
       const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
@@ -351,9 +385,9 @@ describe('the engine in Pyodide', () => {
       for (const [id, spec] of [['A', specs[seen]], ['B', specs[then]]] as const) {
         project = recordRun(project, { run: { id, threadId: 't', createdAt: at, spec, pipelineHash, recipeHash, tests: [] }, clean: [], terms: [], n: wage1.rows, now: at }).project;
       }
-      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
       await bridge.estimate(project, 'A');
-      return { seen: await bridge.reveal('A'), view: await bridge.estimate(project, 'B') };
+      return { seen: await bridge.reveal('A', looked), view: await bridge.estimate(project, 'B') };
     }
     const exper = (view: RunView) => view.coefs.find((c) => c.term === 'exper');
 
@@ -414,7 +448,7 @@ describe('the engine in Pyodide', () => {
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
       const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome, regressors, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
       project = recordRun(project, { run, clean: [], terms: [], n: meta.rows, now: at }).project;
-      const bridge = new Bridge({ engine: engineClient, appendLook: () => Promise.resolve(), record: () => Promise.resolve() });
+      const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
       const view = await bridge.estimate(project, 'A');
       const states = Object.fromEntries(view.coefs.map((c) => [c.term, c.state]));
       const builtFrom = async (hidden: string[]) =>
@@ -431,7 +465,7 @@ describe('the engine in Pyodide', () => {
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('withheld');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['nonwhite'] })).state).toBe('shown');
-      const revealed = await bridge.reveal('A');
+      const revealed = await bridge.reveal('A', looked);
       expect(revealed.coefs.find((c) => c.term === 'educ_nonwhite')).toHaveProperty('conclusion.significant');
       expect(revealed.fit.state).toBe('shown');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ_nonwhite'] })).state).toBe('shown');
@@ -465,7 +499,7 @@ describe('the engine in Pyodide', () => {
       expect(view.fit.state).toBe('hidden');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['st_Mm', 'st_Fm'] })).state).toBe('withheld');
       expect((await bridge.test(project, 'A', { kind: 'joint', terms: ['educ'] })).state).toBe('shown');
-      const revealed = await bridge.reveal('A');
+      const revealed = await bridge.reveal('A', looked);
       expect(revealed.coefs.find((c) => c.term === 'st_Fm')).toHaveProperty('conclusion.significant');
       expect(revealed.fit.state).toBe('shown');
     });
@@ -707,12 +741,10 @@ describe('the engine in Pyodide', () => {
     project = editEstimand(project, { threadId: 't', estimand: { text: 'Does x raise y?', outcome: { column: 'y' }, focus: { column: 'x' }, unit: 'person', reading: 'causal', expected: null }, now: at }).project;
     const run = { id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'y', regressors: ['x', 'xsq'], se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
     project = recordRun(project, { run, clean: [], terms, n: 120, now: at }).project;
-    const appendLook = vi.fn(() => Promise.resolve());
-    const bridge = new Bridge({ engine: engineClient, appendLook, record: () => Promise.resolve() });
+    const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
     const square = { kind: 'quadratic', term: 'x', square: 'xsq' } as const;
     expect(await bridge.helper(project, 'A', square)).toStrictEqual({ state: 'withheld', kind: 'quadratic', terms: ['x', 'xsq'] });
-    expect(appendLook).not.toHaveBeenCalled();
-    await bridge.reveal('A');
+    await bridge.reveal('A', looked);
     expect(await bridge.helper(project, 'A', square)).toEqual({
       state: 'shown',
       kind: 'quadratic',
@@ -796,7 +828,6 @@ describe('the engine in Pyodide', () => {
       const records: RunResults[] = [];
       const bridge = new Bridge({
         engine: engineClient,
-        appendLook: () => Promise.resolve(),
         record: (_, results) => {
           records.push(results);
           return Promise.resolve();
@@ -810,7 +841,7 @@ describe('the engine in Pyodide', () => {
       const joint: TestRequest = { kind: 'joint', terms: regions };
       const { large, small, bridge, records } = await regionsProject(client(noRestore), 300, (i) => (i % 4 < 2 && i % 3 === 0 ? 1 : 0), [joint]);
       await bridge.estimate(large, 'A');
-      await bridge.reveal('A');
+      await bridge.reveal('A', looked);
       expect(await bridge.test(large, 'A', joint)).toMatchObject({ state: 'shown', test: 'joint', statistic: expect.any(Number) as unknown });
       expect(await bridge.estimate(small, 'A')).toMatchObject({ runId: 'A', n: 300 });
       expect(records.at(-1)?.tests).toEqual([{ request: joint, result: { test: 'joint', unavailable: reason } }]);
@@ -840,8 +871,7 @@ describe('the engine in Pyodide', () => {
     const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new EndingWorker(engine) });
     const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
     const project = await ceoProject(engineClient, meta);
-    const looks = vi.fn(() => Promise.resolve());
-    const bridge = new Bridge({ engine: engineClient, appendLook: looks, record: () => Promise.resolve() });
+    const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
     await bridge.estimate(project, 'A');
     const failure = () => bridge.test(project, 'A', { kind: 'joint', terms: ['sales', 'roe'] }).then(
       (view) => view,
@@ -869,16 +899,17 @@ refine.restriction_test = broken
     end = () => { engineClient.cancel(); };
     expect(await failure()).toMatchObject({ kind: 'cancelled', message: expect.stringContaining('You stopped this before the engine answered.') as unknown });
     end = (worker) => { worker.onerror?.({} as ErrorEvent); };
-    expect(await failure()).toMatchObject({ kind: 'internal', message: expect.stringContaining('The engine stopped before it could answer.') as unknown });
-    expect(looks).not.toHaveBeenCalled();
+    expect(await failure()).toMatchObject({ kind: 'stopped', message: expect.stringContaining('The engine stopped before it could answer.') as unknown });
 
     end = (_, answer) => { answer(); };
     expect(await failure()).toEqual({ state: 'withheld', test: 'joint', terms: ['sales', 'roe'] });
   });
 
   it('answers a request the engine can’t take with a typed error', async () => {
-    const response: unknown = JSON.parse(await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }));
-    expect(response).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });
+    const replies: unknown[] = [];
+    await engine.handle({ id: '9', type: 'rows', payload: { key: {}, offset: 0, limit: 5 } }, (text) => replies.push(JSON.parse(text)));
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ id: '9', ok: false, error: { kind: 'bad-request' } });
   });
 
   it('gets back what a restarted worker lost, through the project’s restore callbacks', async () => {

@@ -186,9 +186,11 @@
 }
 .peek-main > .shrink,
 .peek-main > .scroll,
+.peek-main > .check-tables,
 .peek-main > .check-tabpanel,
 .check-tabpanel > .scroll,
 .check-x-body > .shrink,
+.check-x-body > .check-tables,
 .check-x-body > .check-two {
   flex: 0 1 auto;
   min-height: 0;
@@ -273,11 +275,20 @@
 .peek-cols .duo {
   grid-template-columns: minmax(0, 1fr);
 }
+/* 5.6: MLR.5's tables and reasons, and MLR.2's rows, questions and verdict, scroll as one, so the plot or diagram stays put. */
+.check-tables {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  overflow: auto;
+}
+/* The panel would clip a ring drawn outside it. */
+.check-tables:focus-visible {
+  outline-offset: -2px;
+}
 /* MLR.5: tests beside the standard errors, whose table gives way and scrolls, no further than a short table's
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
-.peek-main > .check-mlr5,
-.check-x-body > .check-mlr5 {
-  flex: 0 1 auto;
+.check-mlr5 {
   min-height: calc-size(max-content, min(size, 18rem));
   grid-template-rows: minmax(0, 1fr);
 }
