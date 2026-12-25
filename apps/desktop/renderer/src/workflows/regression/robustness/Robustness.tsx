@@ -414,7 +414,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
             </span>
           )}
           {where && (
-            <span className={precision ? 'rob-where small muted' : 'rob-where rob-cut small muted'} title={where}>
+            <span className="rob-where small muted" title={where}>
               <Sentence text={where} names={names} />
             </span>
           )}

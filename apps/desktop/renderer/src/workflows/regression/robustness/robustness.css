@@ -68,11 +68,7 @@
   display: block;
   max-width: 34ch;
   font-weight: 400;
-}
-.rob-cut {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .rob-main th[scope='row'] {
   font-weight: 600;
