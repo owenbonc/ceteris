@@ -16,7 +16,7 @@ import { Cut } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { NoSeReasons, formats, listed, robustnessSummary, seCell, seIn, rowName, useFail, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, type Alternative } from './alternatives';
 import { debatableControls, groupingColumn } from '../check';
@@ -74,6 +74,7 @@ function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Datase
 }
 
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
+  const fail = useFail();
   const [views, setViews] = useState<Record<string, RunView>>({});
   const [pending, setPending] = useState(0);
   const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
@@ -92,7 +93,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
         for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
         return next;
       });
-    }, actions.fail);
+    }, fail);
   const adding = (work: Promise<unknown>) => {
     setPending((n) => n + 1);
     return work.finally(() => {

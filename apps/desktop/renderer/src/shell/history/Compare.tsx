@@ -12,12 +12,13 @@ import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, seName, useFail, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
 import { difference, focusName } from './runs';
 
 export function Compare({ threadId, runIds, onClose }: { threadId: string; runIds: string[]; onClose: () => void }) {
   const session = useSession();
+  const fail = useFail();
   const [views, setViews] = useState<Map<string, RunView>>(new Map());
   const [expanded, setExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -31,7 +32,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     let live = true;
     Promise.all(runs.map(async (run) => [run.id, await actions.runView(run.id)] as const)).then((read) => {
       if (live) setViews(new Map(read));
-    }, actions.fail);
+    }, fail);
     return () => {
       live = false;
     };

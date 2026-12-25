@@ -11,4 +11,4 @@ export { NoSeMark, NoSeReasons, seCell, seIn, termLabel } from './noSe';
 export { levelOf, mdeNames, mdeReading, rescaleHint, type MdeNames } from './mde';
 export { ASKS, decidingP, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, seName, statOf, termsOf, wordsOf, type Ask, type Line, type TestOf } from './hypothesis';
 export { robustnessSummary, rowName, type RobustnessSummary, type ShownCoef } from './robustness';
-export { useHidden, useRunTests } from './hooks';
+export { useFail, useHidden, useRunTests } from './hooks';

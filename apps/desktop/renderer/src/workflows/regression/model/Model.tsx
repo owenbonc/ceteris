@@ -36,6 +36,7 @@ import {
   seName,
   termsOf,
   testsUnderWideTable,
+  useFail,
   useHidden,
   useRunTests,
   type Ask,
@@ -105,6 +106,7 @@ type Props = {
 
 function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const key = usePlaceKey();
+  const fail = useFail();
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
   const run = useShownRun(thread.id);
@@ -188,7 +190,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     let live = true;
     actions.runView(run.id).then((next) => {
       if (live) setView(next);
-    }, actions.fail);
+    }, fail);
     return () => {
       live = false;
     };
