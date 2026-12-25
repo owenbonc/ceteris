@@ -1015,6 +1015,15 @@ describe('the Export submenu', () => {
     expect(saved[2]?.content).toBe('# analysis\n');
   });
 
+  test('an estimand with no question yet has a heading of its own in the combined report', async () => {
+    const threadId = await ready();
+    await store.actions.newEstimand('', hash);
+    await exportAs('projectReport', session(), threadId);
+    const file = new DOMParser().parseFromString(saved[0]?.content ?? '', 'text/html');
+    expect([...file.querySelectorAll('main.display h2')].map((h) => h.textContent)).toEqual(['Does schooling raise wages?', 'No question yet']);
+    expect([...file.querySelectorAll('p, h2')].filter((p) => p.textContent === '')).toEqual([]);
+  });
+
   test('this estimand’s report needs an open estimand', async () => {
     await twoRuns();
     expect(await exportAs('report', session(), null)).toBeNull();
