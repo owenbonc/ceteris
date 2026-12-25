@@ -337,6 +337,56 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t add/)).toBeNull();
   });
 
+  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+
+  test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
+    await rowsIn(4);
+    expect(unadded()).toHaveLength(1);
+  });
+
+  test('a row the log can’t take the refusal of keeps its line, the others are filled in, and the failure shows', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const { threadId } = await locked();
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    window.ceteris.invoke = ((channel: string, input: { entries: { type: string }[] }) =>
+      channel === 'project:appendLog' && input.entries.some((e) => e.type === 'rowRefused') ? Promise.reject(new Error('the disk is full')) : invoke(channel as 'project:appendLog', input as never)) as typeof invoke;
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: classical/)).toBeTruthy();
+    expect(fail).toHaveBeenCalledExactlyOnceWith(new Error('the disk is full'));
+    expect(unadded()).toEqual([]);
+  });
+
+  test('a refused row’s line goes once the same model is added from History', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: HC2/)).toBeTruthy();
+    state.refuses = () => false;
+    await act(async () => {
+      const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2' }));
+      await kit.store.actions.promote(threadId, main, run.id);
+    });
+    await rowsIn(5);
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
+  test('a refused row’s line goes when the choice that asked for it does (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'cluster';
+    const { threadId } = await locked();
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } }));
+    await filled(threadId, 5);
+    expect(screen.getByText(/^Couldn’t add SE: clustered by female/)).toBeTruthy();
+    await act(() => kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
   test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
     const { threadId } = await locked();
     let full = true;
