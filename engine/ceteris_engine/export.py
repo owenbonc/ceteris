@@ -54,7 +54,9 @@ from .regression.wald import (
     refined,
     scored,
     settled,
+    solved,
     sound,
+    typed,
     wald_f,
     white_regressors,
     whole,
@@ -62,23 +64,9 @@ from .regression.wald import (
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [
-    in_blocks,
-    orthonormal,
-    Ols,
-    refined,
-    ols,
-    missed,
-    corrected,
-    settled,
-    scored,
-    sound,
-    combined,
-    wald_f,
-    clear_powers,
-]
-_RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
-_RULE += [lm_statistic, no_f, no_se]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, typed, solved]
+_RULE += [wald_f, clear_powers, whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers]
+_RULE += [white_regressors, lm_statistic, no_f, no_se]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -99,13 +87,14 @@ $title
 # Run it in the unzipped project folder, beside data/.
 
 import csv
+import json
 import platform
 import re
 import warnings
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from itertools import islice
-from math import fsum, sumprod
+from math import fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -211,7 +200,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
 
 
 class NoTest(Exception):
-    """A test the data can't give, saying why."""
+    """A test there is no answer to, saying why."""
 
 
 def wald_if_any(fit, matrix, values=None):
@@ -272,11 +261,17 @@ def conclusion(result):
 
 
 def tested(name, test, *arguments, **options):
-    """A test's result with its conclusion, as for a coefficient, or why the data can't give the test."""
+    """A test's result with its conclusion, as for a coefficient, or why there is none."""
     try:
-        result = test(*arguments, **options)
+        with np.errstate(all="ignore"):
+            result = test(*arguments, **options)
     except NoTest as reason:
         return {"test": name, "unavailable": str(reason)}
+    try:
+        json.dumps(result, allow_nan=False)
+    except ValueError:
+        why = "The answer holds a number too large or undefined to state. Rescale the model's variables so their "
+        return {"test": name, "unavailable": why + "values lie nearer 1, or leave out the one that is far off."}
     return {**result, "conclusion": conclusion(result)}
 
 
@@ -395,13 +390,22 @@ def normality(run):
 
 
 def matrix(run, restrictions):
-    """Each restriction, a list of (term, weight) pairs and the value their weighted sum takes, as a row of R b = q."""
+    """The weights and values of the restrictions, each a list of (term, weight) pairs and the value their weighted sum
+    takes, solved for one another."""
     names = list(run.x.columns)
-    rows = np.zeros((len(restrictions), len(names)))
-    for row, (combination, _) in enumerate(restrictions):
-        for term, weight in combination:
-            rows[row, names.index(term)] += weight
-    return rows, np.array([value for _, value in restrictions], dtype=float)
+    placed = [([(names.index(term), weight) for term, weight in weights], value) for weights, value in restrictions]
+    rows = typed(placed, len(names))
+    if rows is None:
+        raise NoTest(
+            "A weight or value here has more than 15 significant digits, or lies too close to zero, so the engine "
+            "can't be sure of its last digits. Shorten it, or rescale the model's variables so it lies nearer 1."
+        )
+    apart = solved(run.classical, rows)
+    if apart is None:
+        raise NoTest(
+            "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel."
+        )
+    return apart
 
 
 def f_test(run, test, restrictions):
