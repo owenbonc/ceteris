@@ -318,7 +318,7 @@ function CheckStep({
       case 'fe6':
         return view && panel ? handledFinding(view.seType, panel.unit) : '';
       case 'hausman':
-        return panel ? hausmanRow(evidence, panel.kind, left, precision) : '';
+        return panel ? hausmanRow(evidence, panel.kind, precision) : '';
       case 'mlr5':
         if (status('mlr5') === 'violated') return ses === 'classical' ? 'Classical SEs assume equal spread' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
@@ -643,7 +643,7 @@ function CheckStep({
                 {readings(open, tests).map((text) => (
                   <Teach key={text}>{text}</Teach>
                 ))}
-                {(isPanelCard(open) ? panelNotes(open, tab as PanelReasoningId, { focus, outcome, unit: panel?.unit ?? '' }) : cardNotes(open, tab as ReasoningId, { focus, outcome })).map(([title, text]) => (
+                {(isPanelCard(open) ? panelNotes(open, tab as PanelReasoningId, { focus, outcome, unit: panel?.unit ?? '', kind: panel?.kind ?? 'fe', se: run.spec.se }) : cardNotes(open, tab as ReasoningId, { focus, outcome })).map(([title, text]) => (
                   <Teach key={title} title={title}>
                     {text}
                   </Teach>

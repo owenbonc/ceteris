@@ -255,7 +255,7 @@ export function Selection({
             </>
           ) : cut === 'none' ? (
             <>
-              {missing === 'no' ? (
+              {missing === 'no' && (fewest === most || leaving === 'no') ? (
                 <>
                   <b>Not cut and no rows missing for a reason, as you answered:</b> no selection on the outcome to worry about.
                 </>

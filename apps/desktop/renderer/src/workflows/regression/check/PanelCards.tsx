@@ -17,16 +17,22 @@ export type PanelModel = Panel & { kind: PanelKind };
 
 const Sentence = ({ words }: { words: Words }) => words.map((word, i) => (typeof word === 'string' ? word : <Name key={i}>{word.name}</Name>));
 
-/** The regressors the Hausman test left out, sorted by why: fixed effects can't hold them, or every unit shares them. */
-export type LeftOut = { never: string[]; collinear: string[]; shared: string[]; periods: boolean };
+/** The regressors the Hausman test left out, sorted by why: fixed effects can't hold them, or every unit shares them. unsaid: before the engine has given the reasons. */
+export type LeftOut = { never: string[]; collinear: string[]; shared: string[]; unsaid: string[]; periods: boolean };
 
 /** periods: the names of the panel's period dummies. */
-export function leftOut(regressors: string[], compared: string[], { neverChange, collinear }: FixedEffectsTerms, periods: ReadonlySet<string>): LeftOut {
+export function leftOut(regressors: string[], compared: string[], held: FixedEffectsTerms | null, periods: ReadonlySet<string>): LeftOut {
   const left = regressors.filter((term) => !compared.includes(term));
-  const never = left.filter((term) => neverChange.includes(term));
+  const never = left.filter((term) => held?.neverChange.includes(term));
   const rest = left.filter((term) => !never.includes(term) && !periods.has(term));
-  const held = new Set(collinear.flatMap((set) => set.terms));
-  return { never, collinear: rest.filter((term) => held.has(term)), shared: rest.filter((term) => !held.has(term)), periods: left.some((term) => periods.has(term)) };
+  const inSets = new Set(held?.collinear.flatMap((set) => set.terms));
+  return {
+    never,
+    collinear: rest.filter((term) => inSets.has(term)),
+    shared: held ? rest.filter((term) => !inSets.has(term)) : [],
+    unsaid: held ? [] : rest,
+    periods: left.some((term) => periods.has(term)),
+  };
 }
 
 /** Asked only while the test compares fewer terms than the model has. */
@@ -34,7 +40,7 @@ export function useLeftOut(spec: ModelSpec, key: FrameKey, panel: PanelModel | n
   const compared = answered(tests.hausman)[0]?.terms;
   const some = panel !== null && compared !== undefined && spec.regressors.some((term) => !compared.includes(term));
   const { data } = useRequest('fixedEffectsTerms', some ? { key, spec: { ...spec, estimator: { kind: 'fe', unit: panel.unit } }, time: panel.time } : null);
-  return some && data ? leftOut(spec.regressors, compared, data, periods) : null;
+  return some ? leftOut(spec.regressors, compared, data, periods) : null;
 }
 
 /** "Leaves out educ, which never changes within nr, and the period dummies, which are the same for every nr in a year." */
@@ -45,6 +51,7 @@ export function leftOutWords(left: LeftOut, { unit, time }: Panel): Words {
     ...which(left.never, [', which never changes within ', { name: unit }], [', which never change within ', { name: unit }]),
     ...which(left.collinear, [', which the unit effects and the other regressors already hold'], [', which the unit effects and the other regressors already hold']),
     ...which(left.shared, [', which is the same for every ', { name: unit }, ...inPeriod], [', which are the same for every ', { name: unit }, ...inPeriod]),
+    ...which(left.unsaid, [], []),
     ...(left.periods ? [['the period dummies, which are the same for every ', { name: unit }, ...inPeriod]] : []),
   ];
   return ['Leaves out ', ...parts.flatMap((part, i) => (i === 0 ? part : [i === parts.length - 1 ? ', and ' : ', ', ...part])), '.'];
@@ -94,9 +101,8 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
   const { textbook } = test;
   const rejects = test.conclusion.significant;
   const [verdict, then] = verdictWords(kind, rejects, unit);
-  // Never under fixed effects, which refuses such a variable of interest.
-  const silent = left?.never.includes(focus) ?? false;
   const compared = test.terms ?? [];
+  const silent = !compared.includes(focus);
   return (
     <>
       {silent && (
@@ -104,7 +110,14 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
           <b>
             This test can’t speak for <Name>{focus}</Name>
           </b>
-          , your variable of interest: it never changes within <Name>{unit}</Name>, so fixed effects has no estimate of it to compare.
+          , your variable of interest
+          {left?.never.includes(focus) ? (
+            <>
+              : it never changes within <Name>{unit}</Name>, so fixed effects has no estimate of it to compare.
+            </>
+          ) : (
+            ', which its comparison leaves out.'
+          )}
         </p>
       )}
       <p className="read">
@@ -233,7 +246,7 @@ export function StrictExogeneity({ saved, id, focus, outcome, unit }: { saved: S
     {
       'fe4-feedback': {
         label: `Could a shock to ${outcome} change ${focus}, or another regressor, in a later period?`,
-        about: `For example, a person whose ${outcome} drops this year changes jobs, and with it ${focus}, the next.`,
+        about: `For example, when a low ${outcome} in one period leads to a different ${focus} in the next.`,
         said: {
           yes: [`Feedback from ${outcome}:`, ' the estimate is biased, and more units don’t fix it.'],
           no: ['No feedback, as you answered.', ' The data can’t show it, so it is your reasoning.'],
@@ -274,9 +287,9 @@ export function StrictExogeneity({ saved, id, focus, outcome, unit }: { saved: S
 }
 
 /** The Hausman card's row, with its p in the list's expanded view; nothing until the test answers. */
-export function hausmanRow(evidence: Evidence, kind: PanelKind, left: LeftOut | null, precision: Precision): string {
+export function hausmanRow(evidence: Evidence, kind: PanelKind, precision: Precision): string {
   const [test] = answered(evidence.tests.hausman);
   if (!test) return '';
-  const said = hausmanFinding(kind, test.conclusion.significant, left?.never.includes(evidence.focus) ? evidence.focus : null);
+  const said = hausmanFinding(kind, test.conclusion.significant, test.terms?.includes(evidence.focus) ? null : evidence.focus);
   return precision === 'full' ? `${said} · p ${pText(formats('full').p(decidingP(test)))}` : said;
 }

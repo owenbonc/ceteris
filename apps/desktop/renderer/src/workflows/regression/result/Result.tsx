@@ -175,7 +175,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 <span className="nm" title={`${outcome} on ${locked.spec.regressors.join(', ')}`}>
                   {outcome} on {locked.spec.regressors.join(', ')}
                 </span>
-                {panelNow(dataset) && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
+                {(panelNow(dataset) || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>

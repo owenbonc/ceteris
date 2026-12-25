@@ -2,7 +2,7 @@
 // the engine suggests, and what the declared one is. The app names a pair of columns and never sets it (section 1).
 import type { Dataset, Panel, PanelShape } from '@ceteris/contracts';
 import { columnName, panelNow } from '@ceteris/project';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { actions, plainMessage } from '../../state';
 import { Button } from '../../ui/buttons';
 import { attempt } from '../../ui/failure';
@@ -10,7 +10,7 @@ import { Select } from '../../ui/fields';
 import { formatAverage, formatCount } from '../../ui/format';
 import { Icon } from '../../ui/icons';
 import { Line } from '../../ui/name';
-import { leaveDraft, placeKey } from '../../ui/place';
+import { leaveDraft, placeKey, useDraft, usePlaceKey } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
 import { screenKey } from '../tree';
 import { REPEATS, article, counted } from './logic';
@@ -23,24 +23,28 @@ const NO_TIME = '';
 export function RowsAre({ dataset }: { dataset: Dataset }) {
   const { hash } = dataset.meta;
   const { panel } = dataset;
+  const place = usePlaceKey();
   // "The same units over time" chosen, with no unit yet: nothing is declared before one is.
-  const [choosing, setChoosing] = useState(false);
-  const [time, setTime] = useState<string | null>(null);
+  const [choosing, setChoosing] = useDraft(place, 'panel-choosing', false);
+  const [time, setTime] = useDraft<string | null>(place, 'panel-time', null);
   const [refused, setRefused] = useState<string | null>(null);
   const suggestion = useRequest('suggestPanel', panel || choosing ? null : { dataset: hash });
   const cleaned = usePipeline(hash, dataset.clean, NO_TERMS);
   const now = panelNow(dataset);
   const shape = useRequest('panelShape', cleaned.data && now && { key: cleaned.data.key, panel: now });
   const over = panel !== null || choosing;
+  const rowsAre = useRef<HTMLButtonElement>(null);
 
-  const declare = async (next: Panel | null) => {
+  const declare = async (next: Panel | null): Promise<boolean> => {
     setRefused(null);
     try {
       await actions.setPanel(hash, next);
       setChoosing(false);
       setTime(null);
+      return true;
     } catch (error) {
       setRefused(plainMessage(error));
+      return false;
     }
   };
   const options = (except: string | null, kinds: ReadonlySet<string>) =>
@@ -59,6 +63,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
       <div className="ds-rowsline">
         <b>Rows are</b>
         <Select
+          ref={rowsAre}
           label="Rows are"
           value={over ? 'panel' : 'one'}
           options={[
@@ -103,7 +108,15 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
             <span>
               <Line words={[{ name: pair.unit }, ' and ', { name: pair.time }, ' together identify every row']} among={names} />
             </span>
-            <Button variant="quiet" onClick={() => void declare(pair)}>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                // The button goes with the suggestion, so focus moves to what it set.
+                void declare(pair).then((done) => {
+                  if (done) rowsAre.current?.focus();
+                });
+              }}
+            >
               Set as panel
             </Button>
           </span>

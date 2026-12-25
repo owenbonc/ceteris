@@ -372,8 +372,8 @@ describe('the term builder offers what exists (5.5)', () => {
 describe('the period dummies of a panel (P2.2)', () => {
   const inFile = (name: string, value: number) => ({ name, kind: 'binary' as const, recipe: { kind: 'dummies' as const, inputs: ['year'], params: { values: [value] } } });
   /** WAGEPAN's years, 1980 to 1983, with the file's own dummies for those given. */
-  async function openPanel(...file: ReturnType<typeof inFile>[]) {
-    const dataset: Dataset = { ...wage1, meta: { ...wage1.meta, columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] }, panel: { unit: 'nr', time: 'year' } };
+  async function openPanel(file: ReturnType<typeof inFile>[] = [], { asFocus = false, made = [] as TermRecipe[] } = {}) {
+    const dataset: Dataset = { ...wage1, meta: { ...wage1.meta, columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] }, terms: made, panel: { unit: 'nr', time: 'year' } };
     store.seed({ ...store.project(), datasets: [dataset] });
     store.answer((type: string, payload: Record<string, unknown>) =>
       type === 'summarize'
@@ -391,9 +391,13 @@ describe('the period dummies of a panel (P2.2)', () => {
         : frame,
     );
     const user = userEvent.setup();
-    const { onDone } = await open();
+    const { onDone } = await open(asFocus);
     await user.click(screen.getByRole('tab', { name: 'Dummies' }));
     const dummies = panel('Dummies');
+    if (asFocus) {
+      await user.click(within(dummies).getByRole('button', { name: 'Choose a column' }));
+      await user.click(await screen.findByRole('menuitem', { name: /^year/ }));
+    }
     await within(dummies).findByRole('table');
     return { user, onDone, dummies };
   }
@@ -424,7 +428,7 @@ describe('the period dummies of a panel (P2.2)', () => {
   });
 
   test('a file with every dummy has its own used, with none made', async () => {
-    const { user, onDone, dummies } = await openPanel(inFile('d81', 1981), inFile('d82', 1982), inFile('d83', 1983));
+    const { user, onDone, dummies } = await openPanel([inFile('d81', 1981), inFile('d82', 1982), inFile('d83', 1983)]);
     expect(rows(dummies).slice(1).map((r) => r[1])).toEqual(['d81in the file', 'd82in the file', 'd83in the file']);
     expect(dummies.textContent).toContain('3 dummies · set year · all in the file');
     await user.click(within(dummies).getByRole('button', { name: 'Add to tray' }));
@@ -433,11 +437,28 @@ describe('the period dummies of a panel (P2.2)', () => {
   });
 
   test('a file missing some has only those made, beside its own', async () => {
-    const { user, dummies } = await openPanel(inFile('d81', 1981), inFile('d82', 1982));
+    const { user, dummies } = await openPanel([inFile('d81', 1981), inFile('d82', 1982)]);
     expect(rows(dummies).slice(1).map((r) => r[1])).toEqual(['d81in the file', 'd82in the file', 'year_1983']);
     await user.click(within(dummies).getByRole('button', { name: 'Add to tray' }));
     await waitFor(() => {
       expect(terms()).toMatchObject([{ kind: 'dummies', params: { base: [1980], dummies: [{ name: 'year_1983', values: [1983] }] } }]);
     });
+  });
+
+  test('a period that has its dummy already is the variable of interest under that dummy, and nothing is made', async () => {
+    const all = [inFile('d81', 1981), inFile('d82', 1982), inFile('d83', 1983)];
+    const made: TermRecipe = { id: 'set', name: 'year', kind: 'dummies', inputs: ['year'], params: { base: [1980], dummies: [1981, 1982, 1983].map((y) => ({ id: `y${String(y)}`, name: `year_${String(y)}`, values: [y] })) } };
+    for (const [file, recipes, name, ref] of [
+      [all, [], 'd83', { column: 'd83' }],
+      [all.slice(0, 2), [], 'd81', { column: 'd81' }],
+      [[], [made], 'year_1982', { term: 'set', dummy: 'y1982' }],
+    ] as const) {
+      const { user, onDone, dummies } = await openPanel([...file], { asFocus: true, made: [...recipes] });
+      await user.click(within(dummies).getByRole('radio', { name: `${name} as the variable of interest` }));
+      await user.click(within(dummies).getByRole('button', { name: 'Use as variable of interest' }));
+      expect(onDone).toHaveBeenCalledExactlyOnceWith(ref);
+      expect(terms()).toEqual(recipes);
+      cleanup();
+    }
   });
 });

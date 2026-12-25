@@ -1,7 +1,9 @@
 // Check's teaching text (section 10, Detailed only): the notes beside the list and beside each open card. Written for a
 // student meeting each assumption for the first time.
+import type { SeType } from '@ceteris/contracts';
+import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
-import type { CardId, PanelCardId, PanelReasoningId, ReasoningId, Verdicts } from './cards';
+import type { CardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
 
 type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
@@ -95,7 +97,8 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
 }
 
 /** The notes beside a fixed or random effects model's card (P2.2). */
-export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, outcome, unit }: Names & { unit: string }): Note[] {
+export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, outcome, unit, kind, se }: Names & { unit: string; kind: PanelKind; se: SeType }): Note[] {
+  const oneUnit = `${article(unit)} ${unit}`;
   switch (card) {
     case 'fe1':
       return [
@@ -106,7 +109,7 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
     case 'fe2':
       return [
         ['What it assumes', `Each ${unit} is drawn at random from the population you want to talk about. Its rows over time can be related.`],
-        ['Missing periods', `A ${unit} that leaves the panel for a reason related to ${outcome} is selection on the outcome. One that leaves for a reason fixed about it is less of a worry under fixed effects.`],
+        ['Missing periods', `${oneUnit.replace(/^a/, 'A')} that leaves the panel for a reason related to ${outcome} is selection on the outcome. One that leaves for a reason fixed about it is less of a worry under fixed effects.`],
       ];
     case 'fe3':
       return [
@@ -122,11 +125,13 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
     case 're5':
       return [
         ['What it assumes', 'The unexplained part of the outcome varies by the same amount in every row.'],
-        ['Why nothing tests it', `The SEs clustered by ${unit} are right whether it holds or not, so a test would change nothing.`],
+        se === 'cluster'
+          ? ['Why nothing tests it', `The SEs clustered by ${unit} are right whether it holds or not, so a test would change nothing.`]
+          : ['Why it matters', `Classical SEs need it, and this model uses them. SEs clustered by ${unit} allow for a failure.`],
       ];
     case 'fe6':
       return [
-        ['What it assumes', `A ${unit}'s errors in different periods are unrelated.`],
+        ['What it assumes', `${oneUnit.replace(/^a/, 'A')}'s errors in different periods are unrelated.`],
         ['Why it matters', `They rarely are: a good year is often followed by another. Classical SEs are then too small, and SEs clustered by ${unit} allow for it.`],
       ];
     case 'fe7':
@@ -143,15 +148,26 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
         {
           'fe4-omitted': [
             ['Why reason it', "No data can test this, so you reason it through, one source of trouble at a time. Its best status is reasoned through, never looks fine."],
-            ['What is left to worry about', `Only what changes over time within ${unit}. Under fixed effects anything fixed about it, such as ability, is already held constant.`],
+            kind === 'fe'
+              ? ['What is left to worry about', `Only what changes over time within ${unit}. Under fixed effects anything fixed about it, such as ability, is already held constant.`]
+              : ['Two kinds', `This asks about what changes over time within ${unit}. Random effects doesn’t hold constant what is fixed about it, such as ability, which the Unit effect tab asks about.`],
           ],
           'fe4-measurement': [
-            ['Worse than in a cross-section', `Comparing a ${unit} with itself removes much of the real variation in ${focus} and keeps the error, so the estimate can shrink more.`],
+            ['Worse than in a cross-section', kind === 'fe'
+                ? `Comparing ${oneUnit} with itself removes much of the real variation in ${focus} and keeps the error, so the estimate can shrink more.`
+                : `Random effects takes out part of each ${unit}’s average, and with it part of the real variation in ${focus}, and keeps the error, so the estimate can shrink more.`],
           ],
           'fe4-bad': cardNotes('mlr4', 'mlr4-bad', { focus, outcome }),
           'fe4-feedback': [['Why it matters', `Strict exogeneity needs the error in every period to be unrelated to ${focus} in every period, not only its own. A shock that changes ${focus} later breaks it.`]],
-          'fe4-lagged': [['Why it matters', `The average each ${unit} is compared with holds the later errors, so an earlier ${outcome} is related to them. The bias shrinks as periods are added, not units.`]],
-          're4-unit': [['Why it matters', `Random effects compares units with each other too, so anything fixed about a ${unit} that is related to a regressor biases it.`]],
+          'fe4-lagged': [
+            [
+              'Why it matters',
+              kind === 'fe'
+                ? `The average each ${unit} is compared with holds the later errors, so an earlier ${outcome} is related to them. The bias shrinks as periods are added, not units.`
+                : `What is fixed about each ${unit} is in its error in every period, and in every earlier ${outcome}, so the two are related.`,
+            ],
+          ],
+          're4-unit': [['Why it matters', `Random effects compares units with each other too, so anything fixed about ${oneUnit} that is related to a regressor biases it.`]],
         } satisfies Partial<Record<PanelReasoningId, Note[]>>
       )[tab as 'fe4-omitted'];
   }

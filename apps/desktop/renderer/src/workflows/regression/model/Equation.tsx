@@ -101,10 +101,10 @@ const Plus = () => (
   </span>
 );
 
-function GroupChip({ group, names, open, refused, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: boolean; onToggle: () => void; count?: number }) {
+function GroupChip({ group, names, open, refused, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: number; onToggle: () => void; count?: number }) {
   return (
-    <button type="button" className={cx('chip chip-button chip-choice eq-group', refused && 'term-refused')} data-checked={open || undefined} aria-label={refused ? `${group.label}, ${String(group.terms.length)} terms, one refused by fixed effects` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
-      {refused && <Icon name="alert" small />}
+    <button type="button" className={cx('chip chip-button chip-choice eq-group', refused > 0 && 'term-refused')} data-checked={open || undefined} aria-label={refused > 0 ? `${group.label}, ${String(group.terms.length)} terms, ${String(refused)} refused by fixed effects` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
+      {refused > 0 && <Icon name="alert" small />}
       <Cut className="nm" name={group.label} among={names} />
       {count !== undefined && <span className="muted tn">{count}</span>}
       <Icon name={open ? 'chevu' : 'chevd'} small />
@@ -162,7 +162,7 @@ export function Equation(props: EquationProps) {
     setOpen(open.includes(id) ? open.filter((x) => x !== id) : [...open, id]);
   };
   const openGroups = layout.kind === 'grouped' ? [...shownGroups.filter((g) => open.includes(g.id)), ...(more && open.includes('more') ? folded : [])] : [];
-  const holdsRefused = (group: Group) => group.terms.some((t) => props.refused.has(t));
+  const refusedIn = (group: Group) => group.terms.filter((t) => props.refused.has(t)).length;
   const chip = (term: string) => <TermChip key={term} term={term} focus={term === props.focus} names={names} props={props} />;
 
   const head = (
@@ -217,7 +217,7 @@ export function Equation(props: EquationProps) {
                   group={group}
                   names={labels}
                   open={open.includes(group.id)}
-                  refused={holdsRefused(group)}
+                  refused={refusedIn(group)}
                   count={group === more ? undefined : group.terms.length}
                   onToggle={() => {
                     toggle(group.id);
@@ -264,7 +264,7 @@ export function Equation(props: EquationProps) {
             <span key={group.id} data-m="group" className="eq-item">
               <Plus />
               <span className="chip eq-group">
-                {holdsRefused(group) && <Icon name="alert" small />}
+                {refusedIn(group) && <Icon name="alert" small />}
                 <Cut className="nm" name={group.label} among={labels} />
                 <span className="tn">{group.terms.length}</span>
                 <Icon name="chevd" small />

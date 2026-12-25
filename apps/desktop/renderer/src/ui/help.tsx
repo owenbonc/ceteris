@@ -338,7 +338,7 @@ export function About({ version, engine, update }: { version: string | null; eng
       </p>
       <p className="measure">
         Its Detailed explanations also teach, so it works for learning econometrics as well as for doing it. This version covers regression on cross-section
-        data.
+        and panel data.
       </p>
       <dl className="rule">
         <dt>Version</dt>

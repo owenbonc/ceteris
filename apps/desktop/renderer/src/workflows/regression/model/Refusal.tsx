@@ -80,13 +80,15 @@ export function Refusal({
   }
   const set = new Set(periods?.dummies.map((d) => d.name));
   const marked = [...new Set(markedTerms(refused))].filter((t) => t !== focus && !set.has(t));
-  const inSet = refused.collinear.some(({ terms }) => terms.some((t) => set.has(t)));
+  const named = [...refused.neverChange, ...refused.collinear.flatMap(({ terms }) => terms)];
+  // Never the variable of interest, which may be a period dummy itself.
+  const out = named.some((t) => set.has(t)) ? [...set].filter((t) => t !== focus) : [];
   return (
     <Shell ref={ref} id={id} sentences={reasons(refused, unit, set)}>
       {marked.map((term) => (
         <LeaveOut key={term} name={term} among={marked} onClick={() => { onLeaveOut([term], term); }} />
       ))}
-      {periods && inSet && <LeaveOut name={periods.name} among={marked} onClick={() => { onLeaveOut([...set], periods.name); }} />}
+      {periods && out.length > 0 && <LeaveOut name={periods.name} among={marked} onClick={() => { onLeaveOut(out, periods.name); }} />}
       <Button onClick={onRandomEffects}>
         Use random effects
       </Button>

@@ -66,6 +66,7 @@ let checking: Promise<void> | null = null;
 let hausman: { terms: string[]; textbook: unknown } = { terms: [], textbook: null };
 let asked: TestRequest[] = [];
 let rowsPerUnit = [8, 8, 8];
+let noTerms = false;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
 // Every entry appended to the project's log, and appends held, to act while a lock is in flight.
@@ -134,6 +135,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'panelShape':
       return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: 0, rows: [] }, noTime: { count: 0, rows: [] } } };
     case 'fixedEffectsTerms':
+      if (noTerms) throw new Error('The engine stopped.');
       return { neverChange: ['educ', 'black'].filter((t) => (payload.spec as ModelSpec).regressors.includes(t)), collinear: [] };
     case 'diagnose':
       if (checking) await checking;
@@ -209,6 +211,7 @@ beforeEach(async () => {
   columns = WAGE1;
   asked = [];
   rowsPerUnit = [8, 8, 8];
+  noTerms = false;
   p = {};
   refused = {};
   diagnoseRefusal = null;
@@ -1870,6 +1873,19 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(card.textContent).toContain('For the other regressors, the robust test rejects: the two estimates differ.');
   });
 
+  test('the card says it can’t speak for the variable of interest though the reason hasn’t come, and names what it left out', async () => {
+    hausman = { ...BOTH, terms: ['married'] };
+    p = { hausman: { p: 0.000002, rejects: true } };
+    noTerms = true;
+    show(await panel('re', { regressors: ['educ', 'married'] }));
+    await waitFor(() => {
+      expect(rowsOf()[2]?.[2]).toBe('Can’t speak for educ; rejects for the rest');
+    });
+    const card = await openRow(/Fixed or random effects/);
+    expect(card.textContent).toContain('This test can’t speak for educ, your variable of interest, which its comparison leaves out.');
+    expect(card.textContent).toContain('Compares married. Leaves out educ.');
+  });
+
   test('nothing to compare can’t be tested, says why, and isn’t left open at the lock', async () => {
     refused = { hausman: { kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.' } };
     show(await panel('re'));
@@ -1946,6 +1962,10 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     card = await openRow(/FE\.2/);
     await userEvent.setup().click(within(within(card).getByRole('radiogroup', { name: 'Are units missing periods for a reason related to lwage?' })).getByRole('radio', { name: 'Yes' }));
     expect(card.textContent).toContain('Units that leave for a reason related to lwage select the sample on it: the estimate is likely biased.');
+    for (const [question, answer] of [['Was the sample cut on anything?', 'Not cut'], ['Could rows be missing for a reason?', 'No']] as const)
+      await userEvent.setup().click(within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: answer }));
+    expect(card.textContent).toContain('Not cut, as you answered.');
+    expect(card.textContent).not.toContain('no selection on the outcome to worry about');
   });
 
   test('pooled OLS on a panel keeps the MLR cards and their tests, with MLR.2 answered by the unit', async () => {

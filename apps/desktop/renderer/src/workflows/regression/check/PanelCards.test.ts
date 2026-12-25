@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { plain } from '../../../ui/name';
+import { panelNotes } from './notes';
 import { hausmanFinding, leftOut, leftOutWords } from './PanelCards';
 
 const panel = { unit: 'nr', time: 'year' };
@@ -13,6 +14,10 @@ describe('what the Hausman test left out, and why (P2.2)', () => {
     expect(said(['union', 'educ', 'exper', 'd81'], ['union'], ['educ'], [['exper', 'd81']])).toBe(
       'Leaves out educ, which never changes within nr, exper, which the unit effects and the other regressors already hold, and the period dummies, which are the same for every nr in a year.',
     );
+  });
+
+  it('names what it left out without a reason until the engine gives it', () => {
+    expect(plain(leftOutWords(leftOut(['union', 'educ', 'd81'], ['union'], null, new Set(['d81'])), panel))).toBe('Leaves out educ, and the period dummies, which are the same for every nr in a year.');
   });
 
   it('says a regressor every unit shares is the same in a period, with or without a time column', () => {
@@ -30,5 +35,23 @@ describe('the Hausman card’s row', () => {
       'No evidence that they differ',
     ]);
     expect(hausmanFinding('re', true, 'educ')).toBe('Can’t speak for educ; rejects for the rest');
+  });
+});
+
+describe('the notes beside a panel model’s card', () => {
+  const on = (kind: 'fe' | 're', se: 'cluster' | 'classical', card: Parameters<typeof panelNotes>[0], tab: Parameters<typeof panelNotes>[1] = 'fe4-omitted') =>
+    panelNotes(card, tab, { focus: 'union', outcome: 'lwage', unit: 'nr', kind, se }).map(([, text]) => text).join(' ');
+
+  it('tell random effects that what is fixed about a unit still biases it, and fixed effects that it is held constant', () => {
+    expect(on('fe', 'cluster', 'fe4')).toContain('Only what changes over time within nr.');
+    expect(on('re', 'cluster', 're4')).toContain('Random effects doesn’t hold constant what is fixed about it');
+    expect(on('re', 'cluster', 're4', 'fe4-measurement')).toContain('part of');
+    expect(on('fe', 'cluster', 'fe4', 'fe4-measurement')).toContain('Comparing an nr with itself');
+  });
+
+  it('claim the SEs hold without equal spread only when they are clustered', () => {
+    expect(on('fe', 'cluster', 'fe5')).toContain('are right whether it holds or not');
+    expect(on('fe', 'classical', 'fe5')).not.toContain('are right whether it holds or not');
+    expect(on('fe', 'classical', 'fe5')).toContain('Classical SEs need it');
   });
 });

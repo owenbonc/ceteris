@@ -1,7 +1,7 @@
 // The five builds of 5.5 as one form: the builder shows it under its tabs, and the details card shows one kind of it to
 // change a built variable's recipe. It makes a recipe, never a column of numbers, and the engine checks it first.
 import type { Cell, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, panelNow, sameRef, sameValue, termNames } from '@ceteris/project';
+import { builtFrom, datasetColumns, panelNow, refOf, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { plainMessage } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -443,6 +443,7 @@ function DummiesForm({
   );
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
+  const heldFocus = focus && held.get(groupKey(focus.values));
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
     dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names: draft.names, newId, note });
 
@@ -577,7 +578,7 @@ function DummiesForm({
                               type="radio"
                               name={tableId}
                               checked={chosen === key}
-                              aria-label={`${nameOf(g.values)} as the variable of interest`}
+                              aria-label={`${own?.name ?? nameOf(g.values)} as the variable of interest`}
                               onChange={() => { setChosen(key); }}
                             />
                           )}
@@ -600,6 +601,11 @@ function DummiesForm({
               disabled={unchanged || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
               aria-disabled={busy}
               onClick={() => {
+                const ref = heldFocus && refOf(heldFocus.name, dataset.meta.columns, dataset.clean, dataset.terms);
+                if (ref) {
+                  onExisting?.(ref);
+                  return;
+                }
                 if (isPeriods && toMake.length === 0) {
                   onExisting?.(set?.recipe ? { term: set.recipe } : { column: dataset.panel?.time ?? '' });
                   return;

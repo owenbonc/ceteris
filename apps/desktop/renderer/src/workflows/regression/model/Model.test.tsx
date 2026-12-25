@@ -1453,6 +1453,39 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(runs()?.[1]).toEqual(['fe', 'cluster', 'nr', 'union,exper']); });
   });
 
+  test('a panel declared after a run starts every estimator’s SEs clustered by its unit, pooled OLS’s too (P2-6)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    show(threadId);
+    await estimate();
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    await choose('Pooled OLS');
+    await waitFor(() => { expect(runs()).toEqual([['ols', 'HC1', null, 'union'], ['ols', 'cluster', 'nr', 'union']]); });
+  });
+
+  test('SEs clustered by the unit follow another declaration', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await act(() => store.actions.setPanel(hash, { unit: 'year', time: null }));
+    await add('exper');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(runs()?.[1]).toEqual(['ols', 'cluster', 'year', 'union,exper']); });
+  });
+
+  test('the Standard errors note says nothing of HC1 or HC3 on a panel estimator, which has neither', async () => {
+    explanations = 'detailed';
+    show(await panel());
+    await choose('Random effects');
+    await estimate();
+    await pickSe('Classical');
+    await waitFor(() => { expect(runs()).toHaveLength(2); });
+    const note = await screen.findByText(/^Classical standard errors assume/);
+    expect(note.textContent).toContain('SEs clustered by nr allow for both');
+    expect(note.textContent).not.toMatch(/HC1|HC3/);
+  });
+
   test('fixed effects’ table has no constant and ends with the absorbed units; Fit waits for the lock', async () => {
     const threadId = await panel();
     const shown = show(threadId);
@@ -1524,6 +1557,41 @@ describe('Model on a declared panel (P2.2)', () => {
         'union never changes within nr, so fixed effects can’t estimate it. Within nr, educ, exper and the period dummies move together exactly, so fixed effects can’t tell them apart.',
       );
       expect(buttons().slice(0, 4)).toEqual(['Leave educ out', 'Leave exper out', 'Leave year out', 'Use random effects']);
+    });
+
+    test('Leave year out keeps the period dummy that is the variable of interest, and the draft', async () => {
+      unheld = { neverChange: [], collinear: [{ terms: ['exper', 'd81', 'd82'], leaveOut: null }] };
+      columns = PANEL;
+      focus = 'd81';
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+      show(threadId);
+      for (const name of ['exper', 'year, 2 dummies']) await add(name);
+      await choose('Fixed effects');
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+      await waitFor(() => { expect(line_()).toBeTruthy(); });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Leave year out' }));
+      expect(line()).toEqual(['d81', 'exper']);
+      expect(chip().textContent).toBe('Fixed effects');
+    });
+
+    test('a period dummy that never changes within a unit can be left out too', async () => {
+      unheld = { neverChange: ['d82'], collinear: [] };
+      await refusedOn('year, 2 dummies');
+      expect(buttons().slice(0, 2)).toEqual(['Leave year out', 'Use random effects']);
+    });
+
+    test('Use random effects back on a random effects run leaves nothing to estimate, so focus goes to the chip', async () => {
+      unheld = { neverChange: ['educ'], collinear: [] };
+      show(await panel());
+      await add('educ');
+      await choose('Random effects');
+      await estimate();
+      await choose('Fixed effects');
+      await waitFor(() => { expect(document.activeElement).toBe(line_()); });
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Use random effects' }));
+      expect(estimateButton()).toBeNull();
+      expect(document.activeElement).toBe(chip());
     });
 
     test('from the results the refused choice waits: the run stays, its line says the estimator, and focus goes to the reason', async () => {

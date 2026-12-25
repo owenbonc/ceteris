@@ -1013,6 +1013,9 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(store.actions.setPanel).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Set as panel' }));
     expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Rows are' }));
+    });
   });
 
   test('declares nothing before a unit is chosen, and keeps a time chosen first', async () => {
@@ -1022,6 +1025,11 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     await pick(user, 'Rows are', 'the same units over time');
     await pick(user, TIME, 'year');
     expect(store.actions.setPanel).not.toHaveBeenCalled();
+    // Leaving the step and coming back keeps both choices (section 10).
+    cleanup();
+    show(<Data dataset={hash} />);
+    expect(screen.getByRole('combobox', { name: 'Rows are' }).textContent).toBe('the same units over time');
+    expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
     await pick(user, UNIT, 'nr');
     expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
   });

@@ -145,20 +145,20 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const loaded = (choice: SeChoice): SeChoice =>
     choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
   const start = startingModel(project, log, dataset, run);
-  const [draftSe, setDraftSe] = useDraft<SeChoice>(key, 'se', loaded(start.se));
+  // Only a robustness row the user starts from brings SEs of its own; null: those the next model starts with.
+  const [draftSe, setDraftSe] = useDraft<SeChoice | null>(key, 'se', null);
   // The estimator the user chose for the next model; until they do on this place, the shown run's (P2.2).
   const [chosen, setChosen] = useDraft<Next['estimator']>(key, 'estimator', null);
   const panel = panelNow(dataset);
   const estimator = panel ? (chosen ?? start.estimator) : start.estimator;
-  const named = draftSe.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : draftSe;
+  /** The SEs a model starts with: the shown run's under its own estimator, a new model's under another (P2.2). */
+  const startSe = (choice: Next['estimator']): SeChoice => (choice === null || !runNow || kindOf(choice) === runNow.estimator.kind ? start.se : seStart(dataset));
+  const named = draftSe?.se === 'cluster' ? { se: draftSe.se, clusterBy: columnName(draftSe.clusterBy, dataset.clean) } : (draftSe ?? startSe(estimator));
   // Fixed and random effects take classical SEs or SEs clustered by the unit, which is what a panel starts with.
   const se: SeChoice = (estimator === 'fe' || estimator === 're') && named.se !== 'classical' ? seStart(dataset) : named;
-  const setSe = (choice: SeChoice) => {
-    setDraftSe(loaded(choice));
-  };
   if (!current(line) && !sameValue(line, fresh)) {
     setLine(fresh);
-    setSe(start.se);
+    setDraftSe(null);
     setChosen(null);
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
@@ -223,7 +223,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const chipBack = useRef<typeof seChip | null>(null);
   const refusal = useRef<HTMLDivElement>(null);
   const estimateButton = useRef<HTMLButtonElement>(null);
-  // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate (P2.2).
+  // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or to the chip
+  // when the draft is the shown run again, with nothing to estimate (P2.2).
   const toRefusal = useRef(false);
   const binary = new Set(shown?.binary);
   const looked = runs.some((r) => r.lookedAt !== undefined);
@@ -361,7 +362,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setWarnings(result.warnings);
       setFailure(null);
       setRefused(null);
-      setSe(to.se);
+      setDraftSe(null);
       setChosen(panel && to.estimator);
       if (first) setEntering(true);
       return true;
@@ -372,10 +373,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setFailure(!why && error instanceof EngineError ? error.failure : null);
       toRefusal.current = why !== null;
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (kindOf(to.estimator) !== runNow?.estimator.kind) {
-        setChosen(panel && to.estimator);
-        setSe(to.se);
-      }
+      if (kindOf(to.estimator) !== runNow?.estimator.kind) setChosen(panel && to.estimator);
       if (!why && !(error instanceof EngineError)) actions.fail(error);
       return false;
     } finally {
@@ -394,7 +392,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setReopened(null);
     const from_ = startingModel(project, log, dataset, from);
     setTerms(specNow(project, dataset, from).regressors);
-    setSe(from_.se);
+    setDraftSe(shown === from.id ? null : loaded(from_.se));
     setChosen(panel && from_.estimator);
     setWarnings([]);
     setFailure(null);
@@ -415,10 +413,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * and waits only if refused.
    */
   const changeEstimator = async (kind: PanelChoice) => {
-    const to = runNow?.estimator.kind === kind ? draftOf(runNow).se : seStart(dataset);
+    const to = startSe(kind);
+    setDraftSe(null);
     if (!runNow || since?.equation) {
       setChosen(kind);
-      setSe(to);
       changed({ regressors: terms, estimator: kind, se: to });
       return;
     }
@@ -440,7 +438,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   useEffect(() => {
     if (!toRefusal.current) return;
     toRefusal.current = false;
-    (refusal.current ?? estimateButton.current)?.focus();
+    (refusal.current ?? estimateButton.current ?? estimatorChip.current)?.focus();
   });
 
   const runTest = async (test: TestRequest) => {
@@ -834,9 +832,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               {runNow.se === 'cluster'
                 ? `Clustered by ${runNow.clusterBy}: the errors of rows in one group may move together, and these standard errors allow for it.`
                 : runNow.se === 'classical'
-                  ? 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
+                  ? panel
+                    ? `Classical standard errors assume the errors spread the same in every row and that those of one ${panel.unit} are unrelated. SEs clustered by ${panel.unit} allow for both.`
+                    : 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
-              {runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+              {unitOf(runNow) === null && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
               <InfoLink entry="se" />
             </Teach>
           )}
