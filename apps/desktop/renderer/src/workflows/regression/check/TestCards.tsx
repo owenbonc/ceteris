@@ -218,7 +218,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision }: { evi
   const reasons = diagnose.pairs.map(({ terms: [a, b] }) => related(a, b));
   const why = reasons.some((reason) => reason !== '');
   const pairs = diagnose.pairs.length > 0 && (
-    <section className="check-sec">
+    <section className="check-sec shrink">
       <h3 className="check-lab">Closest pairs</h3>
       <RowScroll label="Closest pairs">
         <Table>
@@ -481,7 +481,8 @@ function RowScroll({ label, beside, children }: { label: string; beside?: unknow
       let used = head;
       for (const row of box.querySelectorAll('tbody tr')) {
         const height = heightOf(row);
-        if (used + height > box.clientHeight) break;
+        // clientHeight is rounded, the rows are not: at a fractional display scale a table that fits measures up to 1 px over.
+        if (used + height > box.clientHeight + 1) break;
         used += height;
       }
       box.style.scrollPaddingTop = `${String(head)}px`;
@@ -490,6 +491,8 @@ function RowScroll({ label, beside, children }: { label: string; beside?: unknow
     };
     const observer = new ResizeObserver(fit);
     observer.observe(box.closest('.peek-wrap, .xcard') ?? box);
+    // Another table in the panel may take or give room.
+    if (box.parentElement) observer.observe(box.parentElement);
     const table = box.querySelector('table');
     if (table) observer.observe(table);
     return () => { observer.disconnect(); };

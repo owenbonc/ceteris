@@ -195,6 +195,21 @@
   flex: 0 999 auto;
   min-height: 0;
 }
+/* Zoomed to 200%, the column scrolls before a table is squeezed below its first row. */
+.peek-main > .shrink {
+  min-height: calc-size(max-content, min(size, 6rem));
+}
+.peek-main > .check-tables {
+  min-height: calc-size(max-content, min(size, 8rem));
+}
+/* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
+.peek-main > .shrink:has(~ .shrink),
+.peek-main > .shrink ~ .shrink {
+  min-height: calc-size(max-content, min(size, 9rem));
+}
+.peek-main > .shrink ~ .shrink {
+  flex-shrink: 1;
+}
 .shrink {
   display: flex;
   flex-direction: column;
@@ -289,6 +304,8 @@
   flex-direction: column;
   gap: var(--space-4);
   overflow: auto;
+  /* Without the reserved room, fitting a table toggles this scrollbar, which rewraps its names and cuts a row. */
+  scrollbar-gutter: stable;
 }
 /* The panel would clip a ring drawn outside it. */
 .check-tables:focus-visible {
@@ -298,6 +315,7 @@
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
 .check-mlr5 {
   min-height: calc-size(max-content, min(size, 18rem));
+  grid-template-columns: minmax(0, 6fr) minmax(0, 7fr);
   grid-template-rows: minmax(0, 1fr);
 }
 /* Stacked, the floor holds the tests too. */
@@ -306,6 +324,10 @@
   min-height: calc-size(max-content, min(size, 32rem));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+}
+/* Three SE types fit the panel's half in a window 1,024 px wide (5.6). */
+.check-peek .check-mlr5 :is(th, td):not(:first-child) {
+  padding-inline: var(--space-1);
 }
 /* "constant" stays whole beside the markers; a longer name still breaks. */
 .check-mlr5 td:first-child {
@@ -365,6 +387,13 @@
 .vif td:first-child {
   width: 50%;
   min-width: 14ch;
+}
+/* Beside Detailed's notes a long name needs the bars' room, or its row is taller than the table. */
+.peek-cols .vif td:first-child {
+  width: 60%;
+}
+.peek-cols .vif td:last-child {
+  width: 10%;
 }
 /* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
 .check-x .vif td:last-child {

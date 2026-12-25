@@ -472,6 +472,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const results = run && runNow && (
     <Card
       className="res-card"
+      name="Results"
       title={
         <>
           Results{' '}
