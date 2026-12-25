@@ -1522,10 +1522,26 @@ describe('closing and quitting', () => {
     expect((await invoke('project:restore', { projectId: 'p1' })).project).toEqual(project);
   });
 
+  it('makes nothing of a new project whose dataset can’t be written, in the list, a group or on disk, so it can be tried again (5.11)', async () => {
+    const group = await invoke('groups:create', { name: 'Wages' });
+    const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
+    const data = { hash, name: 'wage1.csv', bytes: csv };
+    const freeDisk = writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    await expect(invoke('project:create', { project, groupId: group.id, data })).rejects.toThrow(/^the disk is full$/);
+    expect(projects.isOpen()).toBe(false);
+    expect(await invoke('project:recent')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([group]);
+    expect(await readdir(path.join(userData, 'working'))).toEqual([]);
+    freeDisk();
+    await invoke('project:create', { project, groupId: group.id, data });
+    expect(await invoke('project:readData', { projectId: 'p1', hash })).toEqual(Buffer.from(csv));
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
+  });
+
   it('opens nothing when a new project or a restored one can’t be listed, so either can be tried again', async () => {
     const created = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) });
     let freeDisk = writesFail(list());
-    await expect(invoke('project:create', { project: created, groupId: null })).rejects.toThrow('no space left');
+    await expect(invoke('project:create', { project: created, groupId: null })).rejects.toThrow(/^the disk is full$/);
     expect(projects.isOpen()).toBe(false);
     expect(await invoke('project:recoverable')).toEqual([]);
     freeDisk();

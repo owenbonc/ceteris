@@ -170,7 +170,8 @@ function fakeMain() {
         return undefined;
       case 'project:create': {
         const project = input.project as Project;
-        copies.set(project.id, { project, log: [], data: new Map(), results: {}, path: null });
+        const data = input.data as { hash: string; bytes: Uint8Array } | undefined;
+        copies.set(project.id, { project, log: [], data: new Map(data && [[data.hash, data.bytes]]), results: {}, path: null });
         return undefined;
       }
       case 'project:addData':
@@ -488,7 +489,7 @@ describe('starting a project', () => {
   it('lands a dataset and a question on the Data step, the question started as the first estimand (4.1)', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: 'g1' });
     const { project, log } = session();
-    expect(main.sent('project:create')).toEqual([{ project: expect.objectContaining({ track: 'data-first', name: question }) as unknown, groupId: 'g1' }]);
+    expect(main.sent('project:create')).toEqual([{ project: expect.objectContaining({ track: 'data-first', name: question }) as unknown, groupId: 'g1', data: { hash: file, name: 'wage1.csv', bytes } }]);
     expect(main.copies.get(project.id)?.data.get(file)).toEqual(bytes);
     expect(types(main.copies.get(project.id)?.log ?? [])).toEqual(['datasetAdded', 'estimandCreated']);
     expect(log).toEqual(main.copies.get(project.id)?.log);
@@ -1208,6 +1209,40 @@ describe('log first', () => {
     expect(session()).toEqual(before);
   });
 
+  it.each(['another project', 'no project'])('an estimate still waiting for the engine’s first answer with %s open since changes nothing there (5.11)', async (then) => {
+    const threadId = await ready();
+    // A file saved as another: both projects hold the estimand under one id.
+    await store.actions.saveProject(false);
+    const first = session().path;
+    await store.actions.saveProject(true);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'applyPipeline', () => promise);
+    const estimating = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The project was closed before this finished, so nothing was changed.');
+    if (then === 'another project') await store.actions.openProject(first);
+    else await store.actions.closeProject();
+    const before = store.useSession();
+    resolve(undefined);
+    await estimating;
+    expect(store.useSession()).toEqual(before);
+    expect(engine.of('estimate')).toEqual([]);
+  });
+
+  it('a model fitted as another project opened on the same estimand is recorded in neither (5.11)', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const first = session().path;
+    await store.actions.saveProject(true);
+    // The switch comes while the change queued before the run's is being saved, once the model is fitted.
+    const release = main.hold('project:write', () => true);
+    const renaming = store.actions.renameProject('Wages');
+    const estimating = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The project was closed before this finished');
+    const opening = store.actions.openProject(first);
+    await vi.waitFor(() => { expect(main.sent('project:recordResults')).toHaveLength(1); });
+    release();
+    await Promise.all([renaming, estimating, opening]);
+    expect(session().project.runs).toEqual([]);
+  });
+
   it('a rename still waiting for the engine when another project opens on the same file changes nothing there (5.11)', async () => {
     await ready();
     const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -1644,7 +1679,13 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
-    expect(session().warnings).toEqual(['The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.']);
+    const warning = 'The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.';
+    expect(session().warnings).toEqual([warning]);
+    await crashAndRestore();
+    expect(session().warnings).toEqual([warning]);
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([]);
   });
 
   /** Leaves the run fitted with its hidden columns unjudged, then releases one, so only its reveal asks for them, and gets no answer. */
@@ -2220,10 +2261,10 @@ describe('quitting', () => {
 
   it('closes a project still starting when quit comes, with its dataset and question, before the app quits', async () => {
     expect(store.useSession()).toBeNull();
-    const release = main.hold('project:addData', () => true);
+    const release = main.hold('project:create', () => true);
     const starting = store.actions.start({ question, dataset: wage1, groupId: null });
     await vi.waitFor(() => {
-      expect(main.sent('project:addData')).toHaveLength(1);
+      expect(main.sent('project:create')).toHaveLength(1);
     });
     main.emit('app:closeRequested');
     await settle();
@@ -2374,7 +2415,7 @@ describe('saving after an autosave failed (5.11)', () => {
   const writes = {
     Save: () => store.actions.saveProject(false),
     'Save As': () => store.actions.saveProject(true),
-    'the replication package': () => store.actions.exportPackage(session().project.id, '<html></html>'),
+    'the replication package': () => store.actions.exportPackage(() => Promise.resolve('<html></html>')),
   };
   const written = (how: keyof typeof writes) => (how === 'the replication package' ? main.packaged() : main.files.get(session().path ?? ''))?.project.name;
 
@@ -2405,14 +2446,21 @@ describe('saving after an autosave failed (5.11)', () => {
 
   it('the replication package holds only the project its report came from', async () => {
     await ready();
-    const { id } = session().project;
-    const { promise, resolve } = Promise.withResolvers<undefined>();
-    engine.intercept((type) => type === 'exportPython', () => promise);
-    const packaging = store.actions.exportPackage(id, '<html></html>').catch((error: unknown) => (error as Error).message);
-    await store.actions.start({ question: 'Another question', dataset: null, groupId: null });
-    resolve(undefined);
+    const closing = store.actions.closeProject();
+    const packaging = store.actions.exportPackage(() => Promise.resolve('<html></html>')).catch((error: unknown) => (error as Error).message);
+    await closing;
     expect(await packaging).toContain('no longer open');
     expect(main.packaged()).toBeNull();
+  });
+
+  it('the replication package holds a change still being made when it is asked for in its script and report, as in its data', async () => {
+    await ready();
+    const renaming = store.actions.renameProject('Renamed');
+    await store.actions.exportPackage(({ project }) => Promise.resolve(project.name));
+    await renaming;
+    expect(main.packaged()?.project.name).toBe('Renamed');
+    expect(engine.of('exportPython').map((p) => (p.project as Project).name)).toEqual(['Renamed']);
+    expect(main.sent('project:exportPackage').map((s) => s.report)).toEqual(['Renamed']);
   });
 
   it.each(['a new estimand', 'the question asked on another dataset', 'a new outcome after the first estimate'])('%s whose save fails opens all the same, so nobody makes it twice', async (made) => {
@@ -3086,13 +3134,13 @@ const isRefit = (type: string, payload: Record<string, unknown>) => type === 'es
 describe('on main’s own project handlers', () => {
   let userData: string;
   /** What a call waits for before main has it. */
-  let before: (channel: Channel) => Promise<unknown>;
+  let before: (channel: Channel, input: unknown) => Promise<unknown>;
   beforeEach(async () => {
     before = () => Promise.resolve();
     userData = await mkdtemp(path.join(tmpdir(), 'ceteris-store-'));
     const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
     const invoke = async (channel: Channel, input?: unknown) => {
-      await before(channel);
+      await before(channel, input);
       return channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never);
     };
     vi.stubGlobal('window', { ceteris: { ...main.api, invoke } });
@@ -3141,6 +3189,81 @@ describe('on main’s own project handlers', () => {
     await expect(store.actions.closeProject()).resolves.toBeUndefined();
     const saved = unzipSync(await readFile(again));
     expect(Object.keys(saved).some((name) => name.includes(file))).toBe(true);
+  });
+
+  /** A saved project with a model estimated, and Save As waiting on its dialog; saves: answers the dialog and waits for the file. */
+  async function savingAs() {
+    const threadId = await ready();
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(userData, 'first.ctrs') });
+    await store.actions.saveProject(false);
+    const run = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const { promise, resolve } = Promise.withResolvers<{ canceled: boolean; filePath: string }>();
+    dialog.showSaveDialog.mockClear();
+    dialog.showSaveDialog.mockReturnValueOnce(promise);
+    const again = path.join(userData, 'again.ctrs');
+    const saved = store.actions.saveProject(true);
+    await vi.waitFor(() => { expect(dialog.showSaveDialog).toHaveBeenCalled(); });
+    const saves = async () => {
+      resolve({ canceled: false, filePath: again });
+      await saved;
+    };
+    return { threadId, run, saves, again };
+  }
+  const resultsIn = async (file: string) => JSON.parse(new TextDecoder().decode(unzipSync(await readFile(file))['results.json'])) as Record<string, { tests: unknown[] }>;
+
+  it('a model and a test estimated while Save As waits on its dialog are in the new file with their results (5.11)', async () => {
+    const { threadId, run, saves, again } = await savingAs();
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const testing = store.actions.runTest(run, { kind: 'reset' });
+    await vi.waitFor(() => { expect(engine.of('runTest')).toHaveLength(1); });
+    await saves();
+    const { run: added } = await estimating;
+    await testing;
+    await store.actions.closeProject();
+    const results = await resultsIn(again);
+    expect(Object.keys(results)).toEqual([run, added.id]);
+    expect(results[run]?.tests).toHaveLength(1);
+  });
+
+  it('data the engine asks for again while Save As waits on its dialog comes from the new project', async () => {
+    const { saves } = await savingAs();
+    const restored = restore.dataset(file);
+    await saves();
+    await expect(restored).resolves.toMatchObject({ payload: { name: 'wage1.csv', bytes: Buffer.from(bytes) } });
+  });
+
+  it('results recorded after a Save As that failed are kept in the project still open', async () => {
+    const { threadId, saves } = await savingAs();
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    const blocked = path.join(userData, '.again.ctrs.tmp');
+    await mkdir(blocked);
+    await expect(saves()).rejects.toThrow('couldn’t write again.ctrs');
+    const { run } = await estimating;
+    const copy = path.join(userData, 'working', session().project.id, 'results.json');
+    expect(Object.keys(JSON.parse(await readFile(copy, 'utf8')) as object)).toContain(run.id);
+  });
+
+  /** Every call that carries a dataset's file, or a run's results, fails as main words a full disk. */
+  const refusing = (carries: 'bytes' | 'results') => (_channel: Channel, input: unknown) =>
+    input instanceof Object && (carries in input || Object.values(input).some((v) => v instanceof Object && carries in v)) ? Promise.reject(new Error('the disk is full')) : Promise.resolve();
+
+  it('a new project whose dataset can’t be written isn’t made, and says why (5.11)', async () => {
+    before = refusing('bytes');
+    await expect(store.actions.start({ question, dataset: wage1, groupId: null })).rejects.toThrow('Ceteris couldn’t start the project, so nothing was made. Try again: the disk is full');
+    expect(store.useSession()).toBeNull();
+    await expect(window.ceteris.invoke('project:recent')).resolves.toEqual([]);
+    before = () => Promise.resolve();
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    expect((await window.ceteris.invoke('project:recent')).map((r) => r.id)).toEqual([session().project.id]);
+  });
+
+  it('a dataset or a model’s results that can’t be written say what wasn’t kept and why, and nothing is recorded (5.11)', async () => {
+    const threadId = await ready();
+    before = refusing('bytes');
+    await expect(store.actions.addDataset({ sample: 'wage1' })).rejects.toThrow('Ceteris couldn’t keep a copy of wage1.csv in the project, so it wasn’t added. Try again: the disk is full');
+    before = refusing('results');
+    await expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('Ceteris couldn’t keep this model’s results in the project. Try again: the disk is full');
+    expect(session().project).toMatchObject({ datasets: [{ meta: { hash: file } }], runs: [] });
   });
 
   it('a Save As that is cancelled leaves the project on its file, which its next close writes', async () => {

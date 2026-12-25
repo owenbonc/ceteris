@@ -1,8 +1,8 @@
 // Robustness (5.8): the locked main result, which never changes (rule 2), with its alternatives as rows under it. When
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
-import type { Dataset, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, frameOf, sameValue, termNames, variableName } from '@ceteris/project';
+import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { sameValue } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -19,8 +19,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
-import { automaticRows, leftOut, type Alternative } from './alternatives';
-import { debatableControls, groupingColumn } from '../check';
+import { automaticRows, leftOut, rowInputs, stillAsked, type Alternative } from './alternatives';
 import './robustness.css';
 
 export function Robustness({ threadId }: { threadId: string }) {
@@ -81,7 +80,13 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
         const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
         if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
       } catch (error) {
-        if (opened === closes) refuse(lockedId, { spec, reason: plainMessage(error) });
+        if (opened === closes) {
+          const reason = plainMessage(error);
+          refuse(lockedId, { spec, reason });
+          await actions.refuseRow(threadId, lockedId, spec, reason).catch((unlogged: unknown) => {
+            if (opened === closes) actions.fail(unlogged);
+          });
+        }
       }
       if (opened !== closes) return;
       left.shift();
@@ -108,14 +113,6 @@ function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
   return work;
 }
 
-/** A debatable control's terms in the run's frame: the variable, or every dummy of a set. */
-function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Dataset['terms']): string[] {
-  const name = variableName(ref, clean, recipes);
-  if (name !== null) return [name];
-  const recipe = 'term' in ref ? recipes.find((r) => r.id === ref.term) : undefined;
-  return recipe ? termNames(recipe) : [];
-}
-
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [views, setViews] = useState<Record<string, RunView>>({});
   const [pending, setPending] = useState(0);
@@ -136,8 +133,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   };
 
   useEffect(() => {
-    const left = picking.get(locked.id);
-    if (left) void adding(left);
+    for (const left of [picking.get(locked.id), filling.get(locked.id)?.work]) if (left) void adding(left);
   }, [locked.id]);
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
@@ -186,31 +182,24 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
 
   const focus = focusIn(project, thread, dataset, locked) ?? '';
-  const { clean, terms: recipes } = frameOf(project, dataset, locked);
-  const built = datasetColumns(dataset, clean);
-  const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, built), builtFrom: (term: string) => builtFrom(term, recipes, built) };
-  const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
-  const grouping = groupingColumn(thread.cards);
+  const inputs = rowInputs(project, thread, dataset, locked, focus, main.coef);
+  const { debatable, grouping } = inputs;
 
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
   useEffect(() => {
     if (!main.coef || influence.state === 'finding') return;
-    const hc3Shown = main.coef.hc3 !== undefined;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
-    const todo = automaticRows({ ...model, hc3Shown, grouping, influential, debatable }, taken);
+    const todo = automaticRows({ ...inputs, influential }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
   const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameValue(r.spec, refusal.spec)));
-  // The choice behind a row the app fills in may have gone since: its grouping column cleared, its control unmarked (5.8).
-  const asked = ({ spec, run }: Refusal) =>
-    run !== undefined || automaticRows({ ...model, hc3Shown: main.coef?.hc3 !== undefined, grouping, influential: spec.excludeRows ?? [], debatable }, []).some((row) => sameValue(row.spec, spec));
-  const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && asked(r)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
+  const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && (r.run !== undefined || stillAsked(inputs, r.spec))).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
-  const kept = marked.filter((terms) => leftOut(model, terms) === null).map((terms) => terms.join(', '));
+  const kept = marked.filter((terms) => leftOut(inputs, terms) === null).map((terms) => terms.join(', '));
 
   const menu = (
     <Menu

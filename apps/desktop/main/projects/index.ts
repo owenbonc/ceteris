@@ -257,19 +257,19 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'groups:delete': ({ groupId }) => library.deleteGroup(groupId),
     'groups:move': ({ projectId, groupId }) => library.move(projectId, groupId),
 
-    async 'project:create'({ project, groupId }) {
+    async 'project:create'({ project, groupId, data }) {
       await inCopy(project.id, async () => {
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
-        if (groupId !== null) await library.move(project.id, groupId);
-        await working.create(project);
         try {
+          await working.create(project, data);
+          if (groupId !== null) await library.move(project.id, groupId);
           await library.opened(project, null, now());
         } catch (error) {
           await working.remove(project.id).catch(() => undefined);
           throw error;
         }
         current = project.id;
-      });
+      }).catch(plainly);
     },
 
     'project:pick': pickProject,
@@ -350,11 +350,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         await library.wrote(next);
       }),
 
-    'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, hash, name, bytes)),
+    'project:addData': ({ projectId, hash, name, bytes }) => inCopy(opened(projectId), () => working.addData(projectId, { hash, name, bytes })).catch(plainly),
     'project:readData': async ({ projectId, hash }) => (await inCopy(opened(projectId), () => working.readData(projectId, hash))).bytes,
     'project:appendLog': ({ projectId, entries }) => inCopy(opened(projectId), () => working.appendLog(projectId, entries)).catch(plainly),
     'project:recordResults': ({ projectId, runId, results }) =>
-      inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)),
+      inCopy(opened(projectId), () => working.recordResults(projectId, runId, results)).catch(plainly),
 
     // Which project is open moves last, once nothing can fail, so a rejected save leaves open the one the renderer holds.
     'project:save': ({ projectId, as, analysis, versions }) =>

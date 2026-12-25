@@ -494,12 +494,65 @@ describe('Robustness', () => {
     await waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); });
     step.unmount();
     showRobustness(threadId);
-    await waitFor(() => { expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical']); });
+    // The last line says a row is being added.
+    await waitFor(() => { expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', undefined]); });
     await settle();
     expect(adding()).toBeTruthy();
     resolve(undefined);
     await rowsIn(5);
     expect(asked.mock.calls.map(([, , spec]) => spec.excludeRows ?? spec.se)).toEqual(['classical', 'HC0', 'HC2', 'HC3', [7, 9]]);
+  });
+
+  test('back on the step while its rows are still being filled in, Retry waits for them before the influential points are found too (5.8)', async () => {
+    const { threadId } = await locked();
+    state.refuses = (spec) => spec.se === 'classical';
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    const step = showRobustness(threadId);
+    const retry = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' })?.disabled;
+    await waitFor(() => { expect(retry()).toBe(true); });
+    step.unmount();
+    const found = Promise.withResolvers<undefined>();
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      if (type === 'diagnose') await found.promise;
+      return request(type, payload);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(retry()).toBeDefined(); });
+    await settle();
+    expect(retry()).toBe(true);
+    expect(adding()).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => { expect(retry()).toBe(false); });
+    found.resolve(undefined);
+    await rowsIn(4);
+  });
+
+  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+
+  test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
+    await rowsIn(4);
+    expect(unadded()).toHaveLength(1);
+  });
+
+  test('a row the log can’t take the refusal of keeps its line, the others are filled in, and a notice says the report won’t name it', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    window.ceteris.invoke = ((channel: string, input: { entries: { type: string }[] }) =>
+      channel === 'project:appendLog' && input.entries.some((e) => e.type === 'rowRefused') ? Promise.reject(new Error('the disk is full')) : invoke(channel as 'project:appendLog', input as never)) as typeof invoke;
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    await filled(threadId, 4);
+    expect(refusals()).toEqual(['SE']);
+    expect(fail.mock.calls.map(([error]) => (error as Error).message)).toEqual(['Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full']);
+    expect(unadded()).toEqual([]);
   });
 
   test('a row asked for while the others are being filled in is added after them', async () => {

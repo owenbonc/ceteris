@@ -361,6 +361,17 @@ async function write(project: Project): Promise<void> {
   warned = null;
 }
 
+/** A Save under way, which gives the project another id as Save As: what is asked of main outside its queue waits for it. */
+let saving: Promise<unknown> = Promise.resolve();
+
+/** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
+async function settled(): Promise<Project> {
+  const opened = sessions;
+  await saving;
+  stillOpen(opened);
+  return current().project;
+}
+
 /** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */
 async function catchUp(): Promise<void> {
   if (!unwritten) return;
@@ -408,7 +419,7 @@ function boot(): NonNullable<typeof booted> {
   const bridge = createBridge({
     restore: {
       async dataset(hash) {
-        const { project } = current();
+        const project = await settled();
         const { meta, bytes } = [...adding].find((a) => a.meta.hash === hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
         // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
         return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
@@ -425,7 +436,12 @@ function boot(): NonNullable<typeof booted> {
     onWait: (engineWaiting) => {
       set({ engineWaiting });
     },
-    record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
+    async record(runId, results) {
+      const { id: projectId } = await settled();
+      await api().invoke('project:recordResults', { projectId, runId, results }).catch((error: unknown) => {
+        throw new Error(`Ceteris couldn’t keep this model’s results in the project. Try again: ${plainMessage(error)}`, { cause: error });
+      });
+    },
   });
   const ready = reader(async () => {
     set({ engine: { state: 'starting' } });
@@ -552,7 +568,7 @@ function enter(saved: OpenedProject, route?: Route): void {
   const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
     lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
   const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held) })) };
-  const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
+  const lost = domain.lostRuns(looked, saved.log).size;
   const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
@@ -687,8 +703,11 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
       // Named after its first dataset or estimand (4.1); with both at once, the question says more.
       const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|xls|dta)$/i, '') : '');
       const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-      await api().invoke('project:create', { project, groupId });
-      if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
+      await api()
+        .invoke('project:create', { project, groupId, ...(loaded && { data: { hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes } }) })
+        .catch((error: unknown) => {
+          throw new Error(`Ceteris couldn’t start the project, so nothing was made. Try again: ${plainMessage(error)}`, { cause: error });
+        });
       enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
       const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at }) : { project, entries: [] };
       if (!text) return save(added);
@@ -764,25 +783,28 @@ export const actions = {
       await catchUp();
       const { project } = current();
       const [analysis, running] = await Promise.all([script(project), versions()]);
-      const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
-      const session = current();
-      if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+      const written = api().invoke('project:save', { projectId: project.id, as, analysis, versions: running }).then((saved) => {
+        const session = current();
+        if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+      });
+      saving = written.catch(() => undefined);
+      await written;
     });
     await refreshLibrary();
   },
 
-  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and analysis.py. */
-  async exportPackage(projectId: string, report: string): Promise<string | null> {
-    const still = () => {
-      const { project } = current();
-      if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
-      return project;
-    };
-    const [analysis, running] = await Promise.all([script(still()), versions()]);
+  /**
+   * The replication package (5.10): main zips the working copy's data and log with analysis.py and the report, both made
+   * in the package's turn, so a change still being made when it is asked for is in all of them.
+   */
+  exportPackage(reportOf: (session: Session) => Promise<string>): Promise<string | null> {
+    const opened = sessions;
     return queued(async () => {
-      const { id } = still();
+      if (opened !== sessions) throw new Error('The project this package was asked of is no longer open, so no replication package was saved.');
       await catchUp();
-      return api().invoke('project:exportPackage', { projectId: id, report, analysis, versions: running });
+      const session = current();
+      const [report, analysis, running] = await Promise.all([reportOf(session), script(session.project), versions()]);
+      return api().invoke('project:exportPackage', { projectId: session.project.id, report, analysis, versions: running });
     });
   },
 
@@ -946,7 +968,9 @@ export const actions = {
         // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
         const landed = await queued(async () => {
           if (session !== sessions) return false;
-          await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes });
+          await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
+            throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
+          });
           await save(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
           return true;
         });
@@ -1060,11 +1084,13 @@ export const actions = {
    */
   estimate: (threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(`estimate ${threadId}`, async () => {
+      const opened = sessions;
       const { dataset } = domain.threadOf(current().project, threadId);
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
+      stillOpen(opened);
       const key = { threadId, spec, pipelineHash, recipeHash };
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
@@ -1084,7 +1110,7 @@ export const actions = {
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
           : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
         return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
-      });
+      }, opened);
       // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
       // so a save or close waits for the refits; one that fails leaves the others refit.
       if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
@@ -1129,6 +1155,18 @@ export const actions = {
       return { run };
     });
     return added.run;
+  },
+
+  /** Logs a row the app couldn't add, with why, which the report names under its table (5.8). */
+  refuseRow(threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> {
+    const opened = sessions;
+    return queued(async () => {
+      stillOpen(opened);
+      const { project, log } = current();
+      const next = domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log });
+      await append(next, 'the report won’t name the row it couldn’t add');
+      take(next);
+    });
   },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
