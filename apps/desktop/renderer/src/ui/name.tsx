@@ -18,6 +18,16 @@ export function Name({ children, among }: { children: string; among?: readonly s
   );
 }
 
+const wordsWith = (text: string, names: readonly string[]): Words =>
+  [...new Set(names)]
+    .sort((a, b) => b.length - a.length)
+    .reduce<Words>((parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((rest, i) => (i === 0 ? [rest] : [{ name }, rest])) : [part])), [text]);
+
+/** A sentence made as one string, the right-to-left names in it isolated. */
+export function Sentence({ text, names }: { text: string; names: readonly string[] }) {
+  return wordsWith(text, names.filter(isRightToLeft)).map((word, i) => (typeof word === 'string' ? word : <Name key={i}>{word.name}</Name>));
+}
+
 /** Words on one line in a narrow place, their names cut before what is said of them. The element around it carries the whole text as its tooltip. */
 export function Line({ words, among }: { words: Words; among: readonly string[] }) {
   // Names keep no readable part beside more than one other, or beside long words, so the line ends in an ellipsis.
@@ -41,6 +51,7 @@ const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isW
 const RTL = String.raw`\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Nkoo}`;
 const rightToLeft = new RegExp(`(?=\\p{L})[${RTL}]`, 'u');
 const leftToRight = new RegExp(`(?=\\p{L})[^${RTL}]`, 'u');
+const isRightToLeft = (name: string) => rightToLeft.test(name);
 
 /**
  * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole

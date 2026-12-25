@@ -1,3 +1,3 @@
 // Check's exports for the steps after it: the cards' ids and names, and readers of what the cards store.
 export { cardName } from './cards';
-export { debatableControls, groupingColumn } from './answers';
+export { INSTRUMENT_QUESTIONS, answersFor, debatableControls, groupingColumn, ivModel } from './answers';

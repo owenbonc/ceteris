@@ -594,22 +594,13 @@ const variablesOf = ({ outcome, regressors, estimator }: ModelSpec) => [outcome,
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimand, snapshots, estimator, terms and sample, the terms as a set: only the SE type can differ. */
-function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
-  return (
-    a.threadId === b.threadId &&
-    a.pipelineHash === b.pipelineHash &&
-    a.recipeHash === b.recipeHash &&
-    sameEstimator(a.spec, b.spec) &&
-    a.spec.outcome === b.spec.outcome &&
-    asSet(a.spec.regressors) === asSet(b.spec.regressors) &&
-    asSet(a.spec.excludeRows) === asSet(b.spec.excludeRows)
-  );
-}
+/** Same outcome, estimator, terms as a set, rows left out and SE type. */
+export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
+  a.outcome === b.outcome && sameEstimator(a, b) && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
 
 /** Run identity (5.10, P2.5): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
-  return project.runs.find((r) => sameSnapshots(r, key) && seLabel(r.spec) === seLabel(key.spec));
+  return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameSpec(r.spec, key.spec));
 }
 
 const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
@@ -894,6 +885,21 @@ export function promote(
     project: updateThread(project, threadId, (t) => ({ ...t, robustness: { ...t.robustness, [lockedRunId]: next } })),
     entries: [{ type: 'robustness', at: now, threadId, runId, lockedRunId, ...(standard && { standard }) }],
   };
+}
+
+/** The rows the app couldn't add under lockedRunId, added since or not, each once with its latest reason (5.8). */
+export function refusedRows(log: LogEntry[], threadId: string, lockedRunId: string): { spec: ModelSpec; reason: string }[] {
+  const refused = log.flatMap((e) => (e.type === 'rowRefused' && e.threadId === threadId && e.lockedRunId === lockedRunId ? [{ spec: e.spec, reason: e.reason }] : []));
+  return refused.filter(({ spec }, i) => !refused.slice(i + 1).some((later) => sameValue(later.spec, spec)));
+}
+
+/** Logs a row the app couldn't add with why; a retry that fails for the same reason says nothing new. */
+export function refuseRow(
+  project: Project,
+  { threadId, lockedRunId, spec, reason, now, log }: { threadId: string; lockedRunId: string; spec: ModelSpec; reason: string; now: string; log: LogEntry[] },
+): Change {
+  if (refusedRows(log, threadId, lockedRunId).some((row) => row.reason === reason && sameValue(row.spec, spec))) return unchanged(project);
+  return { project, entries: [{ type: 'rowRefused', at: now, threadId, lockedRunId, spec, reason }] };
 }
 
 /** Records a run's first look, once the bridge's reveal has logged it. */

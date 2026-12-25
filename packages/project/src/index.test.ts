@@ -2,6 +2,8 @@ import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Data
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
+  refuseRow,
+  refusedRows,
   renameLine,
   addBuiltFrom,
   addDataset,
@@ -1152,6 +1154,25 @@ describe('a dataset’s panel (P2.2)', () => {
       'Unit: female; SE: clustered by female',
       'Renamed: married → person',
     ]);
+  });
+});
+
+describe('a robustness row the app couldn’t add (5.8)', () => {
+  const refused = (story: Story, change: Partial<ModelSpec>, reason: string, minute: number, lockedRunId = 'A') =>
+    story.apply(refuseRow(story.project, { threadId: 't1', lockedRunId, spec: spec(['educ'], { se: 'HC2', ...change }), reason, now: at(minute), log: story.log }));
+
+  it('is logged under its locked model with its reason, once for each reason it is refused for', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3);
+    const { project } = story;
+    refused(story, {}, 'Too few clusters.', 4);
+    refused(story, {}, 'Too few clusters.', 5);
+    expect(story.log.filter((e) => e.type === 'rowRefused')).toEqual([{ type: 'rowRefused', at: at(4), threadId: 't1', lockedRunId: 'A', spec: spec(['educ'], { se: 'HC2' }), reason: 'Too few clusters.' }]);
+    refused(story, { se: 'HC3' }, 'Too few clusters.', 6);
+    refused(story, {}, 'You stopped it.', 7);
+    refused(story, {}, 'Too few clusters.', 8, 'B');
+    expect(refusedRows(story.log, 't1', 'A').map(({ spec: { se }, reason }) => [se, reason])).toEqual([['HC3', 'Too few clusters.'], ['HC2', 'You stopped it.']]);
+    expect(refusedRows(story.log, 't2', 'A')).toEqual([]);
+    expect(story.project).toBe(project);
   });
 });
 

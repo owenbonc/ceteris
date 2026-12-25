@@ -1,17 +1,20 @@
 // The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
-// question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
-// model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
-// comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
+// question, reported model with its label, result, a 2SLS model's other two regressions and reasons, robustness, open
+// cards, sample changes, columns released and every model estimated. Nothing prints twice: the reported model's table
+// and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
+// looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, ModelSpec } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, groupedBy, lastLock, modelLabel, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, groupedBy, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
-import { cardName } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, equationLine, estimatorLabel, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
+import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
+import { Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorLabel, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -169,6 +172,78 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
   );
 }
 
+const ANSWERS = { yes: 'Yes', no: 'No', unsure: 'Unsure' };
+
+/** A 2SLS model's first stage and reduced form as Result shows them, then 2SLS.4's answers in the user's own words (P2.3). */
+function Stages({ data: { project }, estimand: { thread, runs }, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
+  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const model = locked && dataset && ivModel(locked.run, frameOf(project, dataset, locked.run));
+  if (!model) return null;
+  const { run, view } = locked;
+  const { firstStage: first, reducedForm: reduced } = view;
+  const endogenous = model.endogenous.name;
+  const instruments = model.instruments.map((i) => i.name);
+  return (
+    <>
+      {first && (
+        <section className="rep-sec" data-copy>
+          <div className="rep-head">
+            <h3>{stageTitle('First stage', first, precision)}</h3>
+            <CopyTableButton />
+          </div>
+          {first.weak && (
+            <p className="small">
+              <Weak />
+            </p>
+          )}
+          <FirstStage run={view} endogenous={endogenous} instruments={instruments} precision={precision} />
+        </section>
+      )}
+      {reduced && (
+        <section className="rep-sec" data-copy>
+          <div className="rep-head">
+            <h3>{stageTitle('Reduced form', reduced, precision)}</h3>
+            <CopyTableButton />
+          </div>
+          <ReducedForm run={view} instruments={instruments} precision={precision} />
+          <Division run={view} endogenous={endogenous} instruments={instruments} precision={precision} />
+        </section>
+      )}
+      <section className="rep-sec">
+        <h3>Reasoning for the instruments (2SLS.4)</h3>
+        <p className="small muted">As the 2SLS.4 card stands now. It can change after the lock.</p>
+        <ul className="rep-list small">
+          {answersFor(thread.cards, model).map((answer, i) => {
+            const name = instruments[i] ?? '';
+            return (
+              <li key={name}>
+                <b>
+                  <Name>{name}</Name>
+                </b>
+                {(['only', 'unrelated'] as const).map((about) => {
+                  const [said, why] = [answer[about], answer[`${about}Why`]];
+                  return (
+                    <p key={about}>
+                      <Sentence text={INSTRUMENT_QUESTIONS[about](name, run.spec.outcome, endogenous)} names={[name, run.spec.outcome, endogenous]} /> <b>{said ? ANSWERS[said] : 'Not answered'}</b>
+                      {why && (
+                        <>
+                          {' '}
+                          · “<bdi className="rep-why">{why}</bdi>”
+                        </>
+                      )}
+                    </p>
+                  );
+                })}
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    </>
+  );
+}
+
 function Robustness({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const id = useId();
   const { thread, runs } = estimand;
@@ -181,6 +256,12 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const coef = coefOf(row);
     return coef ? [{ coef, se: row.run.spec.se }] : [];
   });
+  const names = namesOf(data.project);
+  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
+  const inputs = dataset && { ...rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null), panel: estimand.panel.answer };
+  const standsOn = dataset && panelOf(frameOf(data.project, dataset, locked.run), locked.run.spec);
+  const cannotExist = inputs?.panel && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
+  const refused = inputs ? stillRefused(inputs, refusedRows(data.log, thread.id, locked.run.id), rows.map((row) => row.run.spec)) : [];
   const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
@@ -280,6 +361,21 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
           {reasons}
         </>
       )}
+      {estimand.panel.unread !== undefined && (
+        <p className="small">
+          {panelUnread} <Sentence text={estimand.panel.unread} names={names} />
+        </p>
+      )}
+      {cannotExist.map((line) => (
+        <p key={line} className="small">
+          <Sentence text={line} names={names} />
+        </p>
+      ))}
+      {refused.map(({ spec, reason }, i) => (
+        <p key={i} className="small">
+          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: <Sentence text={reason} names={names} />
+        </p>
+      ))}
     </section>
   );
 }
@@ -407,6 +503,7 @@ export function EstimandReport({ data, estimand, precision, context }: { data: R
       <Question data={data} estimand={estimand} />
       <Reported data={data} estimand={estimand} />
       <Result data={data} estimand={estimand} precision={precision} />
+      <Stages data={data} estimand={estimand} precision={precision} />
       <Robustness data={data} estimand={estimand} precision={precision} />
       <Changes data={data} estimand={estimand} />
       <Models data={data} estimand={estimand} precision={precision} />

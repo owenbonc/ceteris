@@ -57,7 +57,8 @@ import {
   type ReasoningId,
   type Tests,
 } from './cards';
-import { ErrorSpread, Endogeneity, endogeneityFinding, Exclusion, exclusionFinding, Relevance, relevanceFinding, savedInstruments, spreadFinding, type IvModel } from './InstrumentCards';
+import { ivModel, type IvModel } from './answers';
+import { ErrorSpread, Endogeneity, endogeneityFinding, Exclusion, exclusionFinding, Relevance, relevanceFinding, savedInstruments, spreadFinding } from './InstrumentCards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, ivNotes, LIST_NOTES, panelNotes } from './notes';
@@ -208,8 +209,7 @@ function CheckStep({
   const snapshot = { ...dataset, clean, terms: recipes };
   const declared = panelOf(snapshot, run.spec);
   const panel: PanelModel | null = declared && 'unit' in estimator ? { ...declared, kind: estimator.kind } : null;
-  const named = (name: string) => ({ name, ref: refOf(name, dataset.meta.columns, clean, recipes) ?? { column: name } });
-  const iv: IvModel | null = estimator.kind === '2sls' ? { endogenous: named(estimator.endogenous), instruments: estimator.instruments.map(named) } : null;
+  const iv = ivModel(run, snapshot);
   const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : iv ? IV_GROUPS : GROUPS;
   const kinds = panel ? PANEL_TESTS[panel.kind] : iv ? ivTests(iv.instruments.length) : DIAGNOSTICS;
   const order = groups.flatMap((group) => group.cards);
@@ -420,7 +420,7 @@ function CheckStep({
     const route = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
     const model = placeKey(true, screenKey(route));
     const held = draftLeft(model, 'instruments') as InstrumentDraft | 'none' | undefined;
-    const endogenous = named(focus).ref;
+    const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
     // Instruments already chosen for it, but not estimated yet, stay.
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
     actions.navigate(route);
