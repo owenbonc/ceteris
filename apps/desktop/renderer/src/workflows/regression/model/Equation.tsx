@@ -24,6 +24,8 @@ export type EquationProps = {
   periods: PeriodSet | null;
   /** The terms the estimator refused, which carry a warning mark, as does a group one is folded into. */
   refused: ReadonlySet<string>;
+  /** What refused them, as their names go on: "refused by fixed effects". */
+  refusedBy: string;
   onRemove: (term: string) => void;
   /** Where a dragged variable would land, as a place in terms; null when nothing is dragged over the line. */
   slot: number | null;
@@ -48,7 +50,7 @@ function TermChip({ term, focus, names, props }: { term: string; focus: boolean;
       }}
       type="button"
       className={cx('chip chip-button term', focus && 'term-focus', refused && 'term-refused', drag.isDragging && 'var-lifted')}
-      aria-label={`${term}${refused ? ', refused by fixed effects' : ''}${focus ? ', the variable of interest' : '. Delete removes it; Alt and the arrow keys move it'}`}
+      aria-label={`${term}${refused ? `, ${props.refusedBy}` : ''}${focus ? ', the variable of interest' : '. Delete removes it; Alt and the arrow keys move it'}`}
       title={term}
       onPointerDown={(e) => {
         props.details.press();
@@ -101,9 +103,9 @@ const Plus = () => (
   </span>
 );
 
-function GroupChip({ group, names, open, refused, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: number; onToggle: () => void; count?: number }) {
+function GroupChip({ group, names, open, refused, refusedBy, onToggle, count }: { group: Group; names: string[]; open: boolean; refused: number; refusedBy: string; onToggle: () => void; count?: number }) {
   return (
-    <button type="button" className={cx('chip chip-button chip-choice eq-group', refused > 0 && 'term-refused')} data-checked={open || undefined} aria-label={refused > 0 ? `${group.label}, ${String(group.terms.length)} terms, ${String(refused)} refused by fixed effects` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
+    <button type="button" className={cx('chip chip-button chip-choice eq-group', refused > 0 && 'term-refused')} data-checked={open || undefined} aria-label={refused > 0 ? `${group.label}, ${String(group.terms.length)} terms, ${String(refused)} ${refusedBy}` : undefined} aria-expanded={open} title={group.label} onClick={onToggle}>
       <Cut className="nm" name={group.label} among={names} />
       {count !== undefined && <span className="muted tn">{count}</span>}
       {refused > 0 && <Icon name="alert" small />}
@@ -173,6 +175,7 @@ export function Equation(props: EquationProps) {
       names={labels}
       open={open.includes(group.id)}
       refused={refusedIn(group)}
+      refusedBy={props.refusedBy}
       count={group === more ? undefined : group.terms.length}
       onToggle={() => {
         toggle(group.id);

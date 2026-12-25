@@ -39,19 +39,22 @@ describe('the Hausman card’s row', () => {
 });
 
 describe('the notes beside a panel model’s card', () => {
-  const on = (kind: 'fe' | 're', se: 'cluster' | 'classical', card: Parameters<typeof panelNotes>[0], tab: Parameters<typeof panelNotes>[1] = 'fe4-omitted') =>
-    panelNotes(card, tab, { focus: 'union', outcome: 'lwage', unit: 'nr', kind, se }).map(([, text]) => text).join(' ');
+  const on = (kind: 'fe' | 're', se: 'nr' | 'region' | 'classical', card: Parameters<typeof panelNotes>[0], tab: Parameters<typeof panelNotes>[1] = 'fe4-omitted') =>
+    panelNotes(card, tab, { focus: 'union', outcome: 'lwage', unit: 'nr', kind, clusterBy: se === 'classical' ? null : se }).map(([, text]) => text).join(' ');
 
   it('tell random effects that what is fixed about a unit still biases it, and fixed effects that it is held constant', () => {
-    expect(on('fe', 'cluster', 'fe4')).toContain('Only what changes over time within nr.');
-    expect(on('re', 'cluster', 're4')).toContain('Random effects doesn’t hold constant what is fixed about it');
-    expect(on('re', 'cluster', 're4', 'fe4-measurement')).toContain('part of');
-    expect(on('fe', 'cluster', 'fe4', 'fe4-measurement')).toContain('Comparing an nr with itself');
+    expect(on('fe', 'nr', 'fe4')).toContain('Only what changes over time within nr.');
+    expect(on('re', 'nr', 're4')).toContain('Random effects doesn’t hold constant what is fixed about it');
+    expect(on('re', 'nr', 're4', 'fe4-measurement')).toContain('part of');
+    expect(on('fe', 'nr', 'fe4', 'fe4-measurement')).toContain('Comparing an nr with itself');
   });
 
   it('claim the SEs hold without equal spread only when they are clustered', () => {
-    expect(on('fe', 'cluster', 'fe5')).toContain('are right whether it holds or not');
+    expect(on('fe', 'nr', 'fe5')).toContain('are right whether it holds or not');
     expect(on('fe', 'classical', 'fe5')).not.toContain('are right whether it holds or not');
     expect(on('fe', 'classical', 'fe5')).toContain('Classical SEs need it');
+    // SEs clustered above the unit are named by their own column, wherever they are named.
+    for (const card of ['fe5', 'fe6'] as const) expect(on('fe', 'region', card)).toMatch(/SEs clustered by region/);
+    expect(on('fe', 'region', 'hausman')).toContain('errors of one region to move together');
   });
 });

@@ -706,11 +706,11 @@ export function runName(project: Project, run: Run): string {
   const gained = ivNow?.instruments.filter((name) => !ivThen?.instruments.includes(name)) ?? [];
   const lost = ivThen?.instruments.filter((name) => !ivNow?.instruments.includes(name)) ?? [];
   const changes = [
+    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, then.estimator.kind)}`,
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
-    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, then.estimator.kind)}`,
     ivNow !== null && ivThen !== null && ivNow.endogenous !== ivThen.endogenous && `Instruments for ${ivNow.endogenous}`,
     ivNow !== null && gained.length > 0 && `+ ${gained.length === 1 ? 'instrument' : 'instruments'}: ${gained.join(', ')}`,
     ivNow !== null && lost.length > 0 && `Without ${lost.length === 1 ? 'instrument' : 'instruments'}: ${lost.join(', ')}`,
@@ -748,10 +748,10 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
  * a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
-  const { estimator } = specNow(project, dataset, run);
-  if (!('unit' in estimator) || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
+  const now = specNow(project, dataset, run);
+  if (unitOf(now) === null || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
   // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
-  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, estimator.unit)).equation, data: true };
+  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, now)).equation, data: true };
 }
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */

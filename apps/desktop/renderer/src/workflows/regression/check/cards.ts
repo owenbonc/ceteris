@@ -50,7 +50,7 @@ export const REASONING: { id: ReasoningId; name: string }[] = [
   { id: 'mlr4-bad', name: 'Bad controls' },
 ];
 
-export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman';
+export type Diagnostic = 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman' | 'overid' | 'endogeneity';
 /** Every diagnostic Check runs on an OLS run. */
 export const DIAGNOSTICS: Diagnostic[] = ['reset', 'breuschPagan', 'white', 'jarqueBera'];
 
@@ -77,7 +77,7 @@ function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
 /** The verdicts of the tests that have one. */
 export function verdictsOf(tests: Tests): Verdicts {
   const verdicts: Verdicts = {};
-  for (const kind of [...DIAGNOSTICS, 'hausman'] as const) {
+  for (const kind of [...DIAGNOSTICS, 'hausman', 'overid', 'endogeneity'] as const) {
     const verdict = tests[kind] && verdictOf(tests[kind]);
     if (verdict !== undefined) verdicts[kind] = verdict;
   }
@@ -90,11 +90,13 @@ export function hausmanVerdict(answer: Tests['hausman']): PanelContext['hausman'
   return answer && verdictOf(answer);
 }
 
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test' };
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test', overid: 'The overidentification test', endogeneity: 'The endogeneity test' };
 
 export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
+
+export const withoutResult = (failed: Failed): NoNumbers => unfinished('This check', failed);
 
 export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] => (diagnose?.state === 'failed' ? [unfinished(name, diagnose)] : []);
 
@@ -110,10 +112,17 @@ export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
 
 export const DIAGNOSED = { mlr3: 'VIF', fe3: 'VIF', re3: 'VIF', influence: "Cook's distance" };
 
-export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diagnosed): NoNumbers | undefined {
+/** The cards that read the run's result itself, with no test or diagnostic of their own. */
+const FROM_RESULT: AnyCardId[] = ['iv3', 'iv5', 'fe5', 're5', 'fe6'];
+export const readsResult = (card: AnyCardId) => FROM_RESULT.includes(card);
+
+export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diagnosed, viewFailed: Failed | null): NoNumbers | undefined {
+  if (viewFailed && readsResult(card)) return withoutResult(viewFailed);
   if (card in DIAGNOSED) return withoutDiagnose(DIAGNOSED[card as keyof typeof DIAGNOSED], diagnose)[0];
   if (card === 'hausman' && hausmanVerdict(tests.hausman) === 'nothing-to-compare') return { lead: 'Nothing to compare', why: tests.hausman?.state === 'failed' ? tests.hausman.message : '' };
   const kinds = cardOf(card).tests;
+  // Without an overidentification test the instruments still have their reasoning.
+  if (card === 'iv4' && tests.overid?.state !== 'failed') return undefined;
   const failed = kinds.filter((kind) => tests[kind]?.state === 'failed');
   return withoutNumbers([...failed, ...kinds], tests)[0];
 }
@@ -146,8 +155,8 @@ export function cardStatus(
   return found.includes('cant-test') ? 'cant-test' : 'looks-fine';
 }
 
-/** ids: the questions of the card. */
-export const reasonedLine = (cards: CardState[], ids: string[]) => `${String(ids.filter((id) => reasonedStatus(cards, id) === 'reasoned').length)} of ${String(ids.length)} reasoned`;
+/** done: each of the card's questions, or of 2SLS.4's instruments, and whether the user marked it. */
+export const reasonedLine = (done: boolean[]) => `${String(done.filter(Boolean).length)} of ${String(done.length)} reasoned`;
 
 /** The cards a lock leaves open: testable ones not checked or that can't be tested, untestable ones not reasoned through (5.6). */
 export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
@@ -178,10 +187,22 @@ export const PANEL_CARDS: Record<PanelCardId, Card> = {
   hausman: { name: 'Fixed or random effects', subtitle: 'Hausman test', tests: ['hausman'], fails: 'random effects estimates are biased' },
 };
 
-export type AnyCardId = CardId | PanelCardId;
-export const cardOf = (card: AnyCardId): Card => (card in CARDS ? CARDS[card as CardId] : PANEL_CARDS[card as PanelCardId]);
+/** 2SLS, whose Check lists P2.3's cards. */
+export type IvCardId = 'iv1' | 'iv2' | 'iv3' | 'iv4' | 'iv5' | 'endogeneity';
+export type IvReasoningId = 'iv1' | 'iv2' | 'iv4';
+export const IV_CARDS: Record<IvCardId, Card> = {
+  iv1: { name: '2SLS.1 Linear in parameters', tests: [], fails: CARDS.mlr1.fails },
+  endogeneity: { name: 'OLS or 2SLS', subtitle: 'endogeneity', tests: ['endogeneity'], fails: '' },
+  iv2: { name: '2SLS.2 Random sampling', tests: [], fails: CARDS.mlr2.fails },
+  iv3: { name: '2SLS.3 Rank condition', subtitle: 'relevance', tests: [], fails: '2SLS has nothing to work with' },
+  iv4: { name: '2SLS.4 Exogenous instruments', subtitle: 'exclusion', tests: ['overid'], fails: "2SLS is biased, and more data doesn't fix it" },
+  iv5: { name: '2SLS.5 Homoskedasticity', tests: [], fails: CLASSICAL_WRONG },
+};
+
+export type AnyCardId = CardId | PanelCardId | IvCardId;
+export const cardOf = (card: AnyCardId): Card => ({ ...CARDS, ...PANEL_CARDS, ...IV_CARDS })[card];
 /** A stored card id's name, as the lock's list of open cards names it in the report. */
-export const cardName = (id: string): string => (id in CARDS || id in PANEL_CARDS ? cardOf(id as AnyCardId).name : id);
+export const cardName = (id: string): string => (id in CARDS || id in PANEL_CARDS || id in IV_CARDS ? cardOf(id as AnyCardId).name : id);
 
 export const PANEL_GROUPS: Record<PanelKind, { name: string; cards: PanelCardId[] }[]> = {
   fe: [
@@ -263,6 +284,59 @@ export function openPanelCards(context: PanelContext): PanelCardId[] {
       const status = panelCardStatus(card, context);
       return status === 'not-checked' || (status === 'cant-test' && !(card === 'hausman' && context.hausman === 'nothing-to-compare'));
     });
+}
+
+export const IV_GROUPS: { name: string; cards: IvCardId[] }[] = [
+  { name: 'Specification', cards: ['iv1', 'endogeneity'] },
+  { name: 'Sample', cards: ['iv2'] },
+  { name: 'Exogeneity', cards: ['iv3', 'iv4'] },
+  { name: 'Inference', cards: ['iv5'] },
+];
+
+/** The tests Check runs on a 2SLS model: one instrument has nothing to disagree with. */
+export const ivTests = (instruments: number): ('overid' | 'endogeneity')[] => (instruments > 1 ? ['overid', 'endogeneity'] : ['endogeneity']);
+
+export type IvContext = {
+  cards: CardState[];
+  se: SeType;
+  estimated: boolean;
+  /** Whether the first-stage F is under 10; absent when the data can't give it. */
+  weak?: boolean;
+  /** Each instrument's own mark, in the model's order. */
+  reasoned: boolean[];
+  /** The tests' verdicts, absent until they answer. */
+  overid?: Verdict;
+  endogeneity?: Verdict;
+};
+
+/** A 2SLS card's status (P2.3). 2SLS.1, 2SLS.2 and 2SLS.4 are at best reasoned through (rule 7). */
+export function ivCardStatus(card: IvCardId, { cards, se, estimated, weak, reasoned, overid, endogeneity }: IvContext): Status {
+  switch (card) {
+    case 'iv1':
+    case 'iv2':
+      return reasonedStatus(cards, card);
+    case 'iv3':
+      if (!estimated) return 'not-checked';
+      return weak === undefined ? 'cant-test' : weak ? 'violated' : 'looks-fine';
+    case 'iv4':
+      if (overid === true) return 'violated';
+      if (reasoned.length > 1 && overid === undefined) return 'not-checked';
+      return reasoned.every(Boolean) ? 'reasoned' : 'cant-test';
+    case 'iv5':
+      return estimated && se !== 'classical' ? 'handled' : 'not-checked';
+    case 'endogeneity':
+      if (!estimated || endogeneity === undefined) return 'not-checked';
+      // A rejection is consistent with using instruments, so it is never violated.
+      return endogeneity === 'cant-test' ? 'cant-test' : 'looks-fine';
+  }
+}
+
+/** openCards for a 2SLS model: instruments the overidentification test rejects still leave their reasoning open. */
+export function openIvCards(context: IvContext): IvCardId[] {
+  return IV_GROUPS.flatMap((g) => g.cards).filter((card) => {
+    const status = ivCardStatus(card, context);
+    return status === 'not-checked' || status === 'cant-test' || (card === 'iv4' && !context.reasoned.every(Boolean));
+  });
 }
 
 /** No result of the estimand has been shown yet: its next lock is its first look (4.3). */

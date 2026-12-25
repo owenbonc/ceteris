@@ -66,6 +66,9 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
   );
 }
 
+/** What a screen holds, as when a link into it would overwrite it. */
+export const draftLeft = (key: string, name: string): unknown => places.get(key)?.drafts.get(name);
+
 /** Leaves a value for a screen to open with, as if set there: a link into another step that opens something on it. */
 export function leaveDraft(key: string, name: string, value: unknown): void {
   place(key).drafts.set(name, value);

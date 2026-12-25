@@ -1,10 +1,13 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
 // rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
-// those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own choice, without each control marked debatable in the Bad controls card.
+// those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own
+// choice, without each control marked debatable in the Bad controls card.
 import type { Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { panelOf, sameValue, unitOf } from '@ceteris/project';
+import { formatCount } from '../../../ui/format';
+import { listed } from '../shared/hypothesis';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
@@ -40,10 +43,10 @@ type Engine = {
   request(type: 'fixedEffectsTerms', payload: { key: FrameKey; spec: ModelSpec; time: string | null }): Promise<FixedEffectsTerms>;
 };
 
-/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one. */
+/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one, and for 2SLS, which has no panel rows. */
 export async function askPanel(engine: Engine, key: FrameKey, main: ModelSpec, declared: Panel | null): Promise<PanelAnswer | undefined> {
   const panel = panelOf({ panel: declared, clean: [] }, main);
-  if (!panel) return undefined;
+  if (!panel || main.estimator.kind === '2sls') return undefined;
   const { unit, time } = panel;
   const spec: ModelSpec = { outcome: main.outcome, regressors: main.regressors, estimator: { kind: 'fe', unit }, se: 'cluster', clusterBy: unit };
   const refused = (error: unknown) => {
@@ -75,7 +78,7 @@ function standardRows(inputs: Inputs): Alternative[] {
   const { main, hc3Shown, grouping, influential, panel } = inputs;
   const estimators = estimatorRows(inputs).rows;
   const unit = unitOf(main);
-  if (unit !== null) return [otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
+  if (unit !== null) return [...otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
   const { outcome, regressors, estimator, excludeRows: excluded } = main;
   const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
   const iv = estimator.kind === '2sls';
@@ -89,14 +92,16 @@ function standardRows(inputs: Inputs): Alternative[] {
   return [...types, ...points, ...ols, ...estimators].map((spec) => ({ spec, standard: true }));
 }
 
-/** The other of a panel model's two SE types. */
-function otherSes({ outcome, regressors, estimator, se }: ModelSpec, unit: string): ModelSpec {
+/** Classical SEs and SEs clustered by unit, without the panel model's own. */
+function otherSes(main: ModelSpec, unit: string): ModelSpec[] {
+  const { outcome, regressors, estimator } = main;
   const base = { outcome, regressors, estimator };
-  return se === 'classical' ? { ...base, se: 'cluster', clusterBy: unit } : { ...base, se: 'classical' };
+  const byUnit = main.se === 'cluster' && main.clusterBy === unit;
+  return [...(main.se === 'classical' ? [] : [{ ...base, se: 'classical' as const }]), ...(byUnit ? [] : [{ ...base, se: 'cluster' as const, clusterBy: unit }])];
 }
 
 /** The locked equation under each other estimator, clustered by unit (P2.2), and those that can't be, with why. */
-function estimatorRows({ main, panel, focusTerms }: Inputs): { rows: ModelSpec[]; leftOut: LeftOutRow[] } {
+function estimatorRows({ main, panel, focusTerms }: Pick<Inputs, 'main' | 'panel' | 'focusTerms'>): { rows: ModelSpec[]; leftOut: LeftOutRow[] } {
   const unit = unitOf(main) ?? panel?.unit;
   if (unit === undefined || main.estimator.kind === '2sls') return { rows: [], leftOut: [] };
   const rows: ModelSpec[] = [];
@@ -133,8 +138,31 @@ function withoutUnheld(regressors: string[], { neverChange, collinear }: FixedEf
   return { regressors: regressors.filter((term) => !gone.has(term)) };
 }
 
-/** The estimator rows P2.2 asks for that can't be filled in, each with its reason, for the table to say (P2-10). */
-export const rowsLeftOut = (inputs: Inputs): LeftOutRow[] => estimatorRows(inputs).leftOut;
+/** The estimator rows P2.2 asks for that can't be filled in, each with its reason (P2-10). */
+export const rowsLeftOut = (inputs: Pick<Inputs, 'main' | 'panel' | 'focusTerms'>): LeftOutRow[] => estimatorRows(inputs).leftOut;
+
+const ROWS_OF = { fe: 'fixed effects', re: 'random effects' };
+
+/** Those rows as the lines under the table; the two estimators share one when they share a reason. */
+export function leftOutLines(rows: LeftOutRow[], { unit, time }: Panel): string[] {
+  const why = (row: LeftOutRow): string => {
+    switch (row.why) {
+      case 'repeated-periods':
+        return `${row.rows === 1 ? '1 row repeats' : `${formatCount(row.rows)} rows repeat`} a pair of ${unit} and ${time ?? 'period'}, which neither estimator can use.`;
+      case 'refused':
+        return row.reason;
+      case 'focus-never-changes':
+        return `${listed(row.terms)} never ${row.terms.length === 1 ? 'changes' : 'change'} within ${unit}, so fixed effects can’t estimate ${row.terms.length === 1 ? 'it' : 'them'}.`;
+      case 'focus-held':
+        return `the period dummies already hold ${listed(row.terms)} once each ${unit} has its own effect, so fixed effects can’t estimate ${row.terms.length === 1 ? 'it' : 'them'}.`;
+      case 'collinear':
+        return `once each ${unit} has its own effect, ${row.sets.map(listed).join('; and ')} are collinear, and which to leave out is your choice.`;
+    }
+  };
+  const byReason = new Map<string, string[]>();
+  for (const row of rows) byReason.set(why(row), [...(byReason.get(why(row)) ?? []), ROWS_OF[row.estimator]]);
+  return [...byReason].map(([reason, names]) => `No ${names.join(' or ')} row: ${reason}`);
+}
 
 /**
  * The terms a row without the control leaves out: the control and the terms built from it (tenure takes tenursq). null

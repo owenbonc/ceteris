@@ -14,6 +14,24 @@ type CardProps = Omit<ComponentProps<'section'>, 'title'> & {
   onExpand?: () => void;
 };
 
+export function ExpandButton({ onExpand }: { onExpand: () => void }) {
+  return (
+    <IconButton
+      icon="expand"
+      label="Expand"
+      onClick={(event) => {
+        // The card and the expanded view share one view-transition name, so the view grows out of the card.
+        const card = event.currentTarget.closest<HTMLElement>('.card');
+        if (card) card.style.viewTransitionName = 'expand';
+        transition('expand', () => {
+          if (card) card.style.viewTransitionName = '';
+          onExpand();
+        });
+      }}
+    />
+  );
+}
+
 export function Card({ title, actions, onExpand, className, children, ...rest }: CardProps) {
   const header = title !== undefined || actions !== undefined || onExpand !== undefined;
   return (
@@ -23,21 +41,7 @@ export function Card({ title, actions, onExpand, className, children, ...rest }:
           {title !== undefined && <h3 className="card-title">{title}</h3>}
           <div className="card-actions">
             {actions}
-            {onExpand && (
-              <IconButton
-                icon="expand"
-                label="Expand"
-                onClick={(event) => {
-                  // The card and the expanded view share one view-transition name, so the view grows out of the card.
-                  const card = event.currentTarget.closest<HTMLElement>('.card');
-                  if (card) card.style.viewTransitionName = 'expand';
-                  transition('expand', () => {
-                    if (card) card.style.viewTransitionName = '';
-                    onExpand();
-                  });
-                }}
-              />
-            )}
+            {onExpand && <ExpandButton onExpand={onExpand} />}
           </div>
         </header>
       )}

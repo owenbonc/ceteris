@@ -142,6 +142,34 @@ test('the table ends with the absorbed units, and the fit waits for the lock', a
   await shoot('5-hidden');
 });
 
+test('SEs cluster by a column above nr, and one that changes within it is refused at the top of the equation’s card', async () => {
+  const chip = page.getByRole('button', { name: /^Standard error type/ });
+  const clusterBy = async (name: string) => {
+    await chip.click();
+    await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+    await page.getByRole('menu', { name: 'Cluster by' }).getByRole('menuitem', { name, exact: true }).click();
+  };
+  const sample = page.getByRole('group', { name: 'Sample', exact: true });
+  await chip.click();
+  await page.getByRole('menuitem', { name: 'Cluster by' }).click();
+  await expect(page.getByRole('menu', { name: 'Cluster by' })).toBeVisible();
+  await shoot('5-cluster-menu');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await clusterBy('educ');
+  await expect(chip).toHaveText('SE: cluster (educ)', { timeout: 60_000 });
+  await expect(sample).toContainText(/Clusters − 1 \(df for t\)\s*12/);
+  await clusterBy('south');
+  await expect(page.locator('.eq-card')).toContainText('SEs of fixed and random effects can\'t be clustered by south here, because it changes within nr.', { timeout: 60_000 });
+  await expect(chip).toHaveText('SE: cluster (educ)');
+  await shoot('5-cluster-refused');
+  await chip.click();
+  await page.getByRole('menuitemradio', { name: /^Clustered by nr/ }).click();
+  await expect(chip).toHaveText('SE: cluster (nr)', { timeout: 60_000 });
+  await expect(sample).toContainText(/Units − 1 \(df for t\)\s*544/);
+});
+
 test('the builder opens on the period dummies, all in the file', async () => {
   await press('Build a new variable');
   const builder = page.getByRole('dialog', { name: 'New variable' });
@@ -211,4 +239,51 @@ test('random effects from the results estimates at once, and its rejection reads
   await expect(page.getByRole('dialog')).toContainText('Evidence that what is fixed about each nr is related to a regressor');
   await shoot('8-hausman-re');
   await page.keyboard.press('Escape');
+});
+
+const rowsUnder = () => page.locator('.rob-table tbody tr');
+
+test('Robustness fills in the other estimators under a locked random effects model, naming what fixed effects leaves out (P2-10)', async () => {
+  await press('Lock and see result');
+  const dialog = page.getByRole('alertdialog');
+  await dialog.getByRole('textbox').fill('The question is about educ too, which fixed effects can’t estimate.');
+  await dialog.getByRole('button', { name: 'Lock anyway' }).click();
+  await expect(page.locator('.result-headline')).toBeVisible({ timeout: 60_000 });
+  await page.getByRole('button', { name: /Next: Robustness/ }).click();
+  await expect(rowsUnder()).toHaveCount(4, { timeout: 120_000 });
+  await expect(rowsUnder().locator('th .nm')).toHaveText(['Main result (locked)', 'SE: classical', /^Estimator: fixed effects; Without educ, black, hisp, exper$/, 'Estimator: pooled OLS']);
+  // Wooldridge's Table 14.2 on union: random effects 0.106, fixed effects 0.080, pooled OLS 0.182.
+  for (const [i, estimate] of [[0, '0.106'], [1, '0.106'], [2, '0.080'], [3, '0.182']] as const) await expect(rowsUnder().nth(i)).toContainText(estimate);
+  await expect(page.locator('.rob-refused')).toHaveCount(0);
+  await shoot('9-robustness');
+});
+
+test('the report names the panel, each model’s estimator and both Hausman tests (P2-11)', async () => {
+  await press('Next: Report');
+  await expect(page.locator('.rep-col')).toContainText('Panel: nr over year · 545 units · 8 periods · balanced', { timeout: 60_000 });
+  await expect(page.locator('.rep-col')).toContainText(/lwage on .* · Random effects · clustered by nr/);
+  const hausman = page.locator('.rep-col .tl-item').filter({ hasText: '(Hausman)' }).first();
+  await expect(hausman).toContainText('F(3, 544) = 9.96');
+  await expect(hausman).toContainText('χ²(3) = 28.12');
+  await expect(page.locator('.rep-models-table')).toContainText('Fixed effects');
+  await expect(page.locator('.rep-models-table')).toContainText('Pooled OLS');
+  await shoot('10-report');
+  await hausman.scrollIntoViewIfNeeded();
+  await shoot('10-report-hausman');
+  await page.locator('.rep-models-table').scrollIntoViewIfNeeded();
+  await shoot('10-report-models');
+  // The tests' names keep their words whole in the narrow window.
+  await page.setViewportSize({ width: 1024, height: 700 });
+  expect(
+    await page.locator('.rep-models-table td.rep-names').filter({ hasText: 'Hausman' }).first().evaluate((cell) => {
+      const { document } = globalThis as unknown as { document: { createRange(): { setStart(node: unknown, at: number): void; setEnd(node: unknown, at: number): void; getClientRects(): { length: number } } } };
+      const text = (cell as unknown as { firstChild: { data: string } }).firstChild;
+      const range = document.createRange();
+      const at = text.data.indexOf('Hausman');
+      range.setStart(text, at);
+      range.setEnd(text, at + 'Hausman'.length);
+      return range.getClientRects().length;
+    }),
+  ).toBe(1);
+  await page.setViewportSize({ width: 1280, height: 800 });
 });

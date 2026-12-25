@@ -2,7 +2,7 @@
 // question, reported model with its label, result, robustness, open cards, sample changes, columns released and every
 // model estimated. Nothing prints twice: the reported model's table and tests are under its result only. Every number
 // comes from a masked view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
-import type { Dataset, LogEntry } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, lastLock, modelLabel, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
@@ -11,11 +11,20 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
 import { cardName } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { Helpers, NoSeMark, Num, ResultsTable, TestList, equationLine, estimatorLabel, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
-import type { EstimandData, ReportData, RunData } from './load';
+import type { EstimandData, PanelData, ReportData, RunData } from './load';
+
+const PanelLine = ({ panel }: { panel: PanelData | undefined }) =>
+  panel && (
+    <>
+      <br />
+      Panel: {panel.unit}
+      {panel.time === null ? ', no time column' : ` over ${panel.time}`} · {panel.shape}
+    </>
+  );
 
 export function Context({ data }: { data: ReportData }) {
   const { project, log } = data;
@@ -40,6 +49,7 @@ export function Context({ data }: { data: ReportData }) {
             ))}
             <br />
             <span className="muted">{d.meta.source ?? (d.meta.format === 'sample' ? 'Bundled sample (Wooldridge)' : `${d.meta.format.toUpperCase()} file`)}</span>
+            <PanelLine panel={data.panels[d.meta.hash]} />
             <span className="rep-hash muted">SHA-256 {d.meta.hash}</span>
           </li>
         ))}
@@ -78,6 +88,12 @@ function Question({ data, estimand }: { data: ReportData; estimand: EstimandData
   );
 }
 
+/** An estimator's name in this estimand's report: OLS is pooled only where a panel's estimators are open to it (P2.3). */
+function estimatorIn(data: ReportData, { thread, runs }: EstimandData): (spec: ModelSpec) => string {
+  const panel = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => unitOf(r.run.spec) !== null);
+  return ({ estimator: { kind } }) => estimatorLabel(kind, panel ? kind : '2sls');
+}
+
 function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread, runs } = estimand;
   const label = modelLabel(data.log, thread.id);
@@ -99,6 +115,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
         </b>{' '}
         <InfoLink entry="label" />
       </p>
+      <p className="small">{[equationLine(locked.run.spec), estimatorIn(data, estimand)(locked.run.spec), runSe(locked)].join(' · ')}</p>
       <p className="small">
         Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
@@ -320,6 +337,8 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
+  const estimatorOf = estimatorIn(data, estimand);
+  const named = runs.some((r) => estimatorOf(r.run.spec) !== 'OLS');
   return (
     <section className="rep-sec rep-models" data-copy>
       <div className="rep-head">
@@ -331,6 +350,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           <tr>
             <Th scope="col">Run</Th>
             <Th scope="col">What changed</Th>
+            {named && <Th scope="col">Estimator</Th>}
             <Th scope="col">SE</Th>
             <Th scope="col">Tests run</Th>
             <Th scope="col">Looked at</Th>
@@ -341,12 +361,13 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           {runs.map((row) => (
             <tr key={row.run.id}>
               <th scope="row">Run {row.number}</th>
-              <Td>
+              <Td className="rep-names">
                 {runName(data.project, row.run)}
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
+              {named && <Td>{estimatorOf(row.run.spec)}</Td>}
               <Td>{runSe(row)}</Td>
-              <Td>{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
+              <Td className="rep-names">{row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'}</Td>
               <Td className="tn">
                 {row.run.lookedAt ? (
                   <>

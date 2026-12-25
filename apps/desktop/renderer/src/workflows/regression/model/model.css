@@ -108,12 +108,12 @@
   }
 }
 /* A term the estimator refused, or the group one is folded into (P2.2). */
-.eq-wrap .term-refused,
-.eq-wrap .term-refused:hover {
+:is(.eq-wrap, .iv-row) .term-refused,
+:is(.eq-wrap, .iv-row) .term-refused:hover {
   border-color: var(--amber);
 }
 .term-refused > .icon:not(:last-child),
-.term.term-refused > .icon {
+:is(.term, .iv-chip).term-refused > .icon {
   color: var(--amber);
 }
 .eq .chip.term,
@@ -124,6 +124,52 @@
 .eq-group > .icon {
   width: 0.83em;
   height: 0.83em;
+}
+/* The instruments row (P2.3): the first-stage equation, smaller than the equation's own line, and free to wrap. */
+.iv-row {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  row-gap: 6px;
+  font-size: var(--text-md);
+}
+.iv-label {
+  margin-right: 10px;
+  font-weight: 600;
+}
+.iv-left,
+.iv-chip {
+  font-size: inherit;
+  border-radius: var(--r-control);
+  min-width: 0;
+}
+.iv-left .nm,
+.iv-chip .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 28ch;
+}
+.iv-chip {
+  cursor: grab;
+  touch-action: none;
+}
+.iv-slot {
+  padding: 3px 12px;
+  border: 1.5px dashed var(--nc);
+  border-radius: var(--r-control);
+  background: none;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.iv-slot:hover,
+.iv-slot-over {
+  border-color: var(--action);
+}
+.iv-others {
+  padding-left: 0.5em;
+  overflow-wrap: anywhere;
 }
 .eq-panel {
   display: flex;
@@ -432,6 +478,25 @@
 .model-results[data-stacked] .hist-card {
   flex: none;
   max-height: 320px;
+}
+/* With a first stage beside them the results and the tests take their own height and the step scrolls (P2.3). */
+.model-results:has(.stage) {
+  flex: none;
+}
+@container not (max-width: 860px) {
+  .model-results:has(.stage):not([data-stacked]) {
+    align-items: flex-start;
+  }
+}
+.model-results:has(.stage) > :first-child {
+  height: auto;
+}
+.model-results:has(.stage) .hist-card {
+  flex: none;
+  max-height: 320px;
+}
+.model-side > .stage {
+  margin-bottom: var(--space-4);
 }
 .model-said {
   position: absolute;
