@@ -29,7 +29,9 @@ type Props = {
   brief?: boolean;
 };
 
-const headed = (name: string, { f }: Stage) => `${name} · ${'stat' in f ? `F = ${formats().stat(f.stat)}` : 'F can’t be given'}`;
+const dfOf = (df: number[]) => `(${df.map(formatCount).join(', ')})`;
+/** df: for a card whose body has no F test to give them. */
+const headed = (name: string, { f }: Stage, df = false) => `${name} · ${'stat' in f ? `F${df ? dfOf(f.df) : ''} = ${formats().stat(f.stat)}` : 'F can’t be given'}`;
 
 function StageTable({ run, stage, instruments, classical, brief, precision }: Omit<Props, 'endogenous'> & { stage: Stage; precision?: Precision }) {
   const coefs = [...stage.coefs.filter((c) => instruments.includes(c.term)), ...stage.coefs.filter((c) => !instruments.includes(c.term))];
@@ -68,7 +70,7 @@ function StrengthTests({ run, first, endogenous, instruments, precision }: Omit<
               <tr key={row.se}>
                 <Td>{row.se}</Td>
                 <Td num>
-                  F({row.df.map(formatCount).join(', ')}) = {f.stat(row.statistic)}
+                  F{dfOf(row.df)} = {f.stat(row.statistic)}
                 </Td>
                 <Td num>{f.p(row.p)}</Td>
               </tr>
@@ -126,7 +128,7 @@ export function ReducedFormCard({ run, instruments, classical = false }: Omit<Pr
   );
   return (
     <>
-      <Panel id="reduced-form" className="stage" title={headed('Reduced form', reduced)} actions={<ExpandButton onExpand={() => { setExpanded(true); }} />}>
+      <Panel id="reduced-form" className="stage" title={headed('Reduced form', reduced, true)} actions={<ExpandButton onExpand={() => { setExpanded(true); }} />}>
         {body()}
       </Panel>
       <ExpandView open={expanded} onOpenChange={setExpanded} title="Reduced form">

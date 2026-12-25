@@ -390,7 +390,7 @@ describe('a 2SLS model (P2.3)', () => {
     await lockedOn(['tenure', 'female']);
     expect(screen.getByTitle('lwage on educ, exper · instruments: tenure, female')).toBeTruthy();
     expect([...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent).slice(0, 2)).toEqual(['2SLS', 'HC1']);
-    expect(screen.getAllByRole('region').map((r) => r.querySelector('h3')?.textContent).filter((t) => t?.includes('F = '))).toEqual(['First stage · F = 49.53', `Reduced form · F = ${String(REDUCED.f)}`]);
+    expect(screen.getAllByRole('region').map((r) => r.querySelector('h3')?.textContent).filter((t) => t?.includes(' · F'))).toEqual(['First stage · F = 49.53', `Reduced form · F = ${String(REDUCED.f)}`]);
     for (const name of [/^First stage/, /^Reduced form/]) {
       expect(terms(name)).toEqual(['tenure', 'female', 'exper', 'constant']);
       expect(within(card(name)).getAllByRole('columnheader').map((th) => th.textContent).slice(0, 6)).toEqual(['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]']);
@@ -417,7 +417,7 @@ describe('a 2SLS model (P2.3)', () => {
     fold.focus();
     await userEvent.keyboard('{Enter}');
     await waitFor(() => { expect(within(card(/^Reduced form/)).queryByRole('table')).toBeNull(); });
-    expect(card(/^Reduced form/).textContent).toBe('Reduced form · F = 81.81');
+    expect(card(/^Reduced form/).textContent).toBe('Reduced form · F(2, 522) = 81.81');
     await userEvent.keyboard(' ');
     expect(within(card(/^Reduced form/)).getByRole('table')).toBeTruthy();
   });

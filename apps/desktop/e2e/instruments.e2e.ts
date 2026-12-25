@@ -171,7 +171,7 @@ test('the lock names the open cards, and Result shows the first stage and the re
   await expect(page.locator('.result-spec .chip')).toHaveText(['2SLS', 'HC1', 'Pre-specified']);
   await shoot('4-result');
   await expect(card(/^First stage · F = 49\.53$/).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeVisible();
-  await expect(card(/^Reduced form · F = \d+\.\d\d$/)).toBeVisible();
+  await expect(card(/^Reduced form · F\(2, 422\) = \d+\.\d\d$/)).toBeVisible();
   await card(/^First stage/).getByText('Partial R-squared').scrollIntoViewIfNeeded();
   await shoot('4-stages');
 });
