@@ -13,7 +13,7 @@ import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
-import { Cut, Sentence } from '../../../ui/name';
+import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
@@ -294,7 +294,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
                   <Button
                     variant="quiet"
-                    aria-label={`Retry ${label}`}
+                    aria-label={`Retry ${isolated(label, names)}`}
                     // Rows still being added were asked for before the refusal, so they wouldn't include it.
                     disabled={pending > 0}
                     onClick={(event) => {
@@ -393,9 +393,10 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   const domain: [number, number] = [Math.min(...ends), Math.max(...ends)];
   const hc3 = effects.some((effect) => effect.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
-  const labels = table.map((row) => row.label);
+  const labels = table.map((row) => isolated(row.label, names));
   const line = (row: Row, isMain: boolean, read: Read | undefined, at: number, kept: boolean | null | undefined) => {
     const { view, judged } = row;
+    const label = isolated(row.label, names);
     const effect = read?.effect;
     const own = effect && !('unavailable' in effect) ? effect : null;
     const small = effect?.hc3 && !('unavailable' in effect.hc3) ? effect.hc3 : null;
@@ -403,17 +404,17 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
     const why = judged?.refused === undefined ? undefined : { unavailable: judged.refused };
     return (
       <tr key={`${row.run.id}:${String(at)}`} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row" aria-label={where ? `${row.label}, ${where}` : row.label}>
+        <th scope="row" aria-label={where ? `${label}, ${isolated(where, names)}` : label}>
           {at === 0 && (
             <span className="rob-what">
               {isMain && <Icon name="lock" small />}
-              <span className="nm" title={row.label}>
-                <Cut name={row.label} among={labels} />
+              <span className="nm" title={label}>
+                <Cut name={label} among={labels} />
               </span>
             </span>
           )}
           {where && (
-            <span className="rob-where small muted" title={where}>
+            <span className="rob-where small muted" title={isolated(where, names)}>
               <Sentence text={where} names={names} />
             </span>
           )}

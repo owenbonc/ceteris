@@ -107,6 +107,22 @@ describe('Robustness', () => {
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
 
+  test('two right-to-left names in what differs keep their order in the row, its tooltip and its accessible name (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    const { run: short } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await kit.store.actions.promote(threadId, run.id, short.id);
+    showRobustness(threadId);
+    const row = await screen.findByTitle('Without \u2068خبرة\u2069, \u2068عمر\u2069');
+    expect(row.textContent).toBe(row.title);
+    expect(row.closest('th')?.getAttribute('aria-label')).toBe(row.title);
+  });
+
   test('criterion 14: the standard rows are there when it first opens, the main result never changes, and the summary counts a sign flip and an insignificant row', async () => {
     const { threadId, main } = await locked();
     const before = state.log.length;
@@ -293,6 +309,21 @@ describe('Robustness', () => {
     expect(rowNames().slice(0, 2)).toEqual(['Main result (locked)at woman = 0', 'at woman = 1']);
     expect(rowNames().at(-1)).toBe('at female = 1');
     expect(screen.getByText('Holds in 6 of 6 alternatives:')).toBeTruthy();
+  });
+
+  test('a right-to-left variable a row is read at keeps its order in the row’s name and tooltip', async () => {
+    state.zeroOne = ['متزوج'];
+    state.helps = (request) =>
+      request.kind === 'interaction' && request.term === 'educ' ? { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, 0.0011) }, { at: 1, ...effect(0.0512, 0.0011) }] } : undefined;
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [byFemale]);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'متزوج' } }]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, 'متزوج', 'educ_female'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 11);
+    expect(rowNames()[0]).toBe('Main result (locked)at متزوج = 0');
+    expect(table().querySelector('.rob-main th')?.getAttribute('aria-label')).toBe('Main result (locked), at \u2068متزوج\u2069 = 0');
+    expect(screen.getAllByTitle('at \u2068متزوج\u2069 = 0').length).toBeGreaterThan(0);
   });
 
   test.each([
@@ -722,6 +753,21 @@ describe('Robustness', () => {
     await waitFor(() => { expect(retry()).toBe(false); });
     found.resolve(undefined);
     await rowsIn(4);
+  });
+
+  test('two right-to-left names keep their order in the name of the Retry beside a row that couldn’t be added (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 5);
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    expect(await screen.findByRole('button', { name: 'Retry Without \u2068خبرة\u2069, \u2068عمر\u2069' })).toBeTruthy();
   });
 
   const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));

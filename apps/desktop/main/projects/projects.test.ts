@@ -99,7 +99,7 @@ const lines = (bytes: Uint8Array | undefined): unknown[] => text(bytes).split('\
 /** Creates the story's project and fills its working copy the way the store does. */
 async function started(id = 'p1', groupId: string | null = null) {
   const { project, entries } = story(id);
-  await invoke('project:create', { project: createProject({ id, name: project.name, track: 'data-first', now: at(0) }), groupId });
+  await invoke('project:create', { project: createProject({ id, name: project.name, track: 'data-first', now: at(0) }), groupId, entries: [] });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: csv });
   await invoke('project:appendLog', { projectId: id, entries });
   await invoke('project:recordResults', { projectId: id, runId: 'A', results });
@@ -491,7 +491,7 @@ describe('the replication package', () => {
     const run = { id: 'A', threadId: 't1', createdAt: at(3), spec, pipelineHash, recipeHash, tests: [] };
     const withFocus = { ...asked.project, threads: [{ ...thread, estimand: { ...thread.estimand, focus: { column: 'educ' } } }] };
     const { project } = recordRun(withFocus, { run, clean: [], terms: [], n: 526, now: at(3) });
-    await invoke('project:create', { project: created, groupId: null });
+    await invoke('project:create', { project: created, groupId: null, entries: [] });
     await invoke('project:addData', { projectId: 'p1', hash: data, name: 'wage1.csv', bytes: wage1 });
     await invoke('project:write', { project });
     const analysis = python(['-c', 'import json, sys; from ceteris_engine.export import export_python; sys.stdout.write(export_python(json.load(sys.stdin)))'], {
@@ -546,6 +546,47 @@ describe('the replication package', () => {
     await expect(invoke('project:exportPackage', { projectId: 'p1', report, analysis: '', versions })).rejects.toThrow('disk full');
     expect(await readFile(file, 'utf8')).toBe('the old package');
     expect(await readdir(dir)).toEqual(['returns.zip', 'user-data']);
+  });
+});
+
+describe('the words of a failed export or read (5.11)', () => {
+  const systems = (code: string, syscall = 'open') => Object.assign(new Error(`${code}: some system words, ${syscall} '/Users/someone/secret'`), { code, syscall });
+  const exporting = () => {
+    saveTo(path.join(dir, 'returns.zip'));
+    return invoke('project:exportPackage', { projectId: 'p1', report: '', analysis: '', versions });
+  };
+
+  it.each([
+    ['ENOSPC', 'Ceteris couldn’t write returns.zip: the disk is full'],
+    ['EIO', 'Ceteris couldn’t write returns.zip: the system refused it (EIO)'],
+  ])('a replication package’s name the file and why, on %s', async (code, said) => {
+    await started();
+    vi.mocked(open).mockRejectedValueOnce(systems(code));
+    await expect(exporting()).rejects.toThrow(new Error(said));
+  });
+
+  it('a dataset the project’s own copy can’t give name it and why, when it is read, exported or saved', async () => {
+    await started();
+    const copy = path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv');
+    vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (target === copy ? Promise.reject(systems('EACCES')) : fs.readFile(target, ...rest))) as typeof readFile);
+    const said = 'Ceteris couldn’t read its copy of wage1.csv: Ceteris isn’t allowed to read it';
+    await expect(invoke('project:readData', { projectId: 'p1', hash })).rejects.toThrow(new Error(said));
+    await expect(exporting()).rejects.toThrow(new Error(said));
+    saveTo(path.join(dir, 'returns.ctrs'));
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(`Ceteris couldn’t write returns.ctrs: ${said}. Your work is safe`);
+  });
+
+  it.each(['log.jsonl', 'results.json', 'where.json'])('a save whose project’s own %s can’t be read says so in the app’s words', async (part) => {
+    await started();
+    vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (target === path.join(userData, 'working', 'p1', part) ? Promise.reject(systems('EACCES')) : fs.readFile(target, ...rest))) as typeof readFile);
+    saveTo(path.join(dir, 'returns.ctrs'));
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions })).rejects.toThrow(new Error(UNCHECKED));
+  });
+
+  it.each(['recipe.json', 'log.jsonl'])('a package whose project’s own %s can’t be read say so, not that it can’t be written', async (part) => {
+    await started();
+    vi.mocked(readFile).mockImplementation(((target: string, ...rest: []) => (target === path.join(userData, 'working', 'p1', part) ? Promise.reject(systems('EACCES')) : fs.readFile(target, ...rest))) as typeof readFile);
+    await expect(exporting()).rejects.toThrow(new Error(UNCHECKED));
   });
 });
 
@@ -669,7 +710,7 @@ describe('opening a project', () => {
 
   it('reopens a project saved with no dataset, as it was saved', async () => {
     const project = createProject({ id: 'q1', name: 'Untitled', track: 'question-first', now: at(0) });
-    await invoke('project:create', { project, groupId: null });
+    await invoke('project:create', { project, groupId: null, entries: [] });
     const file = path.join(dir, 'q.ctrs');
     saveTo(file);
     await invoke('project:save', { projectId: 'q1', as: false, analysis: '', versions });
@@ -1271,7 +1312,7 @@ describe('the working copy', () => {
     await expect(invoke('project:write', { project: other })).rejects.toThrow('isn’t open');
     await expect(invoke('project:addData', { projectId: 'p1', hash: 'e'.repeat(64), name: 'x.csv', bytes: csv })).rejects.toThrow('don’t match');
     await expect(invoke('project:addData', { projectId: 'p1', hash, name: '../x.csv', bytes: csv })).rejects.toThrow('plain file name');
-    await expect(invoke('project:create', { project: { ...other, id: '../escape' }, groupId: null })).rejects.toThrow('project id');
+    await expect(invoke('project:create', { project: { ...other, id: '../escape' }, groupId: null, entries: [] })).rejects.toThrow('project id');
   });
 
   it('refuses to read a dataset whose bytes were changed in the working copy, naming it', async () => {
@@ -1285,7 +1326,7 @@ describe('the working copy', () => {
     const group = await invoke('groups:create', { name: 'Dissertation' });
     main = handlers();
     const again = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(5) });
-    await expect(invoke('project:create', { project: again, groupId: group.id })).rejects.toThrow('already has a working copy');
+    await expect(invoke('project:create', { project: again, groupId: group.id, entries: [] })).rejects.toThrow('already has a working copy');
     expect(projects.isOpen()).toBe(false);
     expect(await invoke('groups:list')).toEqual([group]);
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', name: 'Returns to education' }]);
@@ -1312,7 +1353,7 @@ describe('closing and quitting', () => {
   });
 
   it('is in the list from its first moment, and after a crash is simply there with no restore offer', async () => {
-    await invoke('project:create', { project: createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) }), groupId: null });
+    await invoke('project:create', { project: createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) }), groupId: null, entries: [] });
     expect(await invoke('project:recent')).toMatchObject([{ id: 'p1', path: null, name: 'Untitled' }]);
     await started('p2');
     main = handlers();
@@ -1388,7 +1429,7 @@ describe('closing and quitting', () => {
       if (target === log) throw Object.assign(new Error('i/o error'), { code: 'EIO' });
       return fs.readFile(target);
     }) as typeof readFile);
-    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(/couldn’t write returns\.ctrs: .*Save As/);
+    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(`Ceteris couldn’t write returns.ctrs: ${UNCHECKED} Your work is safe`);
     vi.mocked(readFile).mockReset();
     vi.mocked(readFile).mockImplementation(fs.readFile);
 
@@ -1529,27 +1570,29 @@ describe('closing and quitting', () => {
     expect((await invoke('project:restore', { projectId: 'p1' })).project).toEqual(project);
   });
 
-  it('makes nothing of a new project whose dataset can’t be written, in the list, a group or on disk, so it can be tried again (5.11)', async () => {
+  it.each([`data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json'])('makes nothing of a new project whose %s can’t be written, in the list, a group or on disk, so it can be tried again (5.11)', async (part) => {
     const group = await invoke('groups:create', { name: 'Wages' });
-    const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
+    const { project, entries } = story('p1');
     const data = { hash, name: 'wage1.csv', bytes: csv };
-    const freeDisk = writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
-    await expect(invoke('project:create', { project, groupId: group.id, data })).rejects.toThrow(/^the disk is full$/);
+    const freeDisk = writesFail(path.join(userData, 'working', 'p1', part));
+    await expect(invoke('project:create', { project, groupId: group.id, entries, data })).rejects.toThrow(/^the disk is full$/);
     expect(projects.isOpen()).toBe(false);
     expect(await invoke('project:recent')).toEqual([]);
     expect(await invoke('groups:list')).toEqual([group]);
     expect(await readdir(path.join(userData, 'working'))).toEqual([]);
     freeDisk();
-    await invoke('project:create', { project, groupId: group.id, data });
+    await invoke('project:create', { project, groupId: group.id, entries, data });
     expect(await invoke('project:readData', { projectId: 'p1', hash })).toEqual(Buffer.from(csv));
     expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    expect(await invoke('project:restore', { projectId: 'p1' })).toMatchObject({ project, log: entries });
   });
 
-  it('never lists a new project whose dataset couldn’t be written, even when its folder can’t go (5.11)', async () => {
+  it.each([`data/${hash}/wage1.csv`, 'log.jsonl'])('never lists a new project whose %s couldn’t be written, even when its folder can’t go (5.11)', async (part) => {
     const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
-    writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    writesFail(path.join(userData, 'working', 'p1', ...part.split('/')));
     vi.mocked(rm).mockImplementation((target, options) => (String(target).endsWith('.tmp') ? fs.rm(target, options) : Promise.reject(new Error('busy'))));
-    await expect(invoke('project:create', { project, groupId: null, data: { hash, name: 'wage1.csv', bytes: csv } })).rejects.toThrow(/^the disk is full$/);
+    await expect(invoke('project:create', { project, groupId: null, entries: [], data: { hash, name: 'wage1.csv', bytes: csv } })).rejects.toThrow(/^the disk is full$/);
     vi.mocked(rm).mockImplementation(fs.rm);
     main = handlers();
     expect(await invoke('project:recoverable')).toEqual([]);
@@ -1559,11 +1602,11 @@ describe('closing and quitting', () => {
   it('opens nothing when a new project or a restored one can’t be listed, so either can be tried again', async () => {
     const created = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) });
     let freeDisk = writesFail(list());
-    await expect(invoke('project:create', { project: created, groupId: null })).rejects.toThrow(/^the disk is full$/);
+    await expect(invoke('project:create', { project: created, groupId: null, entries: [] })).rejects.toThrow(/^the disk is full$/);
     expect(projects.isOpen()).toBe(false);
     expect(await invoke('project:recoverable')).toEqual([]);
     freeDisk();
-    await invoke('project:create', { project: created, groupId: null });
+    await invoke('project:create', { project: created, groupId: null, entries: [] });
 
     main = handlers();
     freeDisk = writesFail(list());

@@ -24,6 +24,42 @@ export async function writeAtomic(file: string, data: Uint8Array | string): Prom
   }
 }
 
+const WRITE_FAILURES: Record<string, string> = {
+  ENOENT: 'its folder is gone',
+  ENOSPC: 'the disk is full',
+  EACCES: 'Ceteris isn’t allowed to write there',
+  EPERM: 'Ceteris isn’t allowed to write there',
+  EROFS: 'Ceteris isn’t allowed to write there',
+  EBUSY: 'another program has the file open',
+};
+const READ_FAILURES: Record<string, string> = {
+  ENOENT: 'it was moved or deleted',
+  EACCES: 'Ceteris isn’t allowed to read it',
+  EPERM: 'Ceteris isn’t allowed to read it',
+  EBUSY: 'another program has it open',
+  ERR_FS_FILE_TOO_LARGE: 'it is too large. Try a file with fewer rows or columns',
+};
+/** An error in the user's words: the system's own hold a path and a code, so one with no words here keeps only its code. */
+const worded = (failures: Record<string, string>) => (error: unknown): string => {
+  const code = error instanceof Error && 'code' in error ? String(error.code) : '';
+  if (failures[code] !== undefined) return failures[code];
+  if (error instanceof Error && 'syscall' in error) return `the system refused it (${code})`;
+  return error instanceof Error ? error.message : String(error);
+};
+export const whyUnwritten = worded(WRITE_FAILURES);
+const whyUnread = worded(READ_FAILURES);
+
+export async function writeExport(file: string, data: Uint8Array | string): Promise<void> {
+  await writeAtomic(file, data).catch((error: unknown) => {
+    throw new Error(`Ceteris couldn’t write ${path.basename(file)}: ${whyUnwritten(error)}`, { cause: error });
+  });
+}
+
+export const readDataset = (file: string, named: string): Promise<Buffer<ArrayBuffer>> =>
+  readFile(file).catch((error: unknown) => {
+    throw new Error(`Ceteris couldn’t read ${named}: ${whyUnread(error)}`, { cause: error });
+  });
+
 const queues = new Map<string, Promise<unknown>>();
 
 /** Runs the jobs on one key in order, so a read-modify-write never interleaves with another on the same files. */

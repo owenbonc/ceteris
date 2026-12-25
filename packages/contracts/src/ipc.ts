@@ -143,9 +143,9 @@ export const channels = {
   'groups:delete': { input: z.strictObject({ groupId: id }), output: done },
   // groupId null: out of every group. A project is in at most one group.
   'groups:move': { input: projectId.extend({ groupId: id.nullable() }), output: done },
-  // Starts a new project's working copy, filed in a group from the start when groupId is set. data: the dataset it starts
-  // on, its bytes as loaded; one that can't be written leaves no project.
-  'project:create': { input: z.strictObject({ project, groupId: id.nullable(), data: dataFile.optional() }), output: done },
+  // Starts a new project's working copy, filed in a group from the start when groupId is set. entries: the start of its
+  // log; data: the dataset it starts on, its bytes as loaded. When any of it can't be written there is no project.
+  'project:create': { input: z.strictObject({ project, groupId: id.nullable(), entries: z.array(logEntry), data: dataFile.optional() }), output: done },
   // Import project's open dialog for a .ctrs file; null when cancelled.
   'project:pick': { input: none, output: id.nullable() },
   // groupId files it there; null keeps its group.
