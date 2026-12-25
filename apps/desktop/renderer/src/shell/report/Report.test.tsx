@@ -61,6 +61,8 @@ let zero = false;
 let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
 // While set, the engine's answer to a helper in place of the fake's own.
 let helps: ((helper: HelperRequest, spec: ModelSpec) => object) | null = null;
+// The variable of interest as the engine finds it to be an extra gap.
+let gap: { term: string; of: string; at: string } | null = null;
 const educsq = { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } };
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -110,6 +112,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => r === 'female'),
+        ...(gap && { gap }),
         r2: s.r2,
         adjR2: s.r2 - 0.001,
         f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
@@ -211,6 +214,7 @@ beforeEach(async () => {
   zero = false;
   square = null;
   helps = null;
+  gap = null;
   vi.stubGlobal('ceteris', fakeMain());
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -1070,6 +1074,30 @@ describe('Report', () => {
     expect(line(/^Run 2: SE: HC0, at female = 0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
     expect(line(/^Run 2: SE: HC0, at female = 1/)).toEqual(expect.arrayContaining(['0.051', 'Doesn’t hold']));
     expect(robustness().getByText('Holds in 0 of 1 alternative:')).toBeTruthy();
+  });
+
+  test('with a row the variable of interest isn’t in, no row is counted or marked, so no verdict sits on another row (5.8)', async () => {
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await run(threadId, ['exper']));
+    await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, 'HC0'));
+    await report(threadId);
+    expect(line(/^Run 3: SE: HC0/)[1]).toBe('0.222');
+    expect(robustness().getByRole('table').textContent).not.toMatch(/Holds.*Holds|Doesn’t hold/);
+    expect(robustness().queryByText(/^Holds in/)).toBeNull();
+  });
+
+  test('an extra gap is asked for and read as one, between its two variables’ groups (5.7)', async () => {
+    gap = { term: 'both', of: 'female', at: 'married' };
+    helps = (helper) => (helper.kind === 'gap' ? { kind: 'gap', of: 'female', at: 'married', effect: effect(0.0312, true) } : { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, true) }, { at: 1, ...effect(0.0512, true) }] });
+    const threadId = await ready();
+    await store.actions.changeTerms(hash, () => [{ id: 'b', name: 'both', kind: 'interaction', inputs: ['female', 'married'], params: {} }]);
+    await store.actions.editEstimand(threadId, { ...(project().threads[0]?.estimand as Thread['estimand']), focus: { term: 'b' } });
+    await store.actions.lock(threadId, await run(threadId, ['female', 'married', 'both']), []);
+    await report(threadId);
+    fireEvent.click(screen.getByText(/^Readings/));
+    expect(within(screen.getByRole('row', { name: /^Gap between .*at married = 1/ })).getAllByRole('cell')[0]?.textContent).toBe('0.031');
   });
 
   test('with only the variable of interest logged, every line is per 1 percent, a row without the square and one under its old name too (5.8)', async () => {

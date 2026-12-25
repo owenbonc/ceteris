@@ -824,7 +824,7 @@ def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path
     assert exact.count("SE (HC3)") == 1 and own.count("    SE (HC3)") == 1
     (exact,) = [line for line in missing.splitlines() if "exactly" in line]
     assert "SE (HC1)" in exact and "SE (HC3)" not in exact
-    assert missing.count("There is no HC3 SE") >= 2
+    assert "There is no HC3 SE" in missing.split("x's effect")[1].split("exactly")[0]
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

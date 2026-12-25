@@ -342,6 +342,7 @@ describe('engine messages', () => {
     expect(takes({ estimate: 0.02, ...own, hc3: none })).toBe(true);
     // Its own p's verdict comes with that p (5.8).
     expect(takes({ estimate: 0.02, ...errors, conclusion })).toBe(false);
+    expect(takes({ estimate: 0.02, ...errors, hc3: none })).toBe(false);
     expect(takes({ estimate: 0.02, ...none, ownSignificant: true })).toBe(false);
     // A combination of coefficients has a conclusion exactly when every SE it rests on is given (rule 10).
     expect(takes({ estimate: 0.02, ...own })).toBe(false);

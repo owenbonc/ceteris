@@ -222,7 +222,7 @@ def test_an_effect_whose_se_the_data_cant_give_keeps_its_estimate_and_draws_no_c
     request = {"kind": "interaction", "term": "x", "by": "d", "interaction": "xd", "at": [0, 1]}
     engine = read(frame, spec, request, [product], small_sample=small_sample)["effects"]
     for given, missing in (engine, scripted(script, frame, spec, "x", [product], small_sample=small_sample)[0]):
-        assert given["t"] and given["conclusion"]
+        assert given["t"] and "conclusion" in given
         assert set(missing) == {"estimate", "at", "unavailable"} | ({"hc3"} if small_sample else set())
         close(missing["estimate"], 5)
         assert missing["unavailable"].startswith("There is no HC1 SE")
@@ -470,8 +470,8 @@ def test_the_script_leaves_out_an_exact_percentage_as_the_app_does(script):
         frame = pd.DataFrame({"x": x, "y": effect * x + rng.normal(size=60)})
         app = read(frame, model(["x"], "y"), {"kind": "logs", "term": "x"}, [log("y", "level")])
         (found,) = scripted(script, frame, model(["x"], "y"), "x", [log("y", "level")])[0]
-        assert app["percentTooLarge"] is found["percentTooLarge"] is True
         assert "exact" not in app and "exact" not in found
+        assert app["percentTooLarge"] is found["percentTooLarge"] is True
 
 
 def test_an_effect_that_divides_by_a_mean_of_zero_is_undefined():
@@ -500,8 +500,10 @@ def test_an_effect_whose_hc3_se_alone_cant_be_given_draws_no_conclusion_in_the_a
     x, errors = np.append(x, 6e4), np.append(errors, 0)
     frame = pd.DataFrame({"x": x, "y": 30 * x + errors})
     spec = model(["x"], "y")
-    app = read(frame, spec, {"kind": "logs", "term": "x"}, [log("y", "level")], small_sample=True)["effect"]
-    for found in (app, scripted(script, frame, spec, "x", [log("y", "level")], small_sample=True)[0][0]):
+    app = read(frame, spec, {"kind": "logs", "term": "x"}, [log("y", "level")], small_sample=True)
+    ours = scripted(script, frame, spec, "x", [log("y", "level")], small_sample=True)[0][0]
+    assert ours["exact"]["hc3"] == app["exact"]["hc3"] == {"unavailable": app["effect"]["hc3"]["unavailable"]}
+    for found in (app["effect"], ours):
         assert found["p"] < 0.05 and set(found["hc3"]) == {"unavailable"} and "conclusion" not in found
 
 

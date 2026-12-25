@@ -342,6 +342,20 @@ describe('Robustness', () => {
     expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
   });
 
+  test('rule 5: a run not looked at has no reading to judge', async () => {
+    const { judgedIn } = await import('../shared');
+    const { earlier, main } = await locked();
+    const project = state.written;
+    const dataset = project?.datasets[0];
+    if (!project || !dataset) throw new Error('No project written.');
+    const judge = async (id: string) => {
+      const run = project.runs.find((r) => r.id === id);
+      return run && judgedIn(project, dataset, run, 'educ', await kit.store.actions.runView(id));
+    };
+    expect(await judge(earlier)).toBeNull();
+    expect((await judge(main))?.reads).toHaveLength(1);
+  });
+
   test('a control’s refused reading is no row’s reason and asks the engine for no fit (5.8)', async () => {
     const { EngineError } = await import('@ceteris/engine-bridge');
     state.helps = (request) => {
