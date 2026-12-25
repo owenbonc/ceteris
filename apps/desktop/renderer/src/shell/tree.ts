@@ -264,3 +264,17 @@ export function searchResults(
     .toSorted(([a], [b]) => a - b)
     .map(([, r]) => r);
 }
+
+/** The name a screen's place is kept under (ui/place). */
+export const screenKey = (route: Route): string => {
+  switch (route.screen) {
+    case 'start':
+      return 'start';
+    case 'settings':
+      return `settings/${route.page}`;
+    case 'dataset':
+      return `dataset/${route.dataset}/${route.step}`;
+    case 'estimand':
+      return `estimand/${route.threadId}/${route.step}`;
+  }
+};

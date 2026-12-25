@@ -1,7 +1,8 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
-import type { Cell, CleanBlock, ColumnKind, ColumnMeta, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
+import type { Cell, CleanBlock, ColumnKind, ColumnMeta, Dataset, DatasetMeta, HealthReport, LogEntry, PipelineResult, Project } from '@ceteris/contracts';
 import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
+import { formatCount } from '../../ui/format';
 import type { Words } from '../../ui/name';
 import { datasetLabel } from '../tree';
 
@@ -44,6 +45,14 @@ export function overlapLines(project: Project, hash: string): OverlapLine[] {
   return lines;
 }
 
+export const counted = (n: number, thing: string) => `${formatCount(n)} ${thing}${n === 1 ? '' : 's'}`;
+
+/** The article a column's name takes as it is said aloud: a year, an id, an nr (one with no vowel is spelled out). */
+export function article(name: string): 'a' | 'an' {
+  const vowel = /[aeiouy]/i.test(name) ? /^[aeiou]/i : /^[fhlmnrsx]/i;
+  return vowel.test(name) ? 'an' : 'a';
+}
+
 type Rows = { count: number; rows: number[]; handled: boolean };
 
 /** A health finding (5.2) and the block its one click adds; handled is the engine's: an enabled block does it. */
@@ -52,13 +61,14 @@ export type Finding =
   | ({ kind: 'created'; column: string; block: CleanBlock } & Rows)
   | ({ kind: 'code'; column: string; value: Cell; nearest: number | null; block: CleanBlock } & Rows)
   | ({ kind: 'duplicates'; block: CleanBlock } & Rows)
+  | ({ kind: 'repeats'; unit: string; time: string } & Rows)
   | { kind: 'constant'; column: string };
 
 /**
  * The health check's findings in the order 5.2 lists them, the missing values the pipeline creates beside those as
  * loaded, each with the block its one click adds to the end of the pipeline under the column's name there.
  */
-export function findings(report: HealthReport, clean: CleanBlock[], newId: () => string): Finding[] {
+export function findings(report: HealthReport, { clean, panel }: Pick<Dataset, 'clean' | 'panel'>, newId: () => string): Finding[] {
   const drop = (column: string): CleanBlock => ({ id: newId(), enabled: true, kind: 'dropMissing', params: { columns: [columnName(column, clean)] } });
   return [
     ...report.missing.map((f): Finding => ({ kind: 'missing', ...f, block: drop(f.column) })),
@@ -67,13 +77,18 @@ export function findings(report: HealthReport, clean: CleanBlock[], newId: () =>
       (f): Finding => ({ kind: 'code', ...f, block: { id: newId(), enabled: true, kind: 'markMissing', params: { columns: [columnName(f.column, clean)], values: [f.value] } } }),
     ),
     ...(report.duplicates.count > 0 ? [{ kind: 'duplicates', ...report.duplicates, block: { id: newId(), enabled: true, kind: 'dropDuplicates', params: {} } } as Finding] : []),
+    // Which row to keep is the user's call, so it offers no block (P2.2).
+    ...(panel?.time && report.repeats.count > 0 ? [{ kind: 'repeats', unit: panel.unit, time: panel.time, ...report.repeats } as Finding] : []),
     ...report.constant.map((column): Finding => ({ kind: 'constant', column })),
   ];
 }
 
+/** The key of the rows that repeat a unit and period, which Data's link opens. */
+export const REPEATS = 'repeats';
+
 /** A finding's name, the same each time the check runs, so the one selected stays selected. */
 export const findingKey = (finding: Finding): string =>
-  finding.kind === 'duplicates' ? 'duplicates' : finding.kind === 'code' ? `code:${finding.column}:${String(finding.value)}` : `${finding.kind}:${finding.column}`;
+  finding.kind === 'duplicates' ? 'duplicates' : finding.kind === 'repeats' ? REPEATS : finding.kind === 'code' ? `code:${finding.column}:${String(finding.value)}` : `${finding.kind}:${finding.column}`;
 
 export type BlockEffect = PipelineResult['effects'][number];
 

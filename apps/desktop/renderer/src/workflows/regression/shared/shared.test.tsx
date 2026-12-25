@@ -123,6 +123,15 @@ describe('ResultsTable, one run', () => {
     expect(screen.getAllByRole('columnheader').slice(-2).map((h) => h.textContent)).toEqual(['HC1', 'classical']);
   });
 
+  test('a fixed effects model’s F stands in its Fit group, under its own SEs alone', () => {
+    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true, classical: { statistic: 83.85, p: 0.00001 } };
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number] };
+    table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', seType: 'cluster', clusterBy: 'nr', panel, fit: { state: 'shown', r2: 0.1806, f, panel: { unitShare: 0.5547 } } } as RunView], focus: ['educ'], units: ['nr'] });
+    const group = screen.getByRole('group', { name: 'Fit' });
+    expect([...group.querySelectorAll('dl > div')].map((d) => d.textContent)).toEqual(['R-squared (within)0.1806', 'Error variance from units0.5547', 'F(10, 544)46.59', 'Prob > F< 0.001']);
+    expect(document.body.textContent).not.toContain('83.85');
+  });
+
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
   const smuggled = { estimate: 0.4321, t: 43.21, p: 0.03217, ci: [0.3123, 0.5123] };
   const builtHidden = (): RunView => {

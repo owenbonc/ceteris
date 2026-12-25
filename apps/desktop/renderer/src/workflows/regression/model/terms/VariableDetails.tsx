@@ -3,7 +3,7 @@
 // Escape closes it. Summary statistics come from the engine's summarize; nothing from a run is shown here (rule 5).
 import type { ColumnSummary, Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { Popover } from '@base-ui/react/popover';
-import { recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
+import { panelNow, recipeFixed, renameTerm, sameRef, usedBy } from '@ceteris/project';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { actions, plainMessage, useSession } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
@@ -13,6 +13,7 @@ import { formatCount, formatFull, formatValue } from '../../../../ui/format';
 import { InfoLink } from '../../../../ui/help';
 import { ExpandView } from '../../../../ui/overlays';
 import { BuildForm } from './BuildForm';
+import { Name } from '../../../../ui/name';
 import { summaryOf } from './frame';
 import { nameProblem, recipeText, takenNames, variableHint, variablesOf, type Variable } from './recipes';
 
@@ -139,6 +140,7 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
   const [expanded, setExpanded] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const summary = useSummary(dataset, variable);
+  const unit = panelNow(dataset)?.unit;
   if (!session) return null;
   const { project } = session;
   const hash = dataset.meta.hash;
@@ -273,6 +275,11 @@ function Details({ dataset, variable, inEquation, onClose }: { dataset: Dataset;
         </div>
       )}
       <Stats summary={summary} />
+      {unit !== undefined && unit !== variable.name && summary !== 'loading' && summary?.unitConstant && (
+        <p className="small">
+          Never changes within <Name>{unit}</Name>, so fixed effects can’t estimate it
+        </p>
+      )}
       {recipe && used && !editing && !fixed && <p className="vcard-actions vcard-apart small muted">Can’t be deleted: {used}</p>}
       {recipe && !used && !editing && (
         <div className="vcard-actions vcard-apart">
@@ -346,7 +353,7 @@ function Stats({ summary }: { summary: ColumnSummary | 'loading' | null }) {
 function useSummary(dataset: Dataset, variable: Variable): ColumnSummary | 'loading' | null {
   const [found, setFound] = useState<{ key: string; summary: ColumnSummary | null } | null>(null);
   const kind = variable.kind === 'built' ? (variable.dummy ? 'binary' : 'numeric') : variable.kind;
-  const key = JSON.stringify([dataset.meta.hash, dataset.clean, dataset.terms, variable.name, kind]);
+  const key = JSON.stringify([dataset.meta.hash, dataset.clean, dataset.terms, dataset.panel, variable.name, kind]);
   useEffect(() => {
     let live = true;
     summaryOf(dataset, variable.name, kind).then(

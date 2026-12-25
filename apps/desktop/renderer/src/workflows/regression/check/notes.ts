@@ -1,7 +1,9 @@
 // Check's teaching text (section 10, Detailed only): the notes beside the list and beside each open card. Written for a
 // student meeting each assumption for the first time.
+import type { SeType } from '@ceteris/contracts';
+import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
-import type { CardId, ReasoningId, Verdicts } from './cards';
+import type { CardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
 
 type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
@@ -94,6 +96,83 @@ export function cardNotes(card: CardId, tab: ReasoningId, { focus, outcome }: Na
   }
 }
 
+/** The notes beside a fixed or random effects model's card (P2.2). */
+export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, outcome, unit, kind, se }: Names & { unit: string; kind: PanelKind; se: SeType }): Note[] {
+  const oneUnit = `${article(unit)} ${unit}`;
+  switch (card) {
+    case 'fe1':
+      return [
+        ['What it assumes', `The outcome is a sum of your terms, one constant of its own for each ${unit}, and an error.`],
+        ['No RESET', "It isn't established for fixed and random effects, so nothing here tests the shape. Its best status is reasoned through."],
+        ['The plot', 'uses the transformed data the model is estimated on. A curve in the band points to a missing square or log.'],
+      ];
+    case 'fe2':
+      return [
+        ['What it assumes', `Each ${unit} is drawn at random from the population you want to talk about. Its rows over time can be related.`],
+        ['Missing periods', `${oneUnit.replace(/^a/, 'A')} that leaves the panel for a reason related to ${outcome} is selection on the outcome. One that leaves for a reason fixed about it is less of a worry under fixed effects.`],
+      ];
+    case 'fe3':
+      return [
+        ['What it assumes', `Every regressor changes over time within at least some ${unit}, and none is an exact combination of the others once each is compared with its own average.`],
+        ['VIF', "on the data as fixed effects uses it. A term that hardly changes within a unit leaves little to estimate from, which its standard error shows."],
+      ];
+    case 're3':
+      return [
+        ['What it assumes', 'No regressor is an exact combination of the others.'],
+        ['VIF', 'on the data as random effects uses it: a precision cost, not a violation.'],
+      ];
+    case 'fe5':
+    case 're5':
+      return [
+        ['What it assumes', 'The unexplained part of the outcome varies by the same amount in every row.'],
+        se === 'cluster'
+          ? ['Why nothing tests it', `The SEs clustered by ${unit} are right whether it holds or not, so a test would change nothing.`]
+          : ['Why it matters', `Classical SEs need it, and this model uses them. SEs clustered by ${unit} allow for a failure.`],
+      ];
+    case 'fe6':
+      return [
+        ['What it assumes', `${oneUnit.replace(/^a/, 'A')}'s errors in different periods are unrelated.`],
+        ['Why it matters', `They rarely are: a good year is often followed by another. Classical SEs are then too small, and SEs clustered by ${unit} allow for it.`],
+      ];
+    case 'fe7':
+      return cardNotes('mlr6', 'mlr4-omitted', { focus, outcome });
+    case 'hausman':
+      return [
+        ['What it compares', 'Fixed effects is right whether or not what is fixed about a unit is related to the regressors; random effects only if it is not. If the two estimates differ by more than chance, that assumption is in doubt.'],
+        ['Two tests', `The robust one allows the errors of one ${unit} to move together. The textbook one needs classical SEs to be right, which they rarely are on a panel, so it never sets the status.`],
+        ['Before the lock', 'It shows as a statistic and a p value: whether the estimates differ, never either one or its sign.'],
+      ];
+    case 'fe4':
+    case 're4':
+      return (
+        {
+          'fe4-omitted': [
+            ['Why reason it', "No data can test this, so you reason it through, one source of trouble at a time. Its best status is reasoned through, never looks fine."],
+            kind === 'fe'
+              ? ['What is left to worry about', `Only what changes over time within ${unit}. Under fixed effects anything fixed about it, such as ability, is already held constant.`]
+              : ['Two kinds', `This asks about what changes over time within ${unit}. Random effects doesn’t hold constant what is fixed about it, such as ability, which the Unit effect tab asks about.`],
+          ],
+          'fe4-measurement': [
+            ['Worse than in a cross-section', kind === 'fe'
+                ? `Comparing ${oneUnit} with itself removes much of the real variation in ${focus} and keeps the error, so the estimate can shrink more.`
+                : `Random effects takes out part of each ${unit}’s average, and with it part of the real variation in ${focus}, and keeps the error, so the estimate can shrink more.`],
+          ],
+          'fe4-bad': cardNotes('mlr4', 'mlr4-bad', { focus, outcome }),
+          'fe4-feedback': [['Why it matters', `Strict exogeneity needs the error in every period to be unrelated to ${focus} in every period, not only its own. A shock that changes ${focus} later breaks it.`]],
+          'fe4-lagged': [
+            [
+              'Why it matters',
+              kind === 'fe'
+                ? `The average each ${unit} is compared with holds the later errors, so an earlier ${outcome} is related to them. The bias shrinks as periods are added, not units.`
+                : `What is fixed about each ${unit} is in its error in every period, and in every earlier ${outcome}, so the two are related.`,
+            ],
+          ],
+          're4-unit': [['Why it matters', `Random effects compares units with each other too, so anything fixed about ${oneUnit} that is related to a regressor biases it.`]],
+        } satisfies Partial<Record<PanelReasoningId, Note[]>>
+      )[tab as 'fe4-omitted'];
+  }
+}
+
 /** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone, which means 250 rows or more. */
 export type Ses = 'robust' | 'hc3' | 'classical';
 
@@ -129,6 +208,8 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
       const jb = verdicts.jarqueBera;
       if (typeof jb !== 'boolean') return null;
       if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
+      // Fixed effects with classical SEs has no HC3 to fall back on (rule 10), so its small samples rest on normality.
+      if (ses === 'classical' && n < 250) return { verdict: 'Jarque-Bera rejects normal residuals.', then: `With classical SEs and ${formatCount(n)} rows, the t and F tests rest on it.` };
       const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: `Not needed: with ${formatCount(n)} rows the tests rest on large-sample results.` }[ses];
       return { verdict: 'Jarque-Bera rejects normal residuals.', then };
     }

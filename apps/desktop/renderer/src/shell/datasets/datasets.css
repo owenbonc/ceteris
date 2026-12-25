@@ -36,9 +36,13 @@
 }
 
 /* ---------- Data ---------- */
+/* What a panel needs saying takes its own room above the table, and the step scrolls when that is more than fits. */
 .ds-vars {
   flex: 1.35 1 0;
-  min-height: 260px;
+  min-height: min-content;
+}
+.ds-vars > .ds-scroll {
+  flex: 1 0 174px;
 }
 .ds-preview {
   flex: 1 1 0;
@@ -73,6 +77,44 @@
 .ds-source .field-input {
   flex: 1;
   min-width: 0;
+}
+.ds-rowsare {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: 9px;
+  padding-bottom: 9px;
+  font-size: var(--text-sm);
+}
+.ds-rowsline,
+.ds-suggest,
+.ds-rowsnote {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+}
+.ds-rowspick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ds-rowsline > b {
+  font-weight: 600;
+}
+.ds-rowsnote > span {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ds-rowsnote > .icon {
+  flex: none;
+  color: var(--amber);
+}
+.ds-perunit th:first-child {
+  font-weight: 400;
 }
 .ds-col-var {
   width: 34%;
@@ -294,6 +336,10 @@
 .su-name {
   display: block;
   max-width: 10rem;
+}
+.su-within {
+  display: block;
+  overflow-wrap: anywhere;
 }
 th > .su-name {
   max-width: 6.5rem;

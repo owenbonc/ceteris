@@ -4,7 +4,7 @@ const MINUS = '−';
 const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
 const grouping = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const decimals = (d: number) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
-const DECIMALS = { 2: decimals(2), 3: decimals(3), 4: decimals(4) };
+const DECIMALS = { 1: decimals(1), 2: decimals(2), 3: decimals(3), 4: decimals(4) };
 
 /** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny and huge values. */
 function significant(x: number, digits: number): string {
@@ -22,8 +22,8 @@ function significant(x: number, digits: number): string {
   return x < 0 ? MINUS + shown : shown;
 }
 
-/** x at 2, 3 or 4 decimals, digits grouped, with a true minus sign; huge values as "× 10ⁿ". */
-function fixed(x: number, places: 2 | 3 | 4): string {
+/** x at 1 to 4 decimals, digits grouped, with a true minus sign; huge values as "× 10ⁿ". */
+function fixed(x: number, places: 1 | 2 | 3 | 4): string {
   if (!Number.isFinite(x) || Math.abs(x) >= 1e21) return significant(x, 4);
   const shown = DECIMALS[places].format(Math.abs(x));
   return x < 0 ? MINUS + shown : shown;
@@ -43,6 +43,9 @@ export const formatP = (p: number): string => (p < 0.001 ? '< 0.001' : fixed(p, 
 
 /** R² and adjusted R²: 4 decimals. */
 export const formatR2 = (r2: number): string => fixed(r2, 4);
+
+/** An average count, such as rows per unit: 1 decimal. */
+export const formatAverage = (x: number): string => fixed(x, 1);
 
 /** A percentage's number, for a table cell or a sentence that writes its own "%": 2 decimals. */
 export const formatPercentageValue = (x: number): string => fixedOrSmall(x, 2);

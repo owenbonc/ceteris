@@ -637,3 +637,13 @@
   border-top: 1px solid var(--line);
   padding-top: var(--space-4);
 }
+/* ---------- the Hausman card's table (P2.2): what each test assumes wraps, its statistic never does ---------- */
+.hausman td {
+  vertical-align: top;
+}
+.hausman .num {
+  white-space: nowrap;
+}
+.hausman-sets {
+  display: block;
+}

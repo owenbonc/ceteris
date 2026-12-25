@@ -2,6 +2,7 @@
 // run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Run, RunView, TestView } from '@ceteris/contracts';
+import { unitOf } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -57,6 +58,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     <ResultsTable
       runs={shown.map((s) => s.view)}
       focus={shown.map((s) => focusName(project, thread, s.run))}
+      units={shown.map((s) => unitOf(s.run.spec))}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />

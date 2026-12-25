@@ -13,7 +13,8 @@ import type { EngineFailure } from '@ceteris/engine-bridge';
 import { clock } from '../../../ui/format';
 
 const hash = 'a'.repeat(64);
-const columns = [
+let columns: { name: string; kind: string; recipe?: unknown }[] = [];
+const WAGE1 = [
   { name: 'wage', kind: 'numeric' },
   { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
   { name: 'educ', kind: 'numeric' },
@@ -61,6 +62,11 @@ let zeroOne = ['female'];
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
 let checking: Promise<void> | null = null;
+// The Hausman test's answer on a panel model, beside its robust statistic, and its request.
+let hausman: { terms: string[]; textbook: unknown } = { terms: [], textbook: null };
+let asked: TestRequest[] = [];
+let rowsPerUnit = [8, 8, 8];
+let noTerms = false;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
 // Every entry appended to the project's log, and appends held, to act while a lock is in flight.
@@ -97,15 +103,18 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
             }
           : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037], ...hc3(0.0052), ownSignificant: true, conclusion: { significant: true, borderline: false } },
       );
+      const { kind } = spec.estimator;
       return {
-        estimator: 'ols',
+        estimator: kind,
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit, singletons: 0, absorbed: 545, unitShare: 0.5 } }),
         n,
         df: n - coefs.length,
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => zeroOne.includes(r)),
         r2: SECRET.r2,
-        adjR2: SECRET.adjR2,
+        ...(kind === 'ols' && { adjR2: SECRET.adjR2 }),
         f: { stat: SECRET.f, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
         seType: spec.se,
         mde: mde ?? { value: payload.smallSample ? 0.03108 : 0.02072, se: 0.0074, unit: 'level' },
@@ -115,12 +124,19 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       return { built: inferred, releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
+      asked.push(test);
       if (checking) await checking;
       const failure = refused[test.kind];
       if (failure) throw new (await import('@ceteris/engine-bridge')).EngineError(failure);
       const { p: value, rejects } = p[test.kind] ?? { p: 0.5, rejects: false };
+      if (test.kind === 'hausman') return { test: 'hausman', statistic: 9.96, df: [3, 544], p: value, reading: '', ...hausman, conclusion: { significant: rejects, borderline: false } };
       return { test: test.kind, statistic: 1.56, df: [2, 515], p: value, reading: READINGS[test.kind] ?? `${test.kind} reading`, ...beside[test.kind], conclusion: { significant: rejects, borderline: false } };
     }
+    case 'panelShape':
+      return { units: 545, rowsPerUnit: [8, 8, 8], noUnit: { count: 0, rows: [] }, periods: { count: 8, balanced: true, repeats: { count: 0, rows: [] }, noTime: { count: 0, rows: [] } } };
+    case 'fixedEffectsTerms':
+      if (noTerms) throw new Error('The engine stopped.');
+      return { neverChange: ['educ', 'black'].filter((t) => (payload.spec as ModelSpec).regressors.includes(t)), collinear: [] };
     case 'diagnose':
       if (checking) await checking;
       if (diagnoseRefusal) throw new (await import('@ceteris/engine-bridge')).EngineError(diagnoseRefusal);
@@ -192,6 +208,10 @@ let Check: typeof import('./Check').Check;
 let ui: { TipProvider: typeof import('../../../ui/buttons').TipProvider; PlaceContext: typeof import('../../../ui/place').PlaceContext };
 
 beforeEach(async () => {
+  columns = WAGE1;
+  asked = [];
+  rowsPerUnit = [8, 8, 8];
+  noTerms = false;
   p = {};
   refused = {};
   diagnoseRefusal = null;
@@ -1735,7 +1755,7 @@ describe('Check', () => {
       expect(written?.threads[0]?.cards.find((c) => c.card === 'mlr4-bad')?.answers.debatable).toEqual([{ column: 'tenure' }]);
     });
     const { debatableControls } = await import('./index');
-    expect(debatableControls(written?.threads[0]?.cards ?? [])).toEqual([{ column: 'tenure' }]);
+    expect(debatableControls(written?.threads[0]?.cards ?? [], 'ols')).toEqual([{ column: 'tenure' }]);
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark tenure as debatable' }).getAttribute('aria-pressed')).toBe('true');
   });
 
@@ -1758,5 +1778,225 @@ describe('Check', () => {
       expect(written?.threads[0]?.cards.find((c) => c.card === 'mlr2')?.answers.groups).toBeNull();
     });
     expect(screen.getByRole('dialog').textContent).not.toContain('cluster-robust SEs by firm');
+  });
+});
+
+describe('a panel model’s cards (P2-7, P2-9)', () => {
+  const BOTH = { terms: ['union', 'married'], textbook: { statistic: 28.12, df: 3, p: 0.000003 } };
+  /** WAGEPAN's shape, estimated by kind on union (or educ), married and what else is named. */
+  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster' } = {}): Promise<string> {
+    columns = [
+      ...['nr', 'year', 'lwage', 'educ', 'married', 'union', 'black'].map((name) => ({ name, kind: 'numeric' })),
+      ...[1981, 1982].map((year) => ({ name: `d${String(year - 1900)}`, kind: 'binary', recipe: { kind: 'dummies', inputs: ['year'], params: { values: [year] } } })),
+    ];
+    focus = regressors[0] ?? 'union';
+    n = 4360;
+    zeroOne = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    await store.actions.estimate(threadId, draftOf(spec));
+    return threadId;
+  }
+  const rowsOf = () => [...document.querySelectorAll('.check-item')].map((b) => [b.querySelector('.check-name')?.childNodes[0]?.textContent, b.querySelector('[role=img]')?.getAttribute('aria-label'), b.querySelector('.check-found')?.textContent]);
+  const openRow = async (name: RegExp) => {
+    await userEvent.setup().click(screen.getByRole('button', { name }));
+    return screen.findByRole('dialog');
+  };
+
+  test('fixed effects shows its own cards in their groups, runs only their tests, and none of the MLR ones', async () => {
+    hausman = BOTH;
+    p = { hausman: { p: 0.000002, rejects: true } };
+    show(await panel('fe'));
+    await waitFor(() => {
+      expect(rowsOf()).toEqual([
+        ['FE.1 Linear, with a unit effect', "Can't be tested", 'No test for these estimators'],
+        ['FE.3 Variation over time', 'Looks fine', 'No exact combination · highest VIF 14.21'],
+        ['Fixed or random effects', 'Looks fine', 'Consistent with fixed effects'],
+        ['FE.2 Random sampling', "Can't be tested", 'No rows lost to missing values'],
+        ['FE.4 Strict exogeneity', "Can't be tested", '0 of 5 reasoned'],
+        ['FE.5 Homoskedasticity', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
+        ['FE.6 No serial correlation', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
+        ['FE.7 Normality', 'Looks fine', 'Jarque-Bera p = 0.500'],
+      ]);
+    });
+    expect(asked).toEqual([{ kind: 'hausman', time: 'year' }, { kind: 'jarqueBera' }]);
+    expect(page()).not.toMatch(/MLR\.|RESET|Influential/);
+    expect(screen.getByRole('list', { name: 'Assumption statuses' }).textContent).toContain('Handled by the SEs');
+    for (const secret of secrets) expect(page()).not.toContain(secret);
+  });
+
+  test('random effects has RE.3 to RE.5, no normality card, and a rejection reads violated with both tests and the way to Model', async () => {
+    hausman = BOTH;
+    p = { hausman: { p: 0.000002, rejects: true } };
+    show(await panel('re', { regressors: ['union', 'married', 'educ', 'd81', 'd82'] }));
+    await waitFor(() => {
+      expect(rowsOf().map(([name]) => name)).toEqual(['FE.1 Linear, with a unit effect', 'RE.3 No perfect collinearity', 'Fixed or random effects', 'FE.2 Random sampling', 'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors', 'RE.5 Homoskedasticity', 'FE.6 No serial correlation']);
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', 'Violated', 'Rejects: the estimates differ']);
+    });
+    const card = await openRow(/Fixed or random effects/);
+    await waitFor(() => {
+      expect(card.textContent).toContain('Compares union and married. Leaves out educ, which never changes within nr, and the period dummies, which are the same for every nr in a year.');
+    });
+    expect(card.textContent).toContain('The robust test rejects: the fixed and random effects estimates differ. Evidence that what is fixed about each nr is related to a regressor, which random effects rules out.');
+    expect([...card.querySelectorAll('tbody tr')].map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent))).toEqual([
+      ['Robustsets the status', 'nothing about how errors move within nr', 'F(3, 544) = 9.96', '< 0.001'],
+      ['Textbook Hausman', 'no heteroskedasticity, no serial correlation', 'χ²(3) = 28.12', '< 0.001'],
+    ]);
+    expect(card.textContent).toContain('Choose the estimator by reasoning (RE.4), not by this test');
+    expect(card.textContent).toContain('If it fails · random effects estimates are biased');
+    expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+  });
+
+  test('on fixed effects no rejection leaves the choice to the user, and the card says nothing of failing', async () => {
+    hausman = { terms: ['union', 'married'], textbook: { unavailable: 'Not positive definite.' } };
+    show(await panel('fe'));
+    await waitFor(() => {
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', 'Looks fine', 'No evidence that they differ']);
+    });
+    const card = await openRow(/Fixed or random effects/);
+    expect(card.textContent).toContain('No evidence that they differ. Random effects would be more precise; the choice is yours.');
+    expect(card.textContent).toContain('Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite');
+    expect(card.textContent).not.toContain('If it fails');
+    expect(within(card).queryByRole('button', { name: 'Fix in Model' })).toBeNull();
+  });
+
+  test('a variable of interest that never changes within the unit: the card opens with what the test can’t say', async () => {
+    hausman = { ...BOTH, terms: ['married'] };
+    p = { hausman: { p: 0.000002, rejects: true } };
+    show(await panel('re', { regressors: ['educ', 'married'] }));
+    await waitFor(() => {
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', 'Violated', 'Can’t speak for educ; rejects for the rest']);
+    });
+    const card = await openRow(/Fixed or random effects/);
+    expect(card.textContent).toContain('This test can’t speak for educ, your variable of interest: it never changes within nr, so fixed effects has no estimate of it to compare.');
+    expect(card.textContent).toContain('For the other regressors, the robust test rejects: the two estimates differ.');
+  });
+
+  test('the card says it can’t speak for the variable of interest though the reason hasn’t come, and names what it left out', async () => {
+    hausman = { ...BOTH, terms: ['married'] };
+    p = { hausman: { p: 0.000002, rejects: true } };
+    noTerms = true;
+    show(await panel('re', { regressors: ['educ', 'married'] }));
+    await waitFor(() => {
+      expect(rowsOf()[2]?.[2]).toBe('Can’t speak for educ; rejects for the rest');
+    });
+    const card = await openRow(/Fixed or random effects/);
+    expect(card.textContent).toContain('This test can’t speak for educ, your variable of interest, which its comparison leaves out.');
+    expect(card.textContent).toContain('Compares married. Leaves out educ.');
+  });
+
+  test('nothing to compare can’t be tested, says why, and isn’t left open at the lock', async () => {
+    refused = { hausman: { kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.' } };
+    show(await panel('re'));
+    await waitFor(() => {
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'Nothing to compare']);
+    });
+    const card = await openRow(/Fixed or random effects/);
+    expect(card.textContent).toContain('Nothing to compare. The model has no regressor that changes within nr.');
+    await userEvent.setup().keyboard('{Escape}');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect([...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
+      'FE.1 Linear, with a unit effect · no reasoning yet',
+      'FE.2 Random sampling · no reasoning yet',
+      'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors · 0 of 6 reasoned',
+    ]);
+  });
+
+  test('FE.3 isn’t checked until its VIFs have answered', async () => {
+    hausman = BOTH;
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const threadId = await panel('fe');
+    checking = promise;
+    show(threadId);
+    await waitFor(() => {
+      expect(rowsOf()[5]?.[1]).toBe('Handled by the SEs');
+    });
+    expect(rowsOf()[1]?.slice(0, 2)).toEqual(['FE.3 Variation over time', 'Not checked']);
+    resolve(undefined);
+    await waitFor(() => {
+      expect(rowsOf()[1]?.[1]).toBe('Looks fine');
+    });
+  });
+
+  test('a pooled model whose SEs follow the panel’s unit says its data changed once another unit is declared', async () => {
+    show(await panel('ols'));
+    await screen.findByRole('button', { name: /MLR\.4/ });
+    expect(screen.queryByText(/changed since Run/)).toBeNull();
+    await act(() => store.actions.setPanel(hash, { unit: 'black', time: 'year' }));
+    expect(screen.getByText('Data changed since Run 2. Showing Run 2.')).toBeTruthy();
+  });
+
+  test('the notes beside a random effects model’s cards are of random effects and of its SEs', async () => {
+    hausman = BOTH;
+    await store.actions.setSettings({ explanations: 'detailed' });
+    show(await panel('re', { se: 'classical' }));
+    const card = await openRow(/RE\.4/);
+    expect(card.textContent).toContain('Random effects doesn’t hold constant what is fixed about it');
+    await userEvent.setup().keyboard('{ArrowDown}');
+    await waitFor(() => {
+      expect(card.textContent).toContain('RE.5');
+    });
+    expect(card.textContent).toContain('Classical SEs need it, and this model uses them.');
+  });
+
+  test('with classical SEs FE.5 and FE.6 aren’t checked and point to Model', async () => {
+    hausman = BOTH;
+    show(await panel('fe', { se: 'classical' }));
+    await waitFor(() => {
+      expect(rowsOf().slice(5, 7)).toEqual([
+        ['FE.5 Homoskedasticity', 'Not checked', 'Classical SEs assume it'],
+        ['FE.6 No serial correlation', 'Not checked', 'Classical SEs assume it'],
+      ]);
+    });
+    const card = await openRow(/FE\.6/);
+    expect(card.textContent).toContain('Not checked: classical SEs assume it.');
+    expect(within(card).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
+  });
+
+  test('FE.4’s five questions are saved apart from MLR.4’s, and each is marked on its own', async () => {
+    hausman = BOTH;
+    show(await panel('fe'));
+    const card = await openRow(/FE\.4/);
+    const user = userEvent.setup();
+    expect(within(card).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Omitted variables', 'Measurement error', 'Bad controls', 'Feedback', 'Lagged outcome']);
+    await user.click(within(card).getByRole('tab', { name: 'Feedback' }));
+    await user.click(within(within(card).getByRole('radiogroup', { name: 'Could a shock to lwage change union, or another regressor, in a later period?' })).getByRole('radio', { name: 'Yes' }));
+    expect(card.textContent).toContain('Feedback from lwage: the estimate is biased');
+    await user.click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.cards).toEqual([{ card: 'fe4-feedback', status: 'reasoned', answers: { answer: 'yes' } }]);
+    });
+    expect(rowsOf()[4]?.[2]).toBe('1 of 5 reasoned');
+  });
+
+  test('FE.2 asks why units are missing periods only on an unbalanced panel, and the unit answers the grouping question', async () => {
+    hausman = BOTH;
+    const first = show(await panel('fe'));
+    let card = await openRow(/FE\.2/);
+    expect(card.textContent).toContain('Yes, by nr, the panel’s unit');
+    expect(card.textContent).not.toContain('missing periods');
+    first.unmount();
+    rowsPerUnit = [2, 7.5, 8];
+    show(await panel('fe'));
+    card = await openRow(/FE\.2/);
+    await userEvent.setup().click(within(within(card).getByRole('radiogroup', { name: 'Are units missing periods for a reason related to lwage?' })).getByRole('radio', { name: 'Yes' }));
+    expect(card.textContent).toContain('Units that leave for a reason related to lwage select the sample on it: the estimate is likely biased.');
+    for (const [question, answer] of [['Was the sample cut on anything?', 'Not cut'], ['Could rows be missing for a reason?', 'No']] as const)
+      await userEvent.setup().click(within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: answer }));
+    expect(card.textContent).toContain('Not cut, as you answered.');
+    expect(card.textContent).not.toContain('no selection on the outcome to worry about');
+  });
+
+  test('pooled OLS on a panel keeps the MLR cards and their tests, with MLR.2 answered by the unit', async () => {
+    show(await panel('ols'));
+    await waitFor(() => {
+      expect(rowsOf().map(([name]) => String(name).slice(0, 5))).toEqual(['MLR.1', 'MLR.3', 'MLR.2', 'MLR.4', 'MLR.5', 'MLR.6', 'Influ']);
+    });
+    expect(screen.getByRole('list', { name: 'Assumption statuses' }).textContent).not.toContain('Handled');
+    const card = await openRow(/MLR\.2/);
+    expect(card.textContent).toContain('Yes, by nr, the panel’s unit');
+    expect(card.textContent).toContain('This model already uses cluster-robust SEs by nr.');
   });
 });

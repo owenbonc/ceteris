@@ -71,6 +71,15 @@ describe('Help', () => {
     expect(text).toMatch(/cluster-robust/i);
     expect(text).toMatch(/group/);
     expect(text).toMatch(/MLR\.2/);
+    expect(text).toMatch(/panel every model starts with SEs clustered by the unit/);
+    expect(text).toMatch(/under about 40/);
+  });
+
+  test('P2-27: what fixed effects can’t estimate, and why no test chooses the estimator, each have an entry', () => {
+    const text = (id: string) => Object.values(WHY.find((entry) => entry.id === id) ?? {}).join(' ');
+    expect(text('within')).toMatch(/never changes within a unit/);
+    expect(text('estimator')).toMatch(/no test changes your choice/);
+    expect(text('estimator')).toMatch(/before the lock as a statistic, its degrees of freedom and its p value/);
   });
 
   test('the keyboard list names Search’s key, moving a sidebar section and opening a menu from the keyboard', () => {
