@@ -580,11 +580,16 @@ describe('Robustness', () => {
 
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
     const { threadId } = await locked();
-    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementationOnce(() => new Promise(() => undefined));
+    const { promise, resolve } = Promise.withResolvers<null>();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockReturnValueOnce(promise);
     showRobustness(threadId);
     await waitFor(() => { expect(asked).toHaveBeenCalledOnce(); });
     await reopen(kit.store.actions.closeProject());
     await filled(threadId, 5);
+    // Answered at last, the old filling goes no further: the five rows of the reopened project were asked for once.
+    resolve(null);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(6);
   });
 
   test('a picked run still being added when the project closes neither reads as refused nor keeps the reopened step waiting', async () => {

@@ -520,8 +520,8 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** What a failed quit said it would leave behind: this state of the project, unsaved or only not in its file. Asked again, a quit leaves that and no more. */
-let warned: { project: Project; unsaved: boolean } | null = null;
+/** The project as it was when a failed quit said what quitting again would leave behind; null once a save goes through. */
+let warned: Project | null = null;
 
 const lostWarning = (lost: number) => {
   const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
@@ -601,8 +601,8 @@ async function quit(): Promise<void> {
       await close();
     } catch (error) {
       const { project } = current();
-      if (warned?.project !== project || (unwritten && !warned.unsaved)) {
-        warned = { project, unsaved: unwritten };
+      if (warned !== project) {
+        warned = project;
         actions.fail(unclosed(error));
         return;
       }

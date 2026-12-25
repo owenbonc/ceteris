@@ -2026,20 +2026,50 @@ describe('quitting', () => {
       expect(await quits()).toBe(true);
     });
 
-    it.each(['a change', 'nothing new'])('says again why the file can’t be written once a save of %s has gone through since', async (saved) => {
-      await ready();
-      if (saved === 'nothing new') {
+    it.each(['a change', 'what it said was unsaved'])('says again why the file can’t be written once a save of %s has gone through since', async (saved) => {
+      const threadId = await ready();
+      const edited = () => store.actions.editEstimand(threadId, { unit: 'worker' });
+      if (saved !== 'a change') {
         main.writesFail(new Error('disk full'));
-        await expect(store.actions.renameProject('Renamed')).rejects.toThrow('disk full');
+        await expect(edited()).rejects.toThrow('disk full');
       }
       main.closeFails(full);
       expect(await quits()).toBe(false);
       main.writesFail(null);
-      await store.actions.renameProject('Renamed');
+      await edited();
       store.actions.dismissFailure();
       expect(await quits()).toBe(false);
       expect(store.useFailure()).toContain('Ceteris keeps your work');
       expect(await quits()).toBe(true);
+    });
+
+    it('says the work is kept when the quit itself saved what an autosave couldn’t, and only the file can’t be written', async () => {
+      await ready();
+      main.writesFail(new Error('disk full'));
+      await expect(store.actions.renameProject('Unsaved')).rejects.toThrow('disk full');
+      main.writesFail(null);
+      main.closeFails(full);
+      expect(await quits()).toBe(false);
+      expect(store.useFailure()).toBe('Ceteris couldn’t write returns.ctrs: the disk is full. Quit again to leave it: Ceteris keeps your work and offers it back when it next opens.');
+      expect([...main.copies.values()][0]?.project.name).toBe('Unsaved');
+    });
+
+    it('has nothing left to say 20 seconds after a quit that failed, and the next one closes the project again', async () => {
+      await ready();
+      vi.useFakeTimers();
+      try {
+        main.closeFails(full);
+        main.emit('app:closeRequested');
+        await vi.advanceTimersByTimeAsync(0);
+        store.actions.dismissFailure();
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(store.useFailure()).toBeNull();
+        main.emit('app:closeRequested');
+        await vi.advanceTimersByTimeAsync(0);
+        expect(main.sent('project:close')).toHaveLength(2);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it('answers a quit pressed twice at once with one warning, and quits only when asked after it', async () => {
@@ -2267,6 +2297,14 @@ describe('saving after an autosave failed (5.11)', () => {
     expect(main.calls().slice(before).map((c) => c.channel)).toEqual(['project:write']);
     expect(main.files.get(file)?.project.name).toBe(question);
     expect(session().project.name).toBe('Unsaved');
+  });
+
+  it('Save writes the file from the working copy as it is when every autosave went through, whatever the disk does to another', async () => {
+    await ready();
+    await store.actions.renameProject('Saved');
+    main.writesFail(new Error('disk full'));
+    await store.actions.saveProject(false);
+    expect(main.files.get(session().path ?? '')?.project.name).toBe('Saved');
   });
 
   it('a change whose autosave failed says it isn’t saved, and one the log couldn’t take that it wasn’t made', async () => {

@@ -218,28 +218,11 @@ export function Start({ groupId }: { groupId: string | null }) {
 
 /** The question-first track (4.1): the question is saved as the first estimand, and the project asks for its data. */
 export function PickDataset({ thread }: { thread: Thread }) {
-  const saved = thread.estimand.text;
-  // Kept as the Estimand page keeps its question, so one whose save failed outlives this screen.
-  const [typed, setTyped, clearTyped] = useDraft<string | null>(usePlaceKey(), 'question', null);
-  const text = typed ?? saved;
-  const latest = useRef(typed);
-  latest.current = typed;
-  const [editing, setEditing] = useState(typed !== null);
+  const [editing, setEditing] = useState(false);
   const edit = useRef<HTMLButtonElement>(null);
   const stopEditing = () => {
     flushSync(() => { setEditing(false); });
     edit.current?.focus();
-  };
-  const save = async () => {
-    stopEditing();
-    try {
-      await actions.editEstimand(thread.id, { text: text.trim() });
-      // Typed since the save began, it is the next edit.
-      if (latest.current === typed) clearTyped();
-    } catch (failure) {
-      setEditing(true);
-      actions.fail(failure);
-    }
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -266,23 +249,19 @@ export function PickDataset({ thread }: { thread: Thread }) {
           <input
             className="field-input start-edit"
             data-editing
-            value={text}
+            defaultValue={thread.estimand.text}
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus
-            onChange={(event) => { setTyped(event.target.value); }}
             onKeyDown={(event) => {
               if (event.key === 'Escape' || event.key === 'Enter') event.preventDefault();
-              if (event.key === 'Escape') {
-                clearTyped();
+              if (event.key === 'Escape') stopEditing();
+              if (event.key === 'Enter' && event.currentTarget.value.trim()) {
+                const text = event.currentTarget.value.trim();
                 stopEditing();
+                attempt(actions.editEstimand(thread.id, { text }));
               }
-              if (event.key === 'Enter' && text.trim()) void save();
             }}
-            onBlur={() => {
-              if (text !== saved) return;
-              clearTyped();
-              setEditing(false);
-            }}
+            onBlur={() => { setEditing(false); }}
           />
         ) : (
           <div className="asked">
