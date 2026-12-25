@@ -902,7 +902,8 @@ dl.rule dd {
   min-width: max(var(--anchor-width), 160px);
 }
 /* A list of names wraps them, so no two read alike and it never scrolls sideways. */
-.select-menu .menu-text {
+.select-menu .menu-text,
+.menu-hint {
   overflow-wrap: anywhere;
 }
 /* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */

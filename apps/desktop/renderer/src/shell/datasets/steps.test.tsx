@@ -1078,7 +1078,7 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
   test('counts the rows that repeat a unit and period under their names now, says nothing of balance, and opens them in Clean', async () => {
     const user = userEvent.setup();
     said.shape = { ...balanced, noUnit: { count: 1, rows: [4] }, periods: { ...balanced.periods, balanced: false, repeats: { count: 12, rows: [0] }, noTime: { count: 3, rows: [1] } } };
-    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [0], handled: false }], repeats: { count: 12, rows: [0, 1], handled: false } };
+    said.health = { ...healthy, missing: [{ column: 'educ', count: 1, rows: [0], handled: false }], repeats: { count: 12, rows: [0, 3738], handled: false } };
     wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
     show(<Data dataset={hash} />);
     expect(await screen.findByText('545 units · 8 periods')).toBeTruthy();
@@ -1099,6 +1099,8 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(finding.textContent).toContain('12 rows repeat an nr and year · one row expected for each');
     expect(finding.getAttribute('aria-current')).toBe('true');
     expect(finding.closest('li')?.querySelectorAll('button')).toHaveLength(1);
+    // Rows from as far down as row 3,739 leave the row numbers room for that one.
+    expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('72px');
   });
 
   test('Summary says which columns never change within the unit, never of the unit itself', async () => {

@@ -116,9 +116,11 @@
 .term.term-refused > .icon {
   color: var(--amber);
 }
+.eq .chip.term,
 .eq-group {
   gap: 0.33em;
 }
+.eq .chip.term > .icon,
 .eq-group > .icon {
   width: 0.83em;
   height: 0.83em;

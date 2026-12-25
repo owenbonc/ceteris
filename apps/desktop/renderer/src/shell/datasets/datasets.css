@@ -36,9 +36,13 @@
 }
 
 /* ---------- Data ---------- */
+/* What a panel needs saying takes its own room above the table, and the step scrolls when that is more than fits. */
 .ds-vars {
   flex: 1.35 1 0;
-  min-height: 260px;
+  min-height: min-content;
+}
+.ds-vars > .ds-scroll {
+  flex: 1 0 94px;
 }
 .ds-preview {
   flex: 1 1 0;
@@ -93,6 +97,11 @@
 }
 .ds-rowsline > b {
   font-weight: 600;
+}
+.ds-rowsnote > span {
+  flex: 1 1 320px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .ds-rowsnote > .icon {
   flex: none;
