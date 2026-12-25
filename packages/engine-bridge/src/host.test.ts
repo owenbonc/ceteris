@@ -828,6 +828,44 @@ describe('the engine in Pyodide', () => {
     expect(Math.abs((coefs.find((c) => c.term === 'first')?.estimate ?? NaN) - 1.0001777598617683)).toBeLessThan(1e-9);
     const reset = await engineClient.request('runTest', { ...asked, test: { kind: 'reset' } });
     expect(Math.abs(reset.statistic - 0.4380430687594568)).toBeLessThan(1e-9);
+    const pagan = await engineClient.request('runTest', { ...asked, test: { kind: 'breuschPagan' } });
+    expect(Math.abs(pagan.statistic - 0.33605951878321183)).toBeLessThan(1e-9);
+    const white = await engineClient.request('runTest', { ...asked, test: { kind: 'white' } });
+    expect(Math.abs(white.statistic - 0.33718476148989157)).toBeLessThan(1e-9);
+  });
+
+  it('gives the same fit in any units, though the squares of the numbers leave the range of a double', async () => {
+    const engineClient = client(noRestore);
+    let state = 11;
+    const draw = () => {
+      state = (state * 48271) % 2147483647;
+      return ((state % 2049) - 1024) / 256;
+    };
+    const rows = Array.from({ length: 60 }, () => {
+      const [x, noise] = [draw(), draw()];
+      return [x + noise, x] as const;
+    });
+    // Powers of two change no digit of a double.
+    const fitted = async (outcome: number, regressor: number) => {
+      const lines = rows.map(([y, x]) => `${String(y * 2 ** outcome)},${String(x * 2 ** regressor)}`);
+      const bytes = new TextEncoder().encode(['y,x', ...lines].join('\n'));
+      const meta = await engineClient.request('loadDataset', { name: 'units.csv', format: 'csv', bytes });
+      const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+      const spec = { outcome: 'y', regressors: ['x'], se: 'HC1' as const };
+      const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
+      const { r2, coefs } = await engineClient.request('estimate', { ...asked, focus: 'x', recipes: {} });
+      const slope = coefs.find((c) => c.term === 'x');
+      const white = await engineClient.request('runTest', { ...asked, test: { kind: 'white' } });
+      return [r2, slope && 't' in slope ? slope.t : NaN, (slope?.estimate ?? NaN) * 2 ** (regressor - outcome), white.statistic];
+    };
+    const kept = await fitted(0, 0);
+    expect(kept.every(Number.isFinite)).toBe(true);
+    for (const [outcome, regressor] of [[-530, 0], [0, 530], [-990, -990], [990, 990]] as const) {
+      const found = await fitted(outcome, regressor);
+      found.forEach((value, i) => {
+        expect(Math.abs(value / (kept[i] ?? NaN) - 1)).toBeLessThan(1e-12);
+      });
+    }
   });
 
   describe('a recorded test the data can’t give under the small-sample rule (section 8, rule 10)', () => {

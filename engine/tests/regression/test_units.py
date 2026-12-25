@@ -156,6 +156,30 @@ def test_in_any_decimal_units_every_statistic_is_the_exact_one(script, name, y, 
                 assert float((Fraction(coef["estimate"]) - estimated) ** 2 / variance) ** 0.5 < TOLERANCE
 
 
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_r_squared_is_the_exact_one_where_the_outcomes_squares_lose_their_last_digits(script, name):
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=40)
+    y = x + rng.normal(size=40)
+    for power in range(-158, -150):
+        design = Design("small", y * 10.0**power, x[:, None], np.arange(40) // 4, np.eye(1, 2, k=1), np.zeros(1), 1.0)
+        found, exact = answers(name, script, design, "classical")[0], float(Exact(design).r2())
+        assert found["r2"] == pytest.approx(exact, rel=1e-12), power
+
+
+def test_regressors_whose_squares_pass_a_doubles_range_are_never_called_collinear():
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=(40, 2))
+    model, said = spec(["x0", "x1"], "HC1"), {}
+    for power in (-300, -160, 0, 154, 160, 300):
+        frame = pd.DataFrame(x * 10.0**power, columns=["x0", "x1"]).assign(y=x.sum(axis=1) + rng.normal(size=40))
+        try:
+            estimate(frame, model, focus="x0", small_sample=False, recipes=[], columns={})
+        except EngineError as refused:
+            said[power] = refused.message
+    assert said == {}
+
+
 @pytest.mark.filterwarnings("ignore::RuntimeWarning")
 @pytest.mark.parametrize("name", ["engine", "script"])
 @pytest.mark.parametrize(("y", "x"), [(996, -996), (-996, 996)])
