@@ -148,8 +148,9 @@ export const modelSpec = z
     z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
   ])
   .refine(
-    (s) => !('unit' in s.estimator) || s.se === 'classical' || (s.se === 'cluster' && s.clusterBy === s.estimator.unit),
-    'fixed and random effects take classical SEs or SEs clustered by their unit',
+    // The engine refuses a clusterBy that changes within the unit, which only the data can show.
+    (s) => !('unit' in s.estimator) || s.se === 'classical' || s.se === 'cluster',
+    'fixed and random effects take classical or clustered SEs',
   )
   .refine((s) => s.estimator.kind !== '2sls' || ['classical', 'HC1', 'cluster'].includes(s.se), '2SLS takes classical, HC1 or clustered SEs')
   // An instrument that can't be one is the engine's to refuse, with the reason the user reads (P2.3).

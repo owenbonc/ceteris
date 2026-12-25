@@ -10,7 +10,7 @@ from io import BytesIO
 import numpy as np
 import pandas as pd
 import pytest
-from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, unbalanced
+from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, unbalanced
 from stata import Stata, StataError
 from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, synthetic
 from test_io import XLS, xlsx
@@ -286,7 +286,7 @@ NO_HAUSMAN = {
     "nothing to compare": "nothing to compare",
     "need more units than that": "they need more units",
     "Random effects needs more units than coefficients": "they need more units",
-    "Only the rows of": "the rows of one unit alone",
+    "vary in too few of the clusters": "the rows of one unit alone",
 }
 
 
@@ -759,9 +759,10 @@ AMONG_TEXT = [5, "5", -7.25, 1 / 3, 0.1 + 0.2, 123456.789, 1e15, 3e17, 0.0001234
 
 def test_an_excel_files_numbers_among_text_are_the_texts_the_app_makes_of_them(tmp_path):
     rng = np.random.default_rng(2)
-    rows = [["wage", "code", "sales"]]
+    rows = [["wage", "code", "sales", "town"]]
     rows += [
-        [float(rng.normal(10, 2)), AMONG_TEXT[i % 11], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9] for i in range(110)
+        [float(rng.normal(10, 2)), AMONG_TEXT[i % 11], "n/a" if i % 9 == 0 else 100 + i / 7 + 1e-9, AMONG_TEXT[i // 11]]
+        for i in range(110)
     ]
     f = Fixture(tmp_path)
     data = f.dataset("mixed.xlsx", "xlsx", xlsx(rows))
@@ -775,14 +776,14 @@ def test_an_excel_files_numbers_among_text_are_the_texts_the_app_makes_of_them(t
         "estimator": {"kind": "ols"},
         "regressors": ["five", "third", "long", "sales"],
         "se": "cluster",
-        "clusterBy": "code",
+        "clusterBy": "town",
     }
     thread = f.thread(data, {"term": "d", "dummy": "five"}, small_sample=False)
     f.run(thread, "five", spec, clean=clean, terms=terms)
     script, stata = check(f)
     lines = commands(script)
     assert 'import excel using `"`macval(file)\'"\', cellrange(A2) allstring("%24.16e") clear' in lines
-    assert "rename (A B C) (wage code sales)" in lines
+    assert "rename (A B C D) (wage code sales town)" in lines
     assert stata.data.sales[1] == 100 + 1 / 7 + 1e-9
     app = read_file(xlsx(rows), "xlsx").frame.code
     assert stata.frames["dataset_1"].data.code.tolist() == app.fillna("").tolist()
@@ -2382,13 +2383,25 @@ def test_no_hausman_test_where_the_app_gives_none(tmp_path):
     for name, frame, regressors, why in (
         ("few", few, names, "need more units than that"),
         ("fewer", few[few.nr < 4], names, "Random effects needs more units than coefficients"),
-        ("lone", lone, ["x", "once"], "Only the rows of"),
+        ("lone", lone, ["x", "once"], "vary in too few of the clusters"),
     ):
         # The app has no random effects run where it needs more units.
         for kind in ("fe",) if name == "fewer" else ("fe", "re"):
             f = hausman_run(tmp_path / (name + kind), frame, regressors, kind=kind, se="classical")
             assert why in f.expected["run-0"]["tests"][0]["unavailable"], name
             check(f)
+
+
+def test_a_panel_model_clustered_above_its_unit_is_left_out_and_the_next_run_is_written(tmp_path, wooldridge_data):
+    frame = regions(wooldridge_data("wagepan"))
+    f = Fixture(tmp_path)
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    above = panel_spec("fe", WITHIN) | {"clusterBy": "region"}
+    panel_runs(f, data, [above, panel_spec("fe", WITHIN)])
+    script = export_stata(f.project)
+    assert script.count("isn't in the do-file") == 1
+    assert "* This run isn't in the do-file: its SEs are clustered by region, above nr." in script
+    assert script.count("fe vce(cluster ceteris_unit)") == 1
 
 
 def test_a_regressor_xtreg_leaves_out_stops_the_file(tmp_path):

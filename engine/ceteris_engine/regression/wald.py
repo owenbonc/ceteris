@@ -1,9 +1,11 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the constants
-below."""
+rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, pairwise, fsum, gcd, lcm, sumprod,
+solve_triangular and the constants below."""
 
+from collections.abc import Callable
 from fractions import Fraction
+from itertools import pairwise
 from math import fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
@@ -31,6 +33,8 @@ CELLS = 100
 # And with at most this many terms that take a value other than 0 and 1, whose digits are what costs: beside dummies,
 # 100 rows take up to 3 s with 30 of them and 8 with 40.
 TERMS = 25
+# A row or a cluster whose share of a direction of the model is this close to 1 alone identifies it.
+ALONE = 1 - 1e-8
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -68,7 +72,7 @@ class Ols(NamedTuple):
     """Least squares of y on x under one SE type. _replace(se=, groups=) reads the same fit under another."""
 
     se: str
-    groups: np.ndarray | None  # each row's cluster, numbered from 0, under cluster SEs; a panel model's unit, always
+    groups: np.ndarray | None  # each row's cluster, numbered from 0, under cluster SEs, or a panel model's unit
     x: np.ndarray
     basis: np.ndarray
     triangle: np.ndarray
@@ -81,12 +85,18 @@ class Ols(NamedTuple):
     residuals: np.ndarray
     leverage: np.ndarray
     estimator: str = "ols"  # or "fe" or "re", whose y and x are panel_ols's transform of the data
+    absorbed: int = 0  # fixed effects' unit effects
 
     @property
     def left(self) -> int:
         """The error variance's degrees of freedom: rows less coefficients, fixed effects' unit effects included."""
         n, k = self.x.shape
-        return n - k - (int(self.groups.max()) + 1 if self.estimator == "fe" else 0)
+        return n - k - self.absorbed
+
+    @property
+    def variance(self) -> float:
+        """The error variance."""
+        return float(self.residuals @ self.residuals / self.left)
 
     @property
     def df(self) -> int:
@@ -102,7 +112,7 @@ class Ols(NamedTuple):
     def exact(self) -> np.ndarray:
         """Whether the model fits each row exactly (leverage 1, within rounding): one row alone then decides a term, and
         HC2 and HC3 have no residual to scale up."""
-        return self.leverage >= 1 - 1e-8
+        return self.leverage >= ALONE
 
     @property
     def rounding(self) -> float:
@@ -171,12 +181,16 @@ def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray
     return np.vstack([np.array([[sumprod(row, column) for column in columns] for row in block]) for block in blocks])
 
 
-def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray]:
+def corrected(
+    fit: Ols, y: np.ndarray, smallest: float, lost: Callable[[], np.ndarray] | None = None
+) -> tuple[Ols, np.ndarray]:
     """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
-    numbers rest on. And fit's own basis, but for that, as the new one @ turn."""
+    numbers rest on. And fit's own basis, but for that, as the new one @ turn. lost: what rounding took out of fit.x
+    itself when it was made."""
     if fit.rounding < CORRECT * smallest:
         return fit, np.eye(len(fit.triangle))
-    columns = fit.basis + solve_triangular(fit.triangle, missed(fit.x, fit.basis, fit.triangle).T, trans="T").T
+    off = missed(fit.x, fit.basis, fit.triangle) + (0 if lost is None else lost())
+    columns = fit.basis + solve_triangular(fit.triangle, off.T, trans="T").T
     basis, turn = in_blocks(columns)
     # On these columns, which span the regressors: near copies among those would bring the rounding back.
     effects, residuals = refined(y - fit.level * fit.x[:, 0], basis, columns, turn)
@@ -190,11 +204,11 @@ def corrected(fit: Ols, y: np.ndarray, smallest: float) -> tuple[Ols, np.ndarray
     ), turn
 
 
-def settled(fit: Ols, y: np.ndarray) -> Ols:
-    """fit of y with the rounding that would show in its numbers taken out."""
+def settled(fit: Ols, y: np.ndarray, lost: Callable[[], np.ndarray] | None = None) -> Ols:
+    """fit of y with the rounding that would show in its numbers taken out, as corrected does."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return corrected(fit, y, least * np.linalg.norm(fit.residuals))[0]
+    return corrected(fit, y, least * np.linalg.norm(fit.residuals), lost)[0]
 
 
 def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray | float = 0):
@@ -210,6 +224,40 @@ def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, level
     return changes - averages(changes) + keep[:, None] * averages(columns - levels)
 
 
+def unit_averages(columns: np.ndarray, units: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Each unit's average of each column, a row a unit, and what rounding took out of it."""
+    counts = np.bincount(units)
+    parts = [slice(*ends) for ends in pairwise([0, *np.cumsum(counts).tolist()])]
+    given, lost = np.empty((2, len(counts), columns.shape[1]))
+    for j, column in enumerate(columns[np.argsort(units, kind="stable")].T.tolist()):
+        for i, part in enumerate(parts):
+            values = column[part]
+            given[i, j] = average = fsum(values) / len(values)
+            lost[i, j] = fsum([*values, *[-average] * len(values)]) / len(values)
+    return given, lost
+
+
+def lost_within(
+    columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray, within: np.ndarray
+) -> np.ndarray:
+    """What rounding took out of within, which is within_units(columns, units, keep, levels)."""
+    averages, rests = (part[units].T.tolist() for part in unit_averages(columns, units))
+    kept, lost = keep.tolist(), np.empty_like(within)
+    for j, level in enumerate(levels.tolist()):
+        cells = zip(columns[:, j].tolist(), averages[j], rests[j], within[:, j].tolist(), kept, strict=True)
+        lost[:, j] = [
+            sumprod((value, average, rest, average, rest, level, given), (1.0, -1.0, -1.0, k, k, -k, -1.0))
+            for value, average, rest, given, k in cells
+        ]
+    return lost
+
+
+def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:
+    """OLS of y's unit averages on those of x, the constant first, under classical SEs."""
+    (averages, lost), (outcome, _) = unit_averages(x, units), unit_averages(y[:, None], units)
+    return settled(ols(outcome[:, 0], averages, "classical", None), outcome[:, 0], lambda: lost)
+
+
 def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray) -> Ols:
     """Fixed effects, when keep is 0 throughout, or random effects of y on x by units, under classical SEs: least
     squares on what within_units makes of them with keep. x has the constant first under random effects and none under
@@ -222,11 +270,17 @@ def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray)
     level, levels = y.mean(), x.mean(axis=0)
     levels[0] = 0
     y = within_units(y[:, None], units, keep, level)[:, 0]
-    x = within_units(x, units, keep, levels)
+    within = within_units(x, units, keep, levels)
     if fixed:
         # A constant, which no change within a unit is correlated with, stands for the unit effects' average.
-        x[:, 0] = 1
-    fit = settled(ols(y, x, "classical", units), y)
+        within[:, 0] = 1
+
+    def lost() -> np.ndarray:
+        off = lost_within(x, units, keep, levels, within)
+        off[:, 0] = 0  # neither estimator's constant is rounded
+        return off
+
+    fit = settled(ols(y, within, "classical", units), y, lost)
     if not fixed:
         triangle = fit.triangle.copy()
         triangle[0] += triangle[0, 0] * levels
@@ -234,6 +288,7 @@ def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray)
     basis = fit.basis[:, 1:]
     return fit._replace(
         estimator="fe",
+        absorbed=int(units.max()) + 1,
         x=fit.x[:, 1:],
         basis=basis,
         triangle=fit.triangle[1:, 1:],
@@ -358,6 +413,20 @@ def sound(fit: Ols, turned: np.ndarray, smallest: float) -> bool:
     return bool(rounding * carried.max() < 2e-6 * smallest)
 
 
+def decided_by_one(fit: Ols, turned: np.ndarray) -> np.ndarray:
+    """Whether, under clustered SEs, one cluster's rows alone identify some of each effect that turned's columns, of
+    length 1, weigh on the basis. That cluster's scores sum to zero there whatever its error is, so an SE leaves the
+    error out."""
+    found = np.zeros(turned.shape[1], dtype=bool)
+    if fit.se != "cluster":
+        return found
+    # A cluster's share of the whole fit bounds its share of any one direction, so few clusters need the full check.
+    for group in np.flatnonzero(np.bincount(fit.groups, fit.leverage) >= ALONE):
+        _, shares, directions = np.linalg.svd(fit.basis[fit.groups == group], full_matrices=False)
+        found |= ((directions[shares**2 >= ALONE] @ turned) ** 2).sum(axis=0) > 1 - ALONE
+    return found
+
+
 def combined(
     fit: Ols, weights: np.ndarray, values: np.ndarray | None = None
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -372,6 +441,7 @@ def combined(
     ses = np.sqrt(correction) * smallest * lengths
     # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
+    given &= ~decided_by_one(fit, unit)
     estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
     # An estimate that is exactly zero is computed as rounding, whose sign means nothing. In Pyodide that reaches a
     # quarter of the cut, a hundred times this measure, over two thousand rows and all of it over a hundred thousand,
@@ -385,17 +455,22 @@ def combined(
 
 
 def too_few_clusters(fit: Ols, restrictions: np.ndarray) -> bool:
-    """Whether, under clustered SEs, the regressors vary in too few clusters for the restrictions to be tested together.
+    """Whether, under clustered SEs, the regressors vary in too few clusters for the restrictions to be tested: one
+    cluster alone decides some of them, or a few clusters can't tell them apart.
 
     Three effects that only two units' rows identify leave those two units' scores to measure them, which span one
     direction, so their F is huge whatever the data. The full covariance's rank can't tell, since the other
     coefficients' variance fills what is missing with next to nothing. So the clusters whose scores leave some direction
     of the model unmeasured are found, and the restrictions only their rows identify are judged on the directions only
     their rows identify. All of it is in the space the regressors span, so no choice of base group or units counts."""
-    if fit.se != "cluster" or len(restrictions) < 2:
+    if fit.se != "cluster":
         return False
     basis, groups, rounding = fit.basis, fit.groups, 1e-8
     turned = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))[0]
+    if decided_by_one(fit, turned).any():
+        return True
+    if len(restrictions) < 2:
+        return False
     # The scores of a drawn outcome: the actual one may never vary in some clusters, however many they are.
     drawn = np.random.default_rng(0).normal(size=len(basis))
     scores = basis * (drawn - basis @ (basis.T @ drawn))[:, None]
@@ -691,13 +766,13 @@ def no_f(test: str, se: str, few: bool = False) -> str:
         too_few = "vary in too few of the clusters for"
         if test == "reset":
             return f"The square and cube of the fitted values {too_few} {name} SEs to test the two together."
-        example = "as when several dummies are 1 for the same few clusters only"
+        example = "as when a dummy is 1 for one cluster only, or several are 1 for the same few"
         if test == "overall":
             return (
                 f"There is no overall F under {name} SEs: some regressors {too_few} all the slopes to be tested "
                 f"together, {example}."
             )
-        return f"These terms {too_few} {name} SEs to test them together, {example}."
+        return f"These terms {too_few} {name} SEs to test them, {example}."
     if test == "reset":
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
@@ -728,9 +803,15 @@ def no_f(test: str, se: str, few: bool = False) -> str:
     return f"The outcome or these terms vary too little for {name} SEs to test them{far}, as when {example}."
 
 
-def no_se(se: str) -> str:
-    """Why an estimate has no SE under these SEs, nor the t, p and interval made from it, for the user."""
-    others = "a term is almost an exact combination of others"
+def no_se(fit: Ols, weights: np.ndarray) -> str:
+    """Why weights @ coefficients has no SE under fit's SEs, nor the t, p and interval made from it, for the user."""
+    turned = solve_triangular(fit.triangle, weights, trans="T")[:, None]
+    if decided_by_one(fit, turned / np.linalg.norm(turned)).any():
+        return (
+            "There is no clustered SE, because the rows of one cluster alone identify this estimate, as when a dummy "
+            "is 1 for one cluster only. The SE would leave out that cluster's own error and be far too small."
+        )
+    se, others = fit.se, "a term is almost an exact combination of others"
     if se == "classical":
         return f"There is no classical SE, because {others}."
     typo = "a few rows hold a typo many orders of magnitude out"
@@ -738,7 +819,7 @@ def no_se(se: str) -> str:
         return (
             "There is no clustered SE, because the outcome doesn't vary between the clusters that decide the estimate, "
             "or varies so much less between them than between others that rounding hides it, as when it never changes "
-            "in the base group, which decides the intercept, or each cluster has its own dummy, or "
+            "in the base group, which decides the intercept, or "
             f"{typo}, or because {others}."
         )
     return (

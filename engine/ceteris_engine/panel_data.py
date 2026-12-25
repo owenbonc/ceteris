@@ -10,7 +10,7 @@ import pandas as pd
 from . import EngineError
 from .clean import apply_pipeline, column, renamed, some_rows
 from .contracts import CleanBlock, Panel, PanelShape, Table
-from .io import inferred_kind
+from .io import dates_of, inferred_kind
 
 # shortcut: the suggestion looks at the first 60 columns that could be a unit or a time, and rules pairs out on the
 # first 2,000 rows, so a 100,000 by 50 file stays inside P0.3's load times; raise them if real panels are missed.
@@ -42,6 +42,12 @@ def _time_kind(values: pd.Series) -> int | None:
     return _DATE if inferred_kind(values) == "date" else None
 
 
+def periods_of(times: pd.Series) -> pd.Series:
+    """A time column as its periods compare, which is as a filter compares it: a date written two ways is one."""
+    dates = dates_of(times)
+    return times if dates is None else dates
+
+
 def _panel_column(values: pd.Series) -> _Column | None:
     """values as a unit or a time: text, dates or whole numbers, none missing, with two rows a value on average."""
     if values.hasnans:
@@ -49,7 +55,7 @@ def _panel_column(values: pd.Series) -> _Column | None:
     kind = _time_kind(values)
     if kind is None and pd.api.types.is_numeric_dtype(values):
         return None
-    codes, distinct = pd.factorize(values)
+    codes, distinct = pd.factorize(periods_of(values) if kind == _DATE else values)
     if 2 * len(distinct) > len(codes):
         return None
     returns = bool(np.bincount(codes).min() > 1)
@@ -78,6 +84,7 @@ def suggest_panel(table: Table) -> Panel | None:
 
 def _repeats(units: pd.Series, periods: pd.Series) -> pd.Index:
     """The rows that share a unit and period with another; a row missing either can't."""
+    periods = periods_of(periods)
     known = units.notna() & periods.notna()
     pairs = pd.DataFrame({"unit": units[known], "period": periods[known]})
     return pairs.index[pairs.duplicated(keep=False)]
@@ -106,6 +113,7 @@ def panel_shape(frame: pd.DataFrame, declared: Panel) -> PanelShape:
             "values.",
             column=declared["time"],
         )
+    periods = periods_of(periods)
     seen = periods[units.notna()].nunique()
     held = periods.groupby(units).nunique()
     return shape | {

@@ -38,7 +38,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     mde: result.mde,
     coefs,
     fit,
-    ...(panel && { panel: { units: panel.units, rowsPerUnit: panel.rowsPerUnit, singletons: panel.singletons, absorbed: panel.absorbed } }),
+    ...(panel && { panel: { units: panel.units, rowsPerUnit: panel.rowsPerUnit, belowMost: panel.belowMost, singletons: panel.singletons, absorbed: panel.absorbed } }),
     ...(firstStage && { firstStage }),
     // With one instrument the estimate is the reduced form over the first stage, so even its shown terms wait.
     ...(state === 'revealed' && reducedForm && { reducedForm }),

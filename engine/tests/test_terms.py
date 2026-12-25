@@ -68,6 +68,32 @@ def test_dummies_from_one_column_leave_out_the_base_and_missing_stays_missing():
     assert warnings == ["1 row matches no group of region, so it counts with the base group."]
 
 
+def test_dummies_made_beside_the_ones_the_data_holds_name_those_and_count_only_the_rest_with_the_base():
+    """d81 and d82 mark all of their years. half marks one of 1985's two rows, two a row of each of two years, more a
+    year the set has too, and score is 1 in 1985 but 2 elsewhere, so none stands for a group. again is d81 once more."""
+    frame = pd.DataFrame({"year": np.repeat([1980, 1981, 1982, 1983, 1984, 1985], 2)})
+    frame = frame.assign(
+        half=[0] * 10 + [1, 0],
+        two=[0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        more=(frame.year >= 1984) * 1,
+        score=np.where(frame.year == 1985, 1, 2),
+        d81=frame.year == 1981,
+        d82=(frame.year == 1982) * 1.0,
+        again=frame.year == 1981,
+    )
+    groups = [{"id": f"y{year}", "name": f"year_{year}", "values": [year]} for year in (1983, 1984)]
+    years = recipe("dummies", "year_set", ["year"], {"dummies": groups, "base": [1980]})
+    assert terms.build_terms(frame, [years])[1] == [
+        "4 rows match no group of year_set: d81 and d82 mark them. Without those in the model they count with the base "
+        "group.",
+        "2 rows match no group of year_set, so they count with the base group.",
+    ]
+    one = frame[(frame.year < 1985) & (frame.year != 1982)].drop(index=3, columns="two")
+    assert terms.build_terms(one, [years])[1] == [
+        "1 row matches no group of year_set: d81 marks it. Without that in the model it counts with the base group.",
+    ]
+
+
 def test_a_dummy_for_a_group_the_data_doesnt_have_is_flagged():
     frame = pd.DataFrame({"female": [0, 1, 1]})
     groups = {"dummies": [{"id": "x", "name": "other", "values": [2]}], "base": [0]}

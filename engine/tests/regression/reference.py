@@ -10,6 +10,8 @@ import statsmodels.formula.api as smf
 EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "tenure", "tenursq"]
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3"]
 PANEL = ["educ", "exper", "union", "married"]
+# What an answer reads of the recipes behind a model of plain columns.
+PLAIN = {"recipes": [], "columns": {}}
 
 
 def example76(wage1: pd.DataFrame) -> pd.DataFrame:
@@ -92,6 +94,11 @@ def unbalanced(wagepan: pd.DataFrame) -> pd.DataFrame:
     kept = rows[(rows.nr + rows.year) % 5 != 0]
     single = kept.nr.isin(kept.nr.unique()[[10, 50, 90]])
     return kept[~single | ~kept.nr.duplicated()]
+
+
+def regions(frame: pd.DataFrame) -> pd.DataFrame:
+    """The workers in 40 regions, each worker in one."""
+    return frame.assign(region=frame.nr * 7919 % 40)
 
 
 def panel_spec(kind: str, regressors: list[str], se: str = "cluster", outcome: str = "lwage") -> dict:
