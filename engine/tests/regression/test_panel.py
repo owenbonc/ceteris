@@ -472,6 +472,115 @@ def few(request, wagepan) -> pd.DataFrame:
     return unbalanced(wagepan)
 
 
+def nested_clusters(seed: int, kind: str) -> Design:
+    """A panel of 24 units of 2 to 5 rows in 8 regions, whose errors share a part in each region."""
+    rng = np.random.default_rng(seed)
+    units = np.repeat(np.arange(24), rng.integers(2, 6, 24))
+    regions = rng.permutation(np.repeat(np.arange(8), 3))[units]
+    x = rng.normal(size=(24, 3))[units] + rng.normal(size=(len(units), 3))
+    y = x.sum(axis=1) + rng.normal(size=(24, 1))[units, 0] + rng.normal(size=(8, len(units)))[regions, 0]
+    y += rng.normal(size=len(units)) * (1 + regions)
+    keep = np.zeros(len(units))
+    if kind == "re":
+        row, unit = components(Design("regions", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0))
+        keep = np.sqrt(row / (row + np.bincount(units)[units] * unit))
+    return Design("regions", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0, keep, clusters=regions)
+
+
+@pytest.mark.parametrize("by", ["engine", "script"])
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_ses_clustered_above_the_unit_are_the_exact_ones(kind, by, request):
+    """With clusters less one degrees of freedom and xtreg's small-sample factor, as exact arithmetic has them."""
+    for seed in range(12):
+        design = nested_clusters(seed, kind)
+        exact = Exact(design)
+        frame, regressors = framed(design)
+        frame = frame.assign(region=design.clusters)
+        joint = {"kind": "joint", "terms": regressors[:2]}
+        if by == "engine":
+            spec = panel_spec(kind, regressors) | {"outcome": "y", "clusterBy": "region"}
+            spec["estimator"] = {"kind": kind, "unit": "firm"}
+            result = estimated(frame, spec, "x0")
+            tested = panel.run_test(frame, spec, joint, smaller=None)
+        else:
+            script = request.getfixturevalue("script")
+            run = script["panel_fit"](frame, kind, "firm", "y", regressors, "cluster", cluster="region")
+            result = script["estimate"](run, "x0", "level", [])
+            result["by"] = {coef["term"]: coef for coef in result["coefs"]}
+            tested = script["joint"](run, joint["terms"])
+        assert (result["df"], result["f"]["df"], result["clusterBy"]) == (7, [3, 7], "region")
+        for term, estimate, variance in zip(regressors, exact.estimates(), exact.variances("cluster"), strict=True):
+            coef, se = result["by"][term], float(variance) ** 0.5
+            assert coef["se"] == pytest.approx(se, rel=1e-8)
+            assert coef["p"] == pytest.approx(2 * stats.t.sf(abs(float(estimate)) / se, 7), rel=1e-7)
+        assert result["f"]["stat"] == pytest.approx(exact.f("cluster"), rel=1e-7)
+        two = Exact(design._replace(restrictions=np.eye(4)[1:3], values=np.zeros(2)))
+        assert tested["statistic"] == pytest.approx(two.f("cluster"), rel=1e-7)
+        assert tested["df"] == [2, 7]
+
+
+def regions(frame: pd.DataFrame) -> pd.DataFrame:
+    """The workers in 40 regions, each worker in one."""
+    return frame.assign(region=frame.nr * 7919 % 40)
+
+
+def test_ses_clustered_above_the_unit_are_native_statsmodels(workers):
+    """Fixed effects through OLS on unit dummies, with xtreg's factor in place of the one that counts them."""
+    frame = regions(workers)
+    params, _ = dummies_covariance(frame)
+    fit = dummies(frame).fit(cov_type="cluster", cov_kwds={"groups": frame.region}, use_t=True)
+    n, units, slopes = len(frame), frame.nr.nunique(), len(WITHIN)
+    covariance = fit.cov_params().loc[WITHIN, WITHIN] * (n - units - slopes) / (n - slopes - 1)
+    result = estimated(frame, panel_spec("fe", WITHIN) | {"clusterBy": "region"})
+    check_table(result, params, covariance, frame.region.nunique() - 1)
+    for name in WITHIN:
+        close(result["by"][name]["classicalSe"], dummies(frame).fit().bse[name])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_column_that_changes_within_a_unit_cannot_cluster_its_ses(wagepan, kind):
+    """As the model's rows have it: the one row on which a worker is in another region counts only when it is used."""
+    frame = regions(wagepan)
+    frame.loc[3, "region"] += 1
+    spec = panel_spec(kind, ["union", "married"]) | {"clusterBy": "region"}
+    error = refused(estimated, frame, spec)
+    assert (error.kind, error.message) == (
+        "bad-request",
+        "SEs of fixed and random effects can't be clustered by region here, because it changes within nr. Cluster by "
+        "nr or by a column that never changes within it, or use classical SEs.",
+    )
+    assert refused(panel.hausman, frame, spec, time="year").message == error.message
+    assert estimated(frame.assign(union=frame.union.where(frame.index != 3)), spec)["clusterBy"] == "region"
+    assert estimated(frame, spec | {"excludeRows": [3]})["n"] == len(frame) - 1
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_rows_without_the_cluster_columns_value_are_left_out_and_counted(wagepan, kind):
+    frame = regions(wagepan)
+    frame["region"] = frame.region.where(frame.region > 3)
+    spec = panel_spec(kind, ["union", "married"]) | {"clusterBy": "region"}
+    result, rest = estimated(frame, spec), estimated(frame.dropna(), spec)
+    assert result["rowsLost"]["region"] == frame.region.isna().sum() > 0
+    assert (result["coefs"], result["panel"], result["df"]) == (rest["coefs"], rest["panel"], 35)
+    test = {"time": "year"}
+    assert panel.hausman(frame, spec, **test) == panel.hausman(frame.dropna(), spec, **test)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_model_needs_more_clusters_than_slopes_and_one_cluster_alone_gives_no_se(wagepan, kind):
+    frame = regions(wagepan).assign(few=wagepan.nr % 3)
+    error = refused(estimated, frame, panel_spec(kind, CHANGING) | {"clusterBy": "few"})
+    assert error.kind == "bad-request"
+    assert "SEs clustered by few need more groups than slopes: few has 3 here and the model has 3" in error.message
+    # Many workers of one region only: enough units and one cluster.
+    frame["treated"] = ((frame.region == 5) & (frame.year >= 1984)) * 1
+    assert frame.nr[frame.treated == 1].nunique() > 5
+    spec = panel_spec(kind, ["treated", "union"])
+    assert "se" in estimated(frame, spec)["by"]["treated"]
+    by = estimated(frame, spec | {"clusterBy": "region"})["by"]
+    assert by["treated"]["unavailable"].startswith(ONE_ALONE) and "se" in by["union"]
+
+
 def variances(frame, regressors=EXAMPLE_144) -> tuple[float, float]:
     """The variance components of Stata's default, longhand: the row variance e from the within regression, SSR_w /
     (n - units - slopes that change within units), and the unit variance max(0, SSR_b / (units - rank_b) - e / T),
@@ -487,16 +596,18 @@ def variances(frame, regressors=EXAMPLE_144) -> tuple[float, float]:
     return e, max(0, ssr / (len(averages) - rank) - e / harmonic)
 
 
-def gls(frame, exog: pd.DataFrame):
-    """Random effects by another route: native OLS, classical and clustered by unit, on data whitened by the errors'
-    whole covariance, e on the diagonal plus u between any two rows of a unit. Not sm.GLS, whose scipy Cholesky factor
-    (lower=True) is wrong from 64 rows on macOS's Accelerate."""
+def gls(frame, exog: pd.DataFrame, clusters: pd.Series | None = None):
+    """Random effects by another route: native OLS, classical and clustered (by unit, or by clusters), on data whitened
+    by the errors' whole covariance, e on the diagonal plus u between any two rows of a unit. Not sm.GLS, whose scipy
+    Cholesky factor (lower=True) is wrong from 64 rows on macOS's Accelerate."""
     e, u = variances(frame)
     units = frame.nr.to_numpy()
     covariance = e * np.eye(len(frame)) + u * (units[:, None] == units[None, :])
     root = np.linalg.cholesky(np.linalg.inv(covariance)).T
     model = sm.OLS(root @ frame.lwage.to_numpy(), pd.DataFrame(root @ exog.to_numpy(), columns=exog.columns))
-    return model.fit(), model.fit(cov_type="cluster", cov_kwds={"groups": units}, use_t=True)
+    return model.fit(), model.fit(
+        cov_type="cluster", cov_kwds={"groups": units if clusters is None else clusters}, use_t=True
+    )
 
 
 def with_constant(frame, regressors=EXAMPLE_144) -> pd.DataFrame:
@@ -742,6 +853,21 @@ def test_both_hausman_tests_match_their_formulas_on_native_estimates(few, se):
     assert result["textbook"] == pytest.approx(
         {"statistic": statistic, "df": 3, "p": stats.chi2.sf(statistic, 3)}, rel=1e-8
     )
+
+
+def test_the_robust_hausman_test_clusters_as_the_model_does_above_the_unit(few):
+    """The Wald F of the unit averages added to random effects on data whitened by the errors' whole covariance, under
+    SEs clustered by region."""
+    frame = regions(few)
+    spec = panel_spec("re", EXAMPLE_144) | {"clusterBy": "region"}
+    result = panel.hausman(frame, spec, time="year")
+    averages = few.groupby("nr")[CHANGING].transform("mean").add_suffix("_average")
+    _, robust = gls(frame, pd.concat([with_constant(few), averages], axis=1), frame.region)
+    added = robust.f_test(np.eye(robust.params.size)[-3:])
+    close(result["statistic"], float(added.fvalue))
+    assert result["df"] == [3, frame.region.nunique() - 1]
+    by_unit = panel.hausman(frame, panel_spec("re", EXAMPLE_144), time="year")
+    assert result["textbook"] == by_unit["textbook"] and result["statistic"] != by_unit["statistic"]
 
 
 def test_the_hausman_comparison_leaves_out_what_is_the_same_for_every_unit_in_a_period(wagepan):

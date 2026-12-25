@@ -609,9 +609,9 @@ def _spec(p: dict[str, Any], field: str) -> dict[str, Any]:
         raise _bad("clusterBy", "a column exactly when the SE type is cluster")
     if "clusterBy" in spec:
         _text(spec, "clusterBy")
-    estimator = _item(spec.get("estimator"), "estimator", _ESTIMATORS)
-    if _is_panel(spec) and spec["se"] != "classical" and spec.get("clusterBy") != estimator["unit"]:
-        raise _bad("se", "classical or clustered by the estimator's unit for fixed and random effects")
+    _item(spec.get("estimator"), "estimator", _ESTIMATORS)
+    if _is_panel(spec) and spec["se"] not in ("classical", "cluster"):
+        raise _bad("se", "classical or cluster for fixed and random effects")
     if "excludeRows" in spec and not all(
         isinstance(row, int) and not isinstance(row, bool) and row >= 0 for row in _list(spec, "excludeRows")
     ):

@@ -1,5 +1,5 @@
 """Fixed and random effects (P2.2), the tests and plots on their models and the Hausman test. A spec's estimator names
-the unit column; its SEs are classical or clustered by that column."""
+the unit column; its SEs are classical or clustered by that column or one it is nested in."""
 
 from typing import NamedTuple
 
@@ -78,10 +78,10 @@ def _never_changes(names: list[str], unit: str) -> EngineError:
 
 
 def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
-    """The rows a panel model uses, with its regressors alone and each row's unit as a code. Refuses units and an
-    outcome neither estimator can use."""
+    """The rows a panel model uses, with its regressors alone and each row's unit and cluster as codes. Refuses units
+    and an outcome neither estimator can use."""
     outcome, unit = spec["outcome"], spec["estimator"]["unit"]
-    rows, lost = complete_rows(frame, spec, unit)
+    rows, lost = complete_rows(frame, spec, unit, *([spec["clusterBy"]] if "clusterBy" in spec else []))
     if rows.empty:
         raise EngineError("bad-request", "The data has no row where every variable of the model has a value.")
     units, names = pd.factorize(rows[unit])
@@ -96,13 +96,14 @@ def _rows(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         raise EngineError(
             "bad-request", f"{outcome} never changes within {unit}, so fixed and random effects can't explain it."
         )
-    return Sample(rows[outcome].astype(float), rows[spec["regressors"]].astype(float), units, lost)
+    clusters = pd.factorize(rows[spec["clusterBy"]])[0] if "clusterBy" in spec else None
+    return Sample(rows[outcome].astype(float), rows[spec["regressors"]].astype(float), clusters, lost, units=units)
 
 
 def _unheld(s: Sample) -> tuple[list[str], list[list[str]]]:
     """What fixed effects can't hold of s's regressors: those that never change within a unit, and each other set the
     unit effects make collinear."""
-    sets = collinear_within(s.exog, s.groups)
+    sets = collinear_within(s.exog, s.units)
     # A set of one, which const joins, is a regressor that changes by no more than rounding.
     still = [term for terms in sets if "const" in terms for term in terms if term != "const"]
     return still, [terms for terms in sets if "const" not in terms]
@@ -124,12 +125,21 @@ def _sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
         collinear = collinear_sets(s.exog)
         if collinear:
             raise collinear_error(collinear, assumption="RE.3")
-    units = s.groups.max() + 1
-    if spec["se"] == "cluster" and units <= len(regressors):
+    if s.groups is None:
+        return s
+    cluster, clusters = spec["clusterBy"], s.groups.max() + 1
+    if changes_within(pd.DataFrame({cluster: s.groups}), s.units)[cluster]:
         raise EngineError(
             "bad-request",
-            f"SEs clustered by {unit} need more units than slopes: {unit} has {units} here and the model has "
-            f"{len(regressors)}. Leave some regressors out, or use classical SEs.",
+            f"SEs of fixed and random effects can't be clustered by {cluster} here, because it changes within {unit}. "
+            f"Cluster by {unit} or by a column that never changes within it, or use classical SEs.",
+        )
+    if clusters <= len(regressors):
+        raise EngineError(
+            "bad-request",
+            f"SEs clustered by {cluster} need more {'units' if cluster == unit else 'groups'} than slopes: {cluster} "
+            f"has {clusters} here and the model has {len(regressors)}. Leave some regressors out, or use classical "
+            "SEs.",
         )
     return s
 
@@ -188,7 +198,7 @@ def _unheld_terms(s: Sample, periods: pd.Series | None) -> FixedEffectsTerms:
     dummies = _period_dummies(s.exog, periods) if periods is not None else set()
 
     def rank(terms: list[str]) -> int:
-        return len(independent(terms, lambda some: collinear_within(s.exog[some], s.groups))[0])
+        return len(independent(terms, lambda some: collinear_within(s.exog[some], s.units))[0])
 
     def leave_out(terms: list[str]) -> list[str] | None:
         staying = [term for term in terms if term in dummies]
@@ -220,7 +230,7 @@ def between_units(endog: pd.Series, exog: pd.DataFrame, units: np.ndarray) -> Ol
 def _within_fit(s: Sample, spec: ModelSpec) -> Ols:
     """within_ols of s, whose residual variance is the rows'. Refuses a model that leaves it none."""
     outcome, unit = spec["outcome"], spec["estimator"]["unit"]
-    fit = within_ols(s.endog, _slopes(s.exog), s.groups)
+    fit = within_ols(s.endog, _slopes(s.exog), s.units)
     if fit.left < 1:
         raise EngineError(
             "bad-request",
@@ -240,14 +250,14 @@ def _within_fit(s: Sample, spec: ModelSpec) -> Ols:
 def _unit_variance(s: Sample, row_variance: float, unit: str) -> float:
     """Stata's default for xtreg, re: the variance of an unweighted regression on the unit averages less the row
     variance over the harmonic mean of the rows per unit, and 0 where that is negative."""
-    between = between_units(s.endog, s.exog, s.groups)
+    between = between_units(s.endog, s.exog, s.units)
     if between.left < 1:
         raise EngineError(
             "bad-request",
             f"Random effects needs more units than coefficients to tell the units' own variance from the rows': {unit} "
             f"has {len(between.x)} here. Leave some regressors out.",
         )
-    return max(0.0, between.variance - row_variance * float(np.mean(1 / np.bincount(s.groups))))
+    return max(0.0, between.variance - row_variance * float(np.mean(1 / np.bincount(s.units))))
 
 
 def _keep(units: np.ndarray, row_variance: float, unit_variance: float) -> np.ndarray:
@@ -257,22 +267,22 @@ def _keep(units: np.ndarray, row_variance: float, unit_variance: float) -> np.nd
 
 def _results(s: Sample, keep: np.ndarray) -> Ols:
     """OLS under classical SEs on s transformed as within_units does with keep."""
-    return panel_ols(s.endog.to_numpy(), s.exog.to_numpy(), s.groups, keep)
+    return panel_ols(s.endog.to_numpy(), s.exog.to_numpy(), s.units, keep)
 
 
 def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     """Refuses a term that one row alone identifies, as OLS does (5.5): beside the unit effects under fixed effects."""
     if fit.estimator == "fe":
-        rows = np.bincount(s.groups)[s.groups]
+        rows = np.bincount(s.units)[s.units]
         # A unit's own effect fits its only row, which is no fault.
         exact = (rows > 1) & (fit.leverage + 1 / rows >= ALONE)
     else:
         # Only where a unit alone identifies a term can one of its rows.
-        near = (np.bincount(s.groups, fit.leverage) >= ALONE).any()
+        near = (np.bincount(s.units, fit.leverage) >= ALONE).any()
         exact = _results(s, np.ones(len(s.endog))).exact if near else np.zeros(len(s.endog), dtype=bool)
     if not exact.any():
         return
-    rest = s._replace(exog=s.exog[~exact], groups=pd.factorize(s.groups[~exact])[0])
+    rest = s._replace(exog=s.exog[~exact], units=pd.factorize(s.units[~exact])[0])
     if fit.estimator == "fe":
         still, sets = _unheld(rest)
         sets = [still, *sets]
@@ -297,12 +307,13 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     row_variance = classical.variance
     if spec["estimator"]["kind"] == "re":
         unit_variance = _unit_variance(s, row_variance, unit)
-        classical = _results(s, _keep(s.groups, row_variance, unit_variance))
+        classical = _results(s, _keep(s.units, row_variance, unit_variance))
     _refuse_lone_rows(s, classical)
     if spec["estimator"]["kind"] == "fe":
-        effects = (s.endog - s.exog @ _coefficients(s, classical)).groupby(s.groups).mean()
+        effects = (s.endog - s.exog @ _coefficients(s, classical)).groupby(s.units).mean()
         unit_variance = float(effects.var())
-    return _Model(Fit(s, classical._replace(se=spec["se"]), classical, None), row_variance, unit_variance)
+    model = classical if s.groups is None else classical._replace(se="cluster", groups=s.groups)
+    return _Model(Fit(s, model, classical, None), row_variance, unit_variance)
 
 
 def _coefficients(s: Sample, fit: Ols) -> pd.Series:
@@ -324,14 +335,14 @@ def _r_squareds(s: Sample, params: pd.Series) -> dict[str, float]:
     """Random effects' three as Stata reports them: the squared correlation of the outcome and its prediction from the
     slopes, of their changes within a unit, of their unit averages (one a unit) and of their values."""
     slopes = _slopes(s.exog)
-    changes = changes_within(slopes, s.groups)
+    changes = changes_within(slopes, s.units)
     moving = slopes.loc[:, changes]
     # A regressor that never changes adds only rounding to the changes within a unit.
     within = moving @ params[moving.columns]
     predicted = slopes @ params[slopes.columns]
     return {
-        "within": _squared_correlation(within - _averages(within, s.groups), s.endog - _averages(s.endog, s.groups)),
-        "between": _squared_correlation(predicted.groupby(s.groups).mean(), s.endog.groupby(s.groups).mean()),
+        "within": _squared_correlation(within - _averages(within, s.units), s.endog - _averages(s.endog, s.units)),
+        "between": _squared_correlation(predicted.groupby(s.units).mean(), s.endog.groupby(s.units).mean()),
         "overall": _squared_correlation(predicted, s.endog),
     }
 
@@ -351,13 +362,14 @@ def estimate(
     R-squareds in panel's r2 for re), r2 (within for fe, overall for re), no adjR2, and no const among an fe model's
     coefs. No hc3 column: rule 10 gives it to OLS alone, so a conclusion follows spec's SE type and is never
     borderline. focus, recipes and columns: as estimate.estimate reads them. t and F tests have units - 1 degrees of
-    freedom, or n - units - slopes under fe's classical SEs.
+    freedom, clusters - 1 under SEs clustered by a column above the unit, and n - units - slopes under fe's classical
+    SEs.
     Raises EngineError("never-changes", terms=[...]) for regressors that never change within a unit (fe), and
     EngineError("collinear", terms=[...]) for those the unit effects make collinear.
     """
     model = _model(frame, spec)
     f, kind = model.fit, spec["estimator"]["kind"]
-    s, counts = f.sample, np.bincount(f.sample.groups)
+    s, counts = f.sample, np.bincount(f.sample.units)
     if kind == "fe":
         r2, own = f.classical.r2, {"absorbed": len(counts)}
     else:
@@ -410,20 +422,21 @@ def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller
 
 def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestResult:
     """Whether the fixed and random effects estimates differ, on either one's spec. statistic, df (two numbers) and p:
-    the robust test, a Wald F under SEs clustered by unit of the regressors' unit averages added to the random effects
-    model; textbook: {statistic, df, p} of the chi-squared on the classical estimates, or {unavailable: why}. terms:
-    the regressors whose coefficients both compare, those fixed effects can estimate less any that is the same for
-    every unit in a period of time, the panel's time column, and any whose unit averages the model already holds.
+    the robust test, a Wald F under SEs clustered by the unit, or as spec's are, of the regressors' unit averages added
+    to the random effects model; textbook: {statistic, df, p} of the chi-squared on the classical estimates, or
+    {unavailable: why}. terms: the regressors whose coefficients both compare, those fixed effects can estimate less any
+    that is the same for every unit in a period of time, the panel's time column, and any whose unit averages the model
+    already holds.
     Raises EngineError("nothing-to-compare") when there is no coefficient to compare."""
     unit = spec["estimator"]["unit"]
-    classical = {key: value for key, value in spec.items() if key != "clusterBy"} | {"se": "classical"}
-    model = _model(frame, classical | {"estimator": {"kind": "re", "unit": unit}})
+    by = spec.get("clusterBy", unit)
+    model = _model(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
         same = _same_each_period(s.exog[comparable], periods_of(column(frame, time)).loc[s.exog.index])
         comparable = [term for term in comparable if term not in same]
-    averages = _averages(s.exog[comparable], s.groups).add_suffix(" average")
+    averages = _averages(s.exog[comparable], s.units).add_suffix(" average")
     exog, compared = pd.concat([s.exog, averages], axis=1), comparable
     if collinear_sets(exog):
         exog, compared = s.exog, []
@@ -437,22 +450,23 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {unit}, beyond any that is the same for every {unit} in a period.",
         )
-    q, units, slopes = len(compared), int(s.groups.max() + 1), exog.shape[1] - 1
-    if units <= slopes:
+    clusters = s.units if s.groups is None else s.groups
+    q, count, slopes = len(compared), int(clusters.max() + 1), exog.shape[1] - 1
+    if count <= slopes:
         raise EngineError(
             "bad-request",
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
-            f"{unit} need more units than that: {unit} has {units} here.",
+            f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
-    keep = _keep(s.groups, model.row_variance, model.unit_variance)
-    robust = _results(s._replace(exog=exog), keep)._replace(se="cluster")
+    keep = _keep(s.units, model.row_variance, model.unit_variance)
+    robust = _results(s._replace(exog=exog), keep)._replace(se="cluster", groups=clusters)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")
-    within = classical | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}
+    within = spec | {"regressors": fixed, "estimator": {"kind": "fe", "unit": unit}}
     return {
         "test": "hausman",
         **test,
-        "df": [q, units - 1],
+        "df": [q, count - 1],
         "reading": _hausman_reading(spec["estimator"]["kind"], verdict.rejects, listed(compared), unit),
         "conclusion": verdict.verdict(),
         "terms": compared,
@@ -463,7 +477,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
 def _fixed_effects_terms(s: Sample) -> tuple[list[str], list[str]]:
     """The regressors a fixed effects model can hold, one left out of each collinear relation the unit effects make as
     Stata leaves it out, and those whose coefficients don't depend on which was left out."""
-    held, involved = independent(list(_slopes(s.exog).columns), lambda terms: collinear_within(s.exog[terms], s.groups))
+    held, involved = independent(list(_slopes(s.exog).columns), lambda terms: collinear_within(s.exog[terms], s.units))
     return held, [term for term in held if term not in involved]
 
 

@@ -267,13 +267,15 @@ def test_wage1_example_76_reruns_under_every_se_type_with_every_test(tmp_path):
 @pytest.mark.parametrize("balanced", [True, False], ids=["balanced", "unbalanced"])
 def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data, balanced):
     """Wooldridge Example 14.4 (P2-12): pooled OLS, fixed and random effects under both SE types, with every test, on
-    the bundled WAGEPAN sample and on an unbalanced cut of it whose unit column is renamed and misses values."""
+    the bundled WAGEPAN sample and on an unbalanced cut of it whose unit column is renamed and misses values, clustered
+    by each worker's region too, which some miss."""
     f = Fixture(tmp_path)
     if balanced:
         data, clean = f.sample("wagepan"), []
     else:
         frame = unbalanced(wooldridge_data("wagepan"))
-        csv = frame.assign(nr=frame.nr.where(frame.nr != frame.nr.iloc[0])).to_csv(index=False)
+        region = (frame.nr * 7919 % 40).where(frame.nr % 11 != 0)
+        csv = frame.assign(nr=frame.nr.where(frame.nr != frame.nr.iloc[0]), region=region).to_csv(index=False)
         data = f.dataset("cut.csv", "csv", csv.encode())
         clean = [{"id": "c", "enabled": True, "kind": "rename", "params": {"from": "nr", "to": "person"}}]
     unit = "nr" if balanced else "person"
@@ -293,6 +295,8 @@ def test_every_panel_run_and_both_hausman_tests_rerun(tmp_path, wooldridge_data,
                 *([{"kind": "jarqueBera"}] if kind == "fe" else []),
             ]
             f.run(thread, "union", spec, clean=clean, tests=tests)
+            if kind != "ols" and se == "cluster" and not balanced:
+                f.run(thread, "union", spec | {"clusterBy": "region"}, clean=clean, tests=tests[:2] + hausman)
     f.run(thread, "union", spec | {"excludeRows": [3, 10, 50]}, clean=clean, tests=hausman)
     script = check(f)
     assert "fixed effects by" in script and "linearmodels" not in script

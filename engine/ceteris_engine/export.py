@@ -253,13 +253,14 @@ def coefficients(x, fit):
 def share_kept(run):
     """The share of its unit's average each row keeps, 1 less theta, which turns random effects' GLS into OLS."""
     row = run.row_variance
-    return np.sqrt(row / (row + np.bincount(run.groups) * run.unit_variance))[run.groups]
+    return np.sqrt(row / (row + np.bincount(run.units) * run.unit_variance))[run.units]
 
 
-def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
+def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exclude=()):
     """Fixed effects ("fe", the within estimator, Stata's xtreg, fe) or random effects ("re", GLS with the variance
-    components xtreg, re takes by default), on the rows that have every variable of the model and a unit."""
-    names = list(dict.fromkeys([outcome, *regressors, unit]))
+    components xtreg, re takes by default), on the rows that have every variable of the model, a unit and a
+    cluster."""
+    names = list(dict.fromkeys([outcome, *regressors, unit, *([cluster] if cluster else [])]))
     kept = frame.loc[~frame.index.isin(exclude), names]
     rows = kept.dropna()
     units = pd.factorize(rows[unit])[0]
@@ -272,8 +273,9 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
         x=slopes if estimator == "fe" else sm.add_constant(slopes, has_constant="add"),
         se=se,
         unit=unit,
-        cluster=unit if se == "cluster" else None,
-        groups=units,
+        units=units,
+        cluster=cluster,
+        groups=pd.factorize(rows[cluster])[0] if cluster else units,
         exclude=exclude,
         lost={name: int(kept[name].isna().sum()) for name in names},
         hc3=None,
@@ -292,7 +294,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, exclude=()):
         share = run.row_variance * np.mean(1 / np.bincount(units))
         run.unit_variance = max(0, between.variance - share)
         run.classical = panel_ols(run.y, run.x, units, share_kept(run))
-    run.model = run.classical._replace(se=se)
+    run.model = run.classical._replace(se=se, groups=run.groups)
     if estimator == "fe":
         run.unit_variance = float((run.y - slopes @ coefficients(slopes, run.classical)).groupby(units).mean().var())
     return run
@@ -306,7 +308,7 @@ def squared_correlation(a, b):
 
 def panel_numbers(run):
     """The units, the R-squared the estimator reports and the units' share of the error variance."""
-    counts = np.bincount(run.groups)
+    counts = np.bincount(run.units)
     numbers = {
         "units": len(counts),
         "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())],
@@ -316,11 +318,11 @@ def panel_numbers(run):
     if run.estimator == "fe":
         return {"r2": run.classical.r2, "panel": {**numbers, "absorbed": len(counts)}}
     slopes, params = run.x.drop(columns="const"), coefficients(run.x, run.model)
-    moving = changing(slopes, run.groups)
+    moving = changing(slopes, run.units)
     within, fitted = slopes[moving] @ params[moving], slopes @ params[slopes.columns]
     r2 = {
-        "within": squared_correlation(within - averages(within, run.groups), run.y - averages(run.y, run.groups)),
-        "between": squared_correlation(fitted.groupby(run.groups).mean(), run.y.groupby(run.groups).mean()),
+        "within": squared_correlation(within - averages(within, run.units), run.y - averages(run.y, run.units)),
+        "between": squared_correlation(fitted.groupby(run.units).mean(), run.y.groupby(run.units).mean()),
         "overall": squared_correlation(fitted, run.y),
     }
     return {"r2": r2["overall"], "panel": {**numbers, "r2": r2}}
@@ -463,7 +465,7 @@ def estimate(run, focus, unit, held, product=()):
     held_groups = binary
     if run.estimator == "fe":
         absent = run.frame.loc[run.x.index, [v for v in product if v not in run.x and v in run.frame]]
-        held_groups = binary + [v for v in zero_one(absent) if not changing(absent[[v]], run.groups)]
+        held_groups = binary + [v for v in zero_one(absent) if not changing(absent[[v]], run.units)]
     gap = None
     if product and set(product) <= set(held_groups):
         gap = {"term": focus, "of": product[1], "at": product[0]}
@@ -591,16 +593,16 @@ def linear(run, combination, value, direction=None):
 
 def hausman(run, time=None):
     """Do the fixed and random effects estimates differ? The robust test: the unit averages of the regressors fixed
-    effects can estimate, added to random effects and tested together under SEs clustered by unit. The textbook test:
-    chi-squared from the two classical estimates. Both leave out what is the same for every unit in a period of time,
-    and any regressor whose averages the model already holds."""
+    effects can estimate, added to random effects and tested together under SEs clustered as the run's are, by unit when
+    those are classical. The textbook test: chi-squared from the two classical estimates. Both leave out what is the
+    same for every unit in a period of time, and any regressor whose averages the model already holds."""
     regressors = [name for name in run.x.columns if name != "const"]
 
     def classical(estimator, names):
-        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.exclude)
+        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
 
     random = classical("re", regressors)
-    x, units = random.x, random.groups
+    x, units = random.x, random.units
     held, involved = independent(regressors, lambda terms: collinear_within(x[terms], units))
     # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
     own = [name for name in held if name not in involved]
@@ -621,13 +623,13 @@ def hausman(run, time=None):
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
         )
-    q, count, k = len(compared), int(units.max()) + 1, len(added)
+    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, len(added)
     if count < k:
         raise NoTest(
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
-            f"{run.unit} need more units than that: {run.unit} has {count} here."
+            f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster")
+    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
 
     def estimates(run):
@@ -911,7 +913,7 @@ def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_
     function, arguments = "fit", [*map(_literal, (spec["outcome"], spec["regressors"], spec["se"]))]
     if estimator["kind"] != "ols":
         function, arguments = "panel_fit", [_literal(estimator["kind"]), _literal(estimator["unit"]), *arguments]
-    elif spec["se"] == "cluster":
+    if spec["se"] == "cluster":
         arguments.append(f"cluster={_literal(spec['clusterBy'])}")
     if spec.get("excludeRows"):
         arguments.append(f"exclude={_literal(spec['excludeRows'])}")

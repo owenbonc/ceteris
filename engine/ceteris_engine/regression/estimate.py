@@ -29,9 +29,10 @@ class Sample(NamedTuple):
 
     endog: pd.Series
     exog: pd.DataFrame  # "const" first, then the regressors; a fixed effects model has no const
-    groups: np.ndarray | None
+    groups: np.ndarray | None  # each row's cluster, under cluster SEs
     lost: dict[str, int]  # rows each variable's missing values cost
     classical: Ols | None = None  # OLS's, which its checks read; a panel model's fit is made from the sample
+    units: np.ndarray | None = None  # each row's unit, in a panel model
 
 
 class Fit(NamedTuple):
@@ -64,12 +65,12 @@ def perfect(fit: Ols) -> bool:
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
-def complete_rows(frame: pd.DataFrame, spec: ModelSpec, group: str | None) -> tuple[pd.DataFrame, dict[str, int]]:
-    """The rows a model uses, of its variables and group, the column that groups the rows: spec's excludeRows left out,
+def complete_rows(frame: pd.DataFrame, spec: ModelSpec, *groups: str) -> tuple[pd.DataFrame, dict[str, int]]:
+    """The rows a model uses, of its variables and groups, the columns that group the rows: spec's excludeRows left out,
     then every row missing any of them, with the rows each one's missing values cost. Refuses absent, text and infinite
     variables."""
     outcome, regressors = spec["outcome"], spec["regressors"]
-    names = list(dict.fromkeys([outcome, *regressors, *([group] if group else [])]))
+    names = list(dict.fromkeys([outcome, *regressors, *groups]))
     absent = [name for name in names if name not in frame.columns]
     if absent:
         raise EngineError("bad-request", f"The data has no variable called {listed(absent)}.")
@@ -98,7 +99,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     rows, a constant outcome, perfect collinearity (MLR.3), no more clusters than slopes, a term that one row alone
     identifies (leverage 1), and a perfect fit."""
     outcome, regressors, cluster = spec["outcome"], spec["regressors"], spec.get("clusterBy")
-    rows, lost = complete_rows(frame, spec, cluster)
+    rows, lost = complete_rows(frame, spec, *([cluster] if cluster else []))
     endog = rows[outcome].astype(float)
     exog = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     if len(rows) <= exog.shape[1]:
@@ -411,7 +412,7 @@ def extra_gap(
     held = zero_one(exog)
     if spec["estimator"]["kind"] == "fe":
         absent = frame.loc[exog.index, [v for v in product if v not in exog and v in frame]]
-        held += [v for v in zero_one(absent) if absent[v].groupby(f.sample.groups).nunique().max() == 1]
+        held += [v for v in zero_one(absent) if absent[v].groupby(f.sample.units).nunique().max() == 1]
     if not set(product) <= set(held):
         return None
     return {"term": focus, "of": product[1], "at": product[0]}

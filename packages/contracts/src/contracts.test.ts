@@ -179,13 +179,13 @@ describe('the project model', () => {
     expect(estimated({ kind: 'be', unit: 'nr' })).toBe(false);
   });
 
-  it('gives fixed and random effects classical SEs or SEs clustered by their own unit, and nothing else (rule 10)', () => {
+  it('gives fixed and random effects classical SEs or SEs clustered by a column, and nothing else (rule 10)', () => {
     const unclustered = { outcome: example144.outcome, regressors: example144.regressors };
     for (const kind of ['fe', 're']) {
       const estimator = { kind, unit: 'nr' };
       expect(modelSpec.safeParse({ ...unclustered, estimator, se: 'classical' }).success).toBe(true);
       expect(modelSpec.safeParse({ ...example144, estimator }).success).toBe(true);
-      expect(modelSpec.safeParse({ ...example144, estimator, clusterBy: 'year' }).success).toBe(false);
+      expect(modelSpec.safeParse({ ...example144, estimator, clusterBy: 'region' }).success).toBe(true);
       for (const se of ['HC0', 'HC1', 'HC2', 'HC3']) expect(modelSpec.safeParse({ ...unclustered, estimator, se }).success).toBe(false);
     }
   });

@@ -25,6 +25,7 @@ class Design(NamedTuple):
     spread: float  # the outcome's SD over the smallest residual SD a tested effect rests on
     keep: np.ndarray | None = None  # a panel model's, by the units in groups: 0 under fixed effects
     few: bool = False  # the tested effects are as many as the clusters whose rows alone identify them, or more
+    clusters: np.ndarray | None = None  # what a panel model's SEs are clustered by when it isn't the unit
 
     @property
     def condition(self) -> float:
@@ -194,7 +195,8 @@ class Exact:
         self.det = int(determinant)
         assert self.det, "the design is exactly collinear"
         adjugate = np.array([[int(v * self.det) for v in row] for row in inverse], dtype=object)
-        self.groups, self.x, self.y, self.inverse = design.groups, x, y[:, 0], inverse
+        self.groups = design.groups if design.clusters is None else design.clusters
+        self.x, self.y, self.inverse = x, y[:, 0], inverse
         self.units = np.array([Fraction(unit * scale) for scale in whole], dtype=object)
         self.n, self.k, self.q = *x.shape, len(r)
         self.left = self.n - self.k - absorbed  # the error variance's degrees of freedom

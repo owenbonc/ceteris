@@ -142,8 +142,9 @@ export const modelSpec = z
     z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
   ])
   .refine(
-    (s) => s.estimator.kind === 'ols' || s.se === 'classical' || (s.se === 'cluster' && s.clusterBy === s.estimator.unit),
-    'fixed and random effects take classical SEs or SEs clustered by their unit',
+    // The engine refuses a clusterBy that changes within the unit, which only the data can show.
+    (s) => s.estimator.kind === 'ols' || s.se === 'classical' || s.se === 'cluster',
+    'fixed and random effects take classical or clustered SEs',
   );
 export type ModelSpec = z.infer<typeof modelSpec>;
 
