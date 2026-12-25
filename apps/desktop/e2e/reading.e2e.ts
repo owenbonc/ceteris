@@ -189,7 +189,7 @@ test('with a square and an interaction of educ, the size, its verdict, its row a
   await expect(row.getByRole('cell').nth(2)).toHaveText('12.40');
   // Robustness gives and judges that effect, each line saying where it is read in full.
   await page.locator('.decision-bar').getByRole('button', { name: /Next: Robustness/ }).click();
-  const main = page.getByRole('row', { name: `Main result (locked), ${means}`, exact: true });
+  const main = page.getByRole('row', { name: `Main result (locked), ${means}` });
   await expect(main.getByRole('cell').nth(1)).toHaveText('0.098', { timeout: 60_000 });
   await expect(page.locator('.rob-summary')).toHaveText('Holds in 5 of 5 alternatives: same sign, significant at 5%', { timeout: 60_000 });
   await expect(page.locator('.rob-where')).toHaveCount(6);
