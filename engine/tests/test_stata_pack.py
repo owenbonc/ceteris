@@ -89,5 +89,58 @@ def test_a_fixture_made_to_stop_that_goes_on_is_a_fail(pack, tmp_path):
 def test_a_factor_of_statas_own_fails_the_pack(pack):
     """ivregress's own, which no run rests on, is one number of each clustered 2SLS run."""
     fails = said(ran(pack, "edge-iv", ivregress_factor=1.01), "FAIL")
-    assert len(fails) == 2 and all("SEs of ivregress over these" in line for line in fails)
+    assert len(fails) == 3 and all("SEs of ivregress over these" in line for line in fails)
     assert "code 459" in said(ran(pack, "edge-panel", xtreg_factor={"cluster": 1.01, "conventional": 1.0}), "FAIL")[-1]
+
+
+def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
+    """Nothing else notices a comparison the pack stops making."""
+    labels = {
+        name: set(re.findall(r'ceteris_check "([^"]*)"', (pack / name / "checked.do").read_text(encoding="utf-8")))
+        for name in fixtures()
+    }
+    assert {f"run 1, {part}" for part in ("own, coefficient", "own, no SE", "x, SE", "x, p", "joint, refused")} <= (
+        labels["edge-alone"]
+    )
+    refused = {f"run {run}, {kind}, refused" for run in (1, 2, 3) for kind in ("joint", "restrictions")}
+    assert refused | {"run 1, joint, F", "run 1, joint, df", "run 1, joint, df_r"} <= labels["edge-few"]
+    assert {"run 2, Hausman, refused", "run 3, Hausman, refused"} <= labels["edge-few"]
+    stages = {f"run 5, {stage}, instruments, refused" for stage in ("first stage", "reduced form")}
+    assert stages | {"run 3, first stage, instruments, df_r"} <= labels["edge-iv"]
+    assert {f"run {run}, hausman command, chi2" for run in (3, 4)} <= labels["edge-panel"]
+    assert "run 1, hausman command, not run" in labels["wagepan"]
+
+
+@pytest.mark.parametrize(
+    "folder, line, broken, label",
+    [
+        ("edge-alone", "local left = e(df_r)", "local left = 1000", "x, p"),
+        ("edge-alone", "local f = colnumb(ceteris_V_all, word(\"`given'\", `i'))", "local f = `i'", "z, SE"),
+        ("edge-alone", "if ceteris_rest == 1 {", "if ceteris_rest == 3 {", "own, no SE"),
+        ("edge-panel", "scalar ceteris_own_chi2 = r(chi2)", "scalar ceteris_own_chi2 = .", "hausman command, chi2"),
+    ],
+)
+def test_a_table_or_a_test_stata_gets_wrong_fails_the_pack(pack, tmp_path, folder, line, broken, label):
+    (tmp_path / folder).mkdir()
+    (tmp_path / folder / "data").symlink_to(pack / folder / "data")
+    text = (pack / folder / "checked.do").read_text(encoding="utf-8")
+    found = [part for part in text.splitlines() if part.strip() == line]
+    assert found
+    (tmp_path / folder / "checked.do").write_text(text.replace(line, broken), encoding="utf-8")
+    (tmp_path / "check.do").write_text((pack / "check.do").read_text(encoding="utf-8"), encoding="utf-8")
+    assert any(label in fail for fail in said(ran(tmp_path, folder), "FAIL"))
+
+
+def test_a_refusal_that_isnt_ceteris_fails_the_pack(pack, tmp_path):
+    """Neither a test run where the app gives none nor one left out where it gives one passes."""
+    for folder, rest in (("edge-few", 0), ("edge-few", 1), ("edge-iv", 0)):
+        path = tmp_path / f"{folder}{rest}" / folder
+        path.mkdir(parents=True)
+        (path / "data").symlink_to(pack / folder / "data")
+        text = (pack / folder / "checked.do").read_text(encoding="utf-8")
+        (path / "checked.do").write_text(
+            re.sub(r"(?m)^(ceteris_rests .*)$", rf"\1\nscalar ceteris_rest = {rest}", text)
+        )
+        (path.parent / "check.do").write_text((pack / "check.do").read_text(encoding="utf-8"), encoding="utf-8")
+        fails = said(ran(path.parent, folder), "FAIL")
+        assert any("refused" in fail for fail in fails) if rest == 0 else fails

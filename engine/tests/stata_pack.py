@@ -25,6 +25,7 @@ from test_export_stata import (
     iv_frame,
     iv_spec,
     lone_tests,
+    on_a_few,
     one_alone,
     small_panel,
     special,
@@ -51,31 +52,49 @@ program ceteris_check
     }
 end
 """
-# r() is gone by the time these programs end.
+_TABLE_KEPT = {
+    "matrix ceteris_table_b": "e(b)",
+    "matrix ceteris_table_V": "e(V)",
+    "scalar ceteris_table_n": "e(N)",
+    "scalar ceteris_table_df": "e(df_r)",
+}
+# What is gone by the time the programs that show it end.
 _KEPT = {
-    "            test `averages'\n": {"f": "r(F)", "f_p": "r(p)", "f_df": "r(df)", "f_df_r": "r(df_r)"},
-    "                    hausman ceteris_fixed ceteris_random\n": {"own": "r(chi2)"},
+    "            test `averages'\n": {
+        "scalar ceteris_f": "r(F)",
+        "scalar ceteris_f_p": "r(p)",
+        "scalar ceteris_f_df": "r(df)",
+        "scalar ceteris_f_df_r": "r(df_r)",
+    },
+    "                    hausman ceteris_fixed ceteris_random\n": {"scalar ceteris_own_chi2": "r(chi2)"},
+    "    matrix ceteris_named = e(ceteris_inverse)\n": _TABLE_KEPT,
 }
 _TABLE = re.compile(r"(regress|xtreg|ivregress|ceteris_posted|ceteris_shown|ceteris_clustered)\b")
 
 type Check = tuple[str, str, float]
 
 
-def _coefficients(coefs: list[dict], n: int, own: str | None = None) -> Iterator[Check]:
-    """own: the SEs beside the model's own that this table has."""
-    yield "observations", "e(N)", n
+def _coefficients(coefs: list[dict], n: int, own: str | None = None, *, clustered: bool = False) -> Iterator[Check]:
+    """own: the SEs beside the model's own that this table has. A clustered table is read as ceteris_shown gave it, with
+    the coefficients that have no SE left out, not from the whole model it puts back."""
+    yield "observations", "ceteris_table_n" if clustered else "e(N)", n
+    df = "ceteris_table_df" if clustered else "e(df_r)"
     for coef in coefs:
         name = "_cons" if coef["term"] == "const" else coef["term"]
-        yield f"{name}, coefficient", f"_b[{name}]", coef["estimate"]
+        place = f'colnumb(ceteris_table_b, "{name}")'
         if one_alone(coef):
-            yield f"{name}, no SE", f'ceteris_rests "{name} 1"', 1
+            yield f"{name}, coefficient", f"_b[{name}]", coef["estimate"]
+            yield f"{name}, no SE", f"missing({place})", 1
             continue
-        given, half = coef[own] if own else coef, f"invttail(e(df_r), 0.025) * _se[{name}]"
-        yield f"{name}, SE", f"_se[{name}]", given["se"]
-        yield f"{name}, t", f"_b[{name}] / _se[{name}]", given["t"]
-        yield f"{name}, p", f"2 * ttail(e(df_r), abs(_b[{name}] / _se[{name}]))", given["p"]
-        yield f"{name}, interval from", f"_b[{name}] - {half}", given["ci"][0]
-        yield f"{name}, interval to", f"_b[{name}] + {half}", given["ci"][1]
+        b = f"ceteris_table_b[1, {place}]" if clustered else f"_b[{name}]"
+        se = f"sqrt(ceteris_table_V[{place}, {place}])" if clustered else f"_se[{name}]"
+        given, half = coef[own] if own else coef, f"invttail({df}, 0.025) * {se}"
+        yield f"{name}, coefficient", b, coef["estimate"]
+        yield f"{name}, SE", se, given["se"]
+        yield f"{name}, t", f"{b} / {se}", given["t"]
+        yield f"{name}, p", f"2 * ttail({df}, abs({b} / {se}))", given["p"]
+        yield f"{name}, interval from", f"{b} - {half}", given["ci"][0]
+        yield f"{name}, interval to", f"{b} + {half}", given["ci"][1]
 
 
 def _f(name: str, test: dict, df: list[int]) -> tuple[str, list[Check]]:
@@ -89,11 +108,12 @@ def _chi2(command: str, name: str, test: dict, statistic: str, p: str) -> tuple[
 
 
 def _refused(name: str, test: dict) -> tuple[str, list[Check]]:
-    assert "one cluster" in test["unavailable"], test["unavailable"]
-    return "ceteris_rests", [(f"{name}, refused", "ceteris_rest", 1)]
+    assert "cluster" in test["unavailable"], test["unavailable"]
+    return "ceteris_rests", [(f"{name}, refused", "ceteris_rest > 0", 1)]
 
 
-def _hausman(test: dict) -> tuple[str, list[Check]]:
+def _hausman(test: dict, runs: bool) -> tuple[str, list[Check]]:
+    """runs: whether Stata's own hausman compares the same coefficients, so the do-file runs it too."""
     if "terms" not in test:
         return "ceteris_hausman", [("Hausman, refused", "missing(ceteris_f)", 1)]
     robust = zip(("f", "f_p", "f_df", "f_df_r"), (test["statistic"], test["p"], *test["df"]), strict=True)
@@ -101,12 +121,13 @@ def _hausman(test: dict) -> tuple[str, list[Check]]:
     book = test["textbook"]
     if "unavailable" in book:
         return "ceteris_hausman", [*checks, ("textbook Hausman, refused", "ceteris_definite", 0)]
-    own = f"cond(missing(ceteris_own_chi2), {book['statistic']!r}, ceteris_own_chi2)"
     return "ceteris_hausman", [
         *checks,
         ("textbook Hausman, chi2", "ceteris_chi2[1, 1]", book["statistic"]),
         ("textbook Hausman, p", f"chi2tail({book['df']}, ceteris_chi2[1, 1])", book["p"]),
-        ("hausman command, where it runs", own, book["statistic"]),
+        ("hausman command, chi2", "ceteris_own_chi2", book["statistic"])
+        if runs
+        else ("hausman command, not run", "missing(ceteris_own_chi2)", 1),
     ]
 
 
@@ -121,16 +142,16 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
     have no expression: it is the one displayed."""
     spec, result, coefs = run["spec"], expected["result"], expected["result"]["coefs"]
     two_stage, classical = spec["estimator"]["kind"] == "2sls", spec["se"] == "classical"
-    tables, others = [list(_coefficients(coefs, result["n"]))], []
+    clustered = spec["se"] == "cluster"
+    tables, others = [list(_coefficients(coefs, result["n"], clustered=clustered))], []
     if two_stage:
-        if spec["se"] == "cluster":
+        if clustered:
             root = np.sqrt(result["n"] / (result["n"] - 1))
             others.append(("display", [("SEs of ivregress over these", "", root), ("by its manual", "", root)]))
         for part, name in (("firstStage", "first stage"), ("reducedForm", "reduced form")):
             stage = result[part]
-            tables.append(
-                [(f"{name}: {label}", got, want) for label, got, want in _coefficients(stage["coefs"], result["n"])]
-            )
+            table = _coefficients(stage["coefs"], result["n"], clustered=clustered)
+            tables.append([(f"{name}: {label}", got, want) for label, got, want in table])
             if "unavailable" in stage["f"]:
                 others.append(_refused(f"{name}, instruments", stage["f"]))
             else:
@@ -145,10 +166,10 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
     if hc3:
         tables.append(list(_coefficients(coefs, result["n"], "hc3")))
     for column in (None, "hc3") if hc3 else (None,):
-        for test in expected["tests"]:
+        for asked, test in zip(run["tests"], expected["tests"], strict=True):
             kind, there = test["test"], test if column is None else {**test, **test.get(column, {})}
             if kind == "hausman":
-                others.append(_hausman(test))
+                others.append(_hausman(test, "time" not in asked))
             elif kind in {"breuschPagan", "white"}:
                 others += [] if column else [_chi2("estat", kind, test, "chi2", "p")]
             elif kind == "overid":
@@ -164,7 +185,7 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
                 if not classical:
                     df = [1, result["n"] - len(coefs) - 1]
                     others.append(_f("endogeneity, classical", test["classical"], df))
-                if spec["se"] != "cluster":
+                if not clustered:
                     name = "wu" if classical else "regF"
                     checks = [("F", f"r({name})", test["statistic"]), ("p", f"r(p_{name})", test["p"])]
                     others.append(("estat", [(f"estat endogenous, {key}", got, want) for key, got, want in checks]))
@@ -176,9 +197,12 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
     for command, kept in _KEPT.items():
         assert script.count(command) == 1
         indent = command[: len(command) - len(command.lstrip())]
-        names = {"own": "own_chi2"}
-        saved = (f"{indent}scalar ceteris_{names.get(name, name)} = {value}\n" for name, value in kept.items())
-        script = script.replace(command, command + "".join(saved))
+        saved = "".join(f"{indent}{name} = {value}\n" for name, value in kept.items())
+        script = script.replace(command, command + saved)
+    posted = "            ereturn display\n"
+    saved = "".join(f"            {name} = {value}\n" for name, value in _TABLE_KEPT.items())
+    assert script.count(posted) == 1
+    script = script.replace(posted, posted + saved)
     prelude, *runs = re.split(r"(?=^\* Run \d+: )", script, flags=re.M)
     start = "set varabbrev off\n"
     assert prelude.count(start) == 1
@@ -217,9 +241,6 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
                 got = [part for part in shown if part]
                 checks = [(label, own, want) for (label, _, want), own in zip(wanted, got, strict=True)]
             for label, got, want in checks:
-                if got.startswith("ceteris_rests "):
-                    out.append(f"quietly {got}")
-                    got = "ceteris_rest"
                 out.append(f"{indent}scalar ceteris_got = {got}")
                 out.append(f'{indent}ceteris_check "run {number}, {label}" {float(want)!r}')
             count += len(checks)
@@ -335,13 +356,37 @@ def _alone(folder: Path) -> Fixture:
     return f
 
 
+def _few(folder: Path) -> Fixture:
+    """Three regressors that vary in two clusters only, so each has an SE and they have no test together."""
+    frame = small_panel(31, units=60)
+    frame["group"] = [f"g{nr % 12}" for nr in frame.nr]
+    frame = on_a_few(frame, "group", ["g3", "g5"]).round(4)
+    f = Fixture(folder)
+    thread = f.thread(f.dataset("few.csv", "csv", _csv(frame)), {"column": "x"}, small_sample=False)
+    gap = [{"term": "s0", "weight": 1}, {"term": "s1", "weight": -1}]
+    second = {"combination": [{"term": "s2", "weight": 1}], "value": 0.5}
+    tests = [
+        {"kind": "joint", "terms": ["s0", "s1", "s2"]},
+        {"kind": "joint", "terms": ["x", "s1"]},
+        {"kind": "linear", "combination": gap, "value": 0},
+        {"kind": "restrictions", "restrictions": [{"combination": gap, "value": 0}, second]},
+    ]
+    for kind in ("ols", "fe", "re"):
+        spec = panel_spec(kind, ["x", "s0", "s1", "s2"], "cluster", "y") | {"clusterBy": "group"}
+        spec |= {"estimator": {"kind": "ols"}} if kind == "ols" else {}
+        f.run(thread, "x", spec, tests=[*tests, *([] if kind == "ols" else [{"kind": "hausman"}])])
+    return f
+
+
 def _instruments(folder: Path) -> Fixture:
-    """2SLS with rows left out, and with a control and an instrument that one cluster alone identifies."""
-    frame = iv_frame(1).round(4)
+    """2SLS with rows left out, with a control and an instrument that one cluster alone identifies, and with three
+    instruments that vary in two clusters only."""
+    frame = on_a_few(iv_frame(1), "g", [2, 6]).round(4)
     frame["d"], frame["dz"] = 1.0 * (frame.g == 4), np.where(frame.g == 4, frame.z, 0)
     frame.loc[::9, "w"], frame.loc[4::13, "g"] = np.nan, np.nan
     specs = [iv_spec(["exper"], ["z", "w"], se, "g") for se in IV_SE]
     specs.append(iv_spec(["exper", "d"], ["z", "w", "dz"], "cluster", "g"))
+    specs.append(iv_spec(["exper"], ["s0", "s1", "s2"], "cluster", "g"))
     return _of(folder, "iv.csv", "csv", _csv(frame), specs, [{"kind": "overid"}, {"kind": "endogeneity"}])
 
 
@@ -474,6 +519,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
             0,
         ),
         "edge-alone": (_alone, 0),
+        "edge-few": (_few, 0),
         "edge-iv": (_instruments, 0),
         "edge-panel": (_panel, 0),
         **_files(),
