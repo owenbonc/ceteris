@@ -36,6 +36,7 @@ export {
   estimandMarking,
   locks,
   modelLabel,
+  rowsOf,
   sampleChanges,
   threadLog,
   type EstimandMarking,

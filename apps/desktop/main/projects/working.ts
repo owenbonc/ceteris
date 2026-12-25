@@ -169,10 +169,14 @@ export function workingCopies(userData: string) {
 
     /**
      * Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). A failed append takes back what
-     * it wrote, so its entries land together or not at all and the next append starts on a line of its own.
+     * it wrote, so its entries land together or not at all.
      */
     async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {
       const log = file(projectId, 'log.jsonl');
+      // Part of a line stays when a failed append couldn't be taken back, and would run into this one's first.
+      const text = (await readText(log)) ?? '';
+      const end = text.lastIndexOf('\n') + 1;
+      if (end < text.length) await truncate(log, Buffer.byteLength(text.slice(0, end)));
       const handle = await open(log, 'a');
       try {
         const { size } = await handle.stat();
@@ -185,7 +189,8 @@ export function workingCopies(userData: string) {
           throw error;
         }
       } finally {
-        await handle.close();
+        // What is on disk stands however the close goes.
+        await handle.close().catch(() => undefined);
       }
     },
 

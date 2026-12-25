@@ -254,6 +254,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 <Button
                   variant="quiet"
                   aria-label={`Retry ${label}`}
+                  // The filling under way was asked for before the refusal, so it wouldn't try the row again.
+                  disabled={pending > 0}
                   onClick={() => {
                     refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
                     setRetries((n) => n + 1);

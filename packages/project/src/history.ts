@@ -51,6 +51,20 @@ export function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRu
   return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
 }
 
+/** The estimand's robustness rows as its entries made them (promote), by locked model, for the runs held: the project's. */
+export function rowsOf(log: LogEntry[], threadId: string, held: Set<string>): Thread['robustness'] {
+  const rows: Thread['robustness'] = {};
+  for (const e of threadLog(log, threadId)) {
+    if (e.type !== 'robustness' || !held.has(e.runId)) continue;
+    const under = (rows[e.lockedRunId] ??= []);
+    const row = { runId: e.runId, ...(e.standard && { standard: e.standard }) };
+    const at = under.findIndex((r) => r.runId === e.runId);
+    if (at < 0) under.push(row);
+    else under[at] = row;
+  }
+  return rows;
+}
+
 /** null until the estimand has a locked model. */
 export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {
   let locked: string | null = null;

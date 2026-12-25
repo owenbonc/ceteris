@@ -755,7 +755,7 @@ describe('reveal', () => {
     expect(view.fit.state).toBe('shown');
   });
 
-  it('asks the engine for all the view needs before the look, so a Stop then logs none (rule 5)', async () => {
+  it('asks the engine for all the view needs before the look (rule 5)', async () => {
     const { bridge, engine } = setup();
     const project = makeProject([makeRun('A')]);
     const release = engine.gate('builtFromFocus');

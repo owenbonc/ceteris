@@ -994,6 +994,51 @@ describe('robustness rows', () => {
 describe('log first', () => {
   const isLock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
 
+  it('takes an unlock only once its entry is on disk, and a failed append leaves the lock (rule 2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    const before = session();
+    const isUnlock = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'unlock');
+    const release = main.hold('project:appendLog', isUnlock);
+    const unlocking = store.actions.unlock(threadId);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(isUnlock)).toBe(true); });
+    expect(session()).toEqual(before);
+    release(new Error('disk full'));
+    await expect(unlocking).rejects.toThrow('disk full');
+    expect(session()).toEqual(before);
+  });
+
+  it('a rename still waiting for the engine when another project opens on the same file changes nothing there (5.11)', async () => {
+    await ready();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type) => type === 'applyPipeline', () => promise);
+    const renaming = store.actions.renameColumn(file, 'educ', 'schooling').then(() => 'went through', (error: unknown) => (error as Error).message);
+    await store.actions.start({ question: 'Another question', dataset: wage1, groupId: null });
+    const before = session();
+    resolve(undefined);
+    expect(await renaming).toBe('The project was closed before this finished, so nothing was changed.');
+    expect(session()).toEqual(before);
+  });
+
+  it('a lock made while the small-sample rule switches on is refit under it before its look, so what it shows needs no engine after (rules 5, 10)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    engine.observations(200);
+    // The estimate that switches the rule on is recorded before the lock's turn, its refits after.
+    const isRun = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
+    const held = main.hold('project:appendLog', isRun);
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(isRun)).toHaveLength(2); });
+    const locking = store.actions.lock(threadId, a, []);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    held();
+    const view = await locking;
+    await estimating;
+    expect(session().project.threads[0]?.smallSample).toBe(true);
+    expect(view.coefs.find((c) => c.term === 'educ')).toMatchObject({ state: 'shown', hc3: { se: 0.03 } });
+  });
+
   it('takes a change only once its entries are on disk, and a failed append leaves no trace', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
@@ -1118,7 +1163,7 @@ describe('log first', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     held();
     await closing;
-    expect(await acting).toBe('The project was closed before this finished, so nothing was changed and no result was shown.');
+    expect(await acting).toBe('The project was closed before this finished, so nothing was changed.');
     expect(looksOf(main.copies.get(id)?.log ?? [], b)).toEqual([]);
     expect(store.useSession()).toBeNull();
   });
@@ -1186,6 +1231,26 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBe(a);
     expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const row = await store.actions.estimateAlternative(threadId, a, { ...spec(['educ']), se: 'HC0' }, true);
+    if (!row) throw new Error('no row');
+    await store.actions.promote(threadId, a, row.id, true);
+    main.writesFail(new Error('disk full'));
+    await store.actions.promote(threadId, a, b);
+    // The user made the app's row theirs, and one more row's run never reached the project.
+    await store.actions.promote(threadId, a, row.id);
+    await expect(store.actions.estimateAlternative(threadId, a, spec(['educ', 'tenure']))).rejects.toThrow('disk full');
+    await store.actions.promote(threadId, a, session().project.runs.at(-1)?.id ?? '');
+    main.writesFail(null);
+    expect(threadOf(session().project, threadId).robustness[a]).toHaveLength(3);
+    await crashAndRestore();
+    expect(threadOf(session().project, threadId).robustness).toEqual({ [a]: [{ runId: row.id }, { runId: b }] });
   });
 
   it('a lock restored from the log after a crash has its Result and Robustness steps, and the route reaches them (4.2)', async () => {

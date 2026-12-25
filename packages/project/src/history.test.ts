@@ -13,6 +13,7 @@ import {
   modelLabel,
   pickDataset,
   promote,
+  rowsOf,
   sampleChanges,
   threadOf,
   unlock,
@@ -122,7 +123,7 @@ describe('the lock the log records (rule 2)', () => {
 
   const pick = ({ lockedRunId, lockLog }: { lockedRunId: string | null; lockLog: unknown[] }) => ({ lockedRunId, lockLog });
 
-  it('folds the log to the project’s lock and lock log under any order of locks, switches, unlocks and rows', () => {
+  it('folds the log to the project’s lock, lock log and rows under any order of locks, switches, unlocks and rows', () => {
     for (let seed = 1; seed <= 400; seed++) {
       const next = random(seed);
       const choose = <T>(items: T[]): T | undefined => items[Math.floor(next() * items.length)];
@@ -137,9 +138,10 @@ describe('the lock the log records (rule 2)', () => {
         } else if (kind < 0.8) story.apply(unlock(story.project, { threadId: 't1', now }));
         else if (locked !== null) {
           const runId = choose(['A', 'B', 'C'].filter((r) => r !== locked)) ?? 'A';
-          story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now }));
+          story.apply(promote(story.project, { threadId: 't1', runId, lockedRunId: locked, now, ...(next() < 0.5 && { standard: true as const }) }));
         }
         expect(locks(story.log, 't1'), `seed ${String(seed)}, step ${String(step)}`).toEqual(pick(threadOf(story.project, 't1')));
+        expect(rowsOf(story.log, 't1', new Set(['A', 'B', 'C']))).toEqual(threadOf(story.project, 't1').robustness);
       }
     }
   });

@@ -338,9 +338,20 @@ describe('Robustness', () => {
   test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
     const { threadId } = await locked();
     let full = true;
-    // The first standard row's look; every later one goes through.
-    state.logs = () => { if (full) { full = false; throw new Error('disk full'); } };
-    await filled(threadId, 4);
+    // The first standard row's look; the next one's waits, so the first's Retry shows while rows are still coming.
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.logs = () => {
+      if (!full) return;
+      full = false;
+      state.looking = promise;
+      throw new Error('disk full');
+    };
+    showRobustness(threadId);
+    // Pressed now, it would be answered by the filling under way, which never comes back to the row.
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(true); });
+    resolve(undefined);
+    await rowsIn(4);
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(false); });
     expect(rowNames()).not.toContain('SE: classical');
     expect(screen.getByText(/Couldn’t add SE: classical/).textContent).toContain('disk full');
     // Every line shows its result, so the summary counts them.

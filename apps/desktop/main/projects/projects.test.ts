@@ -237,6 +237,28 @@ describe('saving a project', () => {
     expect(lines(await readFile(log))).toEqual([...entries, ...together]);
   });
 
+  it('starts the next append on a line of its own when what a failed one wrote couldn’t be taken back', async () => {
+    const { entries } = await started();
+    const log = path.join(userData, 'working', 'p1', 'log.jsonl');
+    await appendFile(log, '{"type":"lo');
+    const next: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [next] });
+    expect(lines(await readFile(log))).toEqual([...entries, next]);
+  });
+
+  it('an append whose file won’t close stands once it is on disk', async () => {
+    const { entries } = await started();
+    vi.mocked(open).mockImplementationOnce(async (...asked) => {
+      const handle = await fs.open(...asked);
+      const close = handle.close.bind(handle);
+      handle.close = async () => { await close(); throw new Error('no answer'); };
+      return handle;
+    });
+    const next: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
+    await invoke('project:appendLog', { projectId: 'p1', entries: [next] });
+    expect(lines(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl')))).toEqual([...entries, next]);
+  });
+
   it('leaves the previous file intact, and no temporary file, when a save fails before replacing it', async () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
