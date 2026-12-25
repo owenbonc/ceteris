@@ -39,6 +39,7 @@ from .regression.estimate import (
     product_of,
     standardized,
 )
+from .regression.iv import WEAK
 from .regression.panel import between_units, within_ols
 from .regression.wald import (
     ALONE,
@@ -49,6 +50,7 @@ from .regression.wald import (
     REFIT,
     TERMS,
     Ols,
+    almost_a_copy,
     between_ols,
     clear_powers,
     combined,
@@ -96,15 +98,15 @@ _CONSTANTS = {
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
-_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR}
+_CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units]
 _RULE += [unit_averages, lost_within, between_ols, panel_ols, scored]
 _RULE += [second_stage, two_stage, overidentified]
 _RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
 _RULE += [exact_sum, pivots, many_valued]
-_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se, standardized]
-_RULE += [collinear_sets, collinear_within, independent, listed, within_ols, between_units]
+_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, almost_a_copy, no_f, no_se]
+_RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, between_units]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
 _READING += [comparable, held, meant, without, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -382,7 +384,7 @@ def wald_or_why(fit, matrix, values=None, test="joint"):
     if f is None:
         few = too_few_clusters(fit, matrix)
         kind = "too-few-clusters" if few else "too-little-variation"
-        return {"kind": kind, "unavailable": no_f(test, fit.se, few)}
+        return {"kind": kind, "unavailable": no_f(test, fit, len(matrix) if few else 0)}
     return {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
@@ -523,7 +525,7 @@ def instrument_numbers(run):
     first, moved = on_instruments(run.first, count), float(fit.effects[-count:] @ fit.effects[-count:])
     first["partialR2"] = moved / (moved + float(fit.residuals @ fit.residuals))
     if "stat" in first["f"]:
-        first["weak"] = first["f"]["stat"] < 10
+        first["weak"] = first["f"]["stat"] < WEAK
     return {"firstStage": first, "reducedForm": on_instruments(run.reduced, count)}
 
 
@@ -615,7 +617,7 @@ def overid(run):
         raise NoTest("No overidentification test is defined here for clustered SEs.")
     statistic = overidentified(run.model, run.first.classical, spare + 1)
     if statistic is None:
-        raise NoTest(no_f("overid", run.se))
+        raise NoTest(no_f("overid", run.model))
     return {"test": "overid", "statistic": statistic, "df": [spare], "p": float(stats.chi2.sf(statistic, spare))}
 
 

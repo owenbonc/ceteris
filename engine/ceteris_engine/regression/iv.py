@@ -26,6 +26,7 @@ from .estimate import (
     COLLINEAR,
     Fit,
     Sample,
+    clusters,
     coefficients,
     collinear_error,
     collinear_sets,
@@ -39,7 +40,7 @@ from .estimate import (
     terms_f,
     wald,
 )
-from .instruments import refuse_bad_instruments
+from .instruments import refuse_bad_instruments, refuse_unusable
 from .refine import nested_test_of, reading_of, test_of
 from .wald import no_f, ols, overidentified, settled, two_stage
 
@@ -55,35 +56,47 @@ class _Model(NamedTuple):
 
 
 def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
-    """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, and instruments that
-    don't move the endogenous regressor or that fit it exactly."""
+    """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, instruments that don't
+    move the endogenous regressor or that fit it exactly, and what refuse_unusable refuses."""
+    refuse_unusable(spec)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     others = [name for name in regressors if name != endogenous]
-    cluster = {key: spec[key] for key in ("se", "clusterBy") if key in spec}
     every = spec | {"regressors": [*regressors, *instruments]}
     rows, lost = complete_rows(frame, every)
     exog = rows[regressors].astype(float)
     exog.insert(0, "const", 1.0)
     on = exog[["const", *others]].join(rows[instruments].astype(float))
     x = exog[endogenous].to_numpy()
-    if len(rows) > on.shape[1]:
-        # Below, OLS's own refusals of these would call them MLR.3's and the endogenous regressor an outcome.
-        for columns in (exog, on):
-            if collinear := collinear_sets(columns):
-                raise collinear_error(collinear, assumption="2SLS.3")
-        if perfect(ols(x, on.to_numpy(), "classical", None)):
-            raise EngineError(
-                "bad-request",
-                f"{listed([*instruments, *others])} fit {endogenous} exactly in these rows, so 2SLS is OLS here and "
-                "there is no first stage to show. Take out an instrument, or estimate without instruments.",
-            )
+    # OLS's own refusals of these would call the first stage the model.
+    if len(rows) <= on.shape[1]:
+        raise EngineError(
+            "bad-request",
+            f"The first stage, {endogenous} on {listed([*instruments, *others])}, has {on.shape[1]} coefficients and "
+            f"only {len(rows)} complete rows, and it needs more rows than coefficients.",
+        )
+    for columns in (exog, on):
+        if collinear := collinear_sets(columns):
+            raise collinear_error(collinear, assumption="2SLS.3")
+    groups = clusters(rows, spec["clusterBy"], len(regressors)) if "clusterBy" in spec else None
 
-    def on_instruments(name: str) -> Fit:
-        s = sample(rows, {"outcome": name, "regressors": [*others, *instruments], **cluster})
-        return Fit(s, s.classical._replace(se=spec["se"], groups=s.groups), s.classical, None)
+    def on_instruments(name: str, exact_fit: str) -> Fit:
+        terms = [*instruments, *others]
+        why = f"{listed(terms)} {'fits' if len(terms) == 1 else 'fit'} {name} exactly in these rows, {exact_fit}"
+        stage = {"outcome": name, "regressors": [*others, *instruments]}
+        s = sample(rows, stage, exact_fit=EngineError("bad-request", why))
+        return Fit(s, s.classical._replace(se=spec["se"], groups=groups), s.classical, None)
 
-    first, reduced = on_instruments(endogenous), on_instruments(outcome)
+    first = on_instruments(
+        endogenous,
+        "so 2SLS is OLS here and there is no first stage to show. Take out an instrument, or estimate without "
+        "instruments.",
+    )
+    reduced = on_instruments(
+        outcome,
+        f"with no residual left to estimate the reduced form's standard errors from, as when {outcome} is a sum of "
+        "some of them. Leave one of those out.",
+    )
     stage, count = first.classical, len(instruments)
     # What rounding alone could leave of a first stage that isn't there.
     if np.linalg.norm(stage.effects[-count:]) <= COLLINEAR * stage.condition * stage.length:
@@ -97,10 +110,10 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     classical, stage = two_stage(y.to_numpy(), stage, x, exog.columns.get_loc(endogenous), count)
     if perfect(classical):
         raise exact_fit_error(outcome)
-    model = classical._replace(se=spec["se"], groups=first.sample.groups)
+    model = classical._replace(se=spec["se"], groups=groups)
     # The first stage 2SLS rests on, whose basis its tests read.
-    first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=first.sample.groups))
-    return _Model(Fit(Sample(y, exog, first.sample.groups, lost), model, classical, None), first, reduced)
+    first = first._replace(classical=stage, model=stage._replace(se=spec["se"], groups=groups))
+    return _Model(Fit(Sample(y, exog, groups, lost), model, classical, None), first, reduced)
 
 
 def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
@@ -188,7 +201,7 @@ def _overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     model = _model(frame, spec)
     statistic = overidentified(model.fit.model, model.first.classical, count)
     if statistic is None:
-        raise EngineError("no-test", no_f("overid", spec["se"]))
+        raise EngineError("no-test", no_f("overid", model.fit.model))
     p = float(stats.chi2.sf(statistic, count - 1))
     verdict = conclusion(p, None, spec["se"])
     return {
