@@ -695,20 +695,53 @@ def test_a_relation_5_1_lets_the_user_call_chance_counts_for_the_outcome_and_not
 
 
 def test_a_band_of_the_outcome_is_refused_with_no_recipe_recorded(mroz):
-    """Whatever order its codes are in, one band alone, two bands apart, with a group of one value, with some of it
-    missing, and beside a log of what it bands."""
+    """Whatever order its codes are in, one band alone, two bands apart, the first of them beside a single value,
+    with a group of one value, with some of it missing, and beside a log of what it bands."""
     frame = mroz.assign(band=mroz.hours // 500, middle=mroz.hours.between(1000, 1999) * 1.0)
     frame["apart"] = (mroz.hours.between(500, 999) | mroz.hours.between(1500, 1999)) * 1.0
+    frame["low"] = (mroz.hours.between(1, 499) | mroz.hours.between(1500, 1999)) * 1.0
     frame = frame.assign(shuffled=frame.band * 3 % 11, some=frame.band.where(mroz.index % 7 > 0))
     frame["quarter"] = pd.qcut(mroz.wage, 4, labels=False)
-    bands = [("hours", name) for name in ("band", "shuffled", "middle", "apart", "some", "inlf")] + [
-        ("lwage", "quarter")
-    ]
+    bands = [("hours", name) for name in ("band", "shuffled", "middle", "apart", "low", "some", "inlf")]
+    bands.append(("lwage", "quarter"))
     for outcome, name in bands:
         for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
             error = refused(estimated, frame, spec | {"outcome": outcome}, recorded=RECORDED)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
             assert "the first stage would show the result that waits for the lock" in error.message
+
+
+@pytest.mark.parametrize(
+    ("stretches", "rows", "banded"),
+    [
+        ([5, 10, 10, 10, 5], 1, True),
+        ([15, 9, 10, 10, 15], 1, False),
+        ([15, 9, 10, 10, 15], 2, False),
+        ([15, 10, 10, 10, 10, 15], 1, False),
+    ],
+)
+def test_a_dummy_whose_groups_take_turns_is_a_band_in_long_and_few_stretches_alone(stretches, rows, banded):
+    """stretches: how many values of the outcome lie between the dummy's changes, each value on so many rows."""
+    turns = np.repeat(np.arange(len(stretches)) % 2, stretches).repeat(rows) * 1.0
+    y = np.arange(sum(stretches)).repeat(rows) * 1.0
+    z, noise = np.random.default_rng(6).normal(size=(2, len(y)))
+    frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "turns": turns})
+    spec = iv_spec(["x", "turns"], ["z"], endogenous="x", outcome="y")
+    if banded:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["turns"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == len(y)
+
+
+def test_a_term_built_from_a_band_of_the_outcome_is_refused_as_the_band_is(mroz):
+    """By a term's recipe and by a loaded column's record, one step away and two."""
+    frame = mroz.assign(both=mroz.inlf * mroz.fatheduc, more=mroz.inlf * mroz.fatheduc * mroz.exper)
+    recipe = {"id": "b", "name": "both", "kind": "interaction", "inputs": ["inlf", "fatheduc"], "params": {}}
+    recorded = [{"name": "more", "inputs": ["both", "exper"]}]
+    for name in ("both", "more"):
+        for spec in (iv_spec(["educ"], [name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": "hours"}, recipes=[recipe], recorded=recorded)
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
 
 
 def test_a_control_whose_groups_happen_to_hold_the_outcome_is_no_band_of_it(wooldridge_data):

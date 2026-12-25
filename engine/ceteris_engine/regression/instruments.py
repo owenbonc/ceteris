@@ -42,16 +42,16 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
 
 def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     """Whether name bands the outcome: no value of it is in two groups, and by the outcome each group is one
-    stretch of rows, one group is all that lies around the others, or long stretches of the groups take turns."""
+    stretch of rows, one group is all that lies around the others, or the groups take turns, up to twice as often as
+    there are groups, in stretches of at least _ROWS values between two changes."""
     rows = frame[[name, outcome]].dropna().sort_values(outcome)
     groups = rows[name].nunique()
     # With fewer rows than this for its groups, a column can look like a band by chance.
     if groups < 2 or len(rows) < _ROWS + groups or (rows.groupby(outcome)[name].nunique() > 1).any():
         return False
     codes = pd.factorize(rows.drop_duplicates(outcome)[name])[0]
-    changes = np.flatnonzero(np.diff(codes)) + 1
-    stretches = np.diff([0, *changes, len(codes)])
-    return len(changes) <= groups or (len(changes) <= 2 * groups and bool(stretches.min() >= _ROWS))
+    changes = np.flatnonzero(np.diff(codes))
+    return len(changes) <= groups or (len(changes) <= 2 * groups and bool(np.diff(changes).min() >= _ROWS))
 
 
 def _bad(name: str, why: str) -> EngineError:
@@ -115,7 +115,11 @@ def refuse_bad_instruments(
 
     def shows_outcome(name: str) -> bool:
         found = shown_by([name])
-        return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])
+        if outcome in found["built"] and outcome not in found["releasable"]:
+            return True
+        return any(
+            _bands(frame, each, outcome) for each in frame.columns.intersection([name, *_ancestors(name, inputs)])
+        )
 
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
