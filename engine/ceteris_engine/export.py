@@ -385,7 +385,7 @@ def wald_or_why(fit, matrix, values=None, test="joint"):
         few = too_few_clusters(fit, matrix)
         kind = "too-few-clusters" if few else "too-little-variation"
         return {"kind": kind, "unavailable": no_f(test, fit, len(matrix) if few else 0)}
-    return {"statistic": f, "p": float(stats.f.sf(f, len(matrix), fit.df))}
+    return {"statistic": f, "df": [len(matrix), fit.df], "p": float(stats.f.sf(f, len(matrix), fit.df))}
 
 
 def wald(fit, matrix, values=None, test="joint"):
@@ -401,7 +401,7 @@ def terms_f(run, rows, test="joint"):
     own = wald_or_why(run.model, rows, test=test)
     if "unavailable" in own:
         return own
-    f = {"stat": own["statistic"], "p": own["p"], "df": [len(rows), run.model.df]}
+    f = {"stat": own["statistic"], "p": own["p"], "df": own["df"]}
     return {**f, "classical": wald_or_why(run.classical, rows, test=test)}
 
 
@@ -573,7 +573,7 @@ def reset(run):
     powers = np.eye(2, x.shape[1], k=x.shape[1] - 2)
     classical = ols(run.y.to_numpy(), x, "classical", None)
     model = classical._replace(se=run.se, groups=run.groups)
-    result = {"test": "reset", **wald(model, powers, test="reset"), "df": [2, model.df]}
+    result = {"test": "reset", **wald(model, powers, test="reset")}
     result["classical"] = wald(classical, powers, test="reset")
     if run.hc3 is not None:
         result["hc3"] = wald(classical._replace(se="HC3"), powers, test="reset")
@@ -636,7 +636,6 @@ def endogeneity(run):
     return {
         "test": "endogeneity",
         **wald(model, residual, test="endogeneity"),
-        "df": [1, model.df],
         "classical": wald(classical, residual, test="endogeneity"),
     }
 
@@ -663,7 +662,7 @@ def matrix(run, restrictions):
 def f_test(run, test, restrictions):
     """A Wald F test of the restrictions together, under the model's SEs, with the classical and HC3 versions."""
     rows, values = matrix(run, restrictions)
-    result = {"test": test, **wald(run.model, rows, values), "df": [len(restrictions), run.model.df]}
+    result = {"test": test, **wald(run.model, rows, values)}
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
@@ -689,13 +688,13 @@ def linear(run, combination, value, direction=None):
         if not given:
             raise NoTest(no_se(fit, rows[0]))
         statistic = gap / se
-        result = {"statistic": float(statistic), "p": float(two_sided(statistic, fit.df))}
+        result = {"statistic": float(statistic), "df": [fit.df], "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
             result["oneSidedP"] = float(tail(statistic, fit.df))
         return result
 
-    result = {"test": "linear", **t(run.model, True), "df": [run.model.df], "classical": t(run.classical, False)}
+    result = {"test": "linear", **t(run.model, True), "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
     return result
@@ -721,26 +720,25 @@ def hausman(run, time=None):
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
-    means = averages(x[own], units).add_suffix(" average")
-    both = pd.concat([x, means], axis=1)
-    added, compared = list(x.columns), []
+    means, both, compared = averages(x[own], units), x, []
     for name in own:
-        if not collinear_sets(both[[*added, f"{name} average"]]):
-            added.append(f"{name} average")
+        added = pd.concat([both, means[name]], axis=1)
+        if not collinear_sets(added):
+            both = added
             compared.append(name)
     if not compared:
         raise NoTest(
             "The fixed and random effects estimates have nothing to compare: the model has no regressor that changes "
             f"within {run.unit}, beyond any that is the same for every {run.unit} in a period."
         )
-    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, len(added)
+    by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, both.shape[1]
     if count < k:
         raise NoTest(
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    robust = panel_ols(random.y, both[added], units, share_kept(random))._replace(se="cluster", groups=random.groups)
-    result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "df": [q, count - 1], "terms": compared}
+    robust = panel_ols(random.y, both, units, share_kept(random))._replace(se="cluster", groups=random.groups)
+    result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}
 
     def estimates(run):
         fit, rows = run.classical, run.x.columns.get_indexer(compared)

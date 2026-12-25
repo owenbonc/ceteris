@@ -295,7 +295,7 @@ def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, 
         few = too_few_clusters(fit, restrictions)
         kind = "too-few-clusters" if few else "too-little-variation"
         return {"kind": kind, "unavailable": no_f(test, fit, len(restrictions) if few else 0)}
-    return {"statistic": f, "p": float(stats.f.sf(f, len(restrictions), fit.df))}
+    return {"statistic": f, "df": [len(restrictions), fit.df], "p": float(stats.f.sf(f, len(restrictions), fit.df))}
 
 
 def wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, *, test: str = "joint") -> dict:
@@ -334,7 +334,7 @@ def terms_f(f: Fit, tested: np.ndarray, test: str = "joint") -> dict:
     return {
         "stat": model["statistic"],
         "p": model["p"],
-        "df": [len(tested), f.model.df],
+        "df": model["df"],
         "classical": _wald(f.classical, tested, test=test),
     }
 

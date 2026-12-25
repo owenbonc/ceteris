@@ -91,7 +91,7 @@ export function Relevance({ evidence, model: { endogenous, instruments }, precis
   if (!first) return <NoView evidence={evidence} />;
   const { f } = first;
   if (!('stat' in f)) return <Said items={[{ lead: 'The first-stage F can’t be given, so nothing here says whether the instruments are weak', why: f.unavailable }]} />;
-  const stat = (x: number) => `F(${f.df.map(formatCount).join(', ')}) = ${formats(precision).stat(x)}`;
+  const stat = (x: number, df: number[]) => `F(${df.map(formatCount).join(', ')}) = ${formats(precision).stat(x)}`;
   return (
     <>
       <p className="read">
@@ -106,7 +106,7 @@ export function Relevance({ evidence, model: { endogenous, instruments }, precis
       <FTable
         head="First-stage F"
         what={instruments.map((i) => i.name).join(', ')}
-        rows={oncePerSe([{ se: seName(view.seType), statistic: stat(f.stat), p: f.p }, ...('statistic' in f.classical ? [{ se: 'classical', statistic: stat(f.classical.statistic), p: f.classical.p }] : [])])}
+        rows={oncePerSe([{ se: seName(view.seType), statistic: stat(f.stat, f.df), p: f.p }, ...('statistic' in f.classical ? [{ se: 'classical', statistic: stat(f.classical.statistic, f.classical.df), p: f.classical.p }] : [])])}
         precision={precision}
       />
       <p className="small muted">
@@ -182,7 +182,7 @@ function Overidentification({ evidence: { view, tests }, model: { instruments },
         <tbody>
           <tr>
             <Td>{se === 'classical' ? 'Sargan’s test (classical)' : `Wooldridge’s robust score test (${seName(se)})`}</Td>
-            <Td num>{written(test, test.statistic, f.stat)}</Td>
+            <Td num>{written(test.test, test, f.stat)}</Td>
             <Td num>{f.p(test.p)}</Td>
           </tr>
         </tbody>
@@ -278,8 +278,8 @@ export function Endogeneity({ evidence: { view, tests }, model: { endogenous }, 
         head="Do they differ?"
         what={`Endogeneity of ${endogenous.name}`}
         rows={oncePerSe([
-          { se: seName(view.seType), statistic: written(test, test.statistic, stat), p: test.p },
-          ...(test.classical ? [{ se: 'classical', statistic: written(test, test.classical.statistic, stat), p: test.classical.p }] : []),
+          { se: seName(view.seType), statistic: written(test.test, test, stat), p: test.p },
+          ...(test.classical ? [{ se: 'classical', statistic: written(test.test, test.classical, stat), p: test.classical.p }] : []),
         ])}
         precision={precision}
       />

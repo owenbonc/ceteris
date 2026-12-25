@@ -39,7 +39,7 @@ function StageTable({ run, stage, instruments, classical, brief, precision }: Om
 function StrengthTests({ run, first, endogenous, instruments, precision }: Omit<Props, 'classical' | 'brief'> & { first: NonNullable<RunView['firstStage']>; precision?: Precision }) {
   const f = formats(precision);
   const F = 'stat' in first.f ? first.f : null;
-  const rows = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, p: F.p }, ...('statistic' in F.classical ? [{ se: 'classical', ...F.classical }] : [])]) : [];
+  const rows = F ? oncePerSe([{ se: seName(run.seType), statistic: F.stat, df: F.df, p: F.p }, ...('statistic' in F.classical ? [{ se: 'classical', ...F.classical }] : [])]) : [];
   const reasons = [...new Set([first.f, F?.classical].flatMap((x) => (x && 'unavailable' in x ? [x.unavailable] : [])))];
   return (
     <div className="stage-strength">
@@ -68,7 +68,7 @@ function StrengthTests({ run, first, endogenous, instruments, precision }: Omit<
               <tr key={row.se}>
                 <Td>{row.se}</Td>
                 <Td num>
-                  F({F.df.map(formatCount).join(', ')}) = {f.stat(row.statistic)}
+                  F({row.df.map(formatCount).join(', ')}) = {f.stat(row.statistic)}
                 </Td>
                 <Td num>{f.p(row.p)}</Td>
               </tr>

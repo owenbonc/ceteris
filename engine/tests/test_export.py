@@ -496,6 +496,16 @@ def test_the_script_keeps_a_calendar_years_fourth_power_over_any_number_of_rows(
     assert script["panel"]["unitShare"] == pytest.approx(f.expected[run]["result"]["panel"]["unitShare"], rel=1e-6)
 
 
+def test_a_column_named_like_a_unit_average_reruns_its_hausman_test(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    frame = wooldridge_data("wagepan").rename(columns={"hours": "union average"})
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "union"}, small_sample=False)
+    run = f.run(thread, "union", panel_spec("re", ["union", "union average"]), tests=[{"kind": "hausman"}])
+    assert f.rerun()[1][run["id"]]["tests"][0].get("terms") == ["union", "union average"]
+    check(f)
+
+
 def test_the_script_says_why_a_hausman_test_has_nothing_to_compare_and_carries_on(tmp_path):
     f = Fixture(tmp_path)
     thread = f.thread(f.sample("wagepan"), {"column": "educ"}, small_sample=False)
