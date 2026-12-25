@@ -7,6 +7,7 @@ from functools import cache
 from typing import NamedTuple
 
 import numpy as np
+import pandas as pd
 
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3", "cluster"]
 
@@ -29,6 +30,11 @@ class Design(NamedTuple):
     @property
     def difficulty(self) -> float:
         return self.condition * self.spread
+
+
+def framed(design: Design) -> tuple[pd.DataFrame, list[str]]:
+    regressors = [f"x{i}" for i in range(design.x.shape[1])]
+    return pd.DataFrame(design.x, columns=regressors).assign(y=design.y, firm=design.groups), regressors
 
 
 def _integers(columns: np.ndarray) -> tuple[np.ndarray, list[int]]:
@@ -71,11 +77,12 @@ class Exact:
     own."""
 
     def __init__(self, design: Design) -> None:
-        # Whole numbers throughout: the constant's column and every power of two divide out of the F.
+        # Whole numbers throughout: the constant's column and every power of two divide out of the F. The restrictions'
+        # numbers are the decimals a user types, and the data's the doubles they are held as.
         x, scales = _integers(np.column_stack([np.ones(len(design.y)), design.x]))
         y, (unit,) = _integers(design.y[:, None])
         rows = [
-            [*(Fraction(float(v)) * s for v, s in zip(row, scales, strict=True)), Fraction(float(value)) * unit]
+            [*(Fraction(str(v)) * s for v, s in zip(row, scales, strict=True)), Fraction(str(value)) * unit]
             for row, value in zip(design.restrictions, design.values, strict=True)
         ]
         whole = [max(v.denominator for v in row) for row in rows]
@@ -633,7 +640,7 @@ def few_cluster_designs(each: int) -> Iterator[Design]:
 def mixed_designs(each: int) -> Iterator[Design]:
     """Two or three restrictions, each weighing together regressors whose SDs are up to 1e18 apart in the same small
     whole numbers, and as often as not the constant's coefficient beside regressors far from zero. Their values are
-    zeros, small whole numbers or what the restrictions come to in the fit, which a double rounds."""
+    zeros, small whole numbers or what the restrictions come to in the fit, typed to 15 digits."""
     rng = np.random.default_rng(12)
     for _ in range(each):
         n, k = rng.integers(12, 61), rng.integers(2, 5)
@@ -647,5 +654,29 @@ def mixed_designs(each: int) -> Iterator[Design]:
             continue
         slopes = np.linalg.pinv((x - x.mean(axis=0)) / x.std(axis=0)) @ design.y / x.std(axis=0)
         fitted = weights @ np.array([design.y.mean() - x.mean(axis=0) @ slopes, *slopes])
+        fitted = np.array([float(f"{value:.15g}") for value in fitted])
         values = [np.zeros(len(weights)), rng.integers(-3, 4, len(weights)) * 1.0, fitted][rng.integers(0, 3)]
         yield design._replace(restrictions=weights, values=values)
+
+
+def decimal_designs(each: int) -> Iterator[tuple[Design, int]]:
+    """Two to five restrictions on four to six regressors, whose SDs are as often as not up to 1e18 apart, and the 10 or
+    100 that divides their whole numbers into the decimals of one or two places a user types. In turn the restrictions
+    are sound, one of them is a combination of the others ("repeats") or it is one but for its value ("contradicts")."""
+    rng = np.random.default_rng(13)
+    for number in range(each):
+        family = ["sound", "repeats", "contradicts"][number % 3]
+        k, places = rng.integers(4, 7), rng.integers(1, 3)
+        q = rng.integers(2, min(k, 5) + 1)
+        sds = 10.0 ** rng.uniform(-9, 9, k) if rng.random() < 0.5 else np.ones(k)
+        design = _regress(rng, family, rng.normal(size=(20, k)) * sds, 1, 0)
+        whole = rng.integers(-3 * 10**places, 3 * 10**places + 1, (q, k + 2)) * (rng.random((q, k + 2)) < 0.7)
+        whole[:, 0], whole[:, -1] = 0, whole[:, -1] * (rng.random() < 0.5)
+        if family != "sound":
+            whole[-1] = rng.integers(-3, 4, q - 1) @ whole[:-1]
+            whole[-1, -1] += family == "contradicts"
+        weights = whole[:, :-1]
+        if not weights.any(axis=1).all() or (np.linalg.matrix_rank(weights) == q) != (family == "sound"):
+            continue
+        order = rng.permutation(q)
+        yield design._replace(restrictions=weights[order], values=whole[order, -1]), 10**places

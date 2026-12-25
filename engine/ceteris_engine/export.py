@@ -36,7 +36,6 @@ from .regression.wald import (
     adds,
     combined,
     corrected,
-    guessed,
     in_blocks,
     lm_statistic,
     missed,
@@ -50,14 +49,15 @@ from .regression.wald import (
     settled,
     solved,
     sound,
+    typed,
     wald_f,
     white_regressors,
     with_powers,
 )
 
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, solved, wald_f]
-_RULE += [guessed, adds, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
+_RULE = [in_blocks, orthonormal, Ols, refined, ols, missed, corrected, settled, scored, sound, combined, typed, solved]
+_RULE += [wald_f, adds, powers_of_fitted, with_powers, white_regressors, lm_statistic, no_f, no_se]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -80,7 +80,7 @@ import platform
 import warnings
 from fractions import Fraction
 from io import BytesIO
-from math import sumprod
+from math import gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import NamedTuple
@@ -224,8 +224,6 @@ def wald(fit, matrix, values=None, test="joint"):
     f = wald_if_any(fit, matrix, values)
     if f is None:
         raise NoTest(no_f(test, fit.se))
-    if guessed(fit, matrix, values, f["statistic"]):
-        raise NoTest(no_f("digits", fit.se))
     return f
 
 
@@ -402,18 +400,22 @@ def normality(run):
 
 
 def matrix(run, restrictions):
-    """Each restriction, a list of (term, weight) pairs and the value their weighted sum takes, as a row of R b = q."""
+    """The weights and values of the restrictions, each a list of (term, weight) pairs and the value their weighted sum
+    takes, solved for one another."""
     names = list(run.x.columns)
-    rows = np.zeros((len(restrictions), len(names)))
-    for row, (combination, _) in enumerate(restrictions):
-        for term, weight in combination:
-            rows[row, names.index(term)] += weight
-    values = np.array([value for _, value in restrictions], dtype=float)
-    if solved(run.classical, rows, values, LAST_DIGITS) is None:
+    placed = [([(names.index(term), weight) for term, weight in weights], value) for weights, value in restrictions]
+    rows = typed(placed, len(names))
+    if rows is None:
+        raise NoTest(
+            "A weight or value here has more than 15 significant digits, or lies too close to zero, so the engine "
+            "can't be sure of its last digits. Shorten it, or rescale the model's variables so it lies nearer 1."
+        )
+    apart = solved(run.classical, rows)
+    if apart is None:
         raise NoTest(
             "These restrictions can't be tested together: one repeats or contradicts another, or its weights cancel."
         )
-    return rows, values
+    return apart
 
 
 def f_test(run, test, restrictions):
@@ -511,8 +513,7 @@ def export_python(project: Project) -> str:
             versions=json.dumps(versions, indent=4),
             rule="\n\n".join(
                 [
-                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n"
-                    "LAST_DIGITS = 4 * np.finfo(float).eps\n",
+                    f"BLOCK_ROWS = {BLOCK_ROWS}\nCORRECT = {CORRECT}\nLEFT = {LEFT}\nREFIT = {REFIT}\n",
                     *map(inspect.getsource, _RULE),
                 ]
             ).strip(),

@@ -35,8 +35,8 @@ PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
 # carry (HC2 and HC3 have their own), how close that keeps it, up to how much of it and on how many rows, the envelopes
 # it is always given in, how far above rounding a power adds something and up to where it adds nothing, up to where
 # squared residuals vary by rounding alone, how small a share of them that must be and the level it is refused from, a
-# missing-value code, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
+# missing-value code, the significant digits a double is sure of, and the 4 significant figures it prints.
+GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "64", "80", "100", "250", "1252", "2000", "2.8", "0.05"}
 GENERATOR |= {"1e-8", "1e-08", "1e-6", "7e-7", "1e-5", "50", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
 GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
@@ -336,8 +336,8 @@ def test_the_script_says_why_a_coefficient_has_no_se_and_carries_on(tmp_path, sm
 
 
 def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tmp_path):
-    """Restrictions that repeat or cancel, a value whose F no number holds, and residuals whose fourth powers none
-    does."""
+    """Restrictions that repeat or cancel, a weight too close to zero, a value whose F no number holds, and residuals
+    whose fourth powers none does."""
     f = Fixture(tmp_path)
     a, b, errors = np.random.default_rng(1).normal(size=(3, 80))
     frame = pd.DataFrame({"a": a, "b": b, "y": a + b + errors, "huge": (a + errors) * 1e90})
@@ -349,6 +349,13 @@ def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tm
 
     tests = [
         {"kind": "restrictions", "restrictions": [equals(0, ("a", 0.1)), equals(0, ("a", 0.3))]},
+        # Seven times the first is the second as typed, but not in doubles.
+        {
+            "kind": "restrictions",
+            "restrictions": [equals(0, ("a", 2.3), ("b", 2.7)), equals(0, ("a", 16.1), ("b", 18.9))],
+        },
+        {"kind": "restrictions", "restrictions": [equals(0, ("a", 1e-320))]},
+        {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1e-200))]},
         {"kind": "joint", "terms": ["a", "a"]},
         {"kind": "linear", **equals(0, ("a", 1), ("a", -1))},
         {"kind": "restrictions", "restrictions": [equals(1e200, ("a", 1)), equals(0, ("b", 1))]},
@@ -360,8 +367,11 @@ def test_the_script_says_why_a_test_the_app_refuses_is_missing_and_carries_on(tm
     f.run(thread, "a", {"outcome": "huge", "regressors": ["a", "b"], "se": "HC1"}, tests=DIAGNOSTICS)
     check(f)
     first, second = printed(f).split("\nRun ")[1:]
-    assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 3
-    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 2
+    assert first.count(": These restrictions can't be tested together: one repeats or contradicts another") == 4
+    assert first.count("restrictions: The answer holds a number too large or undefined to state. Rescale") == 3
+    assert (
+        first.count("restrictions: A weight or value here has more than 15 significant digits, or lies too close") == 1
+    )
     assert first.count("joint: statistic ") == 1
     assert "jarqueBera: The answer holds a number too large or undefined to state. Rescale" in second
     assert not re.search(r"\b(nan|inf)\b", first + second)

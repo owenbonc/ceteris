@@ -21,6 +21,7 @@ from exact import (
     designs,
     fitted_designs,
     flat_designs,
+    framed,
     leveled_designs,
     leveled_fits,
     nearly_flat_designs,
@@ -53,11 +54,6 @@ def judged() -> list[Judged]:
     """The designs the engine estimates: with a leverage within 1e-8 of 1 it refuses the model."""
     cases = [Judged(design, reference(design)) for design in designs(EACH)]
     return [case for case in cases if min(case.exact.spare) > case.exact.det * Fraction(2, 10**8)]
-
-
-def framed(design: Design) -> tuple[pd.DataFrame, list[str]]:
-    regressors = [f"x{i}" for i in range(design.x.shape[1])]
-    return pd.DataFrame(design.x, columns=regressors).assign(y=design.y, firm=design.groups), regressors
 
 
 def spec(regressors: list[str], se: str) -> dict:

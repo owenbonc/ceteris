@@ -10,10 +10,12 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import LAST_DIGITS, Ols, combined, guessed, no_f, no_se, ols, settled, wald_f
+from .wald import Ols, combined, no_f, no_se, ols, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
+# How far rounding moves a stored value in its last digits, as a share of it.
+LAST_DIGITS = 4 * np.finfo(float).eps
 # Regressors are collinear when the smallest singular value of the centered and scaled columns is this small a share of
 # the largest. Combinations of one another but for their last digits stay under a fifth of it, and a year beside its
 # square and cube stays 100 times above it. A column's spread counts as at least LAST_DIGITS / COLLINEAR of its level,
@@ -253,8 +255,6 @@ def wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, *
     f = _wald(fit, restrictions, values)
     if f is None:
         raise EngineError("no-test", no_f(test, fit.se))
-    if guessed(fit, restrictions, values, f["statistic"]):
-        raise EngineError("no-test", no_f("digits", fit.se))
     return f
 
 

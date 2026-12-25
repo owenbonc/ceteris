@@ -2,6 +2,8 @@
 on seeded designs (exact.py). TOLERANCE and the envelopes say what holds on those designs, run natively: they are
 measured, not proved."""
 
+from collections import Counter
+from collections.abc import Callable
 from typing import NamedTuple
 
 import numpy as np
@@ -11,9 +13,11 @@ from exact import (
     SE_TYPES,
     Design,
     Exact,
+    decimal_designs,
     designs,
     far_designs,
     few_cluster_designs,
+    framed,
     leaning_designs,
     mixed_designs,
     still_designs,
@@ -21,7 +25,8 @@ from exact import (
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression.estimate import estimate, ols, sample, wald
-from ceteris_engine.regression.wald import LAST_DIGITS, Ols, combined, guessed, no_f, orthonormal, wald_f
+from ceteris_engine.regression.refine import restriction_test
+from ceteris_engine.regression.wald import Ols, combined, no_f, orthonormal, wald_f
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
@@ -135,43 +140,116 @@ def test_with_few_clusters_every_f_is_the_exact_one_and_given_inside_the_full_en
     assert not wrong, (len(wrong), wrong[:3])
 
 
-@pytest.mark.parametrize("name", ["engine", "script"])
-def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f_unless_it_rests_on_their_last_digits(
-    script, name
-):
-    given = script if name == "script" else {"ols": ols, "wald": wald, "NoTest": EngineError}
-    wrong, apart, seen = [], 0, {"given": 0, "a guess": 0}
+@pytest.fixture(params=["engine", "script"])
+def together(request) -> Callable[..., float | str]:
+    """The F a user is given for a design's restrictions, typed as its numbers over places, or why there is none."""
+    script = request.getfixturevalue("script") if request.param == "script" else None
+
+    def typed(design: Design, se: str, places: int = 1) -> float | str:
+        frame, regressors = framed(design)
+        names, cluster = ["const", *regressors], "firm" if se == "cluster" else None
+        rows = [
+            ([(name, float(w / places)) for name, w in zip(names, weights, strict=True) if w], float(value / places))
+            for weights, value in zip(design.restrictions, design.values, strict=True)
+        ]
+        try:
+            if script:
+                run = script["fit"](frame, "y", regressors, se, cluster=cluster)
+                found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
+                return found.get("statistic", found.get("unavailable"))
+            spec = {"outcome": "y", "regressors": regressors, "se": se, "clusterBy": cluster}
+            test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
+            asked = {"kind": "restrictions", "restrictions": test}
+            return restriction_test(frame, spec, asked, small_sample=False)["statistic"]
+        except EngineError as refused:
+            return refused.message
+        except Exception as error:
+            return f"an internal error: {error!r}"
+
+    return typed
+
+
+def test_restrictions_that_mix_regressors_of_any_scales_have_the_exact_f(together):
+    wrong, apart, given = [], 0, 0
     for design in mixed_designs(100):
         exact, sds = Exact(design), design.x.std(axis=0)
         apart += sds.max() > 1e12 * sds.min()
         for se in SE_TYPES:
-            fit, exact_f = given["ols"](design.y, _exog(design), se, design.groups), exact.f(se)
-            try:
-                f = given["wald"](fit, design.restrictions, design.values)["statistic"]
-            except given["NoTest"] as refused:
-                assert str(refused) == no_f("digits", se)
-                # Whole numbers this small have no last digits to rest on.
-                assert (design.values % 1).any() and sds.max() > 1e8 * sds.min()
-                seen["a guess"] += 1
-                continue
-            seen["given"] += 1
-            if abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
+            f, exact_f = together(design, se), exact.f(se)
+            given += 1
+            if isinstance(f, str) or abs(f - exact_f) > TOLERANCE * max(exact_f, 1):
                 wrong.append((se, f, exact_f, sds, design.restrictions, design.values))
-    assert apart > 40 and min(seen.values()) > 5, (apart, seen)
+    assert apart > 40 and given > 500, (apart, given)
     assert not wrong, (len(wrong), wrong[:3])
 
 
-@pytest.mark.parametrize("name", ["engine", "script"])
-def test_restrictions_that_repeat_one_another_have_no_f(script, name):
-    given = script if name == "script" else {"ols": ols, "wald_f": wald_f, "guessed": guessed}
-    *x, y = np.random.default_rng(1).normal(size=(4, 40))
-    fit = given["ols"](y, np.column_stack([np.ones(40), *x]), "HC1", None)
-    assert given["wald_f"](fit, np.array([[0, 1, 0, 0], [0, 3, 0, 0]])) is None
-    # The third is seven times the sum of the others, in which the last regressor's weights leave only last digits.
-    three = np.array([[0, 2.3, 0, 1.1], [0, 0, 2.9, -1.1], [0, 16.1, 20.3, 0]])
-    assert given["wald_f"](fit, three, None, LAST_DIGITS) is None
-    assert given["guessed"](fit, three, None, given["wald_f"](fit, three))
-    assert given["wald_f"](fit, three + np.eye(3, 4, k=1) / 1000, None, LAST_DIGITS) is not None
+REPEATS = "one repeats or contradicts another"
+
+
+def test_restrictions_typed_as_decimals_have_the_f_of_the_same_ones_in_whole_numbers(together):
+    wrong, seen = [], Counter()
+    for design, places in decimal_designs(1200):
+        seen[design.family] += 1
+        f = together(design, "HC1", places)
+        if design.family != "sound":
+            right = isinstance(f, str) and REPEATS in f
+        elif seen["sound"] <= 100:
+            exact_f = Exact(design).f("HC1")
+            right = not isinstance(f, str) and abs(f - exact_f) <= TOLERANCE * max(exact_f, 1)
+        else:
+            right = not isinstance(f, str)
+        if not right:
+            wrong.append((f, places, design.family, design.x.std(axis=0), design.restrictions, design.values))
+    assert min(seen.values()) > 300, seen
+    assert not wrong, (len(wrong), wrong[:3])
+
+
+def _tens(rng: np.random.Generator, sds: list[float], rows: list[list[int]]) -> Design:
+    """Restrictions of the value 0 on regressors of these SDs and not the constant, in whole numbers."""
+    x, weights = rng.normal(size=(40, len(sds))), np.array(rows)
+    y = x @ rng.normal(size=len(sds)) + rng.normal(size=40)
+    whole = np.column_stack([np.zeros(len(rows), dtype=int), weights])
+    return Design("typed", y, x * sds, np.arange(40) // 2, whole, np.zeros(len(rows), dtype=int), 1.0)
+
+
+def test_what_doubles_leave_of_typed_decimals_never_sets_repeated_restrictions_apart(together):
+    """In doubles the first set leaves 1e-14 of a weight, which beside regressors this far apart would read as a fifth
+    restriction, and the second leaves a row of zeros, which would divide by zero."""
+    far = [[-27, 26, -24, 29, 19], [54, -4, 78, -1, -45], [0, 18, 0, 21, 13], [8, 0, 0, -8, 16], [0, 3, -15, 3, 23]]
+    alike = [[-12, 0, -63, 15, -126, 69], [6, 3, 5, -28, 25, 19], [-22, 0, -22, 11, -15, 9], [-18, 0, -1, 6, 27, -14]]
+    for seed in range(20):
+        rng = np.random.default_rng(seed)
+        found = [
+            together(_tens(rng, [26.5, 6.31e-7, 20.2, 2.34e-6, 2.04e8], far), "HC1", 10),
+            together(_tens(rng, [1] * 6, alike), "HC1", 100),
+        ]
+        assert all(isinstance(f, str) and REPEATS in f for f in found), (seed, found)
+
+
+def test_what_doubles_leave_of_typed_decimals_never_moves_a_sound_f(together):
+    rows = [[0, -25, 28, -1, 30], [0, 26, 1, -1, 0], [8, 119, -100, 15, -111], [-8, 8, 18, -8, 21]]
+    for seed in range(5):
+        design = _tens(np.random.default_rng(seed), [5.8, 0.62, 0.13, 5.8e14, 0.17], rows)
+        assert together(design, "HC1", 100) == pytest.approx(Exact(design).f("HC1"), rel=1e-8)
+
+
+def test_a_regressors_level_never_moves_the_f_of_restrictions_that_weigh_it(together):
+    """1e12 above zero, a regressor weighed 1e11 times two others still counts most in both restrictions."""
+    a, b, c, errors = np.random.default_rng(1).normal(size=(4, 60))
+    raised, weights = 1e12 + a, np.array([[0, 10**11, 1, 0], [0, 10**11, 0, 1]])
+    x = np.column_stack([raised, b, c])
+    design = Design("raised", raised - 1e12 + errors, x, np.arange(60) // 2, weights, np.zeros(2), 1.0)
+    assert together(design, "HC1") == pytest.approx(Exact(design).f("HC1"), rel=1e-8)
+
+
+def test_restrictions_on_the_constant_beside_regressors_far_from_zero_have_the_exact_f(together):
+    weights = np.array([[0, -3, -1, 2], [-3, -1, 2, 3], [1, 2, 1, 0]])
+    for seed in range(5):
+        rng = np.random.default_rng(seed)
+        z, errors = rng.normal(size=(40, 3)), rng.normal(size=40)
+        x, y = z * [5.7e-9, 24, 0.45] + [2.07, 3.3e5, 4.4e7], 3e8 + z.sum(axis=1) + errors
+        design = Design("far from zero", y, x, np.arange(40) // 2, weights, np.zeros(3), 1.0)
+        assert together(design, "HC1") == pytest.approx(Exact(design).f("HC1"), rel=1e-10)
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
