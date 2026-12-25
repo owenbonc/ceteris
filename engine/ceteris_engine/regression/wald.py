@@ -26,8 +26,8 @@ CORRECT = 1e-8
 # last digits of the outcome's length, under 1 as measured on a million rows; within the span they can be 200 off.
 LEFT = 8
 # The most exact products that take a fit's rounding out. Each leaves what was there times the condition number and a
-# double's precision, together under 1e-3 for any model the engine fits, so after four a double holds no more.
-PASSES = 4
+# double's precision: as measured up to the largest condition number a model can have, a third changes no number.
+PASSES = 2
 # With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
 # 0.05 s on a million rows of three arms.
 CELLS = 100
@@ -170,12 +170,12 @@ def over(rows: np.ndarray, triangle: np.ndarray, found: np.ndarray, count: int) 
     return found
 
 
-def passes(fit: Ols, smallest: float) -> int:
-    """How many exact products take fit's rounding out until it no longer shows in smallest, the smallest length the
-    numbers rest on: none where it doesn't show in the fit as first computed."""
-    count, left = 0, fit.rounding
-    while count < PASSES and left >= CORRECT * smallest:
-        count, left = count + 1, left * fit.drift
+def passes(condition: float, length: float, enough: float) -> int:
+    """How many exact products bring the rounding of a length, on regressors of this condition number, under enough."""
+    share = np.finfo(float).eps * condition
+    count, left = 0, share * length
+    while count < PASSES and left >= enough:
+        count, left = count + 1, left * share
     return count
 
 
@@ -201,7 +201,7 @@ def settled(fit: Ols, y: np.ndarray) -> Ols:
     """fit of y with the rounding that would show in its numbers taken out."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return corrected(fit, y, passes(fit, least * np.linalg.norm(fit.residuals)))
+    return corrected(fit, y, passes(fit.condition, fit.length, CORRECT * least * np.linalg.norm(fit.residuals)))
 
 
 def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
@@ -210,7 +210,7 @@ def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
     if fit.turn is None:
         return found
     # Solving rounds as the basis did, so where that was taken out this is too.
-    found = over(weights, fit.triangle, found.T, PASSES).T
+    found = over(weights, fit.triangle, found.T, passes(fit.condition, 1, np.finfo(float).eps)).T
     return solve_triangular(fit.turn, found, trans="T", check_finite=False)
 
 

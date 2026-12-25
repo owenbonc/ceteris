@@ -349,7 +349,7 @@ def test_jarque_bera_takes_the_residuals_check_plots_beside_a_leverage_of_99_per
 
 
 def test_a_corrected_fits_coefficient_is_the_exact_one_beside_a_copy_a_hundred_billionth_apart():
-    """The fit's own is a hundred-thousandth off: what turns the basis has to turn the triangle too."""
+    """The fit's own is a hundred-thousandth off: solving for it has to count what turns the basis."""
     y, x = thirteen_rows()
     fit = ols(y, np.column_stack([np.ones(13), x]), "classical", None)
     estimate = combined(wald.corrected(fit, y, 1), np.eye(1, 3, k=1))[0][0]
