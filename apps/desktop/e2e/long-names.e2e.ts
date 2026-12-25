@@ -68,8 +68,8 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
-/** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's. */
-async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }, sets: TermRecipe[] = []): Promise<string> {
+/** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's; instruments: for schooling, which makes both 2SLS. */
+async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }, sets: TermRecipe[] = [], instruments: string[] = []): Promise<string> {
   const named = (column: string) => (sets.length > 0 ? column : (NAMES[column] ?? column));
   const [Y, X] = [named('lwage'), named('educ')];
   const [head = '', ...body] = (await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'), 'utf8')).trim().split(/\r?\n/);
@@ -89,7 +89,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     if (outcome) Object.assign(outcome, { kind: 'log', recipe: { kind: 'log', inputs: [named('wage')], params: {} } });
   }
   const focus = product?.focus ?? X;
-  const regressors = [focus, ...[X, ...(sets.length > 0 ? ['exper', ...dummies] : CONTROLS), ...(product ? [product.name] : [])].filter((term) => term !== focus)];
+  const regressors = [focus, ...[X, ...(sets.length > 0 ? ['exper', ...dummies] : CONTROLS), ...(product ? [product.name] : [])].filter((term) => term !== focus && !instruments.includes(term))];
   const created = createProject({ id: `long-names-${name}`, name: question, track: 'data-first', now: at(0) });
   const entries: LogEntry[] = [];
   const step = (change: { project: Project; entries: LogEntry[] }): Project => {
@@ -103,7 +103,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
     estimand: { text: question, outcome: { column: Y }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
     now: at(0),
   }).project;
-  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: { kind: 'ols' }, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
+  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: instruments.length > 0 ? { kind: '2sls', endogenous: X, instruments } : { kind: 'ols' }, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
   project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: sets, n: rows, now: at(4) }));
   project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: sets, n: rows, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
@@ -393,4 +393,36 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
     await expectTellable('.card-note-name', await leave.count());
     expect.soft(Math.max(...(await leave.evaluateAll((all: { offsetWidth: number }[]) => all.map((el) => el.offsetWidth))))).toBeLessThan(400);
   });
+});
+
+test('instruments with long names stay inside the row, the first stage, 2SLS.4 and Robustness, and read apart', async () => {
+  const instruments = [named('construc'), named('trcommpu')];
+  await openResult(await seed('iv', 'HC1', 526, undefined, [], instruments));
+  const fits = async () => {
+    expect.soft(await sideways()).toEqual([]);
+    expect.soft(await crowded()).toEqual([]);
+  };
+  // The first stage and the reduced form each hold the instruments, the controls and the constant.
+  await expect(page.locator('.stage')).toHaveCount(2);
+  await atEach('iv-result', async () => {
+    await fits();
+    for (const stage of await page.locator('.stage').all()) await expect.soft(stage.locator(rows)).toHaveCount(CONTROLS.length + 1);
+    await expectTellable(`section:nth-child(1 of .stage) ${rows}`, CONTROLS.length + 1);
+  });
+  await page.getByText('Partial R-squared').scrollIntoViewIfNeeded();
+  await atEach('iv-stage', fits);
+  await step('Check').click();
+  await page.locator('.check-item').filter({ hasText: '2SLS.4' }).click();
+  await expect(page.locator('.check-peek .iv-ask')).toHaveCount(2, { timeout: 60_000 });
+  await atEach('iv-exclusion', fits);
+  await page.keyboard.press('Escape');
+  await step('Model').click();
+  await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+  await atEach('iv-model', async () => {
+    await fits();
+    await expectTellable('.iv-chip .nm', 2);
+  });
+  await step('Robustness').click();
+  await expect(page.locator('.rob-table tbody tr')).toHaveCount(3, { timeout: 60_000 });
+  await atEach('iv-robustness', fits);
 });
