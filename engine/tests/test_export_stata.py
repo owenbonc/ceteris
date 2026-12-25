@@ -281,11 +281,12 @@ def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
     assert not any("test" in e or "display" in e for e in printed), "a test the engine doesn't give"
 
 
-# How the do-file says there is no Hausman test, and how the engine does.
+# Why the engine gives no Hausman test, and how the do-file says it.
 NO_HAUSMAN = {
     "nothing to compare": "nothing to compare",
-    "aren't here: with these averages": "need more units than that",
-    "aren't here: the rows of one unit alone": "Only the rows of",
+    "need more units than that": "they need more units",
+    "Random effects needs more units than coefficients": "they need more units",
+    "Only the rows of": "the rows of one unit alone",
 }
 
 
@@ -294,7 +295,7 @@ def same_hausman(printed: list[dict], test: dict) -> None:
     start = next(i for i, e in enumerate(printed) if "Hausman tests" in e.get("says", ""))
     said, after = printed[start]["says"], printed[start + 1 :]
     if "terms" not in test:
-        reason = next(why for why in NO_HAUSMAN if NO_HAUSMAN[why] in test["unavailable"])
+        reason = next(said for why, said in NO_HAUSMAN.items() if why in test["unavailable"])
         assert reason in said and not any("test" in e or "hausman" in e or "display" in e for e in after)
         return
     assert said == f"The Hausman tests compare {' '.join(test['terms'])}."
@@ -2289,7 +2290,7 @@ def test_a_small_sample_factor_of_statas_own_stops_the_do_file(tmp_path, kind, s
     f = one_run(tmp_path, small_panel(4), panel_spec(kind, ["x", "z"], se, "y"))
     script, _ = check(f)
     stata = Stata(f.folder)
-    stata.xtreg_factor["cluster" if se == "cluster" else "conventional"] = 1 - 1 / 200
+    stata.xtreg_factor["cluster" if se == "cluster" else "conventional"] = 1 + 1e-5
     with pytest.raises(StataError, match=UNSURE):
         stata.run(script)
     assert "Stata's standard errors for this model aren't Ceteris's" in stata.runs[1][-1]["error"]
@@ -2326,7 +2327,49 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
     f.run(f.project["threads"][0]["id"], "x", panel_spec("fe", ["x", "z"], "cluster", "y"))
     assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
     _, stata = check(f)
-    assert any("no standard error for late" in e.get("says", "") for e in stata.runs[1])
+    assert any("may give no standard error for late" in e.get("says", "") for e in stata.runs[1])
+
+
+def test_a_small_clustered_se_that_isnt_rounding_is_still_held_to_ceteris_factor(tmp_path):
+    frame = small_panel(9, units=30, periods=4)
+    late = np.where(frame.year == 2003, 1.0, 0.0)
+    swing = np.random.default_rng(1).normal(size=30)[frame.nr] * np.select(
+        [frame.year == 2000, frame.year == 2001], [1, -1]
+    )
+    small = 1e-3 * np.random.default_rng(2).normal(size=len(frame))
+    f = one_run(
+        tmp_path, frame.assign(late=late, y=2 * late + swing + small), panel_spec("fe", ["late"], "cluster", "y")
+    )
+    script, _ = check(f)
+    stata = Stata(f.folder)
+    stata.xtreg_factor["cluster"] = 1.01
+    with pytest.raises(StataError, match=UNSURE):
+        stata.run(script)
+
+
+def test_the_hausman_tests_go_by_the_models_own_rows_and_the_rows_with_a_period(tmp_path):
+    """A row that another regressor's missing value leaves out can't make a regressor change, or two of them differ."""
+    frame = small_panel(13)
+    frame["gone"] = np.where(np.arange(len(frame)) % 7 == 3, np.nan, frame.z)
+    out = frame.gone.isna()
+    cases = {
+        "a unit's own": (frame.assign(a=np.where(out, 9.0, frame.fixed)), ["a", "x", "gone"], ["x", "gone"]),
+        "the same but there": (frame.assign(a=np.where(out, 9.0, frame.x + frame.fixed)), ["x", "a", "gone"], ["gone"]),
+        "a period's own but there": (
+            frame.assign(a=np.where(out, 9.0, frame.trend)),
+            ["a", "x", "gone"],
+            ["x", "gone"],
+        ),
+        "a period's own": (
+            frame.assign(a=np.where(frame.nr % 4 == 1, frame.x, frame.trend), year=frame.year.where(frame.nr % 4 != 1)),
+            ["a", "x", "gone"],
+            ["x", "gone"],
+        ),
+    }
+    for name, (data, regressors, compared) in cases.items():
+        f = hausman_run(tmp_path / name, data, regressors)
+        assert f.expected["run-0"]["tests"][0]["terms"] == compared, name
+        check(f)
 
 
 def test_no_hausman_test_where_the_app_gives_none(tmp_path):
@@ -2338,9 +2381,11 @@ def test_no_hausman_test_where_the_app_gives_none(tmp_path):
     lone["once"] = np.where(lone.nr == 7, lone.x.round(1) + lone.year, 0)
     for name, frame, regressors, why in (
         ("few", few, names, "need more units than that"),
+        ("fewer", few[few.nr < 4], names, "Random effects needs more units than coefficients"),
         ("lone", lone, ["x", "once"], "Only the rows of"),
     ):
-        for kind in ("fe", "re"):
+        # The app has no random effects run where it needs more units.
+        for kind in ("fe",) if name == "fewer" else ("fe", "re"):
             f = hausman_run(tmp_path / (name + kind), frame, regressors, kind=kind, se="classical")
             assert why in f.expected["run-0"]["tests"][0]["unavailable"], name
             check(f)
@@ -2433,6 +2478,9 @@ def test_every_2sls_run_gives_the_engines_numbers_with_its_first_stage_and_tests
     assert f"2SLS with instruments for educ: {', '.join(instruments)}, cluster SEs by {cluster}" in script
     # 2SLS has no HC3 column.
     assert "vce(hc3)" not in script
+    if len(instruments) > 1:
+        assert "Ceteris gives Sargan's test.\nestat overid" in script.split("* Run 3: ")[0]
+        assert "Ceteris gives Wooldridge's robust score test.\nestat overid" in script.split("* Run 3: ")[1]
     one = len(instruments) == 1
     assert script.count("One instrument: nothing in the data can test it") == (4 if one else 0)
     assert script.count("No overidentification test is defined here for clustered SEs") == (0 if one else 2)

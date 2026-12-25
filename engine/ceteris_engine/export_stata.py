@@ -322,7 +322,7 @@ program ceteris_factor
         scalar ceteris_rounding = 1e-14 * ceteris_classical[`i', `i']
         if ceteris_own[`i', `i'] < ceteris_rounding & ceteris_same[`i', `i'] < ceteris_rounding {
             local name = word("`varlist'", `i' + 1)
-            display "Ceteris gives no standard error for `name': clustered by unit, it is nothing but rounding."
+            display "Ceteris may give no standard error for `name': clustered by unit, it is only rounding."
         }
         else if !(abs(ceteris_own[`i', `i'] / ceteris_same[`i', `i'] - 1) < 2e-6) {
             display as error "Stata's standard errors for this model aren't Ceteris's, so the do-file stops here."
@@ -348,6 +348,14 @@ program ceteris_hausman
     syntax varlist [, time(varname)]
     gettoken outcome regressors : varlist
     generate byte ceteris_sample = e(sample)
+    quietly levelsof ceteris_unit if ceteris_sample == 1, local(units)
+    local units = wordcount("`units'")
+    local few "The Hausman tests aren't here: they need more units than the model has slopes with theirs."
+    if `units' <= wordcount("`regressors'") + 1 {
+        display "`few'"
+        drop ceteris_sample
+        exit
+    }
     quietly xtreg `varlist' if ceteris_sample == 1, re
     ceteris_factor `varlist'
     estimates store ceteris_random
@@ -406,18 +414,18 @@ program ceteris_hausman
         }
     }
     if "`kept'" == "" {
-        display "The Hausman tests have nothing to compare: no such regressor changes within a unit."
+        display "The Hausman tests have nothing to compare: no regressor in both estimates changes within a unit,"
+        display "beyond any that is the same for every unit in a period."
     }
     else {
         quietly estimates restore ceteris_random
         local slopes = wordcount("`varlist' `averages'") - 1
-        local fewer = e(N_g) <= `slopes'
         scalar ceteris_alone = 0
-        if `fewer' == 0 {
+        if `units' > `slopes' {
             ceteris_transformed `varlist' `averages', cluster tested(`averages')
         }
-        if `fewer' == 1 {
-            display "The Hausman tests aren't here: with these averages the model has as many slopes as units, or more."
+        if `units' <= `slopes' {
+            display "`few'"
         }
         else if ceteris_alone == 1 {
             display "The Hausman tests aren't here: the rows of one unit alone identify a coefficient they compare."

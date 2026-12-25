@@ -2,6 +2,7 @@
 17's manuals ([D], [R], [P], [FN]) where they differ from pandas, above all in that a missing number is larger than any
 number, a string and a number can't be compared, and text is expanded for macros before a command reads it."""
 
+import contextlib
 import csv
 import re
 import zipfile
@@ -24,6 +25,10 @@ TOKEN = re.compile(
 MAX_DOUBLE = float(np.nextafter(2.0**1023, 0))
 UNICODE_DTA = (b"<stata_dta><header><release>118", b"<stata_dta><header><release>119")
 STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
+
+
+class Leave(Exception):
+    """exit without a code, which ends a program and no more."""
 
 
 class StataError(Exception):
@@ -199,7 +204,9 @@ class Stata:
                 inner[option] = value or option
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
-            return self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
+            with contextlib.suppress(Leave):
+                self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
+            return
         if command in {"tempname", "tempvar"}:
             local.update({name: f"__{name}" for name in rest.split()})
         elif command == "levelsof":
@@ -293,6 +300,8 @@ class Stata:
         self.print(display=numbers)
 
     def do_exit(self, rest: str) -> None:
+        if not rest:
+            raise Leave
         raise StataError(f"exit {rest}")
 
     def do_drop(self, rest: str) -> None:
@@ -534,6 +543,7 @@ class Stata:
             means = average(x - level)
             fit = sm.OLS(average(y), means).fit()
             left = count - np.linalg.matrix_rank(means / np.linalg.norm(means, axis=0).clip(min=1e-9), tol=1e-9)
+            assert left > 0, "the manual doesn't say what xtreg does with no more units than coefficients"
             sigma_u2 = max(0.0, fit.ssr / left - sigma_e2 * np.mean(1 / rows))
             share = (1 - np.sqrt(sigma_e2 / (rows * sigma_u2 + sigma_e2)))[units]
         design = (x - share[:, None] * average(x)[units])[:, kept]
