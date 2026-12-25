@@ -1,5 +1,6 @@
 import io
 import json
+import re
 
 import numpy as np
 import pandas as pd
@@ -29,7 +30,7 @@ def load(text: str = SURVEY) -> str:
 
 
 def built(dataset: str, blocks: list[dict]) -> dict:
-    return ask("applyPipeline", {"dataset": dataset, "clean": blocks, "terms": []})
+    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": blocks, "terms": []})
 
 
 def key(dataset: str, result: dict) -> dict:
@@ -177,13 +178,18 @@ def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_blo
     wage2 = ask("loadSample", {"name": "wage2"})["meta"]["hash"]
     report = ask(
         "healthCheck",
-        {"panel": None, "key": key(wage2, ask("applyPipeline", {"dataset": wage2, "clean": [], "terms": recipes}))},
+        {
+            "panel": None,
+            "key": key(wage2, ask("applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [], "terms": recipes})),
+        },
     )
     assert [(f["column"], f["count"]) for f in report["missing"]] == [("brthord", 83), ("meduc", 78), ("feduc", 194)]
     assert (report["codes"], report["constant"], report["duplicates"]["count"]) == ([], [], 0)
     for finding in report["missing"]:
         fix = block("dropMissing", {"columns": [finding["column"]]})
-        assert "pipelineHash" in ask("applyPipeline", {"dataset": wage2, "clean": [fix], "terms": recipes})
+        assert "pipelineHash" in ask(
+            "applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [fix], "terms": recipes}
+        )
 
 
 def test_a_code_shows_only_when_it_is_far_more_common_than_the_whole_numbers_near_it():
@@ -446,3 +452,106 @@ def test_a_column_may_be_called_self():
     frame = io_read("self,x\n1,2\n-99,3\n")
     marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["self"], "values": [-99]})])
     assert marked["self"].isna().tolist() == [False, True]
+
+
+def read_as(values: list[str | None], decimal=".", thousands=None, currency=False, percent=False) -> pd.Series:
+    params = {"columns": ["x"], "decimal": decimal, "thousands": thousands, "currency": currency, "percent": percent}
+    frame = pd.DataFrame({"x": pd.Series(values, dtype="str")})
+    cleaned, effects = clean.apply_pipeline(frame, [block("readNumber", params)])
+    assert effects[0]["changed"] == sum(value is not None for value in values)
+    return cleaned["x"]
+
+
+@pytest.mark.parametrize(
+    ("values", "style", "numbers"),
+    [
+        (["1.234,56", "2", ",5", "-1.234.567"], {"decimal": ",", "thousands": "."}, [1234.56, 2, 0.5, -1234567]),
+        (["1,234.56", "1234.5"], {"thousands": ","}, [1234.56, 1234.5]),
+        (["1 234,56", "1\u00a0234", "1\u202f234,5"], {"decimal": ",", "thousands": " "}, [1234.56, 1234, 1234.5]),
+        (["1'234.5", "1\u2019234"], {"thousands": "'"}, [1234.5, 1234]),
+        (["-$1,200", "$-3", "$ 4", "5 $", "\u22126"], {"thousands": ",", "currency": True}, [-1200, -3, 4, 5, -6]),
+        (["45%", "0.5 %", "-3%"], {"percent": True}, [45, 0.5, -3]),
+        (["007", "+8"], {}, [7, 8]),
+        (["9007199254740993", "1"], {}, [9007199254740993, 1]),
+    ],
+)
+def test_read_as_number_reads_each_value_the_way_the_user_says_it_is_written(values, style, numbers):
+    read = read_as(values, **style)
+    assert read.tolist() == numbers
+    assert pd.api.types.is_numeric_dtype(read)
+    gapped = read_as([*values, None], **style) if max(numbers) < 2**53 else read
+    assert gapped.tolist()[: len(numbers)] == numbers
+
+
+@pytest.mark.parametrize(
+    ("values", "style", "reason"),
+    [
+        (
+            ["1.5", "2"],
+            {"decimal": ",", "thousands": "."},
+            "1 of the 2 values in x is not written that way, such as '1.5'",
+        ),
+        (["1,23,456"], {"thousands": ","}, "such as '1,23,456'"),
+        (["1,234"], {}, "such as '1,234'"),
+        (["(1,200)", "5"], {"thousands": ","}, "such as '(1,200)'"),
+        (["5", "word", "n/a"], {}, "2 of the 3 values in x are not written that way, such as 'word'"),
+        (["$5"], {}, "such as '$5'"),
+        (["5%"], {}, "such as '5%'"),
+        (["$5$"], {"currency": True}, "not written that way"),
+        (["-$-5"], {"currency": True}, "not written that way"),
+        (["5\n6"], {}, "not written that way"),
+        (["$5", "\u20ac5"], {"currency": True}, "amounts in $ and \u20ac"),
+        (["\u20ac5", "5 $"], {"currency": True}, "amounts in $ and \u20ac"),
+        (["1234.567", "1.234"], {"decimal": ",", "thousands": "."}, "such as '1234.567'"),
+        (["9007199254740992", None], {}, "too long to keep every digit"),
+        (["45%", "0.45"], {"percent": True}, "have a percent sign and some don't"),
+        (["9007199254740993", None], {}, "too long to keep every digit"),
+        (["9007199254740993", "1.5"], {}, "too long to keep every digit"),
+        (["9" * 400 + ".5"], {}, "too long to keep every digit"),
+        (["9223372036854775808"], {}, "too long to keep every digit"),
+        (["5"], {"decimal": ",", "thousands": ","}, "can't be the same"),
+    ],
+)
+def test_read_as_number_refuses_a_column_it_would_misread_and_changes_nothing(values, style, reason):
+    with pytest.raises(EngineError, match=re.escape(reason)) as raised:
+        read_as(values, **style)
+    assert raised.value.kind == "bad-request"
+
+
+@pytest.mark.parametrize("rows", [0, 2])
+def test_read_as_number_reads_a_column_an_earlier_step_left_with_no_values(rows):
+    params = {"columns": ["x"], "decimal": ".", "thousands": ",", "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": pd.Series(["1,200", None, None], dtype="str")}).iloc[1 : 1 + rows]
+    cleaned, _ = clean.apply_pipeline(frame, [block("readNumber", params)])
+    assert cleaned["x"].dtype == float
+    assert cleaned["x"].isna().tolist() == [True] * rows
+
+
+def test_read_as_number_leaves_a_number_column_alone_and_refuses_dates():
+    params = {"columns": ["x"], "decimal": ".", "thousands": None, "currency": False, "percent": False}
+    frame = pd.DataFrame({"x": [1.5, 2]})
+    cleaned, effects = clean.apply_pipeline(frame, [block("readNumber", params)])
+    assert (cleaned["x"].tolist(), effects[0]["changed"]) == ([1.5, 2], 0)
+    with pytest.raises(EngineError, match="x holds dates"):
+        clean.apply_pipeline(pd.DataFrame({"x": pd.to_datetime(["2020-01-05"])}), [block("readNumber", params)])
+
+
+def test_leading_zeros_and_long_whole_numbers_stay_text_once_a_code_is_marked():
+    mark = [block("markMissing", {"columns": ["x"], "values": ["NA"]})]
+    for values in (["007", "12", "NA"], ["9007199254740992", "1", "NA"], ["-9007199254740993", "1", "NA"]):
+        cleaned, _ = clean.apply_pipeline(pd.DataFrame({"x": pd.Series(values, dtype="str")}), mark)
+        assert cleaned["x"].tolist()[:2] == values[:2]
+
+
+def test_marking_a_code_in_long_whole_numbers_leaves_every_other_digit_and_a_second_code_still_hits():
+    ids = [9007199254740993, 9007199254740992, -9, 999]
+    marks = [block("markMissing", {"columns": ["x"], "values": [value]}, str(value)) for value in (-9, 999)]
+    cleaned, effects = clean.apply_pipeline(pd.DataFrame({"x": ids}), marks)
+    assert cleaned["x"].tolist()[:2] == ["9007199254740993", "9007199254740992"]
+    assert cleaned["x"].isna().tolist() == [False, False, True, True]
+    assert [effect["changed"] for effect in effects] == [1, 1]
+    # The long ones gone, the rest are numbers a double holds.
+    gone, _ = clean.apply_pipeline(
+        pd.DataFrame({"x": ids}), [block("markMissing", {"columns": ["x"], "values": [str(i) for i in ids[:2]]})]
+    )
+    assert gone["x"].tolist()[2:] == [-9, 999]

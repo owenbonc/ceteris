@@ -1,7 +1,7 @@
 // What Model needs of a dataset declared as a panel (P2.2): its periods, whether the variable of interest can change
 // within a unit, and its period dummies as one set, whether the file holds them, the builder made them, or both.
 import type { Cell, Dataset, TermRecipe } from '@ceteris/contracts';
-import { columnRecipes, panelNow } from '@ceteris/project';
+import { columnRecipes, panelNow, readAs } from '@ceteris/project';
 import { useRequest } from '../../../shell/datasets/requests';
 import { byValue, variablesOf } from './terms/recipes';
 
@@ -9,7 +9,7 @@ import { byValue, variablesOf } from './terms/recipes';
 export function usePanelFacts(dataset: Dataset, focus: string): { periods: Cell[]; focusNeverChanges: boolean } {
   const panel = panelNow(dataset);
   const { hash } = dataset.meta;
-  const frame = useRequest('applyPipeline', panel && { dataset: hash, clean: dataset.clean, terms: dataset.terms }).data;
+  const frame = useRequest('applyPipeline', panel && { ...readAs(dataset.meta), clean: dataset.clean, terms: dataset.terms }).data;
   const variable = variablesOf(dataset).find((v) => v.name === focus);
   const kind = variable?.kind === 'built' ? (variable.dummy ? 'binary' : 'numeric') : (variable?.kind ?? 'numeric');
   const summary = useRequest(

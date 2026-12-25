@@ -31,7 +31,7 @@ export function Summary({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const place = usePlaceKey();
-  const frame = usePipeline(hash, dataset?.clean ?? [], dataset?.terms ?? []);
+  const frame = usePipeline(dataset?.meta, dataset?.clean ?? [], dataset?.terms ?? []);
   const kinds = dataset && frame.data ? frameKinds(dataset.meta.columns, frame.data.meta.columns, dataset.clean) : null;
   const numbers = kinds?.filter((c) => isNumberKind(c.kind)).map((c) => c.name) ?? [];
   const lead = session ? leadingPair(session.project, hash) : null;
@@ -140,6 +140,7 @@ function PairCard({
   return (
     <Card
       className="ds-card su-pair"
+      name={`${pair.y} against ${pair.x}`}
       aria-label={led ? 'The outcome against the variable of interest' : 'Scatter plot'}
       title={
         <span className="su-pairhead">
@@ -223,7 +224,7 @@ function StatsCard({ columns, unit }: { columns: ColumnSummary[] | null; unit: s
   const [open, setOpen] = useState(false);
   return (
     <Card className="ds-card su-stats" title="Summary statistics" onExpand={columns ? () => { setOpen(true); } : undefined}>
-      <div className="ds-scroll">{columns ? <StatsTable columns={columns} unit={unit} format={formatValue} /> : <TableSkeleton />}</div>
+      <div className="ds-scroll" role="group" aria-label="Summary statistics">{columns ? <StatsTable columns={columns} unit={unit} format={formatValue} /> : <TableSkeleton />}</div>
       {columns && (
         <ExpandView open={open} onOpenChange={setOpen} title="Summary statistics">
           <StatsTable columns={columns} unit={unit} format={formatFull} />
@@ -254,7 +255,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
           <Button onClick={() => { setAllowed([...allowed, column.name]); }}>Show all {formatCount(column.frequencies.length)}</Button>
         </div>
       ) : (
-        <div className="ds-scroll">
+        <div className="ds-scroll" role="group" aria-label={`Values of ${column.name}`}>
           <Table>
             <thead>
               <tr>
@@ -277,6 +278,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
   return (
     <Card
       className="ds-card su-dist"
+      name={column ? `Distribution of ${column.name}` : 'Distribution'}
       title={
         <span className="su-pairhead">
           Distribution
@@ -292,7 +294,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
               Distribution of <Name>{column.name}</Name>
             </>
           }>
-          <div className="ds-scroll">
+          <div className="ds-scroll" role="group" aria-label={`Distribution of ${column.name}`}>
             <DistributionTable column={column} />
           </div>
         </ExpandView>
@@ -339,7 +341,7 @@ function CorrelationTable({ result, format }: { result: SummaryResult['correlati
     <Table>
       <thead>
         <tr>
-          <Th />
+          <Th aria-label="Column" />
           {result.columns.map((c) => (
             <Th key={c} num>
               <span className="nm su-name" title={c}>
@@ -401,7 +403,7 @@ function CorrelationCard({
       }
       onExpand={result ? () => { setOpen(true); } : undefined}
     >
-      <div className="ds-scroll">
+      <div className="ds-scroll" role="group" aria-label="Correlations">
         {ready && chosen.length === 0 ? <p className="pad muted small">Choose columns to correlate.</p> : result ? <CorrelationTable result={result} format={formatValue} /> : <TableSkeleton />}
       </div>
       {result && (

@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, TestRequest } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
@@ -32,7 +33,7 @@ const recipeHash = 'c'.repeat(64);
 /** A WAGE1-like project with one dataset, one estimand and one run, as the store would have built it. */
 function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
   let project = createProject({ id, name: 'Returns to education', track: 'data-first', now: at(0) });
-  const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, columns: [] };
+  const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, reading: READING, columns: [] };
   const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const created = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: hash, now: at(2) });
   const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
@@ -500,7 +501,7 @@ describe('the replication package', () => {
     const wage1 = new Uint8Array(await readFile(path.join(engine, 'ceteris_engine', 'samples', 'wage1.csv')));
     const header = text(wage1).split('\n')[0]?.trim().split(',') ?? [];
     const data = sha(wage1);
-    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, columns: header.map((name) => ({ name, kind: 'numeric' as const })) };
+    const meta = { name: 'WAGE1', format: 'sample' as const, rows: 526, hash: data, reading: READING, columns: header.map((name) => ({ name, kind: 'numeric' as const })) };
     const created = createProject({ id: 'p1', name: 'Returns to education', track: 'data-first', now: at(0) });
     const added = addDataset(created, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
     const asked = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: data, now: at(2) });
@@ -588,6 +589,32 @@ describe('results.json', () => {
     expect(JSON.parse(text((await unzipped(file))['results.json']))).toEqual({
       A: { result: refit, tests: [{ request: reset, result: outcome('reset', 1) }, { request: linear, result: outcome('linear', 3) }] },
     });
+  });
+
+  it('loses an entry whose run the project doesn’t hold when the project closes, in its file and in a copy with no file, but not on a save, whose run may still be coming', async () => {
+    const file = path.join(dir, 'twice.ctrs');
+    const kept = async () => Object.keys(JSON.parse(text((await unzipped(file))['results.json'])) as object);
+    await started();
+    await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results });
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
+    expect(await kept()).toEqual(['A', 'B']);
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
+    expect(await kept()).toEqual(['A']);
+
+    await started('p2');
+    await invoke('project:recordResults', { projectId: 'p2', runId: 'B', results });
+    await invoke('project:close', { projectId: 'p2', file: null, place: null });
+    expect(JSON.parse(await readFile(path.join(userData, 'working', 'p2', 'results.json'), 'utf8'))).toEqual({ A: results });
+  });
+
+  it('that can’t lose an unused entry never holds a close', async () => {
+    await started();
+    await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results });
+    const fixed = writesFail(path.join(userData, 'working', 'p1', 'results.json'));
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    fixed();
+    expect(projects.isOpen()).toBe(false);
   });
 });
 
@@ -737,6 +764,60 @@ describe('the working copy', () => {
     const look: LogEntry = { type: 'look', at: at(9), runId: 'A', threadId: 't1' };
     await invoke('project:appendLog', { projectId: 'p1', entries: [look] });
     expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, look]);
+  });
+
+  describe('after a power cut kept a lock’s or a row’s line and lost its look’s (5.11, rule 5)', () => {
+    const own = { at: at(9), runId: 'A', threadId: 't1' };
+    const LOCK: LogEntry = { type: 'lock', ...own, openCards: [] };
+    const ROW: LogEntry = { type: 'robustness', ...own, lockedRunId: 'B' };
+    const LOOK: LogEntry = { type: 'look', ...own };
+    const file = () => path.join(userData, 'working', 'p1', 'log.jsonl');
+    const line = (entry: LogEntry) => `${JSON.stringify(entry)}\n`;
+
+    it.each([
+      ['a lock', LOCK, ''],
+      ['a row', ROW, ''],
+      ['a lock and part of its look', LOCK, '{"type":"look","at":"2026-12'],
+    ])('drops %s, whose result never showed, and the next entry starts clean', async (_what, entry, part) => {
+      const { entries } = await started();
+      await appendFile(file(), line(entry) + part);
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual(entries);
+      expect(lines(await readFile(file()))).toEqual(entries);
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOCK, LOOK] });
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, LOCK, LOOK]);
+    });
+
+    it.each([
+      ['a lock', LOCK],
+      ['a row', ROW],
+    ])('keeps %s of a run looked at before, which writes no look of its own', async (_what, entry) => {
+      const { entries } = await started();
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOOK, entry] });
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, LOOK, entry]);
+    });
+
+    it('goes by the run’s own look, and cuts at the right byte whatever the log’s letters', async () => {
+      const { entries } = await started();
+      const others: LogEntry[] = [{ type: 'lock', at: at(8), runId: 'B', threadId: 't1', openCards: [], reason: 'löner påverkas' }, { type: 'look', at: at(8), runId: 'B', threadId: 't1' }];
+      await invoke('project:appendLog', { projectId: 'p1', entries: others });
+      await appendFile(file(), line(LOCK));
+      const copy = await readFile(file());
+      main = handlers();
+      expect((await invoke('project:restore', { projectId: 'p1' })).log).toEqual([...entries, ...others]);
+      expect(lines(await readFile(file()))).toEqual([...entries, ...others]);
+      await writeFile(file(), copy);
+      await invoke('project:appendLog', { projectId: 'p1', entries: [LOCK, LOOK] });
+      expect(lines(await readFile(file()))).toEqual([...entries, ...others, LOCK, LOOK]);
+    });
+
+    it('drops one a failed append left behind before the next append, so no later entry follows a lock with no look', async () => {
+      const { entries } = await started();
+      await appendFile(file(), line(LOCK));
+      await invoke('project:appendLog', { projectId: 'p1', entries: [ROW, LOOK] });
+      expect(lines(await readFile(file()))).toEqual([...entries, ROW, LOOK]);
+    });
   });
 
   it('restores instead of overwriting when a crashed project’s file is opened', async () => {
@@ -1201,6 +1282,33 @@ describe('the working copy', () => {
     expect(projects.isOpen()).toBe(false);
   });
 
+  it('has a change saved though the list couldn’t take it, and the list catches up with the next one', async () => {
+    const { project } = await started();
+    vi.spyOn(console, 'error').mockImplementationOnce(() => undefined);
+    const fixed = writesFail(list());
+    await expect(invoke('project:write', { project: { ...project, name: 'Renamed' } })).resolves.toBeUndefined();
+    fixed();
+    expect(JSON.parse(await readFile(path.join(userData, 'working', 'p1', 'recipe.json'), 'utf8'))).toMatchObject({ name: 'Renamed' });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Returns to education' }]);
+    await invoke('project:write', { project: { ...project, name: 'Renamed' } });
+    expect(await invoke('project:recent')).toMatchObject([{ name: 'Renamed' }]);
+  });
+
+  it('says in plain words why a change, a dataset or a model’s results couldn’t be written to it (5.11)', async () => {
+    const { project, entries } = await started();
+    const fixed = writesFail(path.join(userData, 'working', 'p1', 'recipe.json'));
+    await expect(invoke('project:write', { project })).rejects.toThrow(/^the disk is full$/);
+    fixed();
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error('EACCES: permission denied, open'), { code: 'EACCES' }));
+    await expect(invoke('project:appendLog', { projectId: 'p1', entries })).rejects.toThrow(/^Ceteris isn’t allowed to write there$/);
+    const other = Buffer.from('y\n1\n');
+    const otherHash = sha(other);
+    writesFail(path.join(userData, 'working', 'p1', 'data', otherHash, 'other.csv'));
+    await expect(invoke('project:addData', { projectId: 'p1', hash: otherHash, name: 'other.csv', bytes: other })).rejects.toThrow(/^the disk is full$/);
+    writesFail(path.join(userData, 'working', 'p1', 'results.json'));
+    await expect(invoke('project:recordResults', { projectId: 'p1', runId: 'A', results })).rejects.toThrow(/^the disk is full$/);
+  });
+
   it('is changed only for the open project, and only with bytes that match their hash', async () => {
     await started();
     const other = createProject({ id: 'p2', name: 'Other', track: 'data-first', now: at(0) });
@@ -1465,10 +1573,37 @@ describe('closing and quitting', () => {
     expect((await invoke('project:restore', { projectId: 'p1' })).project).toEqual(project);
   });
 
+  it('makes nothing of a new project whose dataset can’t be written, in the list, a group or on disk, so it can be tried again (5.11)', async () => {
+    const group = await invoke('groups:create', { name: 'Wages' });
+    const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
+    const data = { hash, name: 'wage1.csv', bytes: csv };
+    const freeDisk = writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    await expect(invoke('project:create', { project, groupId: group.id, data })).rejects.toThrow(/^the disk is full$/);
+    expect(projects.isOpen()).toBe(false);
+    expect(await invoke('project:recent')).toEqual([]);
+    expect(await invoke('groups:list')).toEqual([group]);
+    expect(await readdir(path.join(userData, 'working'))).toEqual([]);
+    freeDisk();
+    await invoke('project:create', { project, groupId: group.id, data });
+    expect(await invoke('project:readData', { projectId: 'p1', hash })).toEqual(Buffer.from(csv));
+    expect(await invoke('groups:list')).toEqual([{ ...group, projects: ['p1'] }]);
+  });
+
+  it('never lists a new project whose dataset couldn’t be written, even when its folder can’t go (5.11)', async () => {
+    const project = createProject({ id: 'p1', name: 'wage1', track: 'data-first', now: at(0) });
+    writesFail(path.join(userData, 'working', 'p1', 'data', hash, 'wage1.csv'));
+    vi.mocked(rm).mockImplementation((target, options) => (String(target).endsWith('.tmp') ? fs.rm(target, options) : Promise.reject(new Error('busy'))));
+    await expect(invoke('project:create', { project, groupId: null, data: { hash, name: 'wage1.csv', bytes: csv } })).rejects.toThrow(/^the disk is full$/);
+    vi.mocked(rm).mockImplementation(fs.rm);
+    main = handlers();
+    expect(await invoke('project:recoverable')).toEqual([]);
+    expect(await invoke('project:recent')).toEqual([]);
+  });
+
   it('opens nothing when a new project or a restored one can’t be listed, so either can be tried again', async () => {
     const created = createProject({ id: 'p1', name: 'Untitled', track: 'question-first', now: at(0) });
     let freeDisk = writesFail(list());
-    await expect(invoke('project:create', { project: created, groupId: null })).rejects.toThrow('no space left');
+    await expect(invoke('project:create', { project: created, groupId: null })).rejects.toThrow(/^the disk is full$/);
     expect(projects.isOpen()).toBe(false);
     expect(await invoke('project:recoverable')).toEqual([]);
     freeDisk();

@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, askOnAnotherDataset, createProject, editEstimand, newEstimand, pickDataset, recordRun, type Change } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { markingNote, parents } from './estimand';
 
 const at = (minute: number) => `2026-12-13T14:${String(minute).padStart(2, '0')}:00.000Z`;
 const dataset = (name: string, c: string, overlap: Dataset['overlap'] = [], columns = ['lwage', 'educ']): Dataset => ({
-  meta: { name, format: 'csv', rows: 100, hash: c.repeat(64), columns: columns.map((n) => ({ name: n, kind: 'numeric' as const })) },
+  meta: { name, format: 'csv', rows: 100, hash: c.repeat(64), reading: READING, columns: columns.map((n) => ({ name: n, kind: 'numeric' as const })) },
   clean: [],
   terms: [],
   overlap,

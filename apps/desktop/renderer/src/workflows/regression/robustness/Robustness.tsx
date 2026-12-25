@@ -2,13 +2,14 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { frameOf, panelNow, panelOf, unitOf } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, sameValue, unitOf } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
+import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { formatCount } from '../../../ui/format';
 import { Icon } from '../../../ui/icons';
@@ -16,7 +17,7 @@ import { Cut, Sentence } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { formats, listed, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
 import './robustness.css';
@@ -37,43 +38,79 @@ type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run }
 type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | undefined };
 type Found<T> = { state: 'finding' } | ({ state: 'found' } & T) | { state: 'failed'; message: string };
 
-const filling = new Map<string, Promise<void>>();
+/** The rows still being filled in, by locked run, and the work that ends with the last of them. */
+const filling = new Map<string, { rows: Alternative[]; work: Promise<void> }>();
 /** The rows that couldn't be added, by locked run, with the reason: kept while the project is open, so none is retried unasked. */
-const refused = new Map<string, { spec: ModelSpec; reason: string }[]>();
+const refused = new Map<string, Refusal[]>();
+/** run: the one the user picked from History, which Retry adds; none for a row the app fills in. */
+type Refusal = { spec: ModelSpec; reason: string; run?: Run };
+/** The last run from History still being added, by locked run, so a remount waits on it: the store adds them in turn. */
+const picking = new Map<string, Promise<void>>();
 /** Counts the projects closed, so rows still being filled in then go no further. */
 let closes = 0;
 onProjectClosed(() => {
   closes++;
+  filling.clear();
   refused.clear();
+  picking.clear();
 });
 
+/** Keeps the refusal in place of an earlier one of the same row. */
+function refuse(lockedId: string, refusal: Refusal): void {
+  const others = (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== refusal.run?.id || !sameValue(r.spec, refusal.spec));
+  refused.set(lockedId, [...others, refusal]);
+}
+
 /**
- * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. The same
- * rows asked for again while they are being filled in (a remount) wait on the same work.
+ * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. Asked for
+ * more while rows are being filled in (a remount, a card answered), it adds those not among them after them.
  */
 function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
   const opened = closes;
-  const key = JSON.stringify([opened, threadId, lockedId, rows]);
-  const running =
-    filling.get(key) ??
-    (async () => {
-      for (const { spec, standard } of rows) {
-        try {
-          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
-          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
-        } catch (error) {
-          if (opened !== closes) return;
+  const under = filling.get(lockedId);
+  if (under) {
+    under.rows.push(...rows.filter((row) => !under.rows.some((r) => sameValue(r.spec, row.spec))));
+    return under.work;
+  }
+  const left = [...rows];
+  const work = (async () => {
+    for (let row = left[0]; row; row = left[0]) {
+      const { spec, standard } = row;
+      try {
+        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+      } catch (error) {
+        if (opened === closes) {
           const reason = plainMessage(error);
-          refused.set(lockedId, [...(refused.get(lockedId) ?? []), { spec, reason }]);
+          refuse(lockedId, { spec, reason });
           await actions.refuseRow(threadId, lockedId, spec, reason).catch((unlogged: unknown) => {
             if (opened === closes) actions.fail(unlogged);
           });
-          if (opened !== closes) return;
         }
       }
-    })().finally(() => filling.delete(key));
-  filling.set(key, running);
-  return running;
+      if (opened !== closes) return;
+      left.shift();
+    }
+    filling.delete(lockedId);
+  })();
+  filling.set(lockedId, { rows: left, work });
+  return work;
+}
+
+/** Adds the run picked from History; one that fails is kept with its reason, also once the user has left the step. */
+function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
+  const opened = closes;
+  refused.set(lockedId, (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== run.id));
+  const work = actions
+    .promote(threadId, lockedId, run.id)
+    .catch((error: unknown) => {
+      if (opened === closes) refuse(lockedId, { spec: run.spec, run, reason: plainMessage(error) });
+    })
+    .finally(() => {
+      if (picking.get(lockedId) === work) picking.delete(lockedId);
+    });
+  picking.set(lockedId, work);
+  return work;
 }
 
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
@@ -96,6 +133,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
       setPending((n) => n - 1);
     });
   };
+
+  useEffect(() => {
+    for (const left of [picking.get(locked.id), filling.get(locked.id)?.work]) if (left) void adding(left);
+  }, [locked.id]);
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
@@ -156,13 +197,12 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const coef = view?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
     return { run, label, coef, view };
   };
+  const names = namesOf(project);
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
   const ready = main.coef !== null && rows.every((row) => row.coef !== null);
-  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : []))) : null;
-
   const focus = focusIn(project, thread, dataset, locked) ?? '';
-  const names = namesOf(project);
+  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : [])), readBeyondCoefficient(project, dataset, locked, focus)) : null;
   const answer = panel.state === 'found' ? panel.answer : undefined;
   const inputs = { ...rowInputs(project, thread, dataset, locked, focus, main.coef), panel: answer };
   const { debatable, grouping } = inputs;
@@ -179,7 +219,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
-  const refusals = stillRefused(inputs, refused.get(locked.id) ?? [], rowRuns.map((r) => r.spec)).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
+  const added = rowRuns.map((r) => r.spec);
+  const refusals = (refused.get(locked.id) ?? []).filter((r) => (r.run ? !rowIds.includes(r.run.id) : stillRefused(inputs, [r], added).length > 0)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -220,10 +261,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
-                  attempt(adding(actions.promote(thread.id, locked.id, run.id)));
+                  void adding(pick(thread.id, locked.id, run));
                 }}
               >
-                Run {runs.indexOf(run) + 1}: {rowName(project, run, locked)}
+                Run {runs.indexOf(run) + 1}: <Sentence text={rowName(project, run, locked)} names={namesOf(project)} />
               </MenuItem>
             ))}
           </SubMenu>
@@ -253,8 +294,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 <b>{summary.lead}</b> {summary.rest}
               </p>
             )}
-            <div className="rob-scroll">
-              <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} />
+            <div className="rob-scroll" role="group" aria-label="Robustness table">
+              <RowsTable main={main} rows={rows} holds={summary?.holds} adding={pending > 0} names={names} />
             </div>
             {influence.state === 'failed' && (
               <Notice
@@ -295,23 +336,30 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 <Sentence text={line} names={names} />
               </p>
             ))}
-            {refusals.map(({ spec, reason, label }) => (
-              <p key={label} className="rob-refused small muted">
-                Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />{' '}
-                <Button
-                  variant="quiet"
-                  aria-label={`Retry ${label}`}
-                  // The filling under way was asked for before the refusal, so it wouldn't try the row again.
-                  disabled={pending > 0}
-                  onClick={() => {
-                    refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
-                    setRetries((n) => n + 1);
-                  }}
-                >
-                  Retry
-                </Button>
-              </p>
-            ))}
+            <div className="rob-refusals" aria-live="polite">
+              {refusals.map(({ spec, run, reason, label }) => (
+                <p key={run?.id ?? label} className="rob-refused small muted">
+                  Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />{' '}
+                  <Button
+                    variant="quiet"
+                    aria-label={`Retry ${label}`}
+                    // Rows still being added were asked for before the refusal, so they wouldn't include it.
+                    disabled={pending > 0}
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
+                      if (run) {
+                        void adding(pick(thread.id, locked.id, run));
+                        return;
+                      }
+                      refused.set(locked.id, (refused.get(locked.id) ?? []).filter((r) => r.spec !== spec));
+                      setRetries((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </p>
+              ))}
+            </div>
             <p className="rob-foot small muted">
               The standard rows are filled in for every locked model; the others are your own choices. Every row is reported and counts as seen.{' '}
               <InfoLink entry="kept" />
@@ -360,7 +408,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             <b>{summary.lead}</b> {summary.rest}
           </p>
         )}
-        <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} precision="full" />
+        <RowsTable main={main} rows={rows} holds={summary?.holds} adding={false} names={names} precision="full" />
       </ExpandView>
     </>
   );
@@ -370,11 +418,12 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
  * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
  * type, and HC3's SE and p in their own columns wherever rule 10 puts them. Why the data can't give an SE is under it.
  */
-function RowsTable({ main, rows, holds, adding, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; precision?: Precision }) {
+function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
   const f = formats(precision);
   const { reasons, whyOf } = noSeReasons(
     useId(),
     [main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] })),
+    names,
   );
   const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
   const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));

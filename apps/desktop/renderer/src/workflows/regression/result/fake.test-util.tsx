@@ -1,6 +1,7 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { READING } from '@ceteris/contracts/reading.test-util';
+import { type Channel, channels, type HelperRequest, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -9,6 +10,7 @@ export const hash = 'a'.repeat(64);
 const columns = [
   { name: 'wage', kind: 'numeric' },
   { name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } },
+  { name: 'educ3', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 3 } } },
   { name: 'educ', kind: 'numeric' },
   { name: 'exper', kind: 'numeric' },
   { name: 'tenure', kind: 'numeric' },
@@ -87,6 +89,14 @@ export const state = {
   looking: Promise.resolve() as Promise<unknown>,
   /** Throws to fail a look's append to the log, as a full disk would. */
   logs: (): void => undefined,
+  /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
+  helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
+  /** The engine's answer to a helper, in place of the fake's own. */
+  helps: (_helper: HelperRequest): object | undefined => undefined,
+  /** The variable of interest as the engine finds it to be an extra gap. */
+  gap: undefined as { term: string; of: string; at: string } | undefined,
+  /** The means the effect at the averages is read at. */
+  averages: { educ: 12.56 } as Record<string, number>,
   /** Whether the exact percentage change is beyond what a number holds. */
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
@@ -124,10 +134,10 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         loadMs: 1,
       };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
       return {
-        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns },
+        meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns },
         // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
         pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
         recipeHash: 'c'.repeat(64),
@@ -204,6 +214,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         rowsLost: {},
         coefs,
         binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
+        ...(state.gap && { gap: state.gap }),
         r2: 0.6543,
         ...(kind === 'ols' && { adjR2: 0.6432 }),
         f: {
@@ -236,13 +247,23 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         conclusion: { significant: true, borderline: false },
       };
     }
-    case 'helper':
+    case 'helper': {
+      const own = state.helps(payload.helper as HelperRequest);
+      if (own) return own;
+      if ((payload.helper as HelperRequest).kind === 'average')
+        return {
+          kind: 'average',
+          form: 'log-level',
+          at: state.averages,
+          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
+        };
       return {
         kind: 'logs',
         form: 'log-level',
-        effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
+        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], conclusion: { significant: true, borderline: false } },
         ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
+    }
     case 'diagnose': {
       if (state.influential === null) throw new Error('The engine couldn’t read the influential points.');
       const rows = Array.from({ length: state.n }, (_, i) => i);
@@ -280,6 +301,8 @@ function fakeMain() {
         return [];
       case 'project:open':
         return state.opens;
+      case 'app:info':
+        return { version: '0.1.0', electron: '1', chrome: '1', node: '1' };
       default:
         return undefined;
     }
@@ -315,7 +338,8 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
               if (type === 'fixedEffectsTerms' && typeof state.unheld === 'string') throw new bridge.EngineError({ kind: 'bad-request', message: state.unheld });
-              resolve(type === 'fixedEffectsTerms' ? state.weighing.then(() => engine(type, payload)) : engine(type, payload));
+              const waited = type === 'fixedEffectsTerms' ? state.weighing : type === 'helper' ? state.helping(payload.helper as HelperRequest) : null;
+              resolve(waited ? waited.then(() => engine(type, payload)) : engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -347,6 +371,10 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     logs: () => undefined,
+    helping: () => Promise.resolve(),
+    helps: () => undefined,
+    gap: undefined,
+    averages: { educ: 12.56 },
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),

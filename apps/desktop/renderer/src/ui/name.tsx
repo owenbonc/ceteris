@@ -18,7 +18,8 @@ export function Name({ children, among }: { children: string; among?: readonly s
   );
 }
 
-const wordsWith = (text: string, names: readonly string[]): Words =>
+/** A sentence's words, with each of these names in it kept apart. */
+export const wordsWith = (text: string, names: readonly string[]): Words =>
   [...new Set(names)]
     .sort((a, b) => b.length - a.length)
     .reduce<Words>((parts, name) => parts.flatMap((part) => (typeof part === 'string' ? part.split(name).flatMap((rest, i) => (i === 0 ? [rest] : [{ name }, rest])) : [part])), [text]);
@@ -51,7 +52,7 @@ const width = (text: string) => letters(text).reduce((sum, letter) => sum + (isW
 const RTL = String.raw`\p{scx=Arab}\p{scx=Hebr}\p{scx=Syrc}\p{scx=Thaa}\p{scx=Nkoo}`;
 const rightToLeft = new RegExp(`(?=\\p{L})[${RTL}]`, 'u');
 const leftToRight = new RegExp(`(?=\\p{L})[^${RTL}]`, 'u');
-const isRightToLeft = (name: string) => rightToLeft.test(name);
+export const isRightToLeft = (name: string) => rightToLeft.test(name);
 
 /**
  * How a name is cut where it doesn't fit: the head and the rest give up letters, and the kept part between them, whole
@@ -84,9 +85,9 @@ export function shortened(name: string, among: readonly string[], most: number):
   const cut = letters(name).length > most ? cutOf(name, among) : null;
   if (!cut) return name;
   const end = cut.kept + (cut.rest && '…');
-  return `${letters(cut.head)
-    .slice(0, most - 1 - letters(end).length)
-    .join('')}…${end}`;
+  const head = letters(cut.head);
+  const room = most - letters(end).length;
+  return (head.length > room ? `${head.slice(0, room - 1).join('')}…` : cut.head) + end;
 }
 
 /**

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type CleanBlock, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -105,7 +106,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         loadMs: 1,
       };
     case 'loadDataset':
-      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, columns };
+      return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline': {
       if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled)) filtered.add(digest(payload.clean));
       if ((payload.clean as CleanBlock[]).some((b) => b.kind === 'filter' && b.enabled && b.params.column === 'female')) refused.add(digest(payload.clean));
@@ -119,6 +120,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           format: 'csv',
           rows: 526,
           hash,
+          reading: READING,
           columns: [...columns, ...terms],
         },
         pipelineHash: digest(payload.clean),
@@ -1098,6 +1100,46 @@ describe('Model', () => {
     expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
   });
 
+  test('why a model couldn’t be estimated goes once a term is added or left out', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    await pickSe('Cluster by', 'wage');
+    await screen.findByText(FAILS.message);
+    await add('tenure');
+    expect(screen.queryByText(FAILS.message)).toBeNull();
+  });
+
+  test('why a model couldn’t be estimated never shows on an equation changed while it was estimated', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await pickSe('Cluster by', 'wage');
+    await add('tenure');
+    gate.resolve(undefined);
+    heldRequest = null;
+    await waitFor(() => {
+      expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    });
+    expect(screen.queryByText(FAILS.message)).toBeNull();
+  });
+
+  test('the note on squares names a helper only where the equation has one', async () => {
+    explanations = 'detailed';
+    const threadId = await ready();
+    const power = (power: 2 | 3) => ({ id: `p${String(power)}`, name: `exper${String(power)}`, kind: 'power' as const, inputs: ['exper'] as [string], params: { power } });
+    await act(() => store.actions.changeTerms(hash, () => [power(2), power(3)]));
+    show(threadId);
+    await add('exper');
+    await add('exper2');
+    const note = () => screen.getByText('Squares').parentElement?.textContent;
+    expect(note()).toContain('The helper under the table');
+    await add('exper3');
+    expect(note()).not.toContain('The helper under the table');
+  });
+
   test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
     show(await ready());
     await add('exper');
@@ -1825,7 +1867,7 @@ describe('instruments (P2.3)', () => {
     expect(first.textContent).toMatch(/F\(1, 423\) = 49\.53.*F\(1, 1,423\) = 55\.40/);
     expect(within(first).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Term', 'Estimate', 'SE (HC1)', 'SEs', 'Statistic', 'p']);
     expect(screen.queryByRole('region', { name: /^Reduced form/ })).toBeNull();
-    await userEvent.click(within(first).getByRole('button', { name: 'Expand' }));
+    await userEvent.click(within(first).getByRole('button', { name: 'Expand First stage' }));
     expect(within(await screen.findByRole('dialog', { name: 'First stage' })).getByRole('columnheader', { name: '[95% conf. interval]' })).toBeTruthy();
     hiddenNow();
     expect((await store.actions.runView(runId)).reducedForm).toBeUndefined();

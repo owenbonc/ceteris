@@ -19,6 +19,7 @@ import {
   blankDraft,
   draftOf,
   dummiesRecipe,
+  dummyNames,
   existingVariable,
   groupKey,
   groupText,
@@ -30,7 +31,6 @@ import {
   rescaleNote,
   rescaleShort,
   singleRecipe,
-  suggestDummyName,
   suggestName,
   takenNames,
   variablesOf,
@@ -431,7 +431,8 @@ function DummiesForm({
   const set = isPeriods ? periodSet(dataset, ready.flatMap((g) => g.values)) : null;
   const held = new Map(set?.dummies.filter((d) => d.inFile || !editing).map((d) => [groupKey([d.value]), d]));
   const base = draft.base && ready.some((g) => groupKey(g.values) === groupKey(draft.base ?? [])) ? draft.base : (ready[0]?.values ?? null);
-  const nameOf = (values: Cell[]) => draft.names[groupKey(values)] ?? suggestDummyName(draft.inputs, values);
+  const names = dummyNames(draft.inputs, ready.map((g) => g.values), draft.names, taken);
+  const nameOf = (values: Cell[]) => names[groupKey(values)] ?? '';
   const dummies = ready.filter((g) => base && groupKey(g.values) !== groupKey(base));
   const toMake = dummies.filter((g) => !held.has(groupKey(g.values)));
   const problems = new Map(
@@ -448,7 +449,7 @@ function DummiesForm({
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
   const heldFocus = focus && held.get(groupKey(focus.values));
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
-    dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names: draft.names, newId, note });
+    dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
 
   return (
     <>
@@ -576,13 +577,15 @@ function DummiesForm({
                       {asFocus && (
                         <td className="build-focus">
                           {!isBase && (
-                            <input
-                              type="radio"
-                              name={tableId}
-                              checked={chosen === key}
-                              aria-label={`${own?.name ?? nameOf(g.values)} as the variable of interest`}
-                              onChange={() => { setChosen(key); }}
-                            />
+                            <label className="tick-box">
+                              <input
+                                type="radio"
+                                name={tableId}
+                                checked={chosen === key}
+                                aria-label={`${own?.name ?? nameOf(g.values)} as the variable of interest`}
+                                onChange={() => { setChosen(key); }}
+                              />
+                            </label>
                           )}
                         </td>
                       )}

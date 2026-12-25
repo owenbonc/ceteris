@@ -42,7 +42,7 @@ from .estimate import (
 )
 from .instruments import refuse_bad_instruments, refuse_unusable
 from .refine import nested_test_of, reading_of, test_of
-from .wald import no_f, ols, overidentified, settled, two_stage
+from .wald import no_f, ols, overidentified, scaled, settled, two_stage
 
 # Under this first-stage F the instruments are weak, by Staiger and Stock's (1997) rule of thumb.
 WEAK = 10
@@ -254,6 +254,7 @@ def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     """Stata's estat endogenous in its regression form: the F of the first stage's residual added to OLS."""
     model = _model(frame, spec)
     s = model.fit.sample
+    # In the first stage's units of the regressor, on which no F depends.
     x = np.column_stack([s.exog, model.first.classical.residuals])
     n, k = x.shape
     if n <= k:
@@ -297,10 +298,11 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     what panel.diagnose gives beside them; the VIFs and pairs are of the regressors with what the first stage fits in
     the endogenous one's place."""
     f = _fitted(frame, spec)
-    residuals, second = f.model.residuals, pd.DataFrame(f.model.x, columns=f.sample.exog.columns)
+    residuals = np.ldexp(f.model.residuals, f.model.unit)
+    second = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     slopes = second.drop(columns="const")
     return {
-        **residual_plots(f.sample.exog.index, f.sample.endog - residuals, residuals, f.model.left),
+        **residual_plots(f.sample.exog.index, f.sample.endog - residuals, f.model),
         "vif": vif_table(list(slopes.columns), inflation(f.model.x)),
         "pairs": closest_pairs(slopes.corr()),
     }

@@ -1,4 +1,5 @@
 import type { ColumnMeta, Dataset, TermRecipe } from '@ceteris/contracts';
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { describe, expect, it } from 'vitest';
 import { groupsOf } from './line';
 import { periodSet } from './panel';
@@ -12,7 +13,7 @@ const made = (...years: number[]): TermRecipe => ({
   params: { dummies: years.map((y) => ({ id: String(y), name: `year_${String(y)}`, values: [y] })), base: [1980] },
 });
 const dataset = (file: ColumnMeta[], terms: TermRecipe[] = [], time: string | null = 'year', clean: Dataset['clean'] = []): Dataset => ({
-  meta: { name: 'p', format: 'csv', rows: 9, hash: 'a'.repeat(64), columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] },
+  meta: { name: 'p', format: 'csv', rows: 9, hash: 'a'.repeat(64), reading: READING, columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] },
   clean,
   terms,
   overlap: [],

@@ -25,7 +25,9 @@ export function Report({ threadId }: { threadId: string }) {
     let live = true;
     loadReport(session.project, session.log, [threadId]).then((next) => {
       if (live) setData(next);
-    }, actions.fail);
+    }, (error: unknown) => {
+      if (live) actions.fail(error);
+    });
     return () => {
       live = false;
     };
@@ -49,6 +51,7 @@ export function Report({ threadId }: { threadId: string }) {
       <StepBody className="rep-body">
         <Card
           className="rep-card"
+          name="Report"
           title={
             <>
               {question} <span className="muted small rep-sub">Report · Ceteris {ready?.version ?? ''}</span>

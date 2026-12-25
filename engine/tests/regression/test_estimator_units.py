@@ -1,0 +1,211 @@
+"""Fixed effects, random effects and 2SLS give the same statistics whatever units the outcome, the regressors and the
+instruments are in, from 1e-300 to 1e300, as test_units holds OLS to: a power of two changes no digit of a double, and
+in decimal units exact arithmetic judges."""
+
+from collections.abc import Callable
+from fractions import Fraction
+
+import numpy as np
+import pandas as pd
+import pytest
+from exact import Design, Exact, _exactly, _solve, components, framed
+from reference import PLAIN
+from test_units import MOVES, in_first_units, numbers, off
+from test_wald import TOLERANCE
+
+from ceteris_engine import EngineError
+from ceteris_engine.regression import iv, panel
+
+# unit: clustered by the panel's unit; cluster: by a column above it, or 2SLS's own.
+SES = {
+    "fe": ["classical", "unit", "cluster"],
+    "re": ["classical", "unit", "cluster"],
+    "2sls": ["classical", "HC1", "cluster"],
+}
+INSTRUMENTS = ["z0", "z1"]
+JOINT = {"kind": "joint", "terms": ["x0", "x1"]}
+LINEAR = {"kind": "linear", "combination": [{"term": "x0", "weight": 1}], "value": 0}
+
+
+def panels(seed: int) -> Design:
+    """24 units of 2 to 5 rows in 8 regions, whose errors share a part in each unit and each region, near 1."""
+    rng = np.random.default_rng([31, seed])
+    units = np.repeat(np.arange(24), rng.integers(2, 6, 24))
+    regions = rng.permutation(np.repeat(np.arange(8), 3))[units]
+    x = rng.normal(size=(24, 3))[units] + rng.normal(size=(len(units), 3))
+    # A near copy, whose share rounding would show in.
+    x[:, 2] = x[:, 1] + 1e-4 * x[:, 2]
+    y = 3 + x[:, 0] + rng.normal(size=24)[units] + rng.normal(size=8)[regions] + rng.normal(size=len(units))
+    return Design("panel", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0, clusters=regions)
+
+
+def instrumented(seed: int) -> tuple[Design, np.ndarray]:
+    """x0 moved by two instruments and by what the outcome's error holds, in 12 clusters, and the instruments."""
+    rng = np.random.default_rng([32, seed])
+    z, (hidden, own, error) = rng.normal(size=(72, 2)), rng.normal(size=(3, 72))
+    controls = rng.normal(size=(72, 2))
+    controls[:, 1] = controls[:, 0] + 1e-4 * controls[:, 1]
+    x = np.column_stack([z @ [0.6, 0.4] + hidden + own + controls[:, 0], controls])
+    y = 2 + x[:, 0] + controls[:, 0] + hidden + error
+    return Design("2sls", y, x, np.arange(72) % 12, np.eye(4)[1:], np.zeros(3), 1.0), z
+
+
+def spec_of(kind: str, se: str) -> dict:
+    two_stage = {"kind": "2sls", "endogenous": "x0", "instruments": INSTRUMENTS}
+    by = {"cluster": "region", "unit": "firm"}
+    return {
+        "outcome": "y",
+        "regressors": ["x0", "x1", "x2"],
+        "estimator": two_stage if kind == "2sls" else {"kind": kind, "unit": "firm"},
+        "se": "cluster" if se == "unit" else se,
+        **({"clusterBy": by[se] if kind != "2sls" else "firm"} if se in by else {}),
+    }
+
+
+def by_engine(kind: str, frame: pd.DataFrame, se: str) -> tuple[dict, dict]:
+    spec = spec_of(kind, se)
+    if kind == "2sls":
+        result = iv.estimate(frame, spec, focus="x0", recorded=[], **PLAIN)
+        asked = [JOINT, LINEAR, {"kind": "endogeneity"}, *([{"kind": "overid"}] if se != "cluster" else [])]
+        return result, {t["kind"]: iv.run_test(frame, spec, t, smaller=None, **PLAIN) for t in asked}
+    result = panel.estimate(frame, spec, focus="x0", **PLAIN)
+    tests = {t["kind"]: panel.run_test(frame, spec, t, smaller=None, **PLAIN) for t in (JOINT, LINEAR)}
+    return result, tests | {"hausman": panel.hausman(frame, spec, time=None)}
+
+
+def by_script(script: dict, kind: str, frame: pd.DataFrame, se: str) -> tuple[dict, dict]:
+    spec = spec_of(kind, se)
+    on = ("y", spec["regressors"], spec["se"], spec.get("clusterBy"))
+    if kind == "2sls":
+        run = script["iv_fit"](frame, "x0", INSTRUMENTS, *on)
+        asked = {name: script[name](run) for name in ("endogeneity", *(["overid"] if se != "cluster" else []))}
+    else:
+        run = script["panel_fit"](frame, kind, "firm", *on)
+        asked = {"hausman": script["hausman"](run)}
+    asked |= {"joint": script["joint"](run, JOINT["terms"]), "linear": script["linear"](run, [("x0", 1)], 0)}
+    return script["estimate"](run, "x0", "level", []), asked
+
+
+@pytest.fixture(params=["engine", "script"])
+def answer(request) -> Callable[[str, pd.DataFrame, str], tuple[dict, dict]]:
+    """A model's estimate and its tests, by the engine and by the exported script."""
+    if request.param == "engine":
+        return by_engine
+    script = request.getfixturevalue("script")
+    return lambda kind, frame, se: by_script(script, kind, frame, se)
+
+
+def data(kind: str, seed: int) -> pd.DataFrame:
+    if kind != "2sls":
+        design = panels(seed)
+        return framed(design)[0].assign(region=design.clusters)
+    design, z = instrumented(seed)
+    return framed(design)[0].assign(**dict(zip(INSTRUMENTS, z.T, strict=True)))
+
+
+def moved(frame: pd.DataFrame, y: int, x: list[int]) -> pd.DataFrame:
+    """The outcome times 2**y, and the regressors and the instruments in turn times 2 to each power in x."""
+    names = [name for name in frame if name[0] in "xz"]
+    powers = dict(zip(names, np.resize(x, len(names)).tolist(), strict=True))
+    return frame.assign(y=np.ldexp(frame.y, y), **{name: np.ldexp(frame[name], p) for name, p in powers.items()})
+
+
+def in_place(kind: str, result: dict, y: int, x: list[int]) -> dict:
+    """An estimate of moved data with its numbers in the units the data had."""
+    slopes = np.resize(x, 3).tolist()
+    if kind == "fe":
+        # It has no constant to take back.
+        with_one = in_first_units(result | {"coefs": [{"term": "const"}, *result["coefs"]]}, y, x)
+        return with_one | {"coefs": with_one["coefs"][1:]}
+    back = in_first_units(result, y, slopes)
+    if kind == "2sls":
+        # The instruments' powers follow the regressors', and the first stage's outcome is x0.
+        instruments = np.resize(x, 5)[3:].tolist()
+        for part, outcome in (("firstStage", slopes[0]), ("reducedForm", y)):
+            stage = result[part] | {"mde": 0.0}
+            back[part] = in_first_units(stage, outcome, [*slopes[1:], *instruments]) | {"mde": None}
+    return back
+
+
+@pytest.mark.parametrize(("kind", "se"), [(kind, se) for kind, ses in SES.items() for se in ses])
+def test_a_models_numbers_and_its_tests_are_the_same_in_any_units(answer, kind, se):
+    for seed in range(2):
+        frame = data(kind, seed)
+        result, tests = answer(kind, frame, se)
+        kept = [numbers(in_place(kind, result, 0, [0])), numbers(tests)]
+        assert len(kept[0]) > 20 and len(kept[1]) > 8
+        # Next to the largest double even a sum over a unit's rows needs the columns scaled first.
+        for y, x in [*MOVES, (1020, [1020])]:
+            # No double holds a first stage's slope that is one regressor's units over another's 2**1800 away.
+            if kind == "2sls" and max(x) - min(x) > 1000:
+                x = [power // 2 for power in x]
+            result, tests = answer(kind, moved(frame, y, x), se)
+            for now, before in zip(map(numbers, (in_place(kind, result, y, x), tests)), kept, strict=True):
+                assert now == pytest.approx(before, rel=1e-9, abs=1e-13), (seed, y, x)
+
+
+# Slopes that the units take out of a double's range are refused.
+UNITS = [1e-300, 1e-154, 1e154, 1e300]
+
+
+class ExactIV:
+    """2SLS of a design's y in rational arithmetic, its first regressor on the instruments z and the others."""
+
+    def __init__(self, design: Design, z: np.ndarray) -> None:
+        ones = np.ones(len(design.y))
+        x, on = (_exactly(np.column_stack([ones, columns])) for columns in (design.x, np.hstack([design.x[:, 1:], z])))
+        y = _exactly(design.y)
+        self.x, self.groups, self.k = x.copy(), design.groups, x.shape[1]
+        self.x[:, 1] = on @ _solve(on.T @ on, (on.T @ x[:, 1])[:, None])[1][:, 0]
+        self.inverse = _solve(self.x.T @ self.x, np.eye(self.k, dtype=object))[1]
+        self.estimates = self.inverse @ (self.x.T @ y)
+        self.residuals = y - x @ self.estimates
+
+    def variances(self, se: str) -> np.ndarray:
+        n, k, scores = len(self.x), self.k, self.residuals[:, None] * (self.x @ self.inverse)
+        if se == "classical":
+            return self.inverse.diagonal() * (self.residuals @ self.residuals) / (n - k)
+        if se == "HC1":
+            return (scores**2).sum(axis=0) * Fraction(n, n - k)
+        sums = np.array([scores[self.groups == g].sum(axis=0) for g in np.unique(self.groups)], dtype=object)
+        count = len(sums)
+        return (sums**2).sum(axis=0) * Fraction(count * (n - 1), (count - 1) * (n - k))
+
+
+@pytest.mark.parametrize(
+    ("y", "x"), [(y, x) for y in UNITS for x in UNITS if 1e-290 < y / x < 1e290], ids=lambda unit: f"{unit:g}"
+)
+@pytest.mark.parametrize("kind", SES)
+def test_in_any_decimal_units_every_coefficient_and_se_is_the_exact_one(answer, kind, y, x):
+    for seed, se in enumerate(SES[kind]):
+        if kind == "2sls":
+            design, z = instrumented(seed)
+            design, z = design._replace(y=design.y * y, x=design.x * x), z * x
+            exact = ExactIV(design, z)
+            estimates, variances = exact.estimates[1:], exact.variances(se)[1:]
+            frame = framed(design)[0].assign(z0=z[:, 0], z1=z[:, 1])
+        else:
+            base = panels(seed)
+            keep = np.zeros(len(base.y))
+            if kind == "re":
+                # No unit of measure is in the ratio of the two variances.
+                row, unit = components(base)
+                keep = np.sqrt(row / (row + np.bincount(base.groups)[base.groups] * unit))
+            design = base._replace(y=base.y * y, x=base.x * x, keep=keep)
+            exact = Exact(design if se == "cluster" else design._replace(clusters=None))
+            estimates, variances = exact.estimates(), exact.variances("cluster" if se == "unit" else se)
+            frame = framed(design)[0].assign(region=design.clusters)
+        found = {coef["term"]: coef for coef in answer(kind, frame, se)[0]["coefs"]}
+        for term, estimate, variance in zip(("x0", "x1", "x2"), estimates, variances, strict=True):
+            coef = found[term]
+            assert not off(coef["t"], estimate**2 / variance, estimate), (seed, se, term)
+            assert not off(1, Fraction(coef["se"]) ** 2 / variance), (seed, se, term)
+            assert float((Fraction(coef["estimate"]) - estimate) ** 2 / variance) ** 0.5 < TOLERANCE, (seed, se, term)
+
+
+@pytest.mark.parametrize("unit", [1e-300, 1e-20, 1, 1e300])
+def test_a_multiple_of_the_outcome_is_refused_as_an_instrument_in_any_units(unit):
+    frame = data("2sls", 0)
+    frame = frame.assign(y=frame.y * unit, z0=frame.y * unit * 2, z1=frame.z1 * unit)
+    with pytest.raises(EngineError, match="z0 can't be an instrument"):
+        iv.estimate(frame, spec_of("2sls", "HC1"), focus="x0", recorded=[], **PLAIN)

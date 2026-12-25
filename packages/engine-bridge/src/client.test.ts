@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { RequestEnvelope } from '@ceteris/contracts/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineClient, EngineError, type Restore, type Waiting, type WorkerLike } from './client';
@@ -166,11 +167,11 @@ describe('EngineClient', () => {
     logged.mockClear();
     const message = 'wages.csv can\'t be read as a CSV file.';
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'unreadable-file', message, fault: 'ParserError\n  File "io.py", line 50' } }));
-    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', bytes: new Uint8Array([1]) });
+    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) });
     expect(await outcomes([refused])).toEqual([{ kind: 'unreadable-file', message }]);
     expect(logged.mock.calls).toHaveLength(1);
     const { engine: other } = client((request) => fail(request, 'unreadable-file'));
-    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
+    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
     expect(logged.mock.calls).toHaveLength(1);
     expect(logged.mock.lastCall?.join(' ')).toContain('ParserError\n  File "io.py", line 50');
   });
@@ -331,18 +332,18 @@ describe('EngineClient', () => {
     const answer: Answer = (request) => {
       if (request.type === 'loadDataset') {
         held.dataset = true;
-        return ok(request, { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), columns: [] });
+        return ok(request, { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), reading: READING, columns: [] });
       }
       if (request.type === 'applyPipeline') {
         held.pipeline = held.dataset;
-        return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), effects: [], warnings: [] });
+        return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: hash('a'), reading: READING, columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), effects: [], warnings: [] });
       }
       if (!held.dataset) return fail(request, 'missing-dataset');
       if (!held.pipeline) return fail(request, 'missing-pipeline');
       return ok(request, health);
     };
-    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, bytes: new Uint8Array([1]) } }));
-    const pipeline = vi.fn(() => Promise.resolve({ clean: [], terms: [] }));
+    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, firstRow: null, bytes: new Uint8Array([1]) } }));
+    const pipeline = vi.fn(() => Promise.resolve({ firstRow: 2, clean: [], terms: [] }));
     const { engine, workers } = client(answer, { dataset, pipeline });
     expect(await engine.request('healthCheck', { key, panel: null })).toEqual(health);
     expect(dataset).toHaveBeenCalledWith(hash('a'));
@@ -352,7 +353,7 @@ describe('EngineClient', () => {
 
   it('gives up when the engine still lacks the dataset after one re-send', async () => {
     const restore: Restore = { ...restoreNothing, dataset: () => Promise.resolve({ type: 'loadSample', payload: { name: 'wage1' } }) };
-    const { engine, workers } = client((request) => (request.type === 'loadSample' ? ok(request, { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('d'), columns: [] }, bytes: 'AQ==' }) : fail(request, 'missing-dataset')), restore);
+    const { engine, workers } = client((request) => (request.type === 'loadSample' ? ok(request, { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('d'), reading: READING, columns: [] }, bytes: 'AQ==' }) : fail(request, 'missing-dataset')), restore);
     await expect(engine.request('healthCheck', { key, panel: null })).rejects.toMatchObject({ failure: { kind: 'missing-dataset' } });
     expect(workers[0]?.sent.map((r) => r.type)).toEqual(['healthCheck', 'loadSample', 'healthCheck']);
   });

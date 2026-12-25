@@ -24,9 +24,34 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
+from .clean import _OPS, LONG_WHOLE, comparable, held, meant, numbers_if_all, read_number, renamed, without
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
+from .io import (
+    BOOLS,
+    EXACT,
+    PADDED,
+    PADDED_CELL,
+    PLAIN,
+    SIGNS,
+    TOO_LONG,
+    as_number,
+    as_text,
+    dates_of,
+    excel_cell,
+    filled,
+    iso_dates,
+    named,
+    names_row,
+    numbers_in,
+    opened,
+    padded,
+    read_csv,
+    read_excel,
+    rows_above,
+    separator_of,
+    unify,
+    why_text,
+)
 from .panel_data import periods_of
 from .regression.estimate import (
     COLLINEAR,
@@ -35,30 +60,39 @@ from .regression.estimate import (
     collinear_within,
     identifying_units,
     independent,
+    interaction_by,
     listed,
     mde_form,
     product_of,
     standardized,
 )
 from .regression.iv import WEAK
-from .regression.panel import between_units, within_ols
+from .regression.panel import between_units, scaled_frame, within_ols
 from .regression.wald import (
     ALONE,
     BLOCK_ROWS,
     CELLS,
     CORRECT,
+    FAR,
     LEFT,
+    PASSES,
     REFIT,
     TERMS,
     Ols,
     almost_a_copy,
     between_ols,
+    by_term,
+    centred,
     clear_powers,
+    cleared,
     combined,
     corrected,
     decided_by_one,
+    directions,
     exact_sum,
     exactly_added,
+    explained,
+    fixed_spread,
     in_blocks,
     lm_statistic,
     lost_within,
@@ -69,23 +103,31 @@ from .regression.wald import (
     no_se,
     ols,
     orthonormal,
+    over,
     overidentified,
     panel_ols,
+    passes,
     pivots,
     powers_of_fitted,
+    raised,
     refined,
+    scaled,
     scored,
     second_stage,
     settled,
+    shares_kept,
     solved,
     sound,
+    stated,
     too_few_clusters,
     two_product,
     two_stage,
     two_sum,
     typed,
     unit_averages,
+    unit_spread,
     wald_f,
+    weighed,
     white_regressors,
     whole,
     with_powers,
@@ -97,22 +139,26 @@ _CONSTANTS = {
     "BLOCK_ROWS": BLOCK_ROWS,
     "CELLS": CELLS,
     "CORRECT": CORRECT,
+    "FAR": FAR,
     "LEFT": LEFT,
+    "PASSES": PASSES,
     "REFIT": REFIT,
     "TERMS": TERMS,
 }
 _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
-_RULE = [in_blocks, mean, orthonormal, Ols, refined, ols, missed, corrected, settled, within_units]
-_RULE += [two_sum, two_product, unit_averages, lost_within, between_ols, panel_ols, scored]
-_RULE += [second_stage, two_stage, overidentified]
-_RULE += [sound, decided_by_one, combined, too_few_clusters, typed, solved, wald_f, clear_powers, whole]
-_RULE += [exact_sum, pivots, many_valued]
-_RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_statistic, almost_a_copy, no_f, no_se]
-_RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, between_units]
+_RULE = [scaled, in_blocks, mean, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, cleared]
+_RULE += [within_units, two_sum, two_product, unit_averages, lost_within, between_ols, panel_ols, unit_spread]
+_RULE += [shares_kept, by_term, fixed_spread, second_stage, two_stage, overidentified, weighed, stated, raised]
+_RULE += [directions, scored]
+_RULE += [sound, decided_by_one, combined, too_few_clusters, typed, centred, solved, wald_f, clear_powers, whole]
+_RULE += [exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors, explained]
+_RULE += [lm_statistic, almost_a_copy, no_f, no_se]
+_RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
-_READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
-_READING += [comparable, held, meant, without, numbers_if_all]
+_READING = [read_csv, separator_of, opened, rows_above, filled, names_row, named, why_text, padded, read_excel]
+_READING += [excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of, periods_of]
+_READING += [comparable, held, meant, without, numbers_if_all, read_number]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -134,12 +180,13 @@ import csv
 import json
 import platform
 import re
+import sys
 import warnings
 from collections.abc import Callable
+from datetime import date, datetime
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
-from itertools import islice
-from math import fsum, gcd, lcm, sumprod
+from math import frexp, fsum, gcd, lcm, sumprod
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NamedTuple
@@ -172,19 +219,24 @@ for library, version in PINNED.items():
             stacklevel=1,
         )
 
+# On Windows a file or a pipe takes only the system's own letters, and a name can hold any.
+if isinstance(sys.stdout, TextIOWrapper):
+    sys.stdout.reconfigure(errors="backslashreplace")
+
 DATA = Path(__file__).resolve().parent / "data"
 # Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
-# the run lists its tests.
+# the run lists its tests, and that effects, where terms built from the variable of interest are in the model, are its
+# effect as Ceteris reads it.
 results = {}
 
 
-def load(hash, name, fmt):
-    """A dataset as Ceteris reads it: only empty cells count as missing."""
+def load(hash, name, fmt, first_row):
+    """A dataset as Ceteris reads it, its data starting at first_row: only empty cells count as missing."""
     data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
-        frame = read_csv(data)
+        frame, _ = read_csv(data, first_row)
     elif fmt in ("xlsx", "xls"):
-        frame = pd.read_excel(BytesIO(data), engine="calamine", keep_default_na=False, na_values=[""])
+        frame, _ = read_excel(data, first_row)
     else:
         try:
             frame = pd.read_stata(BytesIO(data), convert_categoricals=True)
@@ -205,6 +257,15 @@ def mark_missing(frame, columns, values):
     frame = frame.copy()
     for name in columns:
         frame[name] = without(frame[name], values)
+    return frame
+
+
+def read_as_numbers(frame, columns, **style):
+    """The text columns as numbers, read the way the user said they are written."""
+    frame = frame.copy()
+    for name in columns:
+        if not pd.api.types.is_numeric_dtype(frame[name]):
+            frame[name] = read_number(frame[name], **style)
     return frame
 
 
@@ -295,16 +356,6 @@ def changing(x, units):
     return [name for name, changes in x.groupby(units).nunique().gt(1).any().items() if changes]
 
 
-def coefficients(x, fit):
-    return pd.Series(combined(fit, np.eye(x.shape[1]))[0], x.columns)
-
-
-def share_kept(run):
-    """The share of its unit's average each row keeps, 1 less theta, which turns random effects' GLS into OLS."""
-    row = run.row_variance
-    return np.sqrt(row / (row + np.bincount(run.units) * run.unit_variance))[run.units]
-
-
 def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exclude=()):
     """Fixed effects ("fe", the within estimator, Stata's xtreg, fe) or random effects ("re", GLS with the variance
     components xtreg, re takes by default), on the rows that have every variable of the model, a unit and a
@@ -328,11 +379,10 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
         exclude=exclude,
         lost={name: int(kept[name].isna().sum()) for name in names},
         hc3=None,
-        # The variance of the error that changes from row to row.
-        row_variance=within.variance,
     )
     if estimator == "fe":
         run.classical = within
+        run.spread = fixed_spread(within, y.to_numpy(), slopes.to_numpy(), units)
     else:
         between = between_units(y, run.x, units)
         if between.left < 1:
@@ -340,16 +390,14 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
                 f"Random effects needs more units than coefficients to tell the units' own variance from the rows': "
                 f"{unit} has {len(between.x)} here. Leave some regressors out."
             )
-        share = run.row_variance * np.mean(1 / np.bincount(units))
-        run.unit_variance = max(0, between.variance - share)
-        run.classical = panel_ols(run.y, run.x, units, share_kept(run))
+        run.spread = unit_spread(within, between, units)
+        run.classical = panel_ols(run.y, run.x, units, shares_kept(units, run.spread))
     run.model = run.classical._replace(se=se, groups=run.groups)
-    if estimator == "fe":
-        run.unit_variance = float((run.y - slopes @ coefficients(slopes, run.classical)).groupby(units).mean().var())
     return run
 
 
 def squared_correlation(a, b):
+    a, b = scaled(np.column_stack([a, b]))[0].T
     if min(np.ptp(x) - 1e-12 * np.abs(x).max() for x in (a, b)) <= 0:
         return 0
     return float(np.corrcoef(a, b)[0, 1] ** 2)
@@ -363,17 +411,18 @@ def panel_numbers(run):
         "rowsPerUnit": [int(counts.min()), float(counts.mean()), int(counts.max())],
         "belowMost": int((counts < counts.max()).sum()),
         "singletons": int((counts == 1).sum()),
-        "unitShare": run.unit_variance / (run.unit_variance + run.row_variance),
+        "unitShare": float((run.spread / np.hypot(1, run.spread)) ** 2),
     }
     if run.estimator == "fe":
         return {"r2": run.classical.r2, "panel": {**numbers, "absorbed": len(counts)}}
-    slopes, params = run.x.drop(columns="const"), coefficients(run.x, run.model)
-    moving = changing(slopes, run.units)
-    within, fitted = slopes[moving] @ params[moving], slopes @ params[slopes.columns]
+    slopes = run.x.drop(columns="const")
+    parts = pd.DataFrame(by_term(run.model, run.x.to_numpy()), run.x.index, run.x.columns)[slopes.columns]
+    within, fitted = parts[changing(slopes, run.units)].sum(axis=1), parts.sum(axis=1)
+    y = pd.Series(scaled(run.y.to_numpy())[0], run.y.index)
     r2 = {
-        "within": squared_correlation(within - averages(within, run.units), run.y - averages(run.y, run.units)),
-        "between": squared_correlation(fitted.groupby(run.units).mean(), run.y.groupby(run.units).mean()),
-        "overall": squared_correlation(fitted, run.y),
+        "within": squared_correlation(within - averages(within, run.units), y - averages(y, run.units)),
+        "between": squared_correlation(fitted.groupby(run.units).mean(), y.groupby(run.units).mean()),
+        "overall": squared_correlation(fitted, y),
     }
     return {"r2": r2["overall"], "panel": {**numbers, "r2": r2}}
 
@@ -426,13 +475,12 @@ def two_sided(t, df):
     return 2 * stats.t.sf(np.abs(t), df)
 
 
-def columns(fit):
-    """Each coefficient's SE, t, p and confidence interval under fit's SEs, or why the data can't give them."""
-    own = np.eye(fit.x.shape[1])
-    estimates, ses, given = combined(fit, own)
-    t = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
+def columns(fit, weights):
+    """The SE, t, p and confidence interval of each row of weights @ coefficients under fit's SEs, or why the data can't
+    give them."""
+    estimates, ses, t, given = combined(fit, weights)
     half = stats.t.isf(0.05 / 2, fit.df) * ses
-    rows = zip(own, given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
+    rows = zip(weights, given, ses, t, two_sided(t, fit.df), estimates - half, estimates + half, strict=True)
     return [
         {"se": float(se), "t": float(t), "p": float(p), "ci": [float(a), float(b)]}
         if told
@@ -457,27 +505,71 @@ def tested(name, test, *arguments, **options):
     try:
         json.dumps(result, allow_nan=False)
     except ValueError:
-        why = "The answer holds a number too large or undefined to state. Rescale the model's variables so their "
-        return {"test": name, "unavailable": why + "values lie nearer 1, or leave out the one that is far off."}
+        why = "The answer holds a number too large, too close to zero or undefined to state. Rescale the "
+        why += "model's variables so their values lie nearer 1, or leave out the one that is far off."
+        return {"test": name, "unavailable": why}
     return {**result, "conclusion": conclusion(result)}
 
 
-def mde(run, focus, unit, held):
-    """2.8 times the SE, under the SEs the conclusion follows, of the variable of interest's effect: its coefficient
-    plus each held term's times factor * prod(mean(v) ** k), the means over the run's rows. The effect the model
-    has an 80 percent chance to detect at 5 percent, in the units of the result's reading: log points of the outcome
-    when its percentage is too large for a number. Only why, when the data can't give that SE."""
+def at_means(run, focus, held):
+    """The weights on the coefficients that give the variable of interest's effect at the means: its own coefficient
+    plus each held term's times prod(factors) * prod(mean(v) ** k), the means over the run's rows, given beside them."""
     means = {v: float(run.frame.loc[run.x.index, v].mean()) for _, _, powers in held for v in powers}
     weights = pd.Series(0, index=run.x.columns, dtype=float)
     weights[focus] = 1
-    for term, factor, powers in held:
-        weights[term] += factor * np.prod([means[v] ** k for v, k in powers.items()])
+    for term, factors, powers in held:
+        weights[term] += raised(factors, means, powers)
+    return weights, means
+
+
+def divided_by_zero(focus, means, held):
+    """Why the variable of interest has no effect at the means: it divides by one that is 0, as a log's does."""
+    name = next((v for _, _, powers in held for v, k in powers.items() if k < 0 and means[v] == 0), None)
+    if name is None:
+        return None
+    return f"The mean of {name} is 0, and {focus}'s effect at the averages divides by it, so there is no such effect."
+
+
+def effects(run, focus, unit, held, by=None):
+    """The variable of interest's effect as the result's reading gives it when terms built from it are in the model,
+    with its own SE, t, p, interval and conclusion, in the outcome's units, per 1 percent when unit says so: at 0 and
+    at 1 of the other variable of its one interaction (by) when that is 0/1, else at the means. None where
+    there is no effect at the means."""
+    if by is not None and set(run.x[by].unique()) == {0, 1}:
+        rows = [(run.x.columns == focus) + value * (run.x.columns == held[0][0]) for value in (0, 1)]
+        ats = [{by: 0}, {by: 1}]
+    else:
+        weights, means = at_means(run, focus, held)
+        if divided_by_zero(focus, means, held):
+            return []
+        rows, ats = [weights.to_numpy()], [means]
+    rows = np.array(rows, dtype=float) * (0.01 if unit == "perPercent" else 1)
+    estimates, *_ = combined(run.model, rows)
+    found = []
+    for i, (at, column) in enumerate(zip(ats, columns(run.model, rows), strict=True)):
+        effect = {"at": at, "estimate": float(estimates[i]), **column}
+        if run.hc3 is not None:
+            effect["hc3"] = columns(run.hc3, rows)[i]
+        if "p" in effect and "p" in effect.get("hc3", effect):
+            effect["conclusion"] = conclusion(effect)
+        found.append(effect)
+    return found
+
+
+def mde(run, focus, unit, held):
+    """The SE, under the SEs the conclusion follows, of the variable of interest's effect at the means, times t(0.975) +
+    t(0.80) at that SE's degrees of freedom: by the standard approximation, the effect the model has an 80 percent
+    chance to detect at 5 percent. It is in the units of the result's reading: log points of the outcome when its
+    percentage is too large for a number. Only why, when the data can't give that SE or there is no such effect."""
+    weights, means = at_means(run, focus, held)
+    if why := divided_by_zero(focus, means, held):
+        return {"unavailable": why}
     under = run.model if run.hc3 is None else run.hc3
-    _, (se,), (given,) = combined(under, weights.to_numpy()[None, :])
+    _, (se,), _, (given,) = combined(under, weights.to_numpy()[None, :])
     if not given:
         return {"unavailable": no_se(under, weights.to_numpy())}
     se = float(se)
-    detectable = 2.8 * se
+    detectable = (stats.t.isf(0.025, under.df) + stats.t.isf(0.2, under.df)) * se
     too_large = unit == "percent" and detectable > np.log(np.finfo(float).max / 100)
     if too_large:
         unit = "level"
@@ -501,10 +593,11 @@ def zero_one(x):
 def coefficient_table(run):
     """Each term's estimate with its SEs, t, p and interval. A coefficient has a conclusion when the data can give every
     SE it rests on."""
-    estimates, _, _ = combined(run.model, np.eye(run.x.shape[1]))
-    classical, hc3 = columns(run.classical), None if run.hc3 is None else columns(run.hc3)
+    each = np.eye(run.x.shape[1])
+    estimates, *_ = combined(run.model, each)
+    classical, hc3 = columns(run.classical, each), None if run.hc3 is None else columns(run.hc3, each)
     coefs = []
-    for i, (term, column) in enumerate(zip(run.x.columns, columns(run.model), strict=True)):
+    for i, (term, column) in enumerate(zip(run.x.columns, columns(run.model, each), strict=True)):
         beside = classical[i].get("se", classical[i])
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
@@ -588,8 +681,10 @@ def reset(run):
 
 
 def variance_test(run, test, regressors):
-    """Do these regressors explain the squared residuals? The LM form, n times the auxiliary R-squared."""
-    (statistic, refused), df = lm_statistic(run.classical, regressors), regressors.shape[1] - 1
+    """Do these regressors, or the model's own when None, explain the squared residuals? The LM form, n times the
+    auxiliary R-squared."""
+    statistic, refused = lm_statistic(run.classical, run.y.to_numpy(), regressors)
+    df = (run.classical.x if regressors is None else regressors).shape[1] - 1
     if refused:
         raise NoTest(refused)
     return {"test": test, "statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
@@ -597,7 +692,7 @@ def variance_test(run, test, regressors):
 
 def breusch_pagan(run):
     """Does the error variance change with the regressors?"""
-    return variance_test(run, "breuschPagan", run.classical.x)
+    return variance_test(run, "breuschPagan", None)
 
 
 def white(run):
@@ -630,6 +725,7 @@ def overid(run):
 
 def endogeneity(run):
     """Do OLS and 2SLS differ? The F of the first stage's residual added to OLS, as Stata's estat endogenous."""
+    # In the first stage's units of the regressor, on which no F depends.
     x = np.column_stack([run.x, run.first.classical.residuals])
     n, k = x.shape
     if n <= k:
@@ -700,10 +796,9 @@ def linear(run, combination, value, direction=None):
     rows, values = matrix(run, [(combination, value)])
 
     def t(fit, one_sided):
-        (gap,), (se,), (given,) = combined(fit, rows, values)
+        _, _, (statistic,), (given,) = combined(fit, rows, values)
         if not given:
             raise NoTest(no_se(fit, rows[0]))
-        statistic = gap / se
         result = {"statistic": float(statistic), "df": [fit.df], "p": float(two_sided(statistic, fit.df))}
         if one_sided and direction is not None:
             tail = stats.t.sf if direction == "+" else stats.t.cdf
@@ -736,7 +831,8 @@ def hausman(run, time=None):
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
-    means, both, compared = averages(x[own], units), x, []
+    both, compared = scaled_frame(x), []  # whose units no F depends on
+    means = averages(both[own], units)
     for name in own:
         added = pd.concat([both, means[name]], axis=1)
         if not collinear_sets(added):
@@ -753,17 +849,20 @@ def hausman(run, time=None):
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    robust = panel_ols(random.y, both, units, share_kept(random))._replace(se="cluster", groups=random.groups)
+    robust = panel_ols(random.y, both, units, shares_kept(units, random.spread))
+    robust = robust._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}
     result["identifyingUnits"] = None  # a unit average is no 0/1 term
 
     def estimates(run):
         fit, rows = run.classical, run.x.columns.get_indexer(compared)
-        turned = solve_triangular(fit.triangle, np.eye(len(fit.triangle))[rows].T, trans="T")
+        turned = np.ldexp(directions(fit, np.eye(len(fit.triangle))[rows]), fit.unit - fit.powers[rows] - powers)
         return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
     # On random effects' rows: some may miss a regressor fixed effects leaves out.
     fixed = classical("fe", held, run.frame.loc[x.index])
+    # Of the powers of two the data were taken by, only those the two fits don't share count.
+    powers = fixed.classical.unit - fixed.classical.powers[fixed.x.columns.get_indexer(compared)]
     (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
     d, scale = own_estimates - random_estimates, np.sqrt(np.diag(variance))
     gap = (variance - smaller) / np.outer(scale, scale)
@@ -796,7 +895,7 @@ def show_coefs(coefs, se):
         print(f"{', '.join(terms)}: {reason}")
 
 
-def show(name, record):
+def show(name, focus, record):
     """Prints a run's results to 4 significant figures; results holds them in full."""
     result = record["result"]
     print(f"\\n{name}")
@@ -818,6 +917,21 @@ def show(name, record):
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
         print(f"{term} is the extra gap: {gap}, in the outcome's units")
+    per = " per 1 percent" if result["mde"].get("unit") == "perPercent" else ""
+    for effect in record["effects"]:
+        at = " and ".join(f"{name} = {value:.4g}" for name, value in effect["at"].items())
+        print(f"{focus}'s effect{per} at {at}: {effect['estimate']:.4g}")
+        for se, under in ((result["seType"], effect), ("HC3", effect.get("hc3"))):
+            if under and "unavailable" in under:
+                print(under["unavailable"])
+            elif under:
+                print(f"    SE ({se}) {under['se']:.4g}, t = {under['t']:.4g}, p = {under['p']:.4g}")
+    if "unavailable" in result["mde"]:
+        print(f"Smallest detectable effect of {focus}: {result['mde']['unavailable']}")
+    else:
+        size, unit = result["mde"]["value"], result["mde"]["unit"]
+        said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": " per 1 percent"}
+        print(f"Smallest detectable effect of {focus}: {size:.4g}{said[unit]}")
     for key, title in (("firstStage", "First stage"), ("reducedForm", "Reduced form")):
         if key in result:
             f = result[key]["f"]
@@ -850,7 +964,9 @@ def export_python(project: Project) -> str:
             versions=json.dumps(versions, indent=4),
             reading="\n\n".join(
                 [
-                    f"EXACT = {EXACT}\nLONG_WHOLE = {LONG_WHOLE!r}\nBOOLS = {BOOLS}\n",
+                    f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
+                    f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
+                    f"\nTOO_LONG = {TOO_LONG!r}\n",
                     *map(inspect.getsource, _READING),
                 ]
             ).strip(),
@@ -878,7 +994,7 @@ def export_python(project: Project) -> str:
         if meta["hash"] not in loaded:
             dataset = loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
-            source = ", ".join(map(_literal, (meta["hash"], stored_name(meta), fmt)))
+            source = ", ".join(map(_literal, (meta["hash"], stored_name(meta), fmt, meta["reading"]["firstRow"])))
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):
             clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
@@ -890,9 +1006,8 @@ def export_python(project: Project) -> str:
             known = {"recipes": recipes, "columns": _column_recipes(meta, clean)}
             unit, held = mde_form(run["spec"], focus, **known)
             reading = [focus, unit, [tuple(h) for h in held]]
-            if product := product_of(focus, **known):
-                reading.append(product)
-            parts.append(_run(index, run, built[key], reading, thread["smallSample"]))
+            by, product = interaction_by(run["spec"], focus, **known), product_of(focus, **known)
+            parts.append(_run(index, run, built[key], reading, by, product, thread["smallSample"]))
     return "\n".join(parts) + "\n"
 
 
@@ -952,6 +1067,11 @@ def _mark_missing(frame: str, params: dict[str, Any]) -> str:
     return f"{frame} = mark_missing({frame}, {_literal(params['columns'])}, {_literal(params['values'])})"
 
 
+def _read_number(frame: str, params: dict[str, Any]) -> str:
+    style = ", ".join(f"{key}={_literal(params[key])}" for key in ("decimal", "thousands", "currency", "percent"))
+    return f"{frame} = read_as_numbers({frame}, {_literal(params['columns'])}, {style})"
+
+
 def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
     return f"{frame} = {frame}[~{frame}.duplicated()]"
 
@@ -964,6 +1084,7 @@ _CLEAN = {
     "dropMissing": _drop_missing,
     "filter": _filter,
     "markMissing": _mark_missing,
+    "readNumber": _read_number,
     "dropDuplicates": _drop_duplicates,
     "rename": _rename,
 }
@@ -1041,8 +1162,16 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
 _PANEL_ESTIMATORS = {"fe": "fixed effects", "re": "random effects"}
 
 
-def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_sample: bool) -> str:
-    """reading: estimate's arguments after the run, how the variable of interest reads."""
+def _run(
+    index: int,
+    run: dict[str, Any],
+    frame: str,
+    reading: list[Any],
+    by: str | None,
+    product: tuple[str, str] | None,
+    small_sample: bool,
+) -> str:
+    """reading: how the variable of interest reads, its name first; estimate takes it and product, effects it and by."""
     spec = run["spec"]
     estimator = spec["estimator"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
@@ -1071,14 +1200,17 @@ def _run(index: int, run: dict[str, Any], frame: str, reading: list[Any], small_
         arguments.append(f"small_sample={_literal(small_sample)}")
     tests = [f"tested({_literal(test['kind'])}, {_test(test, spec)})" for test in run["tests"]]
     held = f"results[{_literal(run['id'])}]"
+    reads = ", ".join(map(_literal, reading))
+    effects = f"effects(run, {reads}{f', {_literal(by)}' if by else ''})" if reading[2] else "[]"
     lines = [
         "\n" + _comment(title),
         f"run = {function}({', '.join([frame, *arguments])})",
         f"{held} = {{",
-        f'    "result": estimate(run, {", ".join(map(_literal, reading))}),',
+        f'    "result": estimate(run, {reads}{f", {_literal(product)}" if product else ""}),',
+        f'    "effects": {effects},',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
-        f"show({_literal(title)}, {held})",
+        f"show({_literal(title)}, {_literal(reading[0])}, {held})",
     ]
     return "\n".join(lines)
 

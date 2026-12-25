@@ -162,7 +162,7 @@ def test_a_refused_log_reaches_the_app_as_a_typed_error_naming_the_column_and_ro
 
     dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, b"wage\n3.1\n0\n")["result"]["hash"]
     log = recipe("log", "lwage", ["wage"], {"dropNonPositive": False})
-    error = ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": [log]})["error"]
+    error = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": [log]})["error"]
     assert (error["kind"], error["column"], error["rows"]) == ("log-nonpositive", "wage", 1)
 
 
@@ -292,6 +292,63 @@ def test_a_term_is_refused_exactly_where_its_exact_value_passes_the_largest_numb
             assert refused[-1] == (exact >= limit)
             assert built is None or built == float(exact)
     assert set(refused) == {True, False}
+
+
+PRODUCT = recipe("interaction", "both", ["x", "other"], {})
+
+
+@pytest.mark.parametrize(
+    ("term", "x", "message"),
+    [
+        (recipe("power", "sq", ["x"], {"power": 2}), [2.0, -1e-170], "sq is too close to zero for a number to hold in"),
+        (recipe("power", "cube", ["x"], {"power": 3}), [1e-104], "cube is too close to zero for a number to hold in"),
+        (PRODUCT, [1e-300, 1.0, -1e-320], "both is too close to zero for a number to hold in 2 rows, row 1 the first."),
+        (recipe("rescale", "less", ["x"], {"factor": 1e-300}), [1.0, 1e-9], "less is too close to zero for a number"),
+    ],
+)
+def test_a_term_too_close_to_zero_for_a_number_is_refused_never_given_as_zero(term, x, message):
+    with pytest.raises(EngineError) as raised:
+        terms.build_terms(pd.DataFrame({"x": x, "other": 1e-10}), [term])
+    assert raised.value.kind == "bad-request"
+    assert raised.value.message.startswith(message)
+    those = "those rows" if " rows, " in message else "that row"
+    ending = f"Rescale {' and '.join(term['inputs'])} first so the values lie nearer 1, or filter {those} out in Clean."
+    assert raised.value.message.endswith(ending)
+
+
+def test_a_term_is_refused_exactly_where_its_exact_value_is_nearer_zero_than_a_number_holds_in_full():
+    tiny = float(np.finfo(float).tiny)
+    for x in (2.0**-511, np.nextafter(2.0**-511, 0), np.nextafter(2.0**-511, 1), 0.0, -0.0):
+        try:
+            built = terms.build_terms(pd.DataFrame({"x": [x]}), [recipe("power", "sq", ["x"], {"power": 2})])[0]["sq"]
+        except EngineError:
+            built = None
+        assert (built is None) == (0 < Fraction(x) ** 2 < Fraction(tiny))
+        assert built is None or built.iloc[0] == float(Fraction(x) ** 2)
+
+
+@pytest.mark.parametrize(
+    ("x", "other", "where", "those"),
+    [
+        ([1.0, 0.0], [2.0, np.inf], "row 2", "that row"),
+        ([-np.inf, 1.0, 0.0], [0.0, np.nan, np.inf], "2 rows, row 1 the first", "those rows"),
+    ],
+)
+def test_a_product_of_zero_and_an_infinite_value_is_refused_never_left_missing(x, other, where, those):
+    with pytest.raises(EngineError) as raised:
+        terms.build_terms(pd.DataFrame({"x": x, "other": other}), [PRODUCT])
+    assert raised.value.kind == "bad-request"
+    assert raised.value.message == (
+        f"both is zero times infinity, which isn't a number, in {where}. Mark the infinite value as missing, or filter "
+        f"{those} out in Clean."
+    )
+
+
+def test_a_product_with_a_zero_or_a_missing_value_is_built():
+    frame = pd.DataFrame({"x": [0.0, 1e-300, np.nan, np.nan, np.inf], "other": [1e-300, 0.0, np.inf, 0.0, 2.0]})
+    built = terms.build_terms(frame, [PRODUCT])[0]["both"]
+    assert built.iloc[[0, 1, 4]].tolist() == [0, 0, np.inf]
+    assert built.iloc[[2, 3]].isna().all()
 
 
 def test_a_term_built_on_an_infinity_already_in_the_data_or_on_a_missing_value_is_built():
