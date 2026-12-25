@@ -154,6 +154,12 @@ async function shoot(name: string) {
 const row = (name: string) => page.getByRole('button', { name: new RegExp(name) });
 const peek = () => page.getByRole('dialog');
 const peekTitle = () => peek().locator('.peek-title');
+/** 5.6: the card's column shows whole, so its lead and plot stay in place while MLR.5's tables scroll. */
+async function neverScrollsAsAWhole() {
+  await expect
+    .poll(() => peek().locator('.peek-main').evaluate((box: { scrollHeight: number; clientHeight: number }) => box.scrollHeight - box.clientHeight))
+    .toBeLessThanOrEqual(1);
+}
 
 // Each test on a fresh app, so closing one test's changed project never waits on a save question.
 test.beforeEach(async () => {
@@ -324,9 +330,20 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
   expect(long.client).toBeGreaterThan(150);
   expect(long.scroll).toBeGreaterThan(long.client);
   await shoot('mlr5-21');
-  await size(1280, 800);
   await page.keyboard.press('Escape');
-  await expect(peek()).toHaveCount(0);
+  for (const view of ['concise', 'detailed']) {
+    if (view === 'detailed') await page.getByRole('button', { name: 'Detailed explanations' }).click();
+    await row('MLR.5 Homo').click();
+    await expect(peek().locator('svg.plot')).toBeVisible();
+    for (const [w, h] of [[1024, 700], [1280, 800], [1512, 945]] as const) {
+      await size(w, h);
+      await neverScrollsAsAWhole();
+    }
+    await page.keyboard.press('Escape');
+    await expect(peek()).toHaveCount(0);
+  }
+  await page.getByRole('button', { name: 'Detailed explanations' }).click();
+  await size(1280, 800);
   // 21 regressors at 1280 × 800: Closest pairs keeps its three rows and the VIF table gives way and scrolls; no table
   // heading breaks inside a word.
   await row('MLR.3 No perfect').click();
@@ -468,7 +485,14 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
       expect(hidden).toBeLessThanOrEqual(1);
       const [above, below] = [await table.boundingBox(), await peek().locator('.no-se').boundingBox()];
       expect((above?.y ?? 0) + (above?.height ?? 0)).toBeLessThanOrEqual((below?.y ?? 0) + 1);
+      await neverScrollsAsAWhole();
       await page.screenshot({ path: path.join(shots, `check-mlr5-no-se-${view}-${String(w)}.png`) });
+      // The last reason can be brought clear of the plot below it.
+      const last = peek().locator('.no-se p').last();
+      await last.evaluate((node: { scrollIntoView: (to: { block: 'end' }) => void }) => { node.scrollIntoView({ block: 'end' }); });
+      const [reason, plot] = [await last.boundingBox(), await peek().locator('svg.plot').boundingBox()];
+      expect((reason?.y ?? 0) + (reason?.height ?? 0)).toBeLessThanOrEqual((plot?.y ?? 0) + 1);
+      await table.evaluate((node: { scrollIntoView: () => void }) => { node.scrollIntoView(); });
     }
     await page.keyboard.press('Escape');
     await expect(peek()).toHaveCount(0);
