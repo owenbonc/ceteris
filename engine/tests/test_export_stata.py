@@ -2706,10 +2706,24 @@ def test_no_endogeneity_test_where_one_cluster_alone_tells_the_first_stages_resi
     check(f)
 
 
+def test_the_basis_is_orthonormal_beside_regressors_that_nearly_move_together(tmp_path):
+    f = one_run(tmp_path, small_panel(4), panel_spec("fe", ["x", "z"], "cluster", "y"))
+    stata = Stata(f.folder).run(export_stata(f.project))
+    rng = np.random.default_rng(2)
+    x, near, far = rng.normal(size=(3, len(stata.data)))
+    for name, column in {"a": x, "b": x + 1e-9 * near, "c": x + 1e-9 * far, "d": x - 0 * x}.items():
+        stata.data[name] = column
+    stata.line("ceteris_basis a b c d, stub(q)", {})
+    q = stata.data[["q1", "q2", "q3"]].to_numpy()
+    assert q.T @ q == pytest.approx(np.eye(3), abs=1e-14)
+    assert (stata.data["q4"] == 0).all()
+    assert q @ stata.matrices["ceteris_triangle"][:, :3].T == pytest.approx(stata.data[["a", "b", "c", "d"]].to_numpy())
+
+
 def test_random_effects_constant_is_held_to_ceteris_factor_too(tmp_path):
     f = one_run(tmp_path, small_panel(4), panel_spec("re", ["x", "z"], "cluster", "y"))
     stata = Stata(f.folder)
-    stata.xtreg_factor["cluster"] = np.array([[1.01, 1, 1], [1, 1, 1], [1, 1, 1]])
+    stata.xtreg_factor["cluster"] = np.array([[1, 1, 1], [1, 1, 1], [1, 1, 1.01]])
     with pytest.raises(StataError, match=UNSURE):
         stata.run(export_stata(f.project))
 

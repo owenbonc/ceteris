@@ -461,6 +461,8 @@ program ceteris_rests
     }
 end
 
+* The last model's table without the coefficients that one cluster alone identifies, which come under it with the
+* reason, and without Stata's overall F where Ceteris gives none.
 program ceteris_shown, eclass
     ceteris_marked
     matrix ceteris_named = e(ceteris_inverse)
