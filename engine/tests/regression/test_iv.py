@@ -535,6 +535,9 @@ def test_an_se_beside_a_first_stage_next_to_nothing_is_the_exact_one_or_left_out
                     weighed = {"combination": [{"term": "x", "weight": 1}], "value": 1}
                     spec = iv_spec(["x"], ["z"], se, endogenous="x", outcome="y")
                     left_out.append(refused(ran, frame, spec, "linear", **weighed).message)
+                    logs = {"kind": "logs", "term": "x"}
+                    reading = iv.helper(frame, spec, logs, recipes=[], columns={"y": LWAGE["lwage"]})
+                    left_out.append(reading["effect"]["unavailable"])
                     assert all("the instruments hardly move the regressor they are for" in why for why in left_out)
                 else:
                     assert slope.get("se", exact[se]) == pytest.approx(exact[se], rel=1e-6, abs=0), (seed, tenths)
@@ -703,6 +706,15 @@ def test_a_control_with_hardly_two_rows_alike_or_a_rare_dummy_is_no_band_of_the_
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "control": control, "rare": rare})
     for name in ("control", "rare"):
         assert allowed(frame, iv_spec(["x", name], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 60
+
+
+def test_an_offer_whose_outcome_is_0_without_it_and_for_some_with_it_stays_an_instrument_in_any_row_order():
+    offer = np.repeat([0.0, 1.0], 100)
+    spent = np.where(np.arange(200) < 140, 0, np.arange(200) - 139.0)
+    frame = pd.DataFrame({"y": spent, "x": offer + np.random.default_rng(5).normal(size=200), "offer": offer})
+    spec = iv_spec(["x"], ["offer"], endogenous="x", outcome="y")
+    for rows in (frame, frame.sample(frac=1, random_state=1)):
+        assert allowed(rows, spec, "x", {}, [])["n"] == 200
 
 
 def test_what_the_endogenous_regressor_is_built_from_stays_unless_the_data_show_it_is_the_same_variable(mroz):
