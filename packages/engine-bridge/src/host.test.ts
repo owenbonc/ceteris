@@ -666,7 +666,7 @@ describe('the engine in Pyodide', () => {
       const diagnosed = await engineClient.request('diagnose', { key, spec: model(kind).spec });
       expect(diagnosed.residuals).toHaveLength(4360);
     }
-    const hausman = await engineClient.request('runTest', { ...model('re'), test: { kind: 'hausman', time: 'year' } });
+    const hausman = await engineClient.request('runTest', { ...model('re'), test: { kind: 'hausman', time: 'year' }, recipes: {} });
     if (!hausman.textbook || 'unavailable' in hausman.textbook) throw new Error('expected the textbook statistic');
     same([hausman.statistic, hausman.textbook.statistic], [9.955297795134998, 28.11890393241346]);
     expect(hausman).toMatchObject({ df: [3, 544], terms: ['expersq', 'married', 'union'], textbook: { df: 3 } });
@@ -710,10 +710,10 @@ describe('the engine in Pyodide', () => {
     const model = { spec, smallSample: false };
     await expect(engineClient.request('estimate', { key, ...model, focus: 'union', recipes: {} })).rejects.toMatchObject({ failure: { kind: 'never-changes', terms: ['educ', 'black', 'hisp'] } });
     const nothing = { ...model, spec: fixed(years), test: { kind: 'hausman' as const, time: 'year' } };
-    await expect(engineClient.request('runTest', { key, ...nothing })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
+    await expect(engineClient.request('runTest', { key, ...nothing, recipes: {} })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
     await expect(engineClient.request('panelShape', { key, panel: { unit: 'nr', time: 'lwage' } })).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'lwage' } });
     const reset = { spec: { outcome: 'lwage', regressors: ['exper'], estimator: { kind: 'ols' as const }, ...byUnit }, smallSample: false, test: { kind: 'reset' as const } };
-    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('only with more than 2 clusters') as string } });
+    await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset, recipes: {} })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('only with more than 2 clusters') as string } });
   });
 
   it('starts WAGEPAN’s fixed effects run hidden after a look at pooled OLS on the same equation, until its own reveal (rule 5, P2-3)', async () => {
@@ -826,7 +826,7 @@ describe('the engine in Pyodide', () => {
     expect(robust.coefs.map((c) => c.term)).toEqual(['const', ...regions]);
     const classical = await engineClient.request('estimate', { ...asked('classical'), focus: 'west', recipes: {} });
     expect(classical.f).toMatchObject({ df: [3, 196], hc3: { kind: 'too-little-variation', unavailable: expect.stringContaining('no overall F under HC3 SEs') as unknown } });
-    await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions } })).rejects.toThrow('vary too little for HC1 SEs');
+    await expect(engineClient.request('runTest', { ...asked('HC1'), test: { kind: 'joint', terms: regions }, recipes: {} })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
   it('estimates a 0/1 outcome that is 0 for everyone in the base region and the south as a difference of exactly 0, the south’s robust and clustered SEs left out with the reason', async () => {
@@ -859,7 +859,7 @@ describe('the engine in Pyodide', () => {
     });
     expect(logs).toMatchObject({ effect: { ...why('HC1'), hc3: why('HC3') }, exact: { ...why('HC1'), hc3: why('HC3') } });
     const zero = { kind: 'linear' as const, combination: [{ term: 'south', weight: 1 }], value: 0 };
-    await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero })).rejects.toThrow('There is no HC1 SE');
+    await expect(engineClient.request('runTest', { ...asked('HC1'), test: zero, recipes: {} })).rejects.toThrow('There is no HC1 SE');
   });
 
   it('says nothing before the look of a square whose coefficient is 0, then gives its marginal effect and why there is no turning point (rule 5, 5.5)', async () => {
@@ -908,7 +908,7 @@ describe('the engine in Pyodide', () => {
     };
     const near = await asked(8);
     const { coefs } = await engineClient.request('estimate', { ...near, focus: 'copy', recipes: {} });
-    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...near, test: { kind: 'joint', terms } })).statistic;
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...near, test: { kind: 'joint', terms }, recipes: {} })).statistic;
     // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these. A fit that isn't
     // refined is up to 5e-6 off in Pyodide, and right natively.
     const copy = coefs.find((c) => c.term === 'copy');
@@ -916,7 +916,7 @@ describe('the engine in Pyodide', () => {
     expect(Math.abs((await joint(['copy'])) - 1.2359999304511309)).toBeLessThan(1e-6);
     expect(Math.abs((await joint(['huge', 'copy'])) / 6030575527010254 - 1)).toBeLessThan(1e-6);
 
-    await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] } })).rejects.toThrow('vary too little for HC1 SEs');
+    await expect(engineClient.request('runTest', { ...(await asked(2 ** 20)), test: { kind: 'joint', terms: ['copy'] }, recipes: {} })).rejects.toThrow('vary too little for HC1 SEs');
   });
 
   it('gives 10,000 rows whose first eight vary a thousand times more the exact t and F of two near copies', async () => {
@@ -933,7 +933,7 @@ describe('the engine in Pyodide', () => {
     const spec = { outcome: 'y', regressors: ['loud', 'copy'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
     const asked = { key: { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash }, spec, smallSample: false };
     const { coefs } = await engineClient.request('estimate', { ...asked, focus: 'copy', recipes: {} });
-    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms } })).statistic;
+    const joint = async (terms: string[]) => (await engineClient.request('runTest', { ...asked, test: { kind: 'joint', terms }, recipes: {} })).statistic;
     // Exact rational arithmetic on the same numbers (engine/tests/regression/exact.py) gives these.
     const copy = coefs.find((c) => c.term === 'copy');
     expect(Math.abs((copy && 't' in copy ? copy.t : NaN) - 0.4304132530009049)).toBeLessThan(1e-5);

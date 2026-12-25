@@ -389,17 +389,25 @@ def estimate(
     }
 
 
-def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller: pd.DataFrame | None) -> TestResult:
+def run_test(
+    frame: pd.DataFrame,
+    spec: ModelSpec,
+    test: TestRequest,
+    *,
+    smaller: pd.DataFrame | None,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+) -> TestResult:
     """A joint, linear, restrictions, nested or diagnostic test on a fixed or random effects model, shaped as refine's
     and diagnose's are, without hc3. smaller: the frame of a nested test's other run, whose spec is in
-    test["against"] and has spec's estimator; None for every other kind.
+    test["against"] and has spec's estimator; None for every other kind. recipes and columns: as helper reads them.
     Raises EngineError("bad-request") for a diagnostic P2.2 gives these models no card for."""
-    kind, se = test["kind"], spec["se"]
+    kind, read = test["kind"], {"recipes": recipes, "columns": columns}
     if kind == "nested":
         against = test["against"]
-        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"])
+        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"], **read)
     if kind in ("joint", "linear", "restrictions"):
-        return test_of(_fitted(frame, spec), se, test)
+        return test_of(_fitted(frame, spec), frame, spec, test, **read)
     if kind != "jarqueBera" or spec["estimator"]["kind"] != "fe":
         raise EngineError(
             "bad-request",
@@ -409,13 +417,13 @@ def run_test(frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, smaller
         )
     residuals = _fitted(frame, spec).model.residuals
     statistic, p, _, _ = jarque_bera(residuals)
-    verdict = conclusion(float(p), None, se)
+    verdict = conclusion(float(p), None, spec["se"])
     return {
         "test": kind,
         "statistic": float(statistic),
         "df": [2],
         "p": float(p),
-        "reading": diagnostic_reading(kind, verdict, len(residuals), se, False),
+        "reading": diagnostic_reading(kind, verdict, len(residuals), spec["se"], False),
         "conclusion": verdict.verdict(),
     }
 

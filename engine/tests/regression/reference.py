@@ -10,6 +10,8 @@ import statsmodels.formula.api as smf
 EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "tenure", "tenursq"]
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3"]
 PANEL = ["educ", "exper", "union", "married"]
+# What an answer reads of the recipes behind a model of plain columns.
+PLAIN = {"recipes": [], "columns": {}}
 
 
 def example76(wage1: pd.DataFrame) -> pd.DataFrame:

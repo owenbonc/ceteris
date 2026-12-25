@@ -151,6 +151,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
   const releases: string[][] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const estimateRecipes: Record<string, ColumnRecipe>[] = [];
+  const testRecipes: Record<string, ColumnRecipe>[] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
     builtFromFocus: ({ focus, released }) => {
@@ -189,6 +190,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     },
     runTest: (payload) => {
       const { test, smallSample } = payload;
+      testRecipes.push(payload.recipes);
       const refusal = refuse(payload);
       if (refusal) throw new EngineError(refusal);
       const { hc3, ...result } = testResult(test.kind, test.kind === 'joint' ? test.terms : undefined);
@@ -222,6 +224,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     releases,
     helperRecipes,
     estimateRecipes,
+    testRecipes,
     /** Holds the next answers of this type until the returned function is called. */
     gate(type: RequestType): () => void {
       const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -812,7 +815,9 @@ describe('a loaded column built from the focus', () => {
     const project = makeProject([run], { focus: { column: 'age' }, columns: columnsOf({ agesq: power('age') }), terms: [], pipelines: { [hash('h')]: [toYears] }, recipes: { [hash('c')]: [] } });
     expect(states(await bridge.estimate(project, 'A'))).toMatchObject({ years: 'hidden', agesq: 'hidden' });
     await bridge.helper(project, 'A', { kind: 'quadratic', term: 'years', square: 'agesq' });
+    await bridge.test(project, 'A', { kind: 'joint', terms: ['agesq'] });
     expect(engine.helperRecipes).toEqual([{ agesq: power('years') }]);
+    expect(engine.testRecipes).toEqual([{ agesq: power('years') }]);
     expect(engine.estimateRecipes).toEqual([{ agesq: power('years') }]);
   });
 

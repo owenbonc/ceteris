@@ -303,8 +303,8 @@ def _fixed_effects_terms(p: dict[str, Any]) -> Any:
 
 def _run_test(p: dict[str, Any]) -> Any:
     test = _item(p.get("test"), "test", _TESTS)
-    spec, small_sample, held = _spec(p, "spec"), _flag(p, "smallSample"), _frame(p)
-    kind = test["kind"]
+    spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
+    kind, read = test["kind"], {"recipes": held.recipes, "columns": columns}
     if kind == "hausman":
         if not _is_panel(spec):
             raise EngineError(
@@ -313,11 +313,11 @@ def _run_test(p: dict[str, Any]) -> Any:
             )
         return panel.hausman(held.frame, spec, time=test.get("time"))
     if kind != "nested" and _is_panel(spec):
-        return panel.run_test(held.frame, spec, test, smaller=None)
+        return panel.run_test(held.frame, spec, test, smaller=None, **read)
     if kind in DIAGNOSTICS:
         return diagnose.diagnostic_test(held.frame, spec, kind, small_sample=small_sample)
     if kind in RESTRICTIONS:
-        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample)
+        return refine.restriction_test(held.frame, spec, test, small_sample=small_sample, **read)
     against = _object(test, "against")
     smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
     smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
@@ -325,7 +325,7 @@ def _run_test(p: dict[str, Any]) -> Any:
     if smaller_spec["estimator"] != spec["estimator"]:
         raise EngineError("bad-request", "The runs use different estimators, so an F test can't compare them.")
     if _is_panel(spec):
-        return panel.run_test(held.frame, spec, test, smaller=smaller.frame)
+        return panel.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
     return refine.nested_test(
         held.frame,
         spec,
@@ -333,6 +333,7 @@ def _run_test(p: dict[str, Any]) -> Any:
         smaller_spec,
         against=_text(against, "runId"),
         small_sample=small_sample,
+        **read,
     )
 
 

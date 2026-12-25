@@ -47,7 +47,7 @@ def ask(kind: str, frame: pd.DataFrame, se: str, *, regressors=REGIONS, small_sa
     spec = {"outcome": "y", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se} | (
         {"clusterBy": "unit"} if se == "cluster" else {}
     )
-    return send(kind, {"key": key, "spec": spec, "smallSample": small_sample, **payload})
+    return send(kind, {"key": key, "spec": spec, "smallSample": small_sample, "recipes": {}, **payload})
 
 
 def estimated(frame: pd.DataFrame, se: str, **options) -> dict[str, dict]:

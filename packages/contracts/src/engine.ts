@@ -361,7 +361,8 @@ export const requests = {
   },
   // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
   estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
-  runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: answeredTest },
+  // recipes: a test of an extra gap words its null by the product's, which a loaded column may be (P2.1).
+  runTest: { payload: z.strictObject({ ...keyed, test: testRequest, recipes }), result: answeredTest },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },

@@ -121,9 +121,10 @@ class Fixture:
         self.project["runs"].append(run)
         key = {"dataset": dataset["dataset"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         keyed = {"key": key, "spec": spec, "smallSample": small_sample}
+        recipes = self.recipes(dataset["dataset"], clean)
         self.expected[run["id"]] = {
-            "result": ask("estimate", keyed | {"focus": focus, "recipes": self.recipes(dataset["dataset"], clean)}),
-            "tests": [answer(keyed | {"test": test}) for test in tests],
+            "result": ask("estimate", keyed | {"focus": focus, "recipes": recipes}),
+            "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
         }
         return run
 

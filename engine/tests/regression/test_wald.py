@@ -24,6 +24,7 @@ from exact import (
     panel_designs,
     still_designs,
 )
+from reference import PLAIN
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import panel
@@ -216,8 +217,8 @@ def together(request) -> Callable[..., float | str]:
             asked = {"kind": "restrictions", "restrictions": test}
             if effects:
                 spec |= {"estimator": {"kind": effects, "unit": "firm"}}
-                return panel.run_test(frame, spec, asked, smaller=None)["statistic"]
-            return restriction_test(frame, spec, asked, small_sample=False)["statistic"]
+                return panel.run_test(frame, spec, asked, smaller=None, **PLAIN)["statistic"]
+            return restriction_test(frame, spec, asked, small_sample=False, **PLAIN)["statistic"]
         except EngineError as refused:
             return refused.message
         except Exception as error:

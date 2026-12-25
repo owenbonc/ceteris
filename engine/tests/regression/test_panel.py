@@ -9,7 +9,7 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from exact import Design, Exact, components, decided_by_one, framed, sparse_panel
-from reference import CHANGING, EXAMPLE_144, FIXED, YEARS, close, panel_spec, printed, trended, unbalanced
+from reference import CHANGING, EXAMPLE_144, FIXED, PLAIN, YEARS, close, panel_spec, printed, trended, unbalanced
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -501,7 +501,7 @@ def test_ses_clustered_above_the_unit_are_the_exact_ones(kind, by, request):
             spec = panel_spec(kind, regressors) | {"outcome": "y", "clusterBy": "region"}
             spec["estimator"] = {"kind": kind, "unit": "firm"}
             result = estimated(frame, spec, "x0")
-            tested = panel.run_test(frame, spec, joint, smaller=None)
+            tested = panel.run_test(frame, spec, joint, smaller=None, **PLAIN)
         else:
             script = request.getfixturevalue("script")
             run = script["panel_fit"](frame, kind, "firm", "y", regressors, "cluster", cluster="region")
@@ -985,7 +985,7 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
         v = classical if se == "classical" else clustered.cov_params()
     spec = panel_spec(kind, regressors, se)
 
-    joint = panel.run_test(few, spec, {"kind": "joint", "terms": YEARS}, smaller=None)
+    joint = panel.run_test(few, spec, {"kind": "joint", "terms": YEARS}, smaller=None, **PLAIN)
     f = restricted(params, v, [{year: 1} for year in YEARS], [0] * 7)
     close(joint["statistic"], f)
     close(joint["p"], stats.f.sf(f, 7, df))
@@ -994,7 +994,7 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
 
     equal = [{"term": "union", "weight": 1}, {"term": "married", "weight": -1}]
     linear = panel.run_test(
-        few, spec, {"kind": "linear", "combination": equal, "value": 0.05, "direction": "+"}, smaller=None
+        few, spec, {"kind": "linear", "combination": equal, "value": 0.05, "direction": "+"}, smaller=None, **PLAIN
     )
     t = (params["union"] - params["married"] - 0.05) / np.sqrt(
         v.loc["union", "union"] + v.loc["married", "married"] - 2 * v.loc["union", "married"]
@@ -1003,14 +1003,14 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
     close(linear["oneSidedP"], stats.t.sf(t, df))
 
     both = [{"combination": equal, "value": 0}, {"combination": [{"term": "union", "weight": 2}], "value": 0.1}]
-    restrictions = panel.run_test(few, spec, {"kind": "restrictions", "restrictions": both}, smaller=None)
+    restrictions = panel.run_test(few, spec, {"kind": "restrictions", "restrictions": both}, smaller=None, **PLAIN)
     close(
         restrictions["statistic"],
         restricted(params, v, [{"union": 1, "married": -1}, {"union": 2}], [0, 0.1]),
     )
 
     against = {"runId": "A", "spec": spec | {"regressors": [r for r in regressors if r not in YEARS]}}
-    nested = panel.run_test(few, spec, {"kind": "nested", "against": against}, smaller=few)
+    nested = panel.run_test(few, spec, {"kind": "nested", "against": against}, smaller=few, **PLAIN)
     close(nested["statistic"], f)
     assert (nested["against"], nested["df"], nested["terms"]) == ("A", [7, df], YEARS)
 
@@ -1032,8 +1032,8 @@ def pooled_estimate(frame: pd.DataFrame, spec: dict) -> dict:
 
 def answered(kind: str, frame: pd.DataFrame, spec: dict, test: dict) -> dict:
     if kind == "ols":
-        return refine.restriction_test(frame, spec | {"estimator": {"kind": "ols"}}, test, small_sample=False)
-    return panel.run_test(frame, spec, test, smaller=None)
+        return refine.restriction_test(frame, spec | {"estimator": {"kind": "ols"}}, test, small_sample=False, **PLAIN)
+    return panel.run_test(frame, spec, test, smaller=None, **PLAIN)
 
 
 @pytest.mark.parametrize("kind", ["ols", "fe", "re"])
@@ -1191,11 +1191,13 @@ def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
 
 def test_a_fixed_effects_model_has_no_constant_to_test(wagepan):
     test = {"kind": "joint", "terms": ["const"]}
-    assert refused(panel.run_test, wagepan, panel_spec("fe", CHANGING), test, smaller=None).kind == "bad-request"
+    assert (
+        refused(panel.run_test, wagepan, panel_spec("fe", CHANGING), test, smaller=None, **PLAIN).kind == "bad-request"
+    )
 
 
 def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
-    result = panel.run_test(few, panel_spec("fe", WITHIN), {"kind": "jarqueBera"}, smaller=None)
+    result = panel.run_test(few, panel_spec("fe", WITHIN), {"kind": "jarqueBera"}, smaller=None, **PLAIN)
     residuals = dummies(few).fit().resid
     z = residuals / residuals.std(ddof=0)
     statistic = len(z) / 6 * ((z**3).mean() ** 2 + ((z**4).mean() - 3) ** 2 / 4)
@@ -1203,7 +1205,8 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
     assert result["df"] == [2] and "With robust SEs" in result["reading"]
     for kind, test in [("re", "jarqueBera"), ("fe", "reset"), ("re", "breuschPagan"), ("fe", "white")]:
         assert (
-            refused(panel.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, smaller=None).kind == "bad-request"
+            refused(panel.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, smaller=None, **PLAIN).kind
+            == "bad-request"
         )
 
 
