@@ -418,9 +418,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Another estimator, from the SEs a new model starts with, or the shown run's own with its SEs: it waits for Estimate before the first run and while the
-   * equation has changed since the shown one; otherwise it estimates that run's equation at once, as an SE type does,
-   * and waits only if refused.
+   * Another estimator, from the SEs a new model starts with, or the shown run's own with its SEs: it waits for Estimate
+   * before the first run and while the equation has changed since the shown one; otherwise it estimates that run's
+   * equation at once, as an SE type does, and waits only if refused.
    */
   const changeEstimator = async (kind: PanelChoice) => {
     const to = startSe(kind);

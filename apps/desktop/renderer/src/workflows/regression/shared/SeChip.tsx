@@ -1,5 +1,5 @@
-// The SE type chip (rule 10): HC0 to HC3, classical, or clustered by a column the user picks. The SE
-// type is part of the model, so a change makes a new run.
+// The SE type chip (rule 10): HC0 to HC3, classical, or clustered by a column the user picks. The SE type
+// is part of the model, so a change makes a new run.
 import type { SeType } from '@ceteris/contracts';
 import { useState, type Ref } from 'react';
 import { Icon } from '../../../ui/icons';

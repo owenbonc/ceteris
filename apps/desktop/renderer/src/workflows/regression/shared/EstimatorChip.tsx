@@ -20,8 +20,9 @@ const assumes = (unit: string): Record<PanelChoice, string> => ({
 });
 
 /**
- * shown: the estimator the chip names, null while the user has yet to choose. chosen: the one the next estimate uses,
- * ticked in the menu, null while the user has yet to choose. neverChanges: the variable of interest, when it never changes within a unit, so fixed effects is off.
+ * shown: the estimator the chip names. chosen: the one the next estimate uses, ticked in the menu. Each is null while
+ * the user has yet to choose. neverChanges: the variable of interest, when it never changes within a unit, so fixed
+ * effects is off.
  */
 export function EstimatorChip({
   shown,
