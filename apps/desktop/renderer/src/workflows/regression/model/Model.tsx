@@ -250,6 +250,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const setModel = (next: string[]) => {
     latestTerms.current = next;
     setTerms(next);
+    setFailure(null);
     changed(next, se);
   };
 

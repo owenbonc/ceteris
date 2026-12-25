@@ -1005,6 +1005,16 @@ describe('Model', () => {
     expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
   });
 
+  test('why a model couldn’t be estimated goes once a term is added or left out', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    await pickSe('Cluster by', 'wage');
+    await screen.findByText(FAILS.message);
+    await add('tenure');
+    expect(screen.queryByText(FAILS.message)).toBeNull();
+  });
+
   test('an SE type picked by keyboard gives the chip its focus back once the new run is shown', async () => {
     show(await ready());
     await add('exper');
