@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -129,7 +129,13 @@ function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) =
   };
 }
 
-/** The run's spec under the dataset's names as they stand: its outcome, terms, cluster and unit columns renamed since by their new names. */
+function estimatorNow(estimator: Estimator, now: (name: string) => string): Estimator {
+  if (estimator.kind === 'ols') return estimator;
+  if (estimator.kind === '2sls') return { ...estimator, endogenous: now(estimator.endogenous), instruments: estimator.instruments.map(now) };
+  return { ...estimator, unit: now(estimator.unit) };
+}
+
+/** The run's spec under the dataset's names as they stand: its outcome, terms, instruments, cluster and unit columns renamed since by their new names. */
 export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec {
   const now = nameNow(project, dataset, run);
   const { estimator } = run.spec;
@@ -137,7 +143,7 @@ export function specNow(project: Project, dataset: Dataset, run: Run): ModelSpec
     ...run.spec,
     outcome: now(run.spec.outcome),
     regressors: run.spec.regressors.map(now),
-    estimator: estimator.kind === 'ols' ? estimator : { ...estimator, unit: now(estimator.unit) },
+    estimator: estimatorNow(estimator, now),
   };
   return spec.se === 'cluster' ? { ...spec, clusterBy: now(spec.clusterBy) } : spec;
 }

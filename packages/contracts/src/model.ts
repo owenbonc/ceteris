@@ -12,7 +12,7 @@ export type Cell = z.infer<typeof cell>;
 export const fileFormat = z.enum(['csv', 'xlsx', 'xls', 'dta']);
 export type FileFormat = z.infer<typeof fileFormat>;
 
-export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs', 'wagepan', 'crime4']);
+export const sampleName = z.enum(['wage1', 'wage2', 'gpa1', 'hprice1', 'ceosal1', '401ksubs', 'wagepan', 'crime4', 'mroz', 'card']);
 export type SampleName = z.infer<typeof sampleName>;
 
 /** Each bundled sample's label and the line saying what it holds, shared by the File menu and the start screen (5.1). */
@@ -25,6 +25,8 @@ export const SAMPLES: Record<SampleName, { label: string; holds: string }> = {
   '401ksubs': { label: '401KSUBS', holds: '9,275 households, 1991: 401(k) eligibility, participation, income' },
   wagepan: { label: 'WAGEPAN', holds: '545 men, 1980 to 1987: wages, education, experience, union membership' },
   crime4: { label: 'CRIME4', holds: '90 North Carolina counties, 1981 to 1987: crime rate, arrests, convictions, police' },
+  mroz: { label: 'MROZ', holds: '753 married women, 1975: work, wages, education, their parents’ education' },
+  card: { label: 'CARD', holds: '3,010 men, 1976: wages, education, whether they grew up near a college' },
 };
 
 export const columnKind = z.enum(['numeric', 'log', 'binary', 'categorical', 'text', 'date']);
@@ -121,11 +123,15 @@ export type TermRecipe = z.infer<typeof termRecipe>;
 export const seType = z.enum(['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster']);
 export type SeType = z.infer<typeof seType>;
 
-export const estimatorKind = z.enum(['ols', 'fe', 're']);
-/** A model's estimator (P2.2): OLS, fixed or random effects; unit: the frame's name of the unit column the run is estimated with. */
+export const estimatorKind = z.enum(['ols', 'fe', 're', '2sls']);
+/**
+ * A model's estimator: OLS; fixed or random effects (P2.2), unit being the frame's name of the unit column the run is
+ * estimated with; or 2SLS (P2.3), endogenous being the regressor the instruments, frame names too, stand in for.
+ */
 export const estimator = z.discriminatedUnion('kind', [
   z.strictObject({ kind: estimatorKind.extract(['ols']) }),
-  z.strictObject({ kind: estimatorKind.exclude(['ols']), unit: name }),
+  z.strictObject({ kind: estimatorKind.extract(['fe', 're']), unit: name }),
+  z.strictObject({ kind: estimatorKind.extract(['2sls']), endogenous: name, instruments: columns }),
 ]);
 export type Estimator = z.infer<typeof estimator>;
 
@@ -142,9 +148,12 @@ export const modelSpec = z
     z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
   ])
   .refine(
-    (s) => s.estimator.kind === 'ols' || s.se === 'classical' || (s.se === 'cluster' && s.clusterBy === s.estimator.unit),
+    (s) => !('unit' in s.estimator) || s.se === 'classical' || (s.se === 'cluster' && s.clusterBy === s.estimator.unit),
     'fixed and random effects take classical SEs or SEs clustered by their unit',
-  );
+  )
+  .refine((s) => s.estimator.kind !== '2sls' || ['classical', 'HC1', 'cluster'].includes(s.se), '2SLS takes classical, HC1 or clustered SEs')
+  // An instrument that can't be one is the engine's to refuse, with the reason the user reads (P2.3).
+  .refine((s) => s.estimator.kind !== '2sls' || s.regressors.includes(s.estimator.endogenous), 'the endogenous regressor is one of the regressors');
 export type ModelSpec = z.infer<typeof modelSpec>;
 
 /** Which slice of a dataset a request works on: the dataset as loaded, with a Clean pipeline and term recipes applied. */
@@ -155,11 +164,11 @@ const combination = z.array(z.strictObject({ term: name, weight: z.number() })).
 const restriction = z.strictObject({ combination, value: z.number() });
 const direction = z.enum(['+', '-']);
 
-export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested', 'hausman']);
+export const testKind = z.enum(['reset', 'breuschPagan', 'white', 'jarqueBera', 'joint', 'linear', 'restrictions', 'nested', 'hausman', 'overid', 'endogeneity']);
 export type TestKind = z.infer<typeof testKind>;
-const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested, hausman } = testKind.enum;
+const { reset, breuschPagan, white, jarqueBera, joint, linear, restrictions, nested, hausman, overid, endogeneity } = testKind.enum;
 
-/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, the nested comparison of two runs, and the Hausman test. */
+/** The tests 5.5 to 5.8 run: Check's diagnostics, joint and linear restrictions, the nested comparison of two runs, the Hausman test, and 2SLS's two. */
 export const testRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal(reset) }),
   z.strictObject({ kind: z.literal(breuschPagan) }),
@@ -180,6 +189,9 @@ export const testRequest = z.discriminatedUnion('kind', [
   // Whether the fixed and random effects estimates differ, on either one's model (P2.2). time: the frame's name of the
   // panel's time column, whose period dummies the comparison leaves out; absent when none is declared.
   z.strictObject({ kind: z.literal(hausman), time: name.optional() }),
+  // Whether 2SLS's instruments agree with one another, and whether OLS and 2SLS differ (P2.3).
+  z.strictObject({ kind: z.literal(overid) }),
+  z.strictObject({ kind: z.literal(endogeneity) }),
 ]);
 export type TestRequest = z.infer<typeof testRequest>;
 

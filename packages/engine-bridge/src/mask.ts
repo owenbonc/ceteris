@@ -50,7 +50,9 @@ export function testTerms(run: Run, test: TestRequest): string[] {
     case 'white':
     case 'jarqueBera':
     case 'hausman':
-      // Rule 5 shows the Hausman test before the look: its statistic has no sign and names no coefficient.
+    case 'overid':
+    case 'endogeneity':
+      // Rule 5 shows the last three before the look: their statistics have no sign and name no coefficient.
       return [];
     case 'joint':
       return test.terms;

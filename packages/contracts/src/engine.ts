@@ -198,6 +198,11 @@ const percentTooLarge = z.literal(true).optional();
 const noF = z.strictObject({ kind: z.enum(['too-few-clusters', 'too-little-variation']), unavailable: name });
 const besideF = z.union([statP, noF]).optional();
 
+const instrumentsF = z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), classical: z.union([statP, noF]) });
+// One of 2SLS's two regressions on the instruments and the other regressors, with the Wald F of the instruments
+// together under the model's SE type.
+const onInstruments = { coefs: z.array(coef), f: z.union([instrumentsF, noF]) };
+
 export const estimateResult = z.strictObject({
   estimator: estimatorKind,
   n: count,
@@ -208,7 +213,7 @@ export const estimateResult = z.strictObject({
   // The regressors whose values in the estimation sample are exactly 0 and 1: each reads as its two groups (5.7).
   binary: z.array(name),
   gap: extraGap.optional(),
-  // OLS's R-squared, the within one for fixed effects, the overall one for random effects; adjR2: OLS only.
+  // OLS's R-squared, the within one for fixed effects, the overall one for random effects, none for 2SLS; adjR2: OLS only.
   r2: z.number().optional(),
   adjR2: z.number().optional(),
   // The overall Wald F of the slopes under the model's SE type, with the classical and HC3 ones beside it.
@@ -228,15 +233,27 @@ export const estimateResult = z.strictObject({
       unitShare: z.number().optional(),
     })
     .optional(),
+  // 2SLS only (P2.3): the endogenous regressor's regression, and the outcome's, which rule 5 hides whole. partialR2: the
+  // instruments' share of what the other regressors leave of the endogenous one; weak: an F under 10, absent with no F.
+  firstStage: z
+    .strictObject({ ...onInstruments, partialR2: z.number(), weak: z.boolean().optional() })
+    .refine((s) => ('stat' in s.f) === (s.weak !== undefined), 'weak comes with an F, and only then')
+    .optional(),
+  reducedForm: z.strictObject(onInstruments).optional(),
   // Minimum detectable effect (5.5): from 2.8 times the SE the conclusion follows, in the unit of the result's reading
   // (level: of y per unit of x; percent: of y; elasticity; perPercent: of y per 1 percent of x); se: that SE; at: each
   // variable's sample mean the focus's marginal effect is read at, when the model holds terms built from the focus.
   // In its place when the SE it is made from can't be given, why (section 8).
   mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional(), percentTooLarge }), noSe]),
 })
-  .refine((r) => (r.estimator === 'ols') === (r.panel === undefined), 'panel comes with fixed and random effects, and only them')
+  .refine((r) => ['fe', 're'].includes(r.estimator) === (r.panel !== undefined), 'panel comes with fixed and random effects, and only them')
   .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it')
-  .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result');
+  .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result')
+  .refine((r) => r.estimator !== '2sls' || r.r2 === undefined, '2SLS has no r2')
+  .refine(
+    (r) => [r.firstStage, r.reducedForm].every((part) => (part !== undefined) === (r.estimator === '2sls')),
+    'the first stage and the reduced form come with 2SLS, and only it',
+  );
 export type EstimateResult = z.infer<typeof estimateResult>;
 
 const answeredTest = z.strictObject({
@@ -359,8 +376,15 @@ export const requests = {
     payload: z.strictObject({ key: frameKey, focus: z.array(name), released: z.array(name) }),
     result: z.strictObject({ built: z.array(name), releasable: z.array(name) }),
   },
-  // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers.
-  estimate: { payload: z.strictObject({ ...keyed, focus: name, recipes }), result: estimateResult },
+  // recipes: the minimum detectable effect reads a loaded column by its recipe, like the helpers. recorded: with 2SLS and
+  // only it, every recipe the loaded columns have or had, by which the engine refuses an instrument that holds the outcome
+  // or the endogenous regressor (P2.3).
+  estimate: {
+    payload: z
+      .strictObject({ ...keyed, focus: name, recipes, recorded: z.array(z.strictObject({ name, inputs: z.array(name) })).optional() })
+      .refine((p) => (p.spec.estimator.kind === '2sls') === (p.recorded !== undefined), 'recorded comes with 2SLS, and only it'),
+    result: estimateResult,
+  },
   runTest: { payload: z.strictObject({ ...keyed, test: testRequest }), result: answeredTest },
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
@@ -389,6 +413,8 @@ export const engineError = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('never-changes'), message: name, terms: z.array(name).min(1) }),
   // The Hausman test has no coefficient that both estimators estimate.
   z.strictObject({ kind: z.literal('nothing-to-compare'), message: name }),
+  // A variable can't be an instrument, or stay beside one, for the reason the message gives (P2.3).
+  z.strictObject({ kind: z.literal('bad-instrument'), message: name, terms: z.array(name).min(1) }),
   // A panel's time column holds something other than whole numbers or dates.
   z.strictObject({ kind: z.literal('not-a-time'), message: name, column: name }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),

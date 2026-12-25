@@ -254,7 +254,7 @@ function usedIn(project: Project, dataset: Dataset, recipe: TermRecipe, terms: T
   const ids = new Set(threads.map((t) => t.id));
   const run = project.runs.find((r) => {
     const snapshot = project.recipes[r.recipeHash]?.find((s) => s.id === recipe.id);
-    return ids.has(r.threadId) && snapshot !== undefined && termNames(snapshot).some((name) => name === r.spec.outcome || r.spec.regressors.includes(name));
+    return ids.has(r.threadId) && snapshot !== undefined && termNames(snapshot).some((name) => variablesOf(r.spec).includes(name));
   });
   return run ? `Run “${runName(project, run)}” uses it.` : null;
 }
@@ -565,6 +565,14 @@ const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b
 const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
 const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
 
+/** Whether two models have one estimator, 2SLS's instruments as a set. */
+export const sameEstimator = (a: ModelSpec, b: ModelSpec): boolean => {
+  const sorted = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? { ...estimator, instruments: [...estimator.instruments].sort() } : estimator);
+  return sameValue(sorted(a), sorted(b));
+};
+/** What a model reads as a variable: its outcome, its terms and its instruments. */
+const variablesOf = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
+
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
 /** Same estimand, snapshots, estimator, terms and sample, the terms as a set: only the SE type can differ. */
@@ -573,7 +581,7 @@ function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
     a.threadId === b.threadId &&
     a.pipelineHash === b.pipelineHash &&
     a.recipeHash === b.recipeHash &&
-    sameValue(a.spec.estimator, b.spec.estimator) &&
+    sameEstimator(a.spec, b.spec) &&
     a.spec.outcome === b.spec.outcome &&
     asSet(a.spec.regressors) === asSet(b.spec.regressors) &&
     asSet(a.spec.excludeRows) === asSet(b.spec.excludeRows)
@@ -663,23 +671,31 @@ export function runName(project: Project, run: Run): string {
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const read = (spec: ModelSpec) => [spec.outcome, ...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...(spec.estimator.kind === 'ols' ? [] : [spec.estimator.unit])];
+  const read = (spec: ModelSpec) => [...variablesOf(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
   const readNow = read(then);
   const renames = read(parent.spec).flatMap((from, i) => {
     const to = readNow[i] ?? from;
     return from === to ? [] : [`${from} → ${to}`];
   });
   const sameKind = now.estimator.kind === then.estimator.kind;
-  const recipes = now.regressors.filter((r) => {
-    const j = then.regressors.indexOf(r);
-    return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [parent.spec.regressors[j] ?? r]));
+  const [termsNow, termsThen] = [variablesOf(now).slice(1), variablesOf(then).slice(1)];
+  const recipes = termsNow.filter((r) => {
+    const j = termsThen.indexOf(r);
+    return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [variablesOf(parent.spec)[j + 1] ?? r]));
   });
+  const iv = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? estimator : null);
+  const [ivNow, ivThen] = [iv(now), iv(then)];
+  const gained = ivNow?.instruments.filter((name) => !ivThen?.instruments.includes(name)) ?? [];
+  const lost = ivThen?.instruments.filter((name) => !ivNow?.instruments.includes(name)) ?? [];
   const changes = [
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `Without ${removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
     !sameKind && `Estimator: ${ESTIMATORS[now.estimator.kind]}`,
+    ivNow !== null && ivThen !== null && ivNow.endogenous !== ivThen.endogenous && `Instruments for ${ivNow.endogenous}`,
+    ivNow !== null && gained.length > 0 && `+ ${gained.length === 1 ? 'instrument' : 'instruments'}: ${gained.join(', ')}`,
+    ivNow !== null && lost.length > 0 && `Without ${lost.length === 1 ? 'instrument' : 'instruments'}: ${lost.join(', ')}`,
     sameKind && unitOf(now) !== unitOf(then) && `Unit: ${unitOf(now) ?? ''}`,
     seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
     !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
@@ -708,14 +724,14 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
  * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
- * term, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each
+ * term, an instrument, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each
  * column named as loaded, or what makes a recipe the run's outcome or terms are built from, against the run's snapshots;
  * or a unit column other than the one declared now (P2.2). A Rename of another column, a disabled block, a block's id or
  * a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const { estimator } = specNow(project, dataset, run);
-  if (estimator.kind === 'ols' || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
+  if (!('unit' in estimator) || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
   // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
   return { equation: snapshotsSince(project, dataset, run, underUnit(spec, estimator.unit)).equation, data: true };
 }
@@ -730,7 +746,7 @@ function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: Mode
     equation:
       now.outcome !== spec.outcome ||
       asSet(spec.regressors) !== asSet(now.regressors) ||
-      !sameValue(spec.estimator, now.estimator) ||
+      !sameEstimator(spec, now) ||
       asSet(spec.excludeRows) !== asSet(now.excludeRows) ||
       seLabel(spec) !== seLabel(now),
     data:
@@ -738,7 +754,7 @@ function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: Mode
       !recipes ||
       !sameValue(now, run.spec) ||
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
-      !sameValue(recipesRead(then, [run.spec.outcome, ...run.spec.regressors]), recipesRead(dataset, [now.outcome, ...now.regressors])),
+      !sameValue(recipesRead(then, variablesOf(run.spec)), recipesRead(dataset, variablesOf(now))),
   };
 }
 
@@ -756,7 +772,7 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   const frame = { ...datasetOf(project, hash), clean, terms };
   const seenNow = specNow(project, frame, seen);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  if (!sameValue(seenNow.estimator, run.spec.estimator) || cluster(seenNow) !== cluster(run.spec)) return false;
+  if (!sameEstimator(seenNow, run.spec) || cluster(seenNow) !== cluster(run.spec)) return false;
   const since = snapshotsSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
   return !since.equation && !since.data;
 }
@@ -788,7 +804,7 @@ export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
   const extra = new Set(larger.regressors);
   return (
     smaller.outcome === larger.outcome &&
-    sameValue(smaller.estimator, larger.estimator) &&
+    sameEstimator(smaller, larger) &&
     JSON.stringify(sortedRows(smaller)) === JSON.stringify(sortedRows(larger)) &&
     smaller.regressors.every((r) => extra.delete(r)) &&
     extra.size > 0
