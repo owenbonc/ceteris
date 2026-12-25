@@ -404,6 +404,19 @@ th > .su-name {
   grid-template-columns: minmax(0, 46fr) minmax(0, 54fr);
   gap: var(--space-4);
 }
+/* At 200% zoom the main area is this narrow: the cards stack (section 10). */
+@container work (max-width: 560px) {
+  .su-grid {
+    grid-template: none / minmax(0, 1fr);
+    grid-auto-rows: 300px;
+  }
+  .su-grid > * {
+    grid-area: auto;
+  }
+  .cl-step {
+    grid-template: max-content 300px / minmax(0, 1fr);
+  }
+}
 .cl-left {
   display: flex;
   flex-direction: column;

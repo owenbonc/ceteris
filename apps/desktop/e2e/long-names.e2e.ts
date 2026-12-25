@@ -481,7 +481,7 @@ test('several rows the engine refuses never squeeze Robustness’s table', async
   }
 });
 
-test('at 200% zoom every decision button stays in view, and Check’s panel squeezes no table out of sight', async () => {
+test('at 200% zoom every decision button stays in view, cards stack, no field runs out of its card, and Check’s panel squeezes no table out of sight', async () => {
   await openResult(await seed('zoom', 'HC1', 200));
   await size(1280, 800);
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
@@ -499,5 +499,17 @@ test('at 200% zoom every decision button stays in view, and Check’s panel sque
     for (const part of await parts.all()) expect.soft((await part.boundingBox())?.height, name).toBeGreaterThan(40);
     await page.locator('.check-peek').getByRole('button', { name: 'Close' }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+  }
+  // Cards that share a row at this width would be too narrow to read.
+  const cards = (selector: string) => page.locator(selector).evaluateAll((all: { getBoundingClientRect: () => { width: number } }[]) => all.map((el) => el.getBoundingClientRect().width));
+  await step('Estimand').click();
+  const card = await page.locator('.est-card').boundingBox();
+  const question = await page.locator('.est-card textarea, .est-card input').first().boundingBox();
+  expect.soft((question?.x ?? 0) + (question?.width ?? 0), 'Estimand').toBeLessThanOrEqual((card?.x ?? 0) + (card?.width ?? 0));
+  await page.locator('.side').getByRole('button', { name: 'survey.csv', exact: true }).click();
+  for (const [name, selector] of [['Clean', '.cl-step > *'], ['Summary', '.su-grid > *']] as const) {
+    await page.getByRole('button', { name: `Next: ${name}`, exact: true }).click();
+    await expect(page.locator(selector).first()).toBeVisible();
+    for (const width of await cards(selector)) expect.soft(width, name).toBeGreaterThan(280);
   }
 });

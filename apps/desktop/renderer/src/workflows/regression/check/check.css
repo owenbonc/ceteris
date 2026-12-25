@@ -303,6 +303,8 @@
   flex-direction: column;
   gap: var(--space-4);
   overflow: auto;
+  /* A scrollbar that came and went as a table inside is fitted to whole rows would wrap its names anew and cut one. */
+  scrollbar-gutter: stable;
 }
 /* The panel would clip a ring drawn outside it. */
 .check-tables:focus-visible {

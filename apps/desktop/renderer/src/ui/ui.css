@@ -375,7 +375,7 @@
     justify-content: flex-end;
   }
   .decision-note {
-    flex-basis: 100%;
+    flex-basis: auto;
   }
 }
 
