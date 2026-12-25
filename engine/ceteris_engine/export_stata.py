@@ -37,7 +37,7 @@ _VCE = {
 _RESERVED = {"_all", "_b", "byte", "_coef", "_cons", "double", "float", "if", "in", "int", "long", "_n", "_N", "_pi"}
 _RESERVED |= {"_pred", "_rc", "_se", "_skip", "strL", "using", "with", "_r_b", "_r_ci", "_r_cri", "_r_crlb", "_r_crub"}
 _RESERVED |= {"_r_df", "_r_lb", "_r_p", "_r_se", "_r_ub", "_r_z"}
-_RESERVED |= {f"_est_ceteris_{name}" for name in ("model", "xtreg", "random", "fixed")}
+_RESERVED |= {f"_est_ceteris_{name}" for name in ("model", "xtreg", "random", "fixed", "full")}
 _NAME_LENGTH = 32
 # inlist takes at most 250 numbers.
 _ROWS_IN_A_LINE = 200
@@ -73,7 +73,8 @@ _PRELUDE = Template(r"""$title
 * it was made and runs its tests again. Run the whole file in the unzipped project folder, beside data/. It clears
 * Stata's memory first.
 *
-* Where the data can't give a standard error or a test, Ceteris says so and gives no number. Stata may still print one.
+* Where the data can't give a standard error or a test, Ceteris says so and gives no number. Stata may still print one,
+* but not for a coefficient that one cluster's rows alone identify: the do-file leaves that out and says so.
 
 version 17
 clear all
@@ -251,11 +252,177 @@ program ceteris_posted, eclass
     ereturn display
 end
 
+* What the rows of one cluster alone identify, by Ceteris's rule, from the columns a model is fitted on, its constant's
+* first. On an orthonormal basis of them, ceteris_inverse has each coefficient's direction as a row, and ceteris_lone
+* the directions that one cluster alone identifies as columns, after one of zeros.
+program ceteris_lone
+    syntax varlist, by(varname)
+    local count = wordcount("`varlist'")
+    egen long ceteris_group = group(`by')
+    generate double ceteris_fit = 0
+    matrix ceteris_sizes = J(`count', `count', 0)
+    local scaled ""
+    local basis ""
+    forvalues i = 1/`count' {
+        local column = word("`varlist'", `i')
+        egen double ceteris_length = total(`column'^2)
+        scalar ceteris_size = 1 / sqrt(ceteris_length[1])
+        matrix ceteris_sizes[`i', `i'] = ceteris_size
+        generate double ceteris_scaled`i' = `column' / sqrt(ceteris_length)
+        drop ceteris_length
+        if `i' == 1 {
+            generate double ceteris_basis`i' = ceteris_scaled`i'
+        }
+        else {
+            quietly regress ceteris_scaled`i' `basis', noconstant
+            predict double ceteris_basis`i' if e(sample), residuals
+            egen double ceteris_length = total(ceteris_basis`i'^2)
+            replace ceteris_basis`i' = ceteris_basis`i' / sqrt(ceteris_length)
+            drop ceteris_length
+        }
+        replace ceteris_fit = ceteris_fit + ceteris_basis`i'^2
+        local scaled "`scaled' ceteris_scaled`i'"
+        local basis "`basis' ceteris_basis`i'"
+    }
+    matrix accum ceteris_cross = `scaled' `basis', noconstant
+    local first = `count' + 1
+    matrix ceteris_triangle = ceteris_cross[1..`count', `first'...]
+    matrix ceteris_inverse = inv(ceteris_triangle)
+    matrix ceteris_inverse = ceteris_sizes * ceteris_inverse'
+    matrix ceteris_lone = J(`count', 1, 0)
+    egen double ceteris_share = total(ceteris_fit), by(ceteris_group)
+    local groups ""
+    quietly count if ceteris_share >= $alone
+    if r(N) > 0 {
+        quietly levelsof ceteris_group if ceteris_share >= $alone, local(groups)
+    }
+    foreach group of local groups {
+        matrix accum ceteris_cross = `basis' if ceteris_group == `group', noconstant
+        matrix symeigen ceteris_vectors ceteris_values = ceteris_cross
+        forvalues i = 1/`count' {
+            if ceteris_values[1, `i'] >= $alone {
+                matrix ceteris_lone = ceteris_lone, ceteris_vectors[1..., `i']
+            }
+        }
+    }
+    drop ceteris_group ceteris_fit ceteris_share `scaled' `basis'
+end
+
+* Keeps what ceteris_lone found with the last model.
+program ceteris_marked, eclass
+    ereturn matrix ceteris_inverse = ceteris_inverse, copy
+    ereturn matrix ceteris_lone = ceteris_lone, copy
+end
+
+* ceteris_rest is 1 when one of these sums of the last model's coefficients, each written "term weight term weight",
+* rests on the rows of one cluster alone.
+program ceteris_rests
+    scalar ceteris_rest = 0
+    matrix ceteris_ways = e(ceteris_inverse)
+    matrix ceteris_own_ways = e(ceteris_lone)
+    local terms = rowsof(ceteris_ways)
+    foreach sum in `0' {
+        matrix ceteris_weights = J(1, `terms', 0)
+        local pairs = wordcount("`sum'") / 2
+        forvalues i = 1/`pairs' {
+            local at = rownumb(ceteris_ways, word("`sum'", 2 * `i' - 1))
+            matrix ceteris_weights[1, `at'] = ceteris_weights[1, `at'] + real(word("`sum'", 2 * `i'))
+        }
+        matrix ceteris_way = ceteris_weights * ceteris_ways
+        matrix ceteris_part = ceteris_way * ceteris_own_ways
+        matrix ceteris_part = ceteris_part * ceteris_part'
+        matrix ceteris_way = ceteris_way * ceteris_way'
+        if ceteris_part[1, 1] > (1 - $alone) * ceteris_way[1, 1] {
+            scalar ceteris_rest = 1
+        }
+    }
+    if ceteris_rest == 1 {
+        display "Ceteris gives no test here: the rows of one cluster alone identify what it tests, and its standard"
+        display "error would leave that cluster's own error out."
+    }
+end
+
+* The last clustered model's table without the coefficients that one cluster's rows alone identify.
+program ceteris_shown, eclass
+    ceteris_marked
+    local names : colnames e(b)
+    local given ""
+    local alone ""
+    foreach name of local names {
+        quietly ceteris_rests "`name' 1"
+        if ceteris_rest == 1 {
+            local alone "`alone' `name'"
+        }
+        else {
+            local given "`given' `name'"
+        }
+    }
+    if "`alone'" != "" {
+        estimates store ceteris_full
+        display "Number of obs = " e(N)
+        local count = wordcount("`given'")
+        if `count' > 0 {
+            matrix ceteris_b_all = e(b)
+            matrix ceteris_V_all = e(V)
+            matrix ceteris_b_given = J(1, `count', 0)
+            matrix ceteris_V_given = J(`count', `count', 0)
+            forvalues i = 1/`count' {
+                local f = colnumb(ceteris_V_all, word("`given'", `i'))
+                matrix ceteris_b_given[1, `i'] = ceteris_b_all[1, `f']
+                forvalues j = 1/`count' {
+                    local g = colnumb(ceteris_V_all, word("`given'", `j'))
+                    matrix ceteris_V_given[`i', `j'] = ceteris_V_all[`f', `g']
+                }
+            }
+            matrix colnames ceteris_b_given = `given'
+            matrix colnames ceteris_V_given = `given'
+            matrix rownames ceteris_V_given = `given'
+            local n = e(N)
+            local left = e(df_r)
+            ereturn post ceteris_b_given ceteris_V_given, obs(`n') dof(`left')
+            ereturn display
+            quietly estimates restore ceteris_full
+        }
+        display "Ceteris gives these an estimate but no standard error, t, p or interval. The rows of one cluster"
+        display "alone identify each, so Stata's standard error would leave out that cluster's own error and be far"
+        display "too small."
+        foreach name of local alone {
+            display "`name' = " _b[`name']
+        }
+    }
+    else if "`e(cmd)'" == "regress" {
+        regress
+    }
+    else if "`e(cmd)'" == "xtreg" {
+        xtreg
+    }
+    else {
+        ereturn display
+    }
+end
+
+* The last regress under clustered standard errors, as ceteris_shown gives it.
+program ceteris_clustered
+    syntax varlist, by(varname)
+    estimates store ceteris_full
+    generate byte ceteris_used = e(sample)
+    frame copy work ceteris_design, replace
+    drop ceteris_used
+    frame change ceteris_design
+    quietly keep if ceteris_used == 1
+    generate double ceteris_one = 1
+    quietly ceteris_lone ceteris_one `varlist', by(`by')
+    matrix rownames ceteris_inverse = _cons `varlist'
+    frame change work
+    frame drop ceteris_design
+    quietly estimates restore ceteris_full
+    ceteris_shown
+end
+
 * The last xtreg by its formula, and more regressors with it: regress on each variable less its unit's average, or
-* under random effects less the share of it that xtreg's variance components give. ceteris_alone is 1 when the rows of
-* one unit alone identify a coefficient of the tested ones, whose clustered standard error then means nothing.
+* under random effects less the share of it that xtreg's variance components give.
 program ceteris_transformed
-    syntax varlist [, cluster tested(varlist)]
+    syntax varlist [, cluster(varname)]
     local model "`e(model)'"
     generate byte ceteris_used = e(sample)
     frame copy work ceteris_panel, replace
@@ -267,34 +434,20 @@ program ceteris_transformed
     generate double ceteris_share = 1
     if "`model'" == "re" {
         replace ceteris_share = 1 - sqrt(e(sigma_e)^2 / (e(sigma_e)^2 + ceteris_rows * e(sigma_u)^2))
+        replace ceteris_one = 1 - ceteris_share
     }
     foreach column of local varlist {
         egen double ceteris_average = mean(`column'), by(ceteris_unit)
         replace `column' = `column' - ceteris_share * ceteris_average
         drop ceteris_average
     }
-    replace ceteris_one = 1 - ceteris_share
-    scalar ceteris_alone = 0
-    if "`tested'" != "" {
-        quietly regress `varlist' ceteris_one, noconstant
-        predict double ceteris_leverage if e(sample), leverage
-        egen double ceteris_fit = total(ceteris_leverage), by(ceteris_unit)
-        quietly levelsof ceteris_unit if ceteris_fit >= $alone, local(units)
-        foreach unit of local units {
-            quietly regress `varlist' ceteris_one if ceteris_unit != `unit', noconstant
-            local rank = e(rank)
-            foreach column of local tested {
-                local others : list varlist - column
-                quietly regress `others' ceteris_one if ceteris_unit != `unit', noconstant
-                if e(rank) == `rank' {
-                    scalar ceteris_alone = 1
-                }
-            }
-        }
-    }
+    drop ceteris_share
     local vce ""
     if "`cluster'" != "" {
-        local vce "vce(cluster ceteris_unit)"
+        gettoken outcome slopes : varlist
+        quietly ceteris_lone ceteris_one `slopes', by(`cluster')
+        matrix rownames ceteris_inverse = _cons `slopes'
+        local vce "vce(cluster `cluster')"
     }
     if "`model'" == "re" {
         quietly regress `varlist' ceteris_one, noconstant `vce'
@@ -307,25 +460,38 @@ program ceteris_transformed
 end
 
 * Stata's manual doesn't give the small-sample factors of xtreg's standard errors. Where they aren't Ceteris's, which
-* are regress's, the do-file stops. A clustered one that is only rounding beside the classical one isn't compared.
+* are regress's, the do-file stops. A clustered one that Ceteris doesn't give isn't compared: one cluster's rows alone
+* identify its coefficient, or it is only rounding beside the classical one.
 program ceteris_factor
-    syntax varlist [, cluster]
+    syntax varlist [, cluster(varname)]
     local slopes = wordcount("`varlist'") - 1
     matrix ceteris_own = e(V)
     estimates store ceteris_xtreg
     ceteris_transformed `varlist'
     matrix ceteris_classical = e(V)
     quietly estimates restore ceteris_xtreg
-    ceteris_transformed `varlist', `cluster'
+    if "`cluster'" != "" {
+        ceteris_transformed `varlist', cluster(`cluster')
+    }
+    else {
+        ceteris_transformed `varlist'
+    }
     matrix ceteris_same = e(V)
     quietly estimates restore ceteris_xtreg
+    if "`cluster'" != "" {
+        ceteris_marked
+    }
+    scalar ceteris_rest = 0
     forvalues i = 1/`slopes' {
-        scalar ceteris_rounding = 1e-14 * ceteris_classical[`i', `i']
-        if ceteris_own[`i', `i'] < ceteris_rounding & ceteris_same[`i', `i'] < ceteris_rounding {
-            local name = word("`varlist'", `i' + 1)
-            display "Ceteris may give no standard error for `name': clustered by unit, it is only rounding."
+        local name = word("`varlist'", `i' + 1)
+        if "`cluster'" != "" {
+            quietly ceteris_rests "`name' 1"
         }
-        else if !(abs(ceteris_own[`i', `i'] / ceteris_same[`i', `i'] - 1) < 2e-6) {
+        scalar ceteris_rounding = 1e-14 * ceteris_classical[`i', `i']
+        if ceteris_rest == 0 & ceteris_own[`i', `i'] < ceteris_rounding & ceteris_same[`i', `i'] < ceteris_rounding {
+            display "Ceteris may give no standard error for `name': clustered, it is only rounding."
+        }
+        else if ceteris_rest == 0 & !(abs(ceteris_own[`i', `i'] / ceteris_same[`i', `i'] - 1) < 2e-6) {
             display as error "Stata's standard errors for this model aren't Ceteris's, so the do-file stops here."
             exit 459
         }
@@ -346,14 +512,17 @@ end
 * fixed effects can estimate whichever of some collinear regressors it leaves out, but those of regressors that are the
 * same for every unit in a period, or whose unit averages the model already holds.
 program ceteris_hausman
-    syntax varlist [, time(varname)]
+    syntax varlist, cluster(varname) [time(varname)]
     gettoken outcome regressors : varlist
     generate byte ceteris_sample = e(sample)
     quietly levelsof ceteris_unit if ceteris_sample == 1, local(units)
     local units = wordcount("`units'")
-    local few "The Hausman tests aren't here: they need more units than the model has slopes with theirs."
+    quietly levelsof `cluster' if ceteris_sample == 1, local(clusters)
+    local clusters = wordcount("`clusters'")
+    local kind = cond("`cluster'" == "ceteris_unit", "unit", "cluster")
+    local few "than the model has slopes with the units' averages."
     if `units' <= wordcount("`regressors'") + 1 {
-        display "`few'"
+        display "The Hausman tests aren't here: they need more units `few'"
         drop ceteris_sample
         exit
     }
@@ -421,15 +590,20 @@ program ceteris_hausman
     else {
         quietly estimates restore ceteris_random
         local slopes = wordcount("`varlist' `averages'") - 1
-        scalar ceteris_alone = 0
-        if `units' > `slopes' {
-            ceteris_transformed `varlist' `averages', cluster tested(`averages')
+        local alone = 0
+        if `clusters' > `slopes' {
+            ceteris_transformed `varlist' `averages', cluster(`cluster')
+            ceteris_marked
+            foreach column of local averages {
+                quietly ceteris_rests "`column' 1"
+                local alone = `alone' + ceteris_rest
+            }
         }
-        if `units' <= `slopes' {
-            display "`few'"
+        if `clusters' <= `slopes' {
+            display "The Hausman tests aren't here: they need more `kind's `few'"
         }
-        else if ceteris_alone == 1 {
-            display "The Hausman tests aren't here: the rows of one unit alone identify a coefficient they compare."
+        else if `alone' > 0 {
+            display "The Hausman tests aren't here: the rows of one `kind' alone identify a coefficient they compare."
         }
         else {
             display "The Hausman tests compare`kept'."
@@ -493,8 +667,8 @@ end
 
 * The last ivregress with the clustered standard errors that regress gives its second stage: the outcome less the
 * coefficient times the first stage's residual, on what the first stage fits and the other regressors. That has
-* ivregress's coefficients and residuals, and regress's factor (n - 1) / (n - k), as in Ceteris, where the manual gives
-* ivregress n / (n - k).
+* ivregress's coefficients and residuals, and regress's factor (n - 1) / (n - k), as in Ceteris. ceteris_times is how
+* many times these ivregress's own standard errors are.
 program ceteris_second, eclass
     syntax varlist, endogenous(varname) instruments(varlist) cluster(varname)
     gettoken outcome regressors : varlist
@@ -502,6 +676,7 @@ program ceteris_second, eclass
     tempname slope b V
     tempvar used
     scalar `slope' = _b[`endogenous']
+    matrix ceteris_own = e(V)
     generate byte `used' = e(sample)
     quietly regress `endogenous' `others' `instruments' if `used' == 1
     predict double ceteris_stage if e(sample), residuals
@@ -509,9 +684,12 @@ program ceteris_second, eclass
     generate double ceteris_fitted = `endogenous' - ceteris_stage
     quietly regress ceteris_outcome ceteris_fitted `others' if `used' == 1, vce(cluster `cluster')
     ceteris_complete
+    quietly ceteris_clustered ceteris_fitted `others', by(`cluster')
+    matrix rownames ceteris_inverse = _cons `endogenous' `others'
     drop ceteris_stage ceteris_outcome ceteris_fitted
     matrix `b' = e(b)
     matrix `V' = e(V)
+    scalar ceteris_times = sqrt(trace(ceteris_own) / trace(`V'))
     matrix colnames `b' = `endogenous' `others' _cons
     matrix colnames `V' = `endogenous' `others' _cons
     matrix rownames `V' = `endogenous' `others' _cons
@@ -562,9 +740,6 @@ def export_stata(project: Project) -> str:
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
         try:
-            spec, unit = run["spec"], run["spec"]["estimator"].get("unit")
-            if unit and spec["se"] == "cluster" and spec["clusterBy"] != unit:
-                raise _CannotWrite(f"its SEs are clustered by {spec['clusterBy']}, above {unit}.")
             if key != built:
                 clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))
@@ -1167,34 +1342,44 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
         for start in range(0, len(excluded), _ROWS_IN_A_LINE):
             rows = ", ".join(excluded[start : start + _ROWS_IN_A_LINE])
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
-    group = spec["estimator"]["unit"] if panel else spec.get("clusterBy")
-    lines.append(_known([names[name] for name in [*_variables(spec), *([group] if group else [])]]))
+    unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
+    lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
+    above = panel and clustered and group != unit
     if maybe_text:
         lines.append(f"ceteris_doubles {' '.join(names[name] for name in maybe_text)}")
     if panel:
         conditions.append("!missing(ceteris_unit)")
-        lines += [f"egen long ceteris_unit = group({names[group]})", "quietly xtset ceteris_unit"]
+        lines += [f"egen long ceteris_unit = group({names[unit]})", "quietly xtset ceteris_unit"]
+        if above:
+            conditions.append("!missing(ceteris_cluster)")
+            lines.append(f"egen long ceteris_cluster = group({names[group]})")
     elif kind == "2sls" and clustered:
         # The manual doesn't say that ivregress leaves out a row with no cluster, as regress does.
         conditions.append(f"!missing({names[group]})")
     kept = f" if {' & '.join(conditions)}" if conditions else ""
     if panel:
-        lines += _xtreg(kind, model, kept, clustered)
+        by = "ceteris_cluster" if above else "ceteris_unit"
+        lines += _xtreg(kind, model, kept, by if clustered else None)
     elif kind == "2sls":
         lines += _ivregress(spec, names, kept)
     else:
         hc0 = spec["se"] == "HC0"
-        lines += [f"{'quietly ' if hc0 else ''}regress {model}{kept}{_vce(spec, names)}", "ceteris_complete"]
+        lines += [
+            f"{'quietly ' if hc0 or clustered else ''}regress {model}{kept}{_vce(spec, names)}",
+            "ceteris_complete",
+        ]
         if hc0:
             lines += [
                 "* HC0 is HC1 without its small-sample factor, n / (n - k).",
                 "ceteris_posted e(df_r)/e(N) e(df_r)",
             ]
+        if clustered:
+            lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:
         if test["kind"] == "hausman":
-            lines += _hausman(model, names[test["time"]] if "time" in test else None)
+            lines += _hausman(model, by, names[test["time"]] if "time" in test else None)
         elif test["kind"] == "overid":
             lines += _overid(spec)
         elif test["kind"] == "endogeneity":
@@ -1215,26 +1400,31 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
     if excluded:
         lines.append("drop ceteris_kept")
     if panel:
-        lines.append("drop ceteris_unit")
+        lines.append(f"drop ceteris_unit{' ceteris_cluster' if above else ''}")
     return lines
 
 
-def _xtreg(kind: str, model: str, kept: str, clustered: bool) -> list[str]:
-    options = f"{kind}{' vce(cluster ceteris_unit)' if clustered else ''}"
-    factor = f"ceteris_factor {model}{', cluster' if clustered else ''}"
+def _clustered(columns: list[str], spec: dict[str, Any], names: dict[str, str]) -> str:
+    """The table of the last regress on these columns, by their names in Stata, under spec's clustered SEs."""
+    return f"ceteris_clustered {' '.join(columns)}, by({names[spec['clusterBy']]})"
+
+
+def _xtreg(kind: str, model: str, kept: str, cluster: str | None) -> list[str]:
+    """cluster: the numeric id the SEs are clustered by, None for classical ones."""
+    options = f"{kind}{f' vce(cluster {cluster})' if cluster else ''}"
+    factor = f"ceteris_factor {model}{f', cluster({cluster})' if cluster else ''}"
     if kind == "fe":
-        return [
-            "* The constant is the average of the unit effects, which Ceteris doesn't show.",
-            f"xtreg {model}{kept}, {options}",
-            "ceteris_complete",
-            *([factor] if clustered else []),
-        ]
+        lines = ["* The constant is the average of the unit effects, which Ceteris doesn't show."]
+        if cluster:
+            return [*lines, f"quietly xtreg {model}{kept}, {options}", "ceteris_complete", factor, "ceteris_shown"]
+        return [*lines, f"xtreg {model}{kept}, {options}", "ceteris_complete"]
+    posted = ["quietly ceteris_posted 1 e(N_clust)-1", "ceteris_shown"] if cluster else ["ceteris_posted 1 e(N_g)-1"]
     return [
         f"quietly xtreg {model}{kept}, {options}",
         "ceteris_complete",
         factor,
-        "* With Ceteris's t and F on units - 1 degrees of freedom, where Stata's own table has z.",
-        "ceteris_posted 1 e(N_g)-1",
+        "* With Ceteris's t and F on units (or clusters) - 1 degrees of freedom, where Stata's own table has z.",
+        *posted,
     ]
 
 
@@ -1247,8 +1437,12 @@ def _ivregress(spec: dict[str, Any], names: dict[str, str], kept: str) -> list[s
         lines = [
             f"quietly ivregress 2sls {model}{kept}, small vce(cluster {group})",
             "ceteris_complete",
-            "* With regress's small-sample factor, which is Ceteris's, in place of ivregress's.",
-            f"ceteris_second {' '.join([outcome, endogenous, *others])}, {options}",
+            "* With regress's small-sample factor, g / (g - 1) x (n - 1) / (n - k) for g clusters, which is Ceteris's.",
+            f"quietly ceteris_second {' '.join([outcome, endogenous, *others])}, {options}",
+            "ceteris_shown",
+            "* ivregress's manual gives it n for n - 1, which makes its standard errors sqrt(n / (n - 1)) times these.",
+            'display "ivregress\'s own standard errors are these times " ceteris_times ///',
+            '    ", and its manual\'s factor makes that " sqrt(e(N) / (e(N) - 1))',
         ]
     else:
         robust = " vce(robust)" if spec["se"] == "HC1" else ""
@@ -1286,10 +1480,20 @@ def _vce(spec: dict[str, Any], names: dict[str, str]) -> str:
 
 def _on_instruments(model: str, instruments: list[str], spec: dict[str, Any], names: dict[str, str]) -> list[str]:
     """Leaves the classical test's results in r()."""
-    test = f"test {' '.join(instruments)}"
-    lines = [f"regress {model} if e(sample){_vce(spec, names)}", "ceteris_complete", test, _DROPPED]
+    test, regress = f"test {' '.join(instruments)}", f"regress {model} if e(sample)"
+    tests = [test, _DROPPED]
     if spec["se"] != "classical":
-        lines += ["* The same test under classical SEs.", f"quietly regress {model} if e(sample)", test]
+        tests += ["* The same test under classical SEs.", f"quietly {regress}", test]
+    lines = [f"{regress}{_vce(spec, names)}", "ceteris_complete", *tests]
+    if spec["se"] == "cluster":
+        lines = [
+            f"quietly {lines[0]}",
+            "ceteris_complete",
+            _clustered(model.split()[1:], spec, names),
+            *_unless_alone(tests, [[(name, 1)] for name in instruments], spec),
+            f"quietly {regress}",
+            f"quietly {test}",
+        ]
     return lines
 
 
@@ -1310,11 +1514,13 @@ def _endogeneity(spec: dict[str, Any], names: dict[str, str]) -> list[str]:
         f"quietly regress {' '.join([endogenous, *others, *instruments])} if e(sample)",
         "predict double ceteris_stage if e(sample), residuals",
         f"quietly regress {added}{_vce(spec, names)}",
-        "test ceteris_stage",
-        _DROPPED,
     ]
+    tests = ["test ceteris_stage", _DROPPED]
     if spec["se"] != "classical":
-        lines += ["* The same test under classical SEs.", f"quietly regress {added}", "test ceteris_stage"]
+        tests += ["* The same test under classical SEs.", f"quietly regress {added}", "test ceteris_stage"]
+    if spec["se"] == "cluster":
+        lines.append(f"quietly {_clustered([endogenous, *others, 'ceteris_stage'], spec, names)}")
+    lines += _unless_alone(tests, [[("ceteris_stage", 1)]], spec)
     lines += ["drop ceteris_stage", "quietly estimates restore ceteris_model"]
     if spec["se"] != "cluster":
         lines += [
@@ -1324,10 +1530,10 @@ def _endogeneity(spec: dict[str, Any], names: dict[str, str]) -> list[str]:
     return lines
 
 
-def _hausman(model: str, time: str | None) -> list[str]:
+def _hausman(model: str, cluster: str, time: str | None) -> list[str]:
     return [
         *([_known([time])] if time else []),
-        f"ceteris_hausman {model}{f', time({time})' if time else ''}",
+        f"ceteris_hausman {model}, cluster({cluster}){f' time({time})' if time else ''}",
         "quietly estimates restore ceteris_model",
     ]
 
@@ -1365,24 +1571,33 @@ _DROPPED = 'if r(drop) == 1 display as error "Stata dropped a restriction, so Ce
 _DIAGNOSTICS = {"reset": _reset, "breuschPagan": _breusch_pagan, "white": _white, "jarqueBera": _normality}
 
 
+def _unless_alone(lines: list[str], sums: list[list[tuple[str, float]]], spec: dict[str, Any]) -> list[str]:
+    """A test's lines, run under clustered SEs only when none of the sums of coefficients it tests, each (term, weight)
+    pairs in Stata's names, rests on one cluster's rows alone."""
+    if spec["se"] != "cluster":
+        return lines
+    written = " ".join(f'"{" ".join(f"{term} {_number(weight)}" for term, weight in pairs)}"' for pairs in sums)
+    return [f"ceteris_rests {written}", "if ceteris_rest == 0 {", *(f"    {line}" for line in lines), "}"]
+
+
 def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str]) -> list[str]:
     if test["kind"] == "linear":
-        return _linear(test, names)
+        note, *lines = _linear(test, names)
+        return [note, *_unless_alone(lines, [_pairs(test["combination"], names)], spec)]
     if test["kind"] == "restrictions":
+        sums = [_pairs(r["combination"], names) for r in test["restrictions"]]
         parts = [f"({_sum(r['combination'], names)} = {_number(r['value'])})" for r in test["restrictions"]]
         title, tested = "Several restrictions together.", " ".join(parts)
     elif test["kind"] == "joint":
         title = "Are these coefficients all zero?"
-        tested = " ".join(_coefficient(term, names) for term in test["terms"])
+        terms = [_coefficient(term, names) for term in test["terms"]]
+        sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
     else:
         smaller = test["against"]["spec"]["regressors"]
         title = "The terms this run adds to a smaller one, on this run's rows."
-        tested = " ".join(names[term] for term in spec["regressors"] if term not in smaller)
-    return [
-        f"* {title}",
-        f"test {tested}",
-        _DROPPED,
-    ]
+        terms = [names[term] for term in spec["regressors"] if term not in smaller]
+        sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
+    return [f"* {title}", *_unless_alone([f"test {tested}", _DROPPED], sums, spec)]
 
 
 def _coefficient(term: str, names: dict[str, str]) -> str:
@@ -1390,8 +1605,12 @@ def _coefficient(term: str, names: dict[str, str]) -> str:
     return "_cons" if term == "const" else names[term]
 
 
+def _pairs(combination: list[dict[str, Any]], names: dict[str, str]) -> list[tuple[str, float]]:
+    return [(_coefficient(part["term"], names), part["weight"]) for part in combination]
+
+
 def _sum(combination: list[dict[str, Any]], names: dict[str, str]) -> str:
-    parts = [f"{_number(part['weight'])}*_b[{_coefficient(part['term'], names)}]" for part in combination]
+    parts = [f"{_number(weight)}*_b[{term}]" for term, weight in _pairs(combination, names)]
     return " + ".join(parts).replace("+ -", "- ")
 
 

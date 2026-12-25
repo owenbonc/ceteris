@@ -5,6 +5,7 @@ number, a string and a number can't be compared, and text is expanded for macros
 import contextlib
 import csv
 import re
+import shlex
 import zipfile
 from dataclasses import dataclass, field
 from datetime import date
@@ -32,7 +33,11 @@ class Leave(Exception):
 
 
 class StataError(Exception):
-    """An error that stops a do-file, or sets _rc under capture."""
+    """An error that stops a do-file, or sets _rc under capture to its code."""
+
+    def __init__(self, message: str, code: int = 198) -> None:
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -62,13 +67,21 @@ class Stata:
         self.folder = folder
         self.frames, self.current = {"default": Frame()}, "default"
         self.r, self.e, self.stored, self.programs, self.scalars, self.matrices = {}, {}, {}, {}, {}, {}
-        # Each matrix's column names, for those that have them.
+        # Each matrix's column and row names, for those that have them.
         self.columns: dict[str, list[str]] = {}
+        self.row_names: dict[str, list[str]] = {}
+        self.quiet = False
         self.rc = 0
+        self.globals: dict[str, str] = {}
         # The small-sample factors of xtreg's SEs, over those Ceteris takes them to have. A test sets others.
         self.xtreg_factor = {"cluster": 1.0, "conventional": 1.0}
-        # What each run printed, by the number in its heading.
+        # And of ivregress's clustered SEs, over those its manual gives.
+        self.ivregress_factor = 1.0
+        # Whether Stata drops a restriction from every test, as it does one that the others or the data make redundant.
+        self.drops = False
+        # What each run printed, by the number in its heading, with what came before the first under 0.
         self.runs: dict[int, list[dict]] = {}
+        self.number = 0
         # The data each estimation used, by the same number.
         self.used: dict[int, pd.DataFrame] = {}
 
@@ -81,7 +94,9 @@ class Stata:
         return self.frame.data
 
     def print(self, **what) -> None:
-        self.runs[max(self.runs)].append(what)
+        """quietly hides everything but an error ([P] quietly, [P] display)."""
+        if not self.quiet or "error" in what:
+            self.runs.setdefault(self.number, []).append(what)
 
     def run(self, text: str) -> Stata:
         self.block(re.sub(r"///\n\s*", "", text).split("\n"), {})
@@ -105,7 +120,8 @@ class Stata:
                 end = self.closing(lines, i)
             body = lines[i + 1 : end]
             if heading := re.match(r"\* Run (\d+): ", line):
-                self.runs[int(heading[1])] = []
+                self.number = int(heading[1])
+                self.runs[self.number] = []
             if not line or line.startswith("*"):
                 pass
             elif line.startswith("program "):
@@ -134,7 +150,7 @@ class Stata:
             i = end + 1
 
     def expand(self, text: str, local: dict[str, str]) -> str:
-        """Macros are replaced from the inside out; macval's contents are not read again, and a global is empty."""
+        """Macros are replaced from the inside out; macval's contents aren't read again. An unset one is empty."""
         while macro := re.search(r"`(?!\")([^`']*)'", text):
             name = macro[1]
             if name.startswith("macval("):
@@ -146,7 +162,7 @@ class Stata:
             else:
                 value = local.get(name, "")
             text = text[: macro.start()] + value + text[macro.end() :]
-        text = re.sub(r"\$\w+", "", text)
+        text = re.sub(r"\$(\w+)", lambda found: self.globals.get(found[1], ""), text)
         return text.replace("\ue000", "`").replace("\ue001", "$").replace("\ue002", "'")
 
     def extended(self, function: str) -> str:
@@ -166,13 +182,17 @@ class Stata:
         if line.startswith("capture "):
             before = self.frame.copy()
             try:
-                self.line(line.removeprefix("capture "), local)
+                self.line(line.removeprefix("capture ").removeprefix("noisily "), local)
                 self.rc = 0
-            except StataError:
-                self.frames[self.current], self.rc = before, 1
+            except StataError as error:
+                self.frames[self.current], self.rc = before, error.code
             return
         if line.startswith("quietly "):
-            return self.line(line.removeprefix("quietly "), local)
+            before, self.quiet = self.quiet, True
+            try:
+                return self.line(line.removeprefix("quietly "), local)
+            finally:
+                self.quiet = before
         if found := re.fullmatch(r"local (\w+) : list (\w+) - (\w+)", line):
             gone = local[found[3]].split()
             local[found[1]] = " ".join(name for name in local[found[2]].split() if name not in gone)
@@ -191,11 +211,13 @@ class Stata:
         command, _, rest = line.partition(" ")
         if command in self.programs and self.programs[command][0].strip().startswith("args "):
             names = self.programs[command][0].split()[1:]
-            return self.block(self.programs[command][1:], dict(zip(names, rest.split(), strict=False)))
+            return self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
+        if command in self.programs and not self.programs[command][0].strip().startswith("syntax "):
+            return self.block(self.programs[command], {"0": rest})
         if command in self.programs:
             rest, _, options = rest.partition(",")
             # An option that the program doesn't declare is an error in Stata.
-            declared = self.programs[command][0].partition(",")[2].rstrip("]").split()
+            declared = self.programs[command][0].partition(",")[2].replace("[", "").replace("]", "").split()
             inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
             for option, value in re.findall(r"(\w+)(?:\(([\w ]+)\))?", options):
                 kinds = {f"{option}(varlist)", *([f"{option}(varname)"] if len(value.split()) == 1 else [])}
@@ -272,7 +294,11 @@ class Stata:
         assert rest == "17"
 
     def do_clear(self, rest: str) -> None:
+        """[D] clear: all but macros."""
+        assert rest == "all"
         self.frames, self.current = {"default": Frame()}, "default"
+        for kept in (self.r, self.e, self.stored, self.programs, self.scalars, self.matrices):
+            kept.clear()
 
     def do_set(self, rest: str) -> None:
         assert rest == "varabbrev off"
@@ -281,7 +307,7 @@ class Stata:
         claim, condition, _ = self.split(rest)
         held = np.broadcast_to(np.asarray(self.value(claim)) != 0, max(len(self.data), 1))
         if not (held if not condition else held[self.rows(condition)]).all():
-            raise StataError(f"assertion is false: {rest}")
+            raise StataError(f"assertion is false: {rest}", 9)
 
     def do_confirm(self, rest: str) -> None:
         kind, _, name = rest.split()
@@ -294,6 +320,12 @@ class Stata:
     def do_display(self, rest: str) -> None:
         if rest.startswith("as error"):
             return self.print(error=rest)
+        if alone := re.fullmatch(r'"(\w+) = " (_b\[\w+\])', rest):
+            return self.print(alone={alone[1]: float(self.value(alone[2]))})
+        if rest == '"Number of obs = " e(N)':
+            return self.print(says=f"Number of obs = {self.e['N']:g}")
+        if rest.startswith('"FAIL') or rest.startswith('"PASS'):
+            return self.print(says=rest)
         numbers = [float(self.value(part)) for part in re.split(r'"[^"]*"', rest) if part.strip()]
         if not numbers:
             return self.print(says=rest.strip('"'))
@@ -302,7 +334,20 @@ class Stata:
     def do_exit(self, rest: str) -> None:
         if not rest:
             raise Leave
-        raise StataError(f"exit {rest}")
+        raise StataError(f"exit {rest}", int(rest))
+
+    def do_do(self, rest: str) -> None:
+        self.run((self.folder / rest).read_text(encoding="utf-8"))
+
+    def do_cd(self, rest: str) -> None:
+        self.folder = (self.folder / rest).resolve(strict=True)
+
+    def do_log(self, rest: str) -> None:
+        assert re.fullmatch(r"close \w+|using [\w.]+, text replace name\(\w+\)", rest)
+
+    def do_global(self, rest: str) -> None:
+        name, _, value = rest.partition(" = ")
+        self.globals[name] = f"{self.value(value):g}"
 
     def do_drop(self, rest: str) -> None:
         names, condition, _ = self.split(rest)
@@ -491,16 +536,16 @@ class Stata:
 
     def do_egen(self, rest: str) -> None:
         target, condition, options = self.split(rest)
-        kind, name, function, inside = re.fullmatch(r"(double|long) (\w+) = (\w+)\((\w+)\)", target).groups()
+        kind, name, function, inside = re.fullmatch(r"(double|long) (\w+) = (\w+)\((.+)\)", target).groups()
         assert name not in self.data.columns, f"{name} is already defined"
         self.frame.types[name] = kind
-        rows, values = self.rows(condition), self.data[inside]
+        rows, values = self.rows(condition), pd.Series(self.value(inside), index=self.data.index)
         if function == "group":
             assert kind == "long" and not condition and not options
             values = values.mask(absent(values.to_numpy()))
             self.data[name] = pd.Series(pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
             return
-        by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]]
+        by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]] if options else pd.Series(0, index=self.data.index)
         groups = values[rows].groupby(by[rows].to_numpy(), dropna=False)
         self.data[name] = groups.transform({"total": "sum"}.get(function, function)).reindex(self.data.index)
 
@@ -511,16 +556,23 @@ class Stata:
 
     def do_xtreg(self, rest: str) -> None:
         """Written from the methods and formulas of [XT] xtreg, on unit dummies and by GLS longhand."""
+        if not rest:
+            return self.print(xtreg=rest, **self.table())
         names, condition, options = self.split(rest)
         outcome, *regressors = names.split()
         model, _, vce = options.partition(" ")
-        assert model in {"fe", "re"} and vce in {"", f"vce(cluster {self.frame.panel})"}, options
+        vce = re.fullmatch(r"(?:vce\(cluster (\w+)\))?", vce)[1]
+        assert model in {"fe", "re"}, options
         if any(self.data[name].dtype == object for name in [outcome, *regressors]):
             raise StataError("no observations")
         panel = self.data[self.frame.panel]
         sample = self.rows(condition) & self.data[[outcome, *regressors]].notna().all(axis=1).to_numpy()
         assert panel[sample].notna().all(), "the manual doesn't say what xtreg does with a missing unit"
         units = pd.factorize(panel[sample])[0]
+        clusters = pd.factorize(self.data.loc[sample, vce])[0] if vce else units
+        assert (clusters >= 0).all(), "the manual doesn't say what xtreg does with a missing cluster"
+        if pd.Series(clusters).groupby(units).nunique().max() > 1:
+            raise StataError("panels are not nested within clusters")
         rows, count, n = np.bincount(units), units.max() + 1, int(sample.sum())
         y = self.data.loc[sample, outcome].to_numpy()
         x = np.column_stack([self.data.loc[sample, regressors], np.ones(n)])
@@ -553,15 +605,16 @@ class Stata:
         fit = sm.OLS(target, design).fit()
         k = design.shape[1]
         if vce:
-            scores = np.array([(design * fit.resid[:, None])[units == unit].sum(axis=0) for unit in range(count)])
+            groups = clusters.max() + 1
+            scores = np.array([(design * fit.resid[:, None])[clusters == group].sum(axis=0) for group in range(groups)])
             bread = np.linalg.inv(design.T @ design)
             v = (
                 bread
                 @ scores.T
                 @ scores
                 @ bread
-                * count
-                / (count - 1)
+                * groups
+                / (groups - 1)
                 * (n - 1)
                 / (n - k)
                 * self.xtreg_factor["cluster"]
@@ -582,12 +635,14 @@ class Stata:
             "sigma_e": np.sqrt(sigma_e2),
             "sample": pd.Series(sample, index=self.data.index),
             "vce": "cluster" if vce else "conventional",
+            "cmd": "xtreg",
+            **({"N_clust": float(groups)} if vce else {}),
         }
         if model == "re":
             self.e["sigma_u"] = np.sqrt(sigma_u2)
             # xtreg, re leaves no degrees of freedom: its tests are z and chi-squared.
             return self.print(xtreg=rest)
-        self.e["df_r"] = float(count - 1 if vce else n - count - k + 1)
+        self.e["df_r"] = float(groups - 1 if vce else n - count - k + 1)
         # Its constant is an average of the unit effects, which Ceteris doesn't show.
         self.used[max(self.runs)] = self.data[sample]
         self.print(xtreg=rest, **self.table())
@@ -599,9 +654,12 @@ class Stata:
         first, second = ([e["names"].index(name) for name in shared] for e in (fixed, random))
         d = fixed["b"][first] - random["b"][second]
         spread = fixed["V"][np.ix_(first, first)] - random["V"][np.ix_(second, second)]
-        self.print(hausman=d @ np.linalg.pinv(spread) @ d, df=len(shared))
+        self.r = {"chi2": d @ np.linalg.pinv(spread) @ d}
+        self.print(hausman=self.r["chi2"], df=len(shared))
 
     def do_regress(self, rest: str) -> None:
+        if not rest:
+            return self.print(regress=self.e["line"], **self.table())
         names, condition, options = self.split(rest)
         outcome, *regressors = names.split()
         constant = not options.startswith("noconstant")
@@ -642,6 +700,7 @@ class Stata:
             "sample": pd.Series(sample, index=self.data.index),
             "vce": kind,
             "cmd": "regress",
+            "line": rest,
             "resid": fit.resid,
             "x": x[:, kept],
         }
@@ -682,7 +741,7 @@ class Stata:
             scores, factor = fitted * resid[:, None], n / (n - k)
             if vce[2]:
                 scores = pd.DataFrame(scores).groupby(data[vce[2]].to_numpy()).sum().to_numpy()
-                df, factor = len(scores) - 1, factor * len(scores) / (len(scores) - 1)
+                df, factor = len(scores) - 1, factor * len(scores) / (len(scores) - 1) * self.ivregress_factor
             v = bread @ scores.T @ scores @ bread * factor
         every = [endogenous, *others, "_cons"]
         self.e = {
@@ -720,7 +779,10 @@ class Stata:
             fit = sm.OLS(iv["y"], np.column_stack([iv["x"], first.resid])).fit(
                 cov_type="HC1" if robust else "nonrobust"
             )
-            return self.print(endogenous=float(fit.tvalues[-1] ** 2), df=(1, n - iv["x"].shape[1] - 1))
+            f, df = float(fit.tvalues[-1] ** 2), n - iv["x"].shape[1] - 1
+            name = "regF" if robust else "wu"
+            self.r = {name: f, f"p_{name}": stats.f.sf(f, 1, df)}
+            return self.print(endogenous=f, df=(1, df))
         assert rest == "overid"
         if count == 1:
             raise StataError("no overidentifying restrictions")
@@ -732,7 +794,9 @@ class Stata:
             left = extra - fitted @ np.linalg.lstsq(fitted, extra, rcond=None)[0]
             scores = left * resid[:, None]
             statistic = n - sm.OLS(np.ones(n), scores).fit().ssr
-        self.print(overid=statistic, df=count - 1, p=stats.chi2.sf(statistic, count - 1))
+        name, p = "score" if robust else "sargan", stats.chi2.sf(statistic, count - 1)
+        self.r = {name: statistic, f"p_{name}": p, "df": count - 1.0}
+        self.print(overid=statistic, df=count - 1, p=p)
 
     def table(self) -> dict:
         se = np.sqrt(np.diag(self.e["V"]))
@@ -751,35 +815,94 @@ class Stata:
         self.scalars[name] = self.value(value)
 
     def do_matrix(self, rest: str) -> None:
-        if made := re.fullmatch(r"(\w+) = J\((\d+), (\d+), 0\)", rest):
-            self.matrices[made[1]] = np.zeros((int(made[2]), int(made[3])))
-        elif cell := re.fullmatch(r"(\w+)\[(\d+), (\d+)\] = (.*)", rest):
-            self.matrices[cell[1]][int(cell[2]) - 1, int(cell[3]) - 1] = self.value(cell[4])
-        elif names := re.fullmatch(r"symeigen \w+ (\w+) = (\w+)", rest):
-            matrix = self.matrices[names[2]]
+        if made := re.fullmatch(r"accum (\w+) = (.*)", rest):
+            names, condition, options = self.split(made[2])
+            assert options == "noconstant" and self.rows(condition).any()
+            rows = self.data.loc[self.rows(condition), names.split()].to_numpy(dtype=float)
+            self.keep(made[1], rows.T @ rows)
+        elif cell := re.fullmatch(r"(\w+)\[([^,]+), ([^,]+)\] = (.*)", rest):
+            self.matrices[cell[1]][int(self.value(cell[2])) - 1, int(self.value(cell[3])) - 1] = self.value(cell[4])
+        elif names := re.fullmatch(r"symeigen (\w+) (\w+) = (\w+)", rest):
+            matrix = self.matrices[names[3]]
             assert (matrix == matrix.T).all(), "matrix not symmetric"
-            self.matrices[names[1]] = np.linalg.eigvalsh(matrix)[None, ::-1]
-        elif names := re.fullmatch(r"(\w+) = (\w+) \* inv\((\w+)\) \* \2'", rest):
-            left, middle = self.matrices[names[2]], self.matrices[names[3]]
-            self.matrices[names[1]] = left @ np.linalg.inv(middle) @ left.T
+            values, vectors = np.linalg.eigh(matrix)
+            self.keep(names[1], vectors[:, ::-1])
+            self.keep(names[2], values[None, ::-1])
         elif names := re.fullmatch(r"(col|row)names (\w+) = (.*)", rest):
-            assert len(names[3].split()) == self.matrices[names[2]].shape[names[1] == "col"]
-            self.columns[names[2]] = names[3].split()
+            assert len(names[3].split()) == self.matrices[names[2]].shape[names[1] == "col"], "conformability error"
+            (self.columns if names[1] == "col" else self.row_names)[names[2]] = names[3].split()
         else:
-            name, matrix, factor = re.fullmatch(r"(\w+) = e\((\w)\)(?: \* (\w+))?", rest).groups()
-            self.matrices[name] = np.atleast_2d(self.e[matrix]) * (self.scalars[factor] if factor else 1)
-            self.columns[name] = self.e["names"]
+            name, _, value = rest.partition(" = ")
+            own = re.match(r"e\((\w+)\)", value)
+            self.keep(name, self.matrix(value))
+            if own and own[1] in {"b", "V"}:
+                self.columns[name] = self.e["names"]
+            if own and own[1] in self.e.get("rows", {}):
+                self.row_names[name] = self.e["rows"][own[1]]
+
+    def keep(self, name: str, matrix: np.ndarray) -> None:
+        self.matrices[name] = matrix.copy()
+        self.columns.pop(name, None)
+        self.row_names.pop(name, None)
+
+    @staticmethod
+    def parts(text: str, at: str) -> list[str]:
+        """text cut at a character outside parentheses and brackets."""
+        depth, found = 0, [""]
+        for c in text:
+            depth += (c in "([") - (c in ")]")
+            if c == at and depth == 0:
+                found.append("")
+            else:
+                found[-1] += c
+        return [part.strip() for part in found]
+
+    def matrix(self, text: str):
+        """A matrix expression ([P] matrix define): a join, products, inverses, transposes and submatrices."""
+        if len(joined := self.parts(text, ",")) > 1:
+            return np.hstack([self.matrix(part) for part in joined])
+        if len(factors := self.parts(text, "*")) > 1:
+            product = self.matrix(factors[0])
+            for factor in map(self.matrix, factors[1:]):
+                scalar = np.ndim(product) == 0 or np.ndim(factor) == 0
+                product = product * factor if scalar else product @ factor
+            return product
+        if text.endswith("'"):
+            return self.matrix(text[:-1]).T
+        if made := re.fullmatch(r"J\((.*)\)", text):
+            rows, columns, value = map(self.value, self.parts(made[1], ","))
+            return np.full((int(rows), int(columns)), value, dtype=float)
+        if inside := re.fullmatch(r"inv\((.*)\)", text):
+            return np.linalg.inv(self.matrix(inside[1]))
+        if own := re.fullmatch(r"e\((\w+)\)", text):
+            return np.atleast_2d(self.e[own[1]])
+        if part := re.fullmatch(r"(\w+)\[(.*)\]", text):
+            return self.matrices[part[1]][*map(self.span, self.parts(part[2], ","))]
+        return self.matrices[text] if text in self.matrices else self.scalars[text]
+
+    def span(self, text: str) -> slice:
+        first, dots, last = text.partition("..")
+        start = int(self.value(first)) - 1
+        return slice(start, start + 1 if not dots else None if last == "." else int(self.value(last)))
 
     def do_ereturn(self, rest: str) -> None:
         if rest == "display":
             return self.print(ereturn=True, **self.table())
-        if rest.startswith("local cmd "):
+        if own := re.fullmatch(r'local cmd "(\w+)"', rest):
+            self.e["cmd"] = own[1]
+            return None
+        if made := re.fullmatch(r"matrix (\w+) = (\w+), copy", rest):
+            self.e[made[1]] = self.matrices[made[2]].copy()
+            self.e["rows"] = self.e.get("rows", {}) | {made[1]: self.row_names.get(made[2])}
             return None
         # A post replaces every result, and leaves only what it is given.
-        b, v, used, n, df = re.fullmatch(r"post (\w+) (\w+), esample\((\w+)\) obs\((\d+)\) dof\((\d+)\)", rest).groups()
+        b, v, used, n, df = re.fullmatch(
+            r"post (\w+) (\w+),(?: esample\((\w+)\))? obs\((\d+)\) dof\((\d+)\)", rest
+        ).groups()
         assert self.columns[b] == self.columns[v], "conformability error"
+        assert np.isfinite(self.matrices[v]).all(), "matrix has missing values"
         kept = {"names": self.columns[b], "colnames": self.columns[b]}
-        sample = self.data.pop(used) == 1
+        sample = self.data.pop(used) == 1 if used else pd.Series(False, index=self.data.index)
         self.e = kept | {"b": self.matrices[b][0], "V": self.matrices[v], "N": float(n), "df_r": float(df)}
         self.e |= {"sample": sample, "vce": "posted"}
 
@@ -813,7 +936,8 @@ class Stata:
         z = np.asarray(z)
         df = np.linalg.matrix_rank(z / np.linalg.norm(z, axis=0)) - 1
         chi2 = len(z) * sm.OLS(self.e["resid"] ** 2, z).fit().rsquared
-        self.print(hettest=chi2, df=df, p=stats.chi2.sf(chi2, df))
+        self.r = {"chi2": chi2, "df": float(df), "p": stats.chi2.sf(chi2, df)}
+        self.print(hettest=chi2, df=df, p=self.r["p"])
 
     def weights(self, text: str) -> np.ndarray:
         """A sum of coefficients, each with its weight, as a row over the model's."""
@@ -840,7 +964,7 @@ class Stata:
         rank = np.linalg.matrix_rank(spread, tol=1e-9)
         f = gap @ np.linalg.pinv(spread, rcond=1e-9) @ gap / rank if rank else np.nan
         p = stats.f.sf(f, rank, df) if rank else np.nan
-        self.r = {"F": f, "p": p, "df": float(rank), "df_r": df, "drop": float(rank < len(rows))}
+        self.r = {"F": f, "p": p, "df": float(rank), "df_r": df, "drop": float(self.drops or rank < len(rows))}
         self.print(test=f, p=p, df=rank, df_r=df)
 
     def do_lincom(self, rest: str) -> None:
@@ -947,9 +1071,10 @@ class Expression:
             return value
         name = token["name"]
         assert name, f"unexpected {token[0]!r}"
-        if name == "_b":
+        if name in {"_b", "_se"}:
             self.at += 3
-            return self.stata.e["b"][self.stata.e["names"].index(self.tokens[self.at - 2]["name"])]
+            place = self.stata.e["names"].index(self.tokens[self.at - 2]["name"])
+            return self.stata.e["b"][place] if name == "_b" else np.sqrt(self.stata.e["V"][place, place])
         if self.peek() == "[" and name in self.stata.matrices:
             self.take("[")
             row = self.either()
@@ -973,11 +1098,16 @@ class Expression:
             self.at += 3
             self.take(")")
             return self.stata.frames[link].data[column].to_numpy()
-        if name == "colnumb":
-            matrix, column = (self.tokens[self.at + i] for i in (0, 2))
-            self.at += 3
+        if name in {"colnumb", "rownumb", "rowsof", "trace"}:
+            matrix = self.tokens[self.at]["name"]
+            self.at += 1
+            if name in {"rowsof", "trace"}:
+                self.take(")")
+                return float({"rowsof": len, "trace": np.trace}[name](self.stata.matrices[matrix]))
+            self.take(",")
+            found = self.either()
             self.take(")")
-            return float(self.stata.columns[matrix["name"]].index(column["plain"]) + 1)
+            return float((self.stata.columns if name == "colnumb" else self.stata.row_names)[matrix].index(found) + 1)
         arguments = []
         while self.peek() != ")":
             arguments.append(self.either())
@@ -1053,6 +1183,9 @@ class Expression:
 
     def fn_ttail(self, df, t):
         return stats.t.sf(t, df)
+
+    def fn_invttail(self, df, p):
+        return stats.t.isf(p, df)
 
     def fn_t(self, df, t):
         return stats.t.cdf(t, df)
