@@ -7,7 +7,7 @@ from collections.abc import Callable
 import pandas as pd
 
 from .. import EngineError
-from ..built_from import relations
+from ..built_from import _ROWS, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
 from .estimate import listed
 
@@ -39,6 +39,33 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
         built = grown
 
 
+def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
+    """Whether name bands the outcome: no value of it is in two groups, and by the outcome each group is one run of
+    rows, or one group is all that lies around the others."""
+    rows = frame[[name, outcome]].dropna().sort_values(outcome)
+    groups = rows[name].nunique()
+    # With fewer rows than this for its groups, a column can look like a band by chance.
+    if groups < 2 or len(rows) < _ROWS + groups or (rows.groupby(outcome)[name].nunique() > 1).any():
+        return False
+    codes = pd.factorize(rows[name])[0]
+    return bool((codes[1:] != codes[:-1]).sum() <= groups)
+
+
+def _bad(name: str, why: str) -> EngineError:
+    return EngineError("bad-instrument", why, terms=[name])
+
+
+def refuse_unusable(spec: ModelSpec) -> None:
+    """Raises EngineError("bad-instrument", terms=[name]) for the first instrument that is in the equation or named
+    twice, with which no first stage can be made, whether or not the model was looked at."""
+    instruments = spec["estimator"]["instruments"]
+    for name in instruments:
+        if name in spec["regressors"]:
+            raise _bad(name, f"{name} can't be an instrument. It is already in the equation.")
+        if instruments.count(name) > 1:
+            raise _bad(name, f"{name} is an instrument twice. Take one out.")
+
+
 def refuse_bad_instruments(
     frame: pd.DataFrame,
     spec: ModelSpec,
@@ -47,11 +74,12 @@ def refuse_bad_instruments(
     columns: dict[str, ColumnRecipe],
     recorded: list[BuiltColumn],
 ) -> None:
-    """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that is in
-    the equation, named twice, or built from the endogenous regressor; another term of the equation built from it or
-    from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
+    """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that
+    refuse_unusable refuses or that is built from the endogenous regressor; another term of the equation built from it
+    or from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
     built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
     had."""
+    refuse_unusable(spec)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
     shown_by = relations(frame)
@@ -65,9 +93,6 @@ def refuse_bad_instruments(
 
     logs = {(name, recipe["inputs"][0]) for name, recipe in columns.items() if recipe["kind"] == "log"}
     logs |= {(recipe["name"], recipe["inputs"][0]) for recipe in recipes if recipe["kind"] == "log"}
-
-    def refuse(name: str, why: str) -> EngineError:
-        return EngineError("bad-instrument", why, terms=[name])
 
     def made(name: str, source: str) -> str:
         return f"{name} is {'the log of' if (name, source) in logs else 'built from'} {source}"
@@ -87,7 +112,7 @@ def refuse_bad_instruments(
 
     def shows_outcome(name: str) -> bool:
         found = shown_by([name])
-        return outcome in found["built"] and outcome not in found["releasable"]
+        return _bands(frame, name, outcome) or (outcome in found["built"] and outcome not in found["releasable"])
 
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
@@ -98,14 +123,10 @@ def refuse_bad_instruments(
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
     for name in instruments:
-        if name in regressors:
-            raise refuse(name, f"{name} can't be an instrument. It is already in the equation.")
-        if instruments.count(name) > 1:
-            raise refuse(name, f"{name} is an instrument twice. Take one out.")
         if why := holds_outcome(name):
-            raise refuse(name, f"{name} can't be an instrument. {why}")
+            raise _bad(name, f"{name} can't be an instrument. {why}")
         if name in same:
-            raise refuse(
+            raise _bad(
                 name,
                 f"{name} can't be an instrument. {related(name, endogenous)}, so {name} is as endogenous as "
                 f"{endogenous} is.",
@@ -114,10 +135,10 @@ def refuse_bad_instruments(
     beside = (_built(shown_by, {endogenous, *sources}, inputs, releasable=False) - sources) | same
     for name in regressors:
         if why := holds_outcome(name):
-            raise refuse(name, f"{name} can't stay in a model with instruments. {why}")
+            raise _bad(name, f"{name} can't stay in a model with instruments. {why}")
         if name in beside - {endogenous}:
             why = related(name, endogenous)
-            raise refuse(
+            raise _bad(
                 name,
                 f"{why}, so {'it' if why.startswith(f'{name} is') else name} is endogenous too and needs its own "
                 "instrument. Take it out, or estimate without instruments.",
