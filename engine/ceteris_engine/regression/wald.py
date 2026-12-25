@@ -67,7 +67,8 @@ class Ols(NamedTuple):
     effects: np.ndarray  # y's coefficients on the basis
     residuals: np.ndarray
     leverage: np.ndarray
-    estimator: str = "ols"  # or "fe" or "re", whose y and x are panel_ols's transform of the data
+    # or "fe" or "re", whose y and x are panel_ols's transform of the data, or "2sls", whose x is two_stage's
+    estimator: str = "ols"
 
     @property
     def left(self) -> int:
@@ -225,6 +226,73 @@ def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray)
         effects=fit.effects[1:],
         leverage=(basis**2).sum(axis=1),
     )
+
+
+def two_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments: int) -> tuple[Ols, Ols]:
+    """2SLS of y under classical SEs, from its first stage: the classical fit of x on the constant, the other regressors
+    and, last, the instruments. The result's x holds what the first stage fits in x's place, column place among the
+    regressors, and its residuals are y's from the equation with x itself. And the first stage it rests on."""
+    y = np.asarray(y, dtype=float)
+    fit = second_stage(y, first, x, place, instruments)
+    # As settled judges a fit: where rounding would show in this one's numbers, it is taken out of the basis.
+    least = (1 - first.leverage).min(initial=1, where=1 - first.leverage >= REFIT)
+    if fit.rounding < CORRECT * least * np.linalg.norm(fit.residuals):
+        return fit, first
+    first = corrected(first, x, 0)[0]
+    return second_stage(y, first, x, place, instruments), first
+
+
+def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments: int) -> Ols:
+    """two_stage on the first stage's own basis, whose last columns are what the instruments add to the others: a
+    regression on the fitted values as computed would round away a weak instrument's small part of them."""
+    basis, added = first.basis[:, :-instruments], first.basis[:, -instruments:]
+    others = basis.shape[1]
+    level = y.mean()
+    effects, left = refined(y - level, first.basis, first.basis, np.eye(len(first.triangle)))
+    moves = first.effects[-instruments:]  # what the instruments move x by
+    size = np.linalg.norm(moves)
+    slope = moves @ effects[-instruments:] / size**2
+    # The fitted x, last, on the basis: its level is the constant's, the basis's first column but for scale.
+    own = np.append(first.effects[:others], size)
+    own[0] += first.triangle[0, 0] * first.level
+    triangle = np.column_stack([np.vstack([first.triangle[:others, :others], np.zeros(others)]), own])
+    turn, triangle = np.linalg.qr(np.insert(triangle[:, :-1], place, own, axis=1))
+    basis = np.column_stack([basis, added @ (moves / size)]) @ turn
+    fitted = np.insert(first.x[:, :others], place, x - first.residuals, axis=1)
+    return Ols(
+        se="classical",
+        groups=None,
+        x=fitted,
+        basis=basis,
+        triangle=triangle,
+        # The fitted x carries the first stage's rounding, which counts the more the less the instruments move x.
+        condition=first.condition * first.length / size,
+        level=float(level),
+        length=float(np.linalg.norm(y - level)),
+        effects=turn.T @ np.append(effects[:others], slope * size),
+        residuals=left - slope * first.residuals + added @ (effects[-instruments:] - slope * moves),
+        leverage=(basis**2).sum(axis=1),
+        estimator="2sls",
+    )
+
+
+def overidentified(fit: Ols, first: Ols, instruments: int) -> float | None:
+    """The chi-squared statistic that 2SLS's instruments agree with one another, with one degree of freedom fewer than
+    there are instruments: Sargan's under classical SEs, n times the R-squared of the residuals on every instrument and
+    regressor, and Wooldridge's (1995) robust score under HC1. None when the data can't give it."""
+    n, moves = len(fit.x), first.effects[-instruments:]
+    # What the instruments hold beyond the fitted x and the other regressors.
+    beyond = first.basis[:, -instruments:] @ np.linalg.qr(moves[:, None], mode="complete")[0][:, 1:]
+    if fit.se == "classical":
+        size = np.linalg.norm(fit.residuals)
+        if not sound(fit, beyond, size / np.sqrt(n)):
+            return None
+        return float(n * ((beyond.T @ fit.residuals) ** 2).sum() / size**2)
+    scores = beyond * fit.residuals[:, None]
+    if not sound(fit, beyond, np.linalg.svd(scores, compute_uv=False)[-1]):
+        return None
+    # n less the squared residuals of 1 on the scores.
+    return float((np.linalg.qr(scores)[0].sum(axis=0) ** 2).sum())
 
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
@@ -493,6 +561,16 @@ def no_f(test: str, se: str, few: bool = False) -> str:
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
             "to test the two, as when one row alone decides a term or the model then fits the outcome exactly."
+        )
+    if test == "overid":
+        return (
+            "The outcome or the instruments vary too little to test whether the instruments agree, as when one "
+            "instrument is almost an exact combination of others."
+        )
+    if test == "endogeneity":
+        return (
+            f"The outcome or the first stage's residual varies too little for {name} SEs to test whether OLS and 2SLS "
+            "differ, as when the instruments hardly move the regressor or the model then fits the outcome exactly."
         )
     example, far = "one term is almost an exact combination of others", ""
     if se != "classical":

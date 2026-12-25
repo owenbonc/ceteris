@@ -212,7 +212,7 @@ def nested_test_of(
     small_n = len(fitted(smaller, smaller_spec).sample.endog)
     f = fitted(frame, spec)
     rows = f.sample.exog.index.intersection(smaller.index)
-    for name in [spec["outcome"], *smaller_spec["regressors"]]:
+    for name in [spec["outcome"], *smaller_spec["regressors"], *smaller_spec["estimator"].get("instruments", [])]:
         here, there = frame.loc[rows, name], smaller.loc[rows, name]
         both = here.notna() & there.notna()
         if (here[both] != there[both]).any():
