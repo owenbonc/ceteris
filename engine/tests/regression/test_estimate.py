@@ -143,6 +143,7 @@ def test_cluster_robust_ses_match_native_statsmodels(wooldridge_data):
     reference = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     classical = native(panel, "lwage", regressors, "classical")
     assert (result["clusterBy"], result["df"]) == ("nr", 544)
+    assert (result["f"]["df"], result["f"]["classical"]["df"]) == ([7, 544], [7, classical.df_resid])
     for name, coef in coefs(result).items():
         close(coef["classicalSe"], classical.bse[term(name)])
         close(coef["se"], reference.bse[term(name)])

@@ -234,6 +234,7 @@ def test_the_first_stage_and_the_reduced_form_are_native_ols_on_the_instruments(
     plain = native(rows, outcome, terms, "classical").f_test(" = ".join([*instruments, "0"]))
     close(result["f"]["classical"]["statistic"], plain.fvalue)
     close(result["f"]["classical"]["p"], plain.pvalue)
+    assert result["f"]["classical"]["df"] == [len(instruments), theirs.df_resid]
     if part == "firstStage":
         without = smf.ols(f"{outcome} ~ {' + '.join(['1', *[t for t in terms if t not in instruments]])}", rows).fit()
         full = native(rows, outcome, terms, "classical")
@@ -339,6 +340,7 @@ def test_endogeneity_adds_the_first_stages_residual_to_ols(model, se):
     assert test["df"] == [1, df]
     plain = native(added, "lwage", [*regressors, "residual"], "classical")
     close(test["classical"]["statistic"], plain.tvalues["residual"] ** 2)
+    assert test["classical"]["df"] == [1, plain.df_resid]
     if se == "classical":
         close(test["statistic"], reference(frame, regressors, instruments, se)[1].wu_hausman().stat)
 

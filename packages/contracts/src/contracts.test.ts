@@ -348,11 +348,11 @@ describe('engine messages', () => {
     const none = { kind: 'too-little-variation', unavailable: 'The outcome doesn’t vary enough.' };
     const takes = (f: unknown) => estimateResult.safeParse({ ...result, f }).success;
     expect(takes(none)).toBe(true);
-    expect(takes({ ...result.f, classical: { statistic: 61.2, p: 1e-60 }, hc3: none })).toBe(true);
+    expect(takes({ ...result.f, classical: { statistic: 61.2, df: [2, 522], p: 1e-60 }, hc3: none })).toBe(true);
     expect(takes({ ...result.f, ...none })).toBe(false);
     expect(takes({ ...none, unavailable: '' })).toBe(false);
     expect(takes({ ...none, kind: 'other' })).toBe(false);
-    expect(takes({ ...result.f, hc3: { statistic: 61.2, p: 1e-60, ...none } })).toBe(false);
+    expect(takes({ ...result.f, hc3: { statistic: 61.2, df: [2, 522], p: 1e-60, ...none } })).toBe(false);
   });
 
   it('takes the minimum detectable effect in one of its four units, with the means it is read at by variable', () => {
@@ -390,7 +390,7 @@ describe('engine messages', () => {
   });
 
   it('takes a first stage and a reduced form on every 2SLS result and on no other, with no R² and weak only beside an F', () => {
-    const f = { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, p: 0.001 } };
+    const f = { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, df: [2, 423], p: 0.001 } };
     const none = { kind: 'too-little-variation', unavailable: 'The outcome varies too little.' };
     const reducedForm = { coefs: result.coefs, f };
     const firstStage = { ...reducedForm, partialR2: 0.2, weak: false };

@@ -174,7 +174,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         const stage = (estimate: number) =>
           ['const', ...spec.regressors.filter((term) => term !== iv.endogenous), ...iv.instruments].map((term) => ({ ...without(coef(term), {}), estimate: iv.instruments.includes(term) ? estimate : 0.0444 }));
         const df = [iv.instruments.length, n - coefs.length - iv.instruments.length + 1];
-        const F = (stat: number) => ({ stat, p: 0.00001, df, classical: { statistic: 55.41, p: 0.00001 } });
+        const F = (stat: number) => ({ stat, p: 0.00001, df, classical: { statistic: 55.41, df, p: 0.00001 } });
         return {
           estimator: '2sls',
           n,
@@ -232,7 +232,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         p: 0.000548,
         reading: 'The data reject educ = 0.1 at the 5 percent level.',
         terms: ['educ'],
-        classical: { statistic: 3.5, p: 0.0005 },
+        classical: { statistic: 3.5, df: [522], p: 0.0005 },
         conclusion: { significant: true, borderline: false },
       };
     }

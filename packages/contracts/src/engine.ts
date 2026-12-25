@@ -166,7 +166,7 @@ export const diagnoseResult = z.strictObject({
 export type DiagnoseResult = z.infer<typeof diagnoseResult>;
 
 // The results rule 5 hides. Statistics under the model's SE type; hc3 is the small-sample column (rule 10).
-const statP = z.strictObject({ statistic: z.number(), p: z.number() });
+const statP = z.strictObject({ statistic: z.number(), df: z.array(count), p: z.number() });
 // The engine's reading under rule 10: significant at 5 percent under the SE the conclusion follows, borderline when
 // the model's SEs and HC3 disagree. It gives the significance away, so rule 5 hides it with t and p.
 const conclusion = z.strictObject({ significant: z.boolean(), borderline: z.boolean() });
@@ -274,7 +274,7 @@ const answeredTest = z.strictObject({
   hc3: statP.extend({ oneSidedP: z.number().optional() }).optional(),
   // The hausman test only, whose own statistic is the robust F with its two degrees of freedom: the textbook
   // chi-squared beside it, or why it can't be computed (P2.2).
-  textbook: z.union([z.strictObject({ ...statP.shape, df: z.number() }), z.strictObject({ unavailable: name })]).optional(),
+  textbook: z.union([z.strictObject({ ...statP.shape, df: count }), z.strictObject({ unavailable: name })]).optional(),
   // significant: the test rejects its null at 5 percent.
   conclusion,
 }).refine((t) => (t.test === 'hausman') === (t.textbook !== undefined), 'textbook comes with the hausman test, and only it');

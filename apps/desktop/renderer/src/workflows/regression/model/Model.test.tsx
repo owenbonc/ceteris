@@ -194,8 +194,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return {
         estimator: kind,
         ...(spec.estimator.kind === '2sls' && {
-          firstStage: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(0.2681)), f: { stat: weak ? 4.95 : 49.53, p: 0.00001, df: [spec.estimator.instruments.length, 423], classical: { statistic: 55.4, p: 0.00001 } }, partialR2: 0.2076, weak },
-          reducedForm: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(SECRET.reduced)), f: { stat: SECRET.reducedF, p: 0.0777, df: [spec.estimator.instruments.length, 423], classical: { statistic: SECRET.reducedF, p: 0.0777 } } },
+          firstStage: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(0.2681)), f: { stat: weak ? 4.95 : 49.53, p: 0.00001, df: [spec.estimator.instruments.length, 423], classical: { statistic: 55.4, df: [spec.estimator.instruments.length, 1423], p: 0.00001 } }, partialR2: 0.2076, weak },
+          reducedForm: { coefs: ['const', ...spec.regressors.filter((t) => t !== 'educ'), ...spec.estimator.instruments].map(onInstruments(SECRET.reduced)), f: { stat: SECRET.reducedF, p: 0.0777, df: [spec.estimator.instruments.length, 423], classical: { statistic: SECRET.reducedF, df: [spec.estimator.instruments.length, 1423], p: 0.0777 } } },
         }),
         ...((kind === 'fe' || kind === 're') && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0, ...(kind === 'fe' ? { absorbed: 545 } : { r2: { within: 0.1, between: 0.2, overall: SECRET.r2 } }), unitShare: 0.5547 } }),
         n: rows,
@@ -238,7 +238,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         df: [2, 522],
         p: 0.00001,
         reading: 'tenure and tenursq matter together at the 5 percent level.',
-        classical: { statistic: 19.32, p: 0.00001 },
+        classical: { statistic: 19.32, df: [2, 522], p: 0.00001 },
         conclusion: { significant: true, borderline: false },
       };
     }
@@ -1814,6 +1814,8 @@ describe('instruments (P2.3)', () => {
     hiddenNow();
     // The first stage has no outcome in it, so it shows, in two columns until it is expanded.
     const first = screen.getByRole('region', { name: 'First stage · F = 49.53' });
+    // Each F has the degrees of freedom of its own SEs.
+    expect(first.textContent).toMatch(/F\(1, 423\) = 49\.53.*F\(1, 1,423\) = 55\.40/);
     expect(within(first).getAllByRole('columnheader').map((th) => th.textContent)).toEqual(['Term', 'Estimate', 'SE (HC1)', 'SEs', 'Statistic', 'p']);
     expect(screen.queryByRole('region', { name: /^Reduced form/ })).toBeNull();
     await userEvent.click(within(first).getByRole('button', { name: 'Expand' }));

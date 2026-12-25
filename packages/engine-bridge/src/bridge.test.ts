@@ -133,8 +133,8 @@ const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest
   reading: `reading ${String(secret())}`,
   ...(terms && { terms }),
   oneSidedP: secret(),
-  classical: { statistic: secret(), p: secret() },
-  hc3: { statistic: secret(), p: secret(), oneSidedP: secret() },
+  classical: { statistic: secret(), df: [2, 520], p: secret() },
+  hc3: { statistic: secret(), df: [2, 520], p: secret(), oneSidedP: secret() },
   conclusion: { significant: true, borderline: false },
 });
 
@@ -180,11 +180,11 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
         ...(!instruments && { r2: secret() }),
         ...(spec.estimator.kind === 'ols' && { adjR2: secret() }),
-        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), p: secret() }, hc3: { statistic: secret(), p: secret() } },
+        f: noF ?? { stat: secret(), p: secret(), df: [2, 520], robust: true, classical: { statistic: secret(), df: [2, 520], p: secret() }, hc3: { statistic: secret(), df: [2, 520], p: secret() } },
         seType: spec.se,
         ...(onInstruments && {
-          firstStage: { coefs: onInstruments.map(shownCoef), f: { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, p: 0.001 } }, partialR2: 0.2, weak: false },
-          reducedForm: { coefs: onInstruments.map(secretCoef), f: { stat: secret(), p: secret(), df: [2, 423], classical: { statistic: secret(), p: secret() } } },
+          firstStage: { coefs: onInstruments.map(shownCoef), f: { stat: 55.4, p: 0.001, df: [2, 423], classical: { statistic: 55.4, df: [2, 423], p: 0.001 } }, partialR2: 0.2, weak: false },
+          reducedForm: { coefs: onInstruments.map(secretCoef), f: { stat: secret(), p: secret(), df: [2, 423], classical: { statistic: secret(), df: [2, 520], p: secret() } } },
         }),
         ...((spec.estimator.kind === 'fe' || spec.estimator.kind === 're') && {
           panel: {

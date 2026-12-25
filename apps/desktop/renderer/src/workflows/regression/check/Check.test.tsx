@@ -40,7 +40,7 @@ let noStudentized: string | null = null;
 // Which of diagnose's rows that is: by its place, the last one unless a test says.
 let without = 3;
 // The statistics a test carries beside the model's own, by kind, as the engine sends them (rule 10).
-let beside: Record<string, { classical?: { statistic: number; p: number }; hc3?: { statistic: number; p: number } }> = {};
+let beside: Record<string, { classical?: { statistic: number; df: number[]; p: number }; hc3?: { statistic: number; df: number[]; p: number } }> = {};
 // The VIFs diagnose sends.
 const VIFS = [
   { term: 'educ', value: 1.138, seFactor: 1.067 },
@@ -110,7 +110,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       if (spec.estimator.kind === '2sls') {
         const { endogenous, instruments } = spec.estimator;
         const stage = (estimate: number) => ['const', ...spec.regressors.filter((t) => t !== endogenous), ...instruments].map((term) => ({ term, estimate, se: 0.0444, classicalSe: 0.0455, t: 6.01, p: 0.0001, ci: [0.111, 0.222], ownSignificant: true, conclusion: { significant: true, borderline: false } }));
-        const F = (stat: number) => ({ stat, p: 0.00001, df: [instruments.length, 423], classical: { statistic: 55.4, p: 0.00001 } });
+        const F = (stat: number) => ({ stat, p: 0.00001, df: [instruments.length, 423], classical: { statistic: 55.4, df: [instruments.length, 1423], p: 0.00001 } });
         return {
           estimator: kind,
           ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
@@ -1025,7 +1025,7 @@ describe('Check', () => {
     ['HC1', ['HC1', 'HC3', 'classical'], ['Term', 'HC1', 'HC3', 'Classical']],
   ] as const)("rule 10: beside a %s model no SE type shows twice, in RESET's rows or in MLR.5's standard errors, the model's own first, then HC3, then classical", async (se, resetRows, seColumns) => {
     n = 120;
-    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 515], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se }));
     show(threadId);
@@ -1056,7 +1056,7 @@ describe('Check', () => {
   test("rule 10: MLR.1's lead gives the p its verdict follows, HC3's in a small-sample estimand, as its row in the list does", async () => {
     n = 40;
     p = { reset: { p: 0.554, rejects: false } };
-    beside = { reset: { classical: { statistic: 0.6, p: 0.554 }, hc3: { statistic: 0.47, p: 0.627 } } };
+    beside = { reset: { classical: { statistic: 0.6, df: [2, 1515], p: 0.554 }, hc3: { statistic: 0.47, df: [2, 515], p: 0.627 } } };
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se: 'classical' }));
     show(threadId);
@@ -2117,7 +2117,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(card.textContent).toContain('Strong enough by the rule of thumb of 10. The instruments move educ.');
     expect(cells(card)).toEqual([
       ['tenure, female', 'HC1', 'F(2, 423) = 49.53', '< 0.001'],
-      ['', 'classical', 'F(2, 423) = 55.40', '< 0.001'],
+      ['', 'classical', 'F(2, 1,423) = 55.40', '< 0.001'],
     ]);
     expect(card.textContent).toContain('If it fails · 2SLS has nothing to work with');
     expect(within(card).queryByRole('button', { name: 'Fix in Model' })).toBeNull();
@@ -2239,14 +2239,14 @@ describe('a 2SLS model’s cards (P2.3)', () => {
 
   test('OLS or 2SLS never chooses: a rejection is consistent with instruments, and the card says when it means something', async () => {
     p = { endogeneity: { p: 0.001, rejects: true } };
-    beside = { endogeneity: { classical: { statistic: 2.79, p: 0.095 } } };
+    beside = { endogeneity: { classical: { statistic: 2.79, df: [2, 1515], p: 0.095 } } };
     show(await iv(['tenure', 'female']));
     await waitFor(() => { expect(found('OLS or 2SLS')).toEqual(['Looks fine', 'Consistent with using instruments']); });
     const card = await openRow(/OLS or 2SLS/);
     expect(card.textContent).toContain('OLS and 2SLS differ. That is consistent with using instruments.');
     expect(cells(card)).toEqual([
       ['Endogeneity of educ', 'HC1', 'F(2, 515) = 1.56', '0.001'],
-      ['', 'classical', 'F(2, 515) = 2.79', '0.095'],
+      ['', 'classical', 'F(2, 1,515) = 2.79', '0.095'],
     ]);
     expect(card.textContent).toContain('Means something only if the instruments are valid (2SLS.4) and strong (2SLS.3).');
     expect(card.textContent).not.toContain('If it fails');

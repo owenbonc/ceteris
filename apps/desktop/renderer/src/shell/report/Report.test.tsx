@@ -105,7 +105,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       });
       const { kind } = spec.estimator;
       if (kind === '2sls') {
-        const on = { coefs: coefs.slice(0, 1), f: { stat: 49.53, p: 0.00001, df: [1, 520], classical: { statistic: 55.4, p: 0.00001 } } };
+        const on = { coefs: coefs.slice(0, 1), f: { stat: 49.53, p: 0.00001, df: [1, 520], classical: { statistic: 55.4, df: [1, 520], p: 0.00001 } } };
         return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on, partialR2: 0.2, weak: false }, reducedForm: { ...on, f: { ...on.f, stat: 81.81, p: 0.0777 } } };
       }
       return {
