@@ -389,9 +389,7 @@ def test_the_script_says_why_a_2sls_f_or_test_is_missing_and_carries_on(tmp_path
     out = printed(f)
     assert "overid: The outcome or the instruments vary too little to test whether the instruments agree" in out
     assert "as when one instrument is almost an exact combination of others, or the instruments hardly move" in out
-    assert (
-        "First stage: Clustered SEs can only test fewer terms together than there are clusters. Here there are" in out
-    )
+    assert "First stage: Clustered SEs can only test fewer terms together than there are clusters. Here" in out
     assert "const, still: There is no HC1 SE, because " in out
     assert "or the instruments hardly move the regressor they are for." in out
     assert "linear: There is no HC1 SE, because " in out

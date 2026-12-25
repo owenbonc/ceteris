@@ -781,8 +781,8 @@ def test_clusters_are_counted_against_the_equations_slopes_and_not_the_first_sta
             else:
                 assert result[part]["f"] == {
                     "kind": "too-few-clusters",
-                    "unavailable": "Clustered SEs can only test fewer terms together than there are clusters. Here there "
-                    "are 4 clusters and 4 terms.",
+                    "unavailable": "Clustered SEs can only test fewer terms together than there are clusters. Here "
+                    "there are 4 clusters and 4 terms.",
                 }
         assert ("weak" in result["firstStage"]) == (len(instruments) == 2)
     two = allowed(mroz.assign(age=mroz.index % 2), iv_spec(["educ"], PARENTS, "cluster"))
