@@ -37,9 +37,11 @@ class Frame:
     types: dict = field(default_factory=dict)
     labels: dict = field(default_factory=dict)
     formats: dict = field(default_factory=dict)
+    panel: str | None = None
 
     def copy(self) -> Frame:
-        return Frame(self.data.copy(), dict(self.chars), dict(self.types), dict(self.labels), dict(self.formats))
+        kept = (dict(self.chars), dict(self.types), dict(self.labels), dict(self.formats))
+        return Frame(self.data.copy(), *kept, self.panel)
 
 
 def is_text(value) -> bool:
@@ -55,6 +57,8 @@ class Stata:
         self.folder = folder
         self.frames, self.current = {"default": Frame()}, "default"
         self.r, self.e, self.stored, self.programs, self.scalars, self.matrices = {}, {}, {}, {}, {}, {}
+        # Each matrix's column names, for those that have them.
+        self.columns: dict[str, list[str]] = {}
         self.rc = 0
         # What each run printed, by the number in its heading.
         self.runs: dict[int, list[dict]] = {}
@@ -104,8 +108,9 @@ class Stata:
                 for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', items):
                     local[loop[1]] = quoted or bare
                     self.block(body, local)
-            elif loop := re.match(r"forvalues (\w+) = (\d+)\(-1\)(\d+) \{$", line):
-                for number in range(int(loop[2]), int(loop[3]) - 1, -1):
+            elif loop := re.match(r"forvalues (\w+) = (\d+)(\(-1\)|/)(\d+) \{$", self.expand(line, local)):
+                step = 1 if loop[3] == "/" else -1
+                for number in range(int(loop[2]), int(loop[4]) + step, step):
                     local[loop[1]] = str(number)
                     self.block(body, local)
             elif line.startswith("if ") and line.endswith("{"):
@@ -128,6 +133,8 @@ class Stata:
                 value = local[name[7:-1]].replace("`", "\ue000").replace("$", "\ue001").replace("'", "\ue002")
             elif name.startswith(":"):
                 value = self.extended(name[1:].strip())
+            elif name.startswith("e("):
+                value = self.e[name[2:-1]]
             else:
                 value = local.get(name, "")
             text = text[: macro.start()] + value + text[macro.end() :]
@@ -158,6 +165,13 @@ class Stata:
             return
         if line.startswith("quietly "):
             return self.line(line.removeprefix("quietly "), local)
+        if found := re.fullmatch(r"local (\w+) : list (\w+) - (\w+)", line):
+            gone = local[found[3]].split()
+            local[found[1]] = " ".join(name for name in local[found[2]].split() if name not in gone)
+            return
+        if found := re.fullmatch(r"gettoken (\w+) (\w+) : (\w+)", line):
+            local[found[1]], _, local[found[2]] = local[found[3]].partition(" ")
+            return
         if found := re.match(r"local (\w+) : (.*)", line):
             local[found[1]] = self.extended(self.expand(found[2], local))
             return
@@ -171,11 +185,14 @@ class Stata:
             names = self.programs[command][0].split()[1:]
             return self.block(self.programs[command][1:], dict(zip(names, rest.split(), strict=False)))
         if command in self.programs:
-            rest, _, option = rest.partition(", ")
+            rest, _, options = rest.partition(",")
             # An option that the program doesn't declare is an error in Stata.
             declared = self.programs[command][0].partition("[,")[2].rstrip("]").split()
-            assert not option or option in declared, f"{command} has no option {option}"
-            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split()), option: option}
+            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
+            for option, value in re.findall(r"(\w+)(?:\((\w+)\))?", options):
+                assert (f"{option}(varname)" if value else option) in declared, f"{command} has no option {option}"
+                assert not value or value in self.data.columns, value
+                inner[option] = value or option
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
             return self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
@@ -266,7 +283,9 @@ class Stata:
     def do_display(self, rest: str) -> None:
         if rest.startswith("as error"):
             return self.print(error=rest)
-        numbers = [self.value(part) for part in re.split(r'"[^"]*"', rest) if part.strip()]
+        numbers = [float(self.value(part)) for part in re.split(r'"[^"]*"', rest) if part.strip()]
+        if not numbers:
+            return self.print(says=rest.strip('"'))
         self.print(display=numbers)
 
     def do_exit(self, rest: str) -> None:
@@ -457,10 +476,117 @@ class Stata:
 
     # Estimation.
 
+    def do_egen(self, rest: str) -> None:
+        target, condition, options = self.split(rest)
+        kind, name, function, inside = re.fullmatch(r"(double|long) (\w+) = (\w+)\((\w+)\)", target).groups()
+        assert name not in self.data.columns, f"{name} is already defined"
+        self.frame.types[name] = kind
+        rows, values = self.rows(condition), self.data[inside]
+        if function == "group":
+            assert kind == "long" and not condition and not options
+            values = values.mask(absent(values.to_numpy()))
+            self.data[name] = pd.Series(pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
+            return
+        by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]]
+        groups = values[rows].groupby(by[rows].to_numpy(), dropna=False)
+        self.data[name] = groups.transform({"total": "sum"}.get(function, function)).reindex(self.data.index)
+
+    def do_xtset(self, rest: str) -> None:
+        if self.data[rest].dtype == object:
+            raise StataError("string variables not allowed")
+        self.frame.panel = rest
+
+    # The small-sample factors xtreg has here, over those Ceteris takes it to have. A test sets another.
+    xtreg_factor = 1.0
+
+    def do_xtreg(self, rest: str) -> None:
+        """Written from the methods and formulas of [XT] xtreg, on unit dummies and by GLS longhand."""
+        names, condition, options = self.split(rest)
+        outcome, *regressors = names.split()
+        model, _, vce = options.partition(" ")
+        assert model in {"fe", "re"} and vce in {"", f"vce(cluster {self.frame.panel})"}, options
+        if any(self.data[name].dtype == object for name in [outcome, *regressors]):
+            raise StataError("no observations")
+        panel = self.data[self.frame.panel]
+        sample = self.rows(condition) & self.data[[outcome, *regressors]].notna().all(axis=1).to_numpy()
+        assert panel[sample].notna().all(), "the manual doesn't say what xtreg does with a missing unit"
+        units = pd.factorize(panel[sample])[0]
+        rows, count, n = np.bincount(units), units.max() + 1, int(sample.sum())
+        y = self.data.loc[sample, outcome].to_numpy()
+        x = np.column_stack([self.data.loc[sample, regressors], np.ones(n)])
+
+        def average(values: np.ndarray) -> np.ndarray:
+            return np.array([values[units == unit].mean(axis=0) for unit in range(count)])
+
+        level = x.mean(axis=0)
+        level[-1] = 0
+        within = x - level - average(x - level)[units]
+        held = independent(within[:, :-1], np.abs(x[:, :-1]).max(axis=0))
+        slopes = np.linalg.lstsq(within[:, held], y - average(y)[units], rcond=None)[0]
+        errors = y - average(y)[units] - within[:, held] @ slopes
+        sigma_e2 = errors @ errors / (n - count - len(held))
+        if model == "fe":
+            kept, share = [*held, len(regressors)], np.ones(n)
+        else:
+            kept = [*independent(np.column_stack([np.ones(n), x[:, :-1]]))[1:]]
+            kept = [*(i - 1 for i in kept), len(regressors)]
+            means = average(x - level)
+            fit = sm.OLS(average(y), means).fit()
+            left = count - np.linalg.matrix_rank(means / np.linalg.norm(means, axis=0).clip(min=1e-9), tol=1e-9)
+            sigma_u2 = max(0.0, fit.ssr / left - sigma_e2 * np.mean(1 / rows))
+            share = (1 - np.sqrt(sigma_e2 / (rows * sigma_u2 + sigma_e2)))[units]
+        design = (x - share[:, None] * average(x)[units])[:, kept]
+        target = y - share * average(y)[units]
+        if model == "fe":
+            design[:, -1] = 1
+        fit = sm.OLS(target, design).fit()
+        k = design.shape[1]
+        if vce:
+            scores = np.array([(design * fit.resid[:, None])[units == unit].sum(axis=0) for unit in range(count)])
+            bread = np.linalg.inv(design.T @ design)
+            v = bread @ scores.T @ scores @ bread * count / (count - 1) * (n - 1) / (n - k) * self.xtreg_factor
+        else:
+            v = fit.normalized_cov_params * fit.ssr / (n - count - k + 1 if model == "fe" else n - k)
+            v = v * (self.xtreg_factor if model == "re" else 1)
+        every = [*regressors, "_cons"]
+        self.e = {
+            "b": fit.params,
+            "V": v,
+            "names": [every[i] for i in kept],
+            "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
+            "N": float(n),
+            "N_g": float(count),
+            "rank": float(k),
+            "model": model,
+            "sigma_e": np.sqrt(sigma_e2),
+            "sample": pd.Series(sample, index=self.data.index),
+            "vce": "cluster" if vce else "conventional",
+        }
+        if model == "re":
+            self.e["sigma_u"] = np.sqrt(sigma_u2)
+            # xtreg, re leaves no degrees of freedom: its tests are z and chi-squared.
+            return self.print(xtreg=rest)
+        self.e["df_r"] = float(count - 1 if vce else n - count - k + 1)
+        # Its constant is an average of the unit effects, which Ceteris doesn't show.
+        self.used[max(self.runs)] = self.data[sample]
+        self.print(xtreg=rest, **self.table())
+
+    def do_hausman(self, rest: str) -> None:
+        fixed, random = (self.stored[name] for name in rest.split())
+        assert fixed["vce"] == random["vce"] == "conventional"
+        shared = [name for name in fixed["names"] if name in random["names"] and name != "_cons"]
+        first, second = ([e["names"].index(name) for name in shared] for e in (fixed, random))
+        d = fixed["b"][first] - random["b"][second]
+        spread = fixed["V"][np.ix_(first, first)] - random["V"][np.ix_(second, second)]
+        self.print(hausman=d @ np.linalg.pinv(spread) @ d, df=len(shared))
+
     def do_regress(self, rest: str) -> None:
         names, condition, options = self.split(rest)
         outcome, *regressors = names.split()
+        constant = not options.startswith("noconstant")
+        options = options.removeprefix("noconstant").strip()
         vce = re.fullmatch(r"vce\((\w+)(?: (\w+))?\)", options) if options else None
+        assert vce or not options, options
         kind, cluster = (vce[1], vce[2]) if vce else ("", None)
         used = [outcome, *regressors, *([cluster] if cluster else [])]
         if any(self.data[name].dtype == object for name in [outcome, *regressors]):
@@ -468,23 +594,25 @@ class Stata:
         gone = np.any([absent(self.data[name].to_numpy()) for name in used], axis=0)
         sample = self.rows(condition) & ~gone
         x = np.column_stack([self.data.loc[sample, regressors], np.ones(sample.sum())])
-        kept: list[int] = [len(regressors)]
+        kept: list[int] = [len(regressors)] if constant else []
         scaled = x / np.linalg.norm(x, axis=0).clip(min=1e-300)
         for i in range(len(regressors)):
             if np.linalg.matrix_rank(scaled[:, [*kept, i]], tol=1e-9) == len(kept) + 1:
                 kept.append(i)
         kept.sort()
-        model = sm.OLS(self.data.loc[sample, outcome].to_numpy(), x[:, kept])
+        # Scaled, or OLS takes a small column beside a very large one for rounding.
+        lengths = np.linalg.norm(x[:, kept], axis=0)
+        model = sm.OLS(self.data.loc[sample, outcome].to_numpy(), x[:, kept] / lengths)
         if kind == "cluster":
             groups = pd.factorize(self.data.loc[sample, cluster])[0]
             fit = model.fit(cov_type="cluster", cov_kwds={"groups": groups}, use_t=True)
             df = groups.max()
         else:
             fit, df = model.fit(cov_type=COVARIANCE[kind], use_t=True), model.df_resid
-        every = [*regressors, "_cons"]
+        every = [*regressors, *(["_cons"] if constant else [])]
         self.e = {
-            "b": fit.params,
-            "V": fit.cov_params(),
+            "b": fit.params / lengths,
+            "V": fit.cov_params() / np.outer(lengths, lengths),
             "names": [every[i] for i in kept],
             "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
             "N": float(sample.sum()),
@@ -494,7 +622,8 @@ class Stata:
             "resid": fit.resid,
             "x": x[:, kept],
         }
-        self.used[max(self.runs)] = self.data[sample]
+        if self.current == "work":
+            self.used[max(self.runs)] = self.data[sample]
         self.print(regress=rest, **self.table())
 
     def table(self) -> dict:
@@ -514,8 +643,21 @@ class Stata:
         self.scalars[name] = self.value(value)
 
     def do_matrix(self, rest: str) -> None:
-        name, matrix, factor = re.fullmatch(r"(\w+) = e\((\w)\)(?: \* (\w+))?", rest).groups()
-        self.matrices[name] = self.e[matrix] * (self.scalars[factor] if factor else 1)
+        if made := re.fullmatch(r"(\w+) = J\((\d+), (\d+), 0\)", rest):
+            self.matrices[made[1]] = np.zeros((int(made[2]), int(made[3])))
+        elif cell := re.fullmatch(r"(\w+)\[(\d+), (\d+)\] = (.*)", rest):
+            self.matrices[cell[1]][int(cell[2]) - 1, int(cell[3]) - 1] = self.value(cell[4])
+        elif names := re.fullmatch(r"symeigen \w+ (\w+) = (\w+)", rest):
+            matrix = self.matrices[names[2]]
+            assert (matrix == matrix.T).all(), "matrix not symmetric"
+            self.matrices[names[1]] = np.linalg.eigvalsh(matrix)[None, ::-1]
+        elif names := re.fullmatch(r"(\w+) = (\w+) \* inv\((\w+)\) \* \2'", rest):
+            left, middle = self.matrices[names[2]], self.matrices[names[3]]
+            self.matrices[names[1]] = left @ np.linalg.inv(middle) @ left.T
+        else:
+            name, matrix, factor = re.fullmatch(r"(\w+) = e\((\w)\)(?: \* (\w+))?", rest).groups()
+            self.matrices[name] = np.atleast_2d(self.e[matrix]) * (self.scalars[factor] if factor else 1)
+            self.columns[name] = self.e["names"]
 
     def do_ereturn(self, rest: str) -> None:
         if rest == "display":
@@ -526,7 +668,7 @@ class Stata:
         b, v, used, n, df = re.fullmatch(r"post (\w+) (\w+), esample\((\w+)\) obs\((\d+)\) dof\((\d+)\)", rest).groups()
         kept = {name: self.e[name] for name in ("names", "colnames")}
         sample = self.data.pop(used) == 1
-        self.e = kept | {"b": self.matrices[b], "V": self.matrices[v], "N": float(n), "df_r": float(df)}
+        self.e = kept | {"b": self.matrices[b][0], "V": self.matrices[v], "N": float(n), "df_r": float(df)}
         self.e |= {"sample": sample, "vce": "posted"}
 
     def do_estimates(self, rest: str) -> None:
@@ -588,6 +730,16 @@ def real(text: str | float) -> float:
         return value if abs(value) <= MAX_DOUBLE else np.nan
     except ValueError:
         return np.nan
+
+
+def independent(columns: np.ndarray, sizes: np.ndarray | None = None) -> list[int]:
+    """The columns that no earlier one makes collinear, sizes being the lengths that rounding is judged against."""
+    scale = np.linalg.norm(columns, axis=0) if sizes is None else sizes * np.sqrt(len(columns))
+    scaled, kept = columns / scale.clip(min=1e-300), []
+    for i in range(columns.shape[1]):
+        if np.linalg.matrix_rank(scaled[:, [*kept, i]], tol=1e-9) == len(kept) + 1:
+            kept.append(i)
+    return kept
 
 
 def as_utf8(text: str) -> str:
@@ -670,6 +822,13 @@ class Expression:
             return value
         name = token["name"]
         assert name, f"unexpected {token[0]!r}"
+        if self.peek() == "[" and name in self.stata.matrices:
+            self.take("[")
+            row = self.either()
+            self.take(",")
+            column = self.either()
+            self.take("]")
+            return self.stata.matrices[name][int(row) - 1, int(column) - 1]
         if self.peek() == "[":
             self.at += 3
             return self.variable(name)[int(self.tokens[self.at - 2]["number"]) - 1]
@@ -686,6 +845,11 @@ class Expression:
             self.at += 3
             self.take(")")
             return self.stata.frames[link].data[column].to_numpy()
+        if name == "colnumb":
+            matrix, column = (self.tokens[self.at + i] for i in (0, 2))
+            self.at += 3
+            self.take(")")
+            return float(self.stata.columns[matrix["name"]].index(column["plain"]) + 1)
         arguments = []
         while self.peek() != ")":
             arguments.append(self.either())
@@ -725,6 +889,30 @@ class Expression:
 
     def fn_ln(self, x):
         return np.log(np.where(np.asarray(x) > 0, x, np.nan))
+
+    def fn_sqrt(self, x):
+        return np.sqrt(x)
+
+    def fn_chi2tail(self, df, x):
+        return stats.chi2.sf(x, df)
+
+    def fn_wordcount(self, text):
+        return float(len(text.split()))
+
+    def fn_word(self, text, place):
+        return text.split()[int(place) - 1]
+
+    def fn_date(self, x, mask):
+        """Days since 1960 of a year, a month and a day; missing for a day no calendar has."""
+        assert mask == "YMD"
+
+        def days(text: str) -> float:
+            try:
+                return float((date.fromisoformat(text) - date(1960, 1, 1)).days)
+            except ValueError:
+                return np.nan
+
+        return self.each(days, x, float)
 
     def fn_floor(self, x):
         return np.floor(x)

@@ -10,7 +10,6 @@ import math
 import re
 from dataclasses import dataclass, replace
 from itertools import groupby
-from pathlib import PurePath
 from string import Template
 from typing import Any
 
@@ -19,8 +18,9 @@ import pandas as pd
 from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
-from .export import _comment
+from .export import _PANEL_ESTIMATORS, _comment, stored_name
 from .io import EXACT, iso_dates
+from .regression.panel import POSITIVE
 from .terms import built_columns
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}
@@ -35,7 +35,8 @@ _VCE = {
 }
 _RESERVED = {"_all", "_b", "byte", "_coef", "_cons", "double", "float", "if", "in", "int", "long", "_n", "_N", "_pi"}
 _RESERVED |= {"_pred", "_rc", "_se", "_skip", "strL", "using", "with", "_r_b", "_r_ci", "_r_cri", "_r_crlb", "_r_crub"}
-_RESERVED |= {"_r_df", "_r_lb", "_r_p", "_r_se", "_r_ub", "_r_z", "_est_ceteris_model"}
+_RESERVED |= {"_r_df", "_r_lb", "_r_p", "_r_se", "_r_ub", "_r_z"}
+_RESERVED |= {f"_est_ceteris_{name}" for name in ("model", "xtreg", "random", "fixed")}
 _NAME_LENGTH = 32
 # inlist takes at most 250 numbers.
 _ROWS_IN_A_LINE = 200
@@ -57,9 +58,11 @@ _QUOTED = r"""(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator
 # The infinities as the app sends them, and what stands for them in Stata.
 _INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
-# The start of any text pandas may read as a date with the year first, and the one form that sorts as dates do.
+# The start of any text pandas may read as a date with the year first, and the two forms that each sort as dates do.
+# Stata's date() takes no year before 100.
 _LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/ ]|[0-9]{4}([T ]|$))"
-_DATE = "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+_MONTH = "^(?!00)[0-9]{4}-[0-9]{2}$"
+_DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
 # r"" and $$ keep the regular expressions and the end-of-text sign as Stata reads them.
 _PRELUDE = Template(r"""$title
@@ -180,18 +183,42 @@ program ceteris_finite
 end
 
 * Ceteris compares a text column that holds only dates as dates. The same text is the same date, and the order of the
-* text theirs, only when each is written as year-month-day, and so is the date they are compared with.
+* text theirs, only when each is written as year-month-day, or each as year-month, and so is the date they are compared
+* with. ceteris_form is 1 for days, 2 for months and 0 for any other column, compared as it is.
 program ceteris_dates
     syntax varname [, another]
+    scalar ceteris_form = 0
     capture confirm string variable `varlist'
     if _rc == 0 {
         quietly count if `varlist' != "" & !ustrregexm(`varlist', "$like_a_date")
         if r(N) == 0 {
-            quietly count if `varlist' != "" & !ustrregexm(`varlist', "$date")
-            if r(N) > 0 | "`another'" != "" {
+            quietly count if `varlist' != "" & !ustrregexm(`varlist', "$day")
+            local days = r(N) == 0
+            quietly count if `varlist' != "" & !ustrregexm(`varlist', "$month")
+            if (`days' == 0 & r(N) > 0) | "`another'" != "" {
                 display as error "`varlist' has dates that aren't written as year-month-day, so the do-file stops here."
                 exit 459
             }
+            local first = cond(`days' == 1, "", "-01")
+            * One date that no calendar has makes the column text in Ceteris.
+            quietly count if `varlist' != "" & missing(date(`varlist' + "`first'", "YMD"))
+            if r(N) == 0 {
+                scalar ceteris_form = cond(`days' == 1, 1, 2)
+            }
+        }
+    }
+end
+
+* A CSV column that stays text so that its long whole numbers stay apart is doubles in a model, as in Ceteris.
+program ceteris_doubles
+    syntax varlist
+    foreach column of local varlist {
+        capture confirm string variable `column'
+        if _rc == 0 & "`: char `column'[ceteris_unsure]'" == "compared" {
+            generate double ceteris_number = real(`column')
+            assert !missing(ceteris_number) if `column' != ""
+            drop `column'
+            rename ceteris_number `column'
         }
     }
 end
@@ -205,19 +232,206 @@ program ceteris_complete
     }
 end
 
-* HC0 is HC1 without its small-sample factor, n / (n - k).
-program ceteris_hc0, eclass
-    tempname factor b V
+* The last model again, with its covariance times a factor and with t and F on the degrees of freedom given.
+program ceteris_posted, eclass
+    args factor df
+    tempname scale b V
     tempvar used
-    scalar `factor' = e(df_r) / e(N)
+    scalar `scale' = `factor'
     matrix `b' = e(b)
-    matrix `V' = e(V) * `factor'
+    matrix `V' = e(V) * `scale'
     generate byte `used' = e(sample)
     local n = e(N)
-    local df = e(df_r)
-    ereturn post `b' `V', esample(`used') obs(`n') dof(`df')
-    ereturn local cmd "ceteris_hc0"
+    local left = `df'
+    ereturn post `b' `V', esample(`used') obs(`n') dof(`left')
+    ereturn local cmd "ceteris_posted"
     ereturn display
+end
+
+* The last xtreg by its formula, and more regressors with it: regress on each variable less its unit's average, or
+* under random effects less the share of it that xtreg's variance components give.
+program ceteris_transformed
+    syntax varlist [, cluster]
+    generate byte ceteris_used = e(sample)
+    frame copy work ceteris_panel, replace
+    drop ceteris_used
+    frame change ceteris_panel
+    keep if ceteris_used == 1
+    generate double ceteris_one = 1
+    egen double ceteris_rows = total(ceteris_one), by(ceteris_unit)
+    generate double ceteris_share = 1
+    if "`e(model)'" == "re" {
+        replace ceteris_share = 1 - sqrt(e(sigma_e)^2 / (e(sigma_e)^2 + ceteris_rows * e(sigma_u)^2))
+    }
+    foreach column of local varlist {
+        egen double ceteris_average = mean(`column'), by(ceteris_unit)
+        replace `column' = `column' - ceteris_share * ceteris_average
+        drop ceteris_average
+    }
+    replace ceteris_one = 1 - ceteris_share
+    local vce ""
+    if "`cluster'" != "" {
+        local vce "vce(cluster ceteris_unit)"
+    }
+    if "`e(model)'" == "re" {
+        quietly regress `varlist' ceteris_one, noconstant `vce'
+    }
+    else {
+        quietly regress `varlist', `vce'
+    }
+    frame change work
+    frame drop ceteris_panel
+end
+
+* Stata's manual doesn't give the small-sample factors of xtreg's standard errors. Where they aren't Ceteris's, which
+* are regress's, the do-file stops.
+program ceteris_factor
+    syntax varlist [, cluster]
+    local slopes = wordcount("`varlist'") - 1
+    matrix ceteris_own = e(V)
+    estimates store ceteris_xtreg
+    ceteris_transformed `varlist', `cluster'
+    matrix ceteris_same = e(V)
+    quietly estimates restore ceteris_xtreg
+    forvalues i = 1/`slopes' {
+        if !(abs(ceteris_own[`i', `i'] / ceteris_same[`i', `i'] - 1) < 2e-6) {
+            display as error "Stata's standard errors for this model aren't Ceteris's, so the do-file stops here."
+            exit 459
+        }
+    }
+end
+
+* Whether a column changes among the model's rows that share a value of another.
+program ceteris_changes
+    args column group
+    egen double ceteris_low = min(`column') if ceteris_sample == 1 & !missing(`group'), by(`group')
+    egen double ceteris_high = max(`column') if ceteris_sample == 1 & !missing(`group'), by(`group')
+    quietly count if ceteris_low != ceteris_high
+    scalar ceteris_changing = r(N) > 0
+    drop ceteris_low ceteris_high
+end
+
+* Whether the fixed and random effects estimates differ, on the rows of the last model. Compared are the coefficients
+* fixed effects can estimate whichever of some collinear regressors it leaves out, but those of regressors that are the
+* same for every unit in a period, or whose unit averages the model already holds.
+program ceteris_hausman
+    syntax varlist [, time(varname)]
+    gettoken outcome regressors : varlist
+    generate byte ceteris_sample = e(sample)
+    quietly xtreg `varlist' if ceteris_sample == 1, re
+    estimates store ceteris_random
+    local moving ""
+    foreach column of local regressors {
+        ceteris_changes `column' ceteris_unit
+        if ceteris_changing == 1 {
+            local moving "`moving' `column'"
+        }
+    }
+    local shared = 0
+    if "`time'" != "" {
+        egen double ceteris_rows = total(ceteris_sample) if !missing(`time'), by(`time')
+        quietly count if ceteris_rows > 1 & !missing(ceteris_rows)
+        local shared = r(N)
+        drop ceteris_rows
+    }
+    local compared ""
+    if "`moving'" != "" {
+        quietly xtreg `outcome' `moving' if ceteris_sample == 1, fe
+        estimates store ceteris_fixed
+        local rank = e(rank)
+        local names : colnames e(b)
+        local collinear = strpos(" `names'", " o.") > 0
+        foreach column of local moving {
+            scalar ceteris_changing = 1
+            if `shared' > 0 {
+                ceteris_changes `column' `time'
+            }
+            local own = ceteris_changing
+            if `collinear' == 1 {
+                local others : list moving - column
+                quietly xtreg `outcome' `others' if ceteris_sample == 1, fe
+                if e(rank) == `rank' {
+                    local own = 0
+                }
+            }
+            if `own' == 1 {
+                local compared "`compared' `column'"
+            }
+        }
+    }
+    local place = 0
+    local made ""
+    local averages ""
+    local kept ""
+    foreach column of local compared {
+        local place = `place' + 1
+        egen double ceteris_mean`place' = mean(`column') if ceteris_sample == 1, by(ceteris_unit)
+        local made "`made' ceteris_mean`place'"
+        quietly regress `varlist' `averages' ceteris_mean`place' if ceteris_sample == 1
+        local names : colnames e(b)
+        if strpos(" `names'", " o.") == 0 {
+            local averages "`averages' ceteris_mean`place'"
+            local kept "`kept' `column'"
+        }
+    }
+    if "`kept'" == "" {
+        display "The Hausman tests have nothing to compare: no such regressor changes within a unit."
+    }
+    else {
+        display "The Hausman tests compare`kept'."
+        display "Robust: the unit averages of these, added to random effects with its variance components kept."
+        quietly estimates restore ceteris_random
+        ceteris_transformed `varlist' `averages', cluster
+        test `averages'
+        if r(drop) == 1 display as error "Stata dropped a restriction, so Ceteris gives no F for this test."
+        ceteris_textbook `kept'
+        if ceteris_definite == 1 & "`kept'" == "`moving'" {
+            hausman ceteris_fixed ceteris_random
+        }
+    }
+    foreach column of local made {
+        drop `column'
+    }
+    drop ceteris_sample
+end
+
+* The textbook Hausman test of some coefficients, from the two classical estimates. Each is measured in fixed effects'
+* standard errors, so that no regressor's scale decides whether the variances' difference is positive definite.
+program ceteris_textbook
+    syntax varlist
+    local count = wordcount("`varlist'")
+    quietly estimates restore ceteris_random
+    matrix ceteris_b_random = e(b)
+    matrix ceteris_V_random = e(V)
+    quietly estimates restore ceteris_fixed
+    matrix ceteris_b_fixed = e(b)
+    matrix ceteris_V_fixed = e(V)
+    matrix ceteris_gap = J(1, `count', 0)
+    matrix ceteris_spread = J(`count', `count', 0)
+    forvalues i = 1/`count' {
+        local row = word("`varlist'", `i')
+        local f = colnumb(ceteris_V_fixed, "`row'")
+        local r = colnumb(ceteris_V_random, "`row'")
+        scalar ceteris_se = sqrt(ceteris_V_fixed[`f', `f'])
+        matrix ceteris_gap[1, `i'] = (ceteris_b_fixed[1, `f'] - ceteris_b_random[1, `r']) / ceteris_se
+        forvalues j = 1/`count' {
+            local column = word("`varlist'", `j')
+            local g = colnumb(ceteris_V_fixed, "`column'")
+            local s = colnumb(ceteris_V_random, "`column'")
+            scalar ceteris_scale = sqrt(ceteris_V_fixed[`f', `f'] * ceteris_V_fixed[`g', `g'])
+            matrix ceteris_spread[`i', `j'] = (ceteris_V_fixed[`f', `g'] - ceteris_V_random[`r', `s']) / ceteris_scale
+        }
+    }
+    matrix symeigen ceteris_vectors ceteris_values = ceteris_spread
+    scalar ceteris_definite = ceteris_values[1, `count'] > $positive
+    if ceteris_definite == 1 {
+        matrix ceteris_chi2 = ceteris_gap * inv(ceteris_spread) * ceteris_gap'
+        display "Textbook: chi2(" `count' ") = " ceteris_chi2[1, 1] ", p = " chi2tail(`count', ceteris_chi2[1, 1])
+    }
+    else {
+        display "Textbook: can't be computed here. The difference between the two estimates' variances isn't positive"
+        display "definite. Stata's hausman would still print a number."
+    }
 end
 """)
 
@@ -241,8 +455,8 @@ def export_stata(project: Project) -> str:
     """A do-file for Stata 17 that rebuilds each run's pipeline and terms from their snapshots and estimates and tests
     every run, in the order they were made."""
     title = _note(f"Ceteris do-file for the project {project['name']}.")
-    patterns = {"infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "date": _DATE}
-    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, **patterns)]
+    patterns = {"infinite": _INFINITE, "like_a_date": _LIKE_A_DATE, "day": _DAY, "month": _MONTH}
+    parts = [_PRELUDE.substitute(title=title, blank=_BLANK, positive=POSITIVE, **patterns)]
     threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
     built = None
@@ -250,17 +464,16 @@ def export_stata(project: Project) -> str:
         position, thread = threads[run["threadId"]]
         meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
         if meta["hash"] not in loaded:
-            names, marked = _names(project, meta), _marked_text(project, meta)
+            names, (marked, numbers) = _names(project, meta), _uses(project, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
             kinds |= {name: "text" for name in marked if kinds[name] in _NUMBER_KINDS}
             data = loaded[meta["hash"]] = _Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
-            parts.append("\n".join(_load(meta, data)))
+            parts.append("\n".join(_load(meta, data, numbers)))
             built = None
         parts.append("\n".join(_heading(number, run, position, thread)))
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
         try:
-            _estimated(run["spec"])
             if key != built:
                 clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))
@@ -268,16 +481,21 @@ def export_stata(project: Project) -> str:
         except _CannotWrite as reason:
             parts.append(_note(f"This run isn't in the do-file: {reason}"))
             continue
-        parts.append("\n".join(_run(run, data.names, thread["smallSample"])))
+        parts.append("\n".join(_run(run, data.names, thread["smallSample"], _long_numbers(project, meta, run, key))))
     return "\n".join(parts) + "\n"
 
 
-def _estimated(spec: dict[str, Any]) -> None:
-    """Refuses a model that isn't one of regress's: its line would give pooled OLS under the run's name."""
-    estimator = spec["estimator"]
-    if estimator["kind"] != "ols":
-        name = {"fe": "fixed", "re": "random"}[estimator["kind"]]
-        raise _CannotWrite(f"it has {name} effects by {estimator['unit']}, which the do-file doesn't estimate yet.")
+def _long_numbers(project: Project, meta: dict[str, Any], run: dict[str, Any], key: tuple[str, str, str]) -> list[str]:
+    """The loaded columns of a run's model that a CSV file may hold as text for their long whole numbers, less those a
+    model on the same frame groups by, which must stay text."""
+    if meta["format"] in _TYPED:
+        return []
+    same = [r["spec"] for r in project["runs"] if key[1:] == (r["pipelineHash"], r["recipeHash"])]
+    groups = {group for spec in same for group in (spec.get("clusterBy"), spec["estimator"].get("unit"))}
+    groups |= {test.get("time") for test in run["tests"]}
+    built = built_columns(project["recipes"][run["recipeHash"]])
+    model = [run["spec"]["outcome"], *run["spec"]["regressors"]]
+    return [name for name in model if name not in groups and name not in built]
 
 
 def _note(text: str) -> str:
@@ -343,19 +561,15 @@ def _free(name: str, taken: set[str]) -> str:
 
 def _path(meta: dict[str, Any]) -> str:
     """The dataset's path as an expression."""
-    # A sample is kept under its bundled file name, which read_sample gives as its lower-case name.
-    stored = f"{meta['name'].lower()}.csv" if meta["format"] == "sample" else meta["name"]
-    # A shared project file can be edited by hand, and the do-file must never read outside its data folder.
-    if stored != PurePath(stored).name or "\\" in stored or stored in {".", ".."}:
-        raise EngineError("bad-request", f"A dataset's file name can't be a path: {stored!r}.")
-    return f'"data/" + {_text(meta["hash"])} + "/" + {_text(stored)}'
+    return f'"data/" + {_text(meta["hash"])} + "/" + {_text(stored_name(meta))}'
 
 
-def _marked_text(project: Project, meta: dict[str, Any]) -> set[str]:
-    """The columns a step marks text missing in, by their loaded names. Even one with a number type may have loaded as
-    text, since that type is also offered for what Clean leaves as numbers."""
+def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
+    """What the runs show of how the file's columns loaded, by their loaded names, whatever type each was given since:
+    those a step marks text missing in, which may have loaded as text, since a number type is also offered for what
+    Clean leaves as numbers; and those used as numbers, which only a column of numbers can be."""
     hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
-    marked = set()
+    marked, numbers = set(), set()
     for run in project["runs"]:
         if hashes[run["threadId"]] != meta["hash"]:
             continue
@@ -364,14 +578,20 @@ def _marked_text(project: Project, meta: dict[str, Any]) -> set[str]:
             params = block["params"]
             if block["enabled"] and block["kind"] == "rename":
                 loaded[params["to"]] = loaded.pop(params["from"])
+            if block["enabled"] and block["kind"] == "filter" and not isinstance(params["value"], str):
+                numbers.add(loaded[params["column"]])
             if block["enabled"] and block["kind"] == "markMissing":
                 # An infinity and a long whole number are text only on their way here.
                 text = any(isinstance(v, str) and v not in _INFINITIES and not _long(v) for v in params["values"])
                 marked |= {loaded[name] for name in params["columns"] if text}
-    return marked
+        used = [run["spec"]["outcome"], *run["spec"]["regressors"]]
+        for recipe in project["recipes"][run["recipeHash"]]:
+            used += recipe["inputs"] if recipe["kind"] != "dummies" else []
+        numbers |= {loaded[name] for name in used if name in loaded}
+    return marked, numbers
 
 
-def _load(meta: dict[str, Any], data: _Data) -> list[str]:
+def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
     columns = [column["name"] for column in meta["columns"]]
     names = [data.names[name] for name in columns]
     lines = ["\n" + _note(f"Dataset {data.frame.removeprefix('dataset_')}: {meta['name']}")]
@@ -379,9 +599,8 @@ def _load(meta: dict[str, Any], data: _Data) -> list[str]:
     lines += [f"frame create {data.frame}", f"frame change {data.frame}", f"local file = {_path(meta)}"]
     match data.format:
         case "xlsx" | "xls":
-            return lines + _load_excel(
-                data.frame, _shape(meta), {data.names[x]: kind for x, kind in data.kinds.items()}
-            )
+            kinds = {data.names[x]: kind for x, kind in data.kinds.items()}
+            return lines + _load_excel(data.frame, _shape(meta), kinds, {data.names[x] for x in numbers})
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
     return lines + _load_csv(meta, names)
@@ -449,7 +668,8 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
     ]
 
 
-def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
+def _load_excel(frame: str, shape: str, kinds: dict[str, str], used: set[str]) -> list[str]:
+    """used: the columns some run uses as numbers."""
     names = list(kinds)
     numbers = [name for name in names if kinds[name] in _NUMBER_KINDS]
     others = [name for name in names if name not in numbers]
@@ -467,6 +687,17 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "generate long ceteris_row = _n",
         "frlink 1:1 ceteris_row, frame(ceteris_typed)",
     ]
+    if retyped := [name for name in numbers if name not in used]:
+        lines += [
+            "* No run uses these as numbers, so an error value in one may be the same text, typed in, in Ceteris.",
+            'local doubted ""',
+            f"foreach column in {' '.join(retyped)} {{",
+            f"    quietly count if inlist(`column', {_ERRORS})",
+            "    if r(N) > 0 {",
+            "        local doubted \"`doubted' `column'\"",
+            "    }",
+            "}",
+        ]
     if numbers:
         lines += [
             "* In a column of numbers an error value is missing, but true or false among them may be text in Ceteris.",
@@ -526,6 +757,8 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str]) -> list[str]:
         "    }",
         "}",
     ]
+    if retyped:
+        lines += ["foreach column of local doubted {", "    char `column'[ceteris_unsure] any", "}"]
     return [
         *lines,
         "drop ceteris_typed",
@@ -618,7 +851,10 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
 
 def _heading(number: int, run: dict[str, Any], position: int, thread: dict[str, Any]) -> list[str]:
     spec = run["spec"]
-    title = f"Run {number}: {spec['outcome']} on {', '.join(spec['regressors'])}, {spec['se']} SEs"
+    title = f"Run {number}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
+    if (estimator := spec["estimator"])["kind"] != "ols":
+        title += f"{_PANEL_ESTIMATORS[estimator['kind']]} by {estimator['unit']}, "
+    title += f"{spec['se']} SEs"
     if spec["se"] == "cluster":
         title += f" by {spec['clusterBy']}"
     if run.get("note"):
@@ -692,17 +928,21 @@ def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
     lines = [_known([x], compared=True)]
     date = iso_dates(value) if isinstance(value, str) else pd.NaT
+    forms = {}
     if not pd.isna(date):
-        written = f"{date:%Y-%m-%d}"
-        if op in ("==", "!="):
-            lines.append(f"ceteris_dates {x}{'' if value == written else ', another'}")
-        elif date != date.normalize():
+        midnight = date == date.normalize()
+        if op not in ("==", "!=") and not midnight:
             raise _CannotWrite(f"one of its steps puts {params['column']} in order around a time of day.")
-        elif _number_in(value) is None:
-            lines, value = [*lines, f"ceteris_dates {x}"], written
+        if midnight and _number_in(value) is None:
+            lines.append(f"ceteris_dates {x}")
+            # By ceteris_form. No month is a day but its first.
+            forms = {1: f"{date:%Y-%m-%d}", 2: f"{date:%Y-%m}" if date.day == 1 else f"{date:%Y-%m-%d}"}
         else:
             lines.append(f"ceteris_dates {x}, another")
     before, compared = _meant(data, x, value)
+    for form, written in forms.items():
+        if written != value:
+            compared = f"cond(ceteris_form == {form}, {_text(written)}, {compared})"
     return [*lines, *before, f"keep if {x} {op} {compared} & !missing({x})"]
 
 
@@ -816,29 +1056,51 @@ def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool) -> list[str]:
-    spec = run["spec"]
+def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, long: list[str]) -> list[str]:
+    """long: the columns to make doubles of where their long whole numbers have kept them text."""
+    spec, kind = run["spec"], run["spec"]["estimator"]["kind"]
+    panel, clustered = kind != "ols", spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
-    lines, kept = [], ""
+    lines, conditions = [], []
     # Positions count from 0 and the app shows rows from 1.
     excluded = [str(int(row) + 1) for row in spec.get("excludeRows") or []]
     if excluded:
-        kept = " if ceteris_kept == 1"
+        conditions.append("ceteris_kept == 1")
         lines += ["* Without some rows, by their number in the loaded file.", "generate byte ceteris_kept = 1"]
         for start in range(0, len(excluded), _ROWS_IN_A_LINE):
             rows = ", ".join(excluded[start : start + _ROWS_IN_A_LINE])
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
-    vce = f", vce(cluster {names[spec['clusterBy']]})" if spec["se"] == "cluster" else _VCE[spec["se"]]
-    hc0 = spec["se"] == "HC0"
-    lines.append(_known([*model.split(), *([names[spec["clusterBy"]]] if spec["se"] == "cluster" else [])]))
-    lines += [f"{'quietly ' if hc0 else ''}regress {model}{kept}{vce}", "ceteris_complete"]
-    if hc0:
-        lines.append("ceteris_hc0")
-    if any(test["kind"] in {"breuschPagan", "white"} for test in run["tests"]):
+    group = spec["estimator"]["unit"] if panel else spec.get("clusterBy")
+    lines.append(_known([*model.split(), *([names[group]] if group else [])]))
+    if long:
+        lines.append(f"ceteris_doubles {' '.join(names[name] for name in long)}")
+    if panel:
+        conditions.append("!missing(ceteris_unit)")
+        lines += [f"egen long ceteris_unit = group({names[group]})", "quietly xtset ceteris_unit"]
+    kept = f" if {' & '.join(conditions)}" if conditions else ""
+    if panel:
+        lines += _xtreg(kind, model, kept, clustered)
+    else:
+        vce = f", vce(cluster {names[group]})" if clustered else _VCE[spec["se"]]
+        hc0 = spec["se"] == "HC0"
+        lines += [f"{'quietly ' if hc0 else ''}regress {model}{kept}{vce}", "ceteris_complete"]
+        if hc0:
+            lines += [
+                "* HC0 is HC1 without its small-sample factor, n / (n - k).",
+                "ceteris_posted e(df_r)/e(N) e(df_r)",
+            ]
+    if any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:
-        lines += _DIAGNOSTICS[test["kind"]](model) if test["kind"] in _DIAGNOSTICS else _hypothesis(test, spec, names)
-    if small_sample and spec["se"] not in {"cluster", "HC3"}:
+        if test["kind"] == "hausman":
+            lines += _hausman(model, names[test["time"]] if "time" in test else None)
+        elif panel and test["kind"] in {"breuschPagan", "white"}:
+            lines.append("* Breusch-Pagan and White aren't here: they aren't established for fixed and random effects.")
+        elif test["kind"] in _DIAGNOSTICS:
+            lines += _DIAGNOSTICS[test["kind"]](model)
+        else:
+            lines += _hypothesis(test, spec, names)
+    if small_sample and not panel and spec["se"] not in {"cluster", "HC3"}:
         lines += [
             "* A model of this estimand has under 250 observations, so Ceteris's conclusions follow HC3.",
             f"regress {model}{kept}, vce(hc3)",
@@ -847,7 +1109,36 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool) -> list
             lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, spec, names)
     if excluded:
         lines.append("drop ceteris_kept")
+    if panel:
+        lines.append("drop ceteris_unit")
     return lines
+
+
+def _xtreg(kind: str, model: str, kept: str, clustered: bool) -> list[str]:
+    options = f"{kind}{' vce(cluster ceteris_unit)' if clustered else ''}"
+    factor = f"ceteris_factor {model}{', cluster' if clustered else ''}"
+    if kind == "fe":
+        return [
+            "* The constant is the average of the unit effects, which Ceteris doesn't show.",
+            f"xtreg {model}{kept}, {options}",
+            "ceteris_complete",
+            *([factor] if clustered else []),
+        ]
+    return [
+        f"quietly xtreg {model}{kept}, {options}",
+        "ceteris_complete",
+        factor,
+        "* With Ceteris's t and F on units - 1 degrees of freedom, where Stata's own table has z.",
+        "ceteris_posted 1 e(N_g)-1",
+    ]
+
+
+def _hausman(model: str, time: str | None) -> list[str]:
+    return [
+        *([_known([time])] if time else []),
+        f"ceteris_hausman {model}{f', time({time})' if time else ''}",
+        "quietly estimates restore ceteris_model",
+    ]
 
 
 def _reset(_: str) -> list[str]:
