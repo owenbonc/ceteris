@@ -298,9 +298,9 @@ test('two dummy sets named alike read apart on their chips, and Leave … out cu
   await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
   await size(1512, 800);
   await page.screenshot({ path: path.join(shots, 'long-names-sets-1512.png') });
-  await expectTellable('.eq > .eq-item .eq-group .nm', 3);
+  await expectTellable('button.eq-group .nm', 3);
+  for (const set of SETS) await expect(page.locator(`button.eq-group[title="${set.name}"]`)).toHaveCount(1);
   await atEach('sets', () => Promise.resolve());
-  for (const set of SETS) await expect(page.locator(`.eq .eq-group[title="${set.name}"]`)).toHaveCount(1);
 
   await page.getByRole('button', { name: /^female\. Enter adds it/ }).press('Enter');
   await page.getByRole('button', { name: /^married\. Enter adds it/ }).press('Enter');
