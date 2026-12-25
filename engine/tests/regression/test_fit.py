@@ -1356,6 +1356,15 @@ def test_the_exact_fit_is_made_only_for_powers_that_are_unsure_on_at_most_100_di
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
+def test_the_exact_fit_is_never_made_for_a_power_the_count_of_the_rows_rules_out(script, name, monkeypatch):
+    """The square on one dummy's two distinct rows, and both powers on three arms' three."""
+    calls = exact_fits(name, script, monkeypatch)
+    white_is_exact(name, cells([[0], [1]], successes(50, 20, 25)), script)
+    assert "neither adds" in answer(name, "reset", TIES["three arms, two alike"][0], script)[1]
+    assert calls == []
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
 def test_the_exact_fit_is_made_only_beside_at_most_25_terms_that_are_not_0_or_1(script, name, monkeypatch):
     """The digits of such terms are what it costs. A dummy of a real effect beside a category of exactly none, whose
     columns are 0/1 or 0/2, which is no dummy."""
