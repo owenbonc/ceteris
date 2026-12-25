@@ -1105,10 +1105,11 @@ def test_a_square_that_adds_a_millionth_of_the_fitted_values_is_never_read_as_ad
 
 
 @pytest.mark.parametrize("name", ["engine", "script"])
-@pytest.mark.parametrize("rows", [60, 400])
-def test_white_on_two_fitted_values_beside_eight_raw_years_has_one_degree_of_freedom(script, name, rows):
-    """The most that rounding could leave of the square is three ten-millionths of it, on any number of rows."""
-    design = dummy_beside_years(rows, 8, 0, wider=1 / 16, spread=1)
+@pytest.mark.parametrize(("rows", "spread"), [(60, 1), (400, 1), (400, 2.0**16)])
+def test_white_on_two_fitted_values_beside_eight_raw_years_has_one_degree_of_freedom(script, name, rows, spread):
+    """The most that rounding could leave of the square is three ten-millionths of it, on any number of rows, and it is
+    a share of the outcome's length: of fitted values a millionth of that length it leaves a million times as much."""
+    design = dummy_beside_years(rows, 8, 0, wider=1 / 16, spread=spread)
     adds, exact = Exact(design).white()
     found, why = answer(name, "white", design, script)
     assert found, why
@@ -1227,16 +1228,26 @@ def test_the_powers_of_two_fitted_values_on_100_000_rows_beside_four_raw_years_a
 def test_white_beside_years_in_the_20_000s_is_given_only_clear_of_the_square_of_the_rounding_taken_out(script, name):
     """Their cubic has 100 times the condition number of years in the 2,000s. Taking out a fit's rounding can leave
     the square of it, so a square that adds a millionth of the fitted values' length is left out as unsure. So is one
-    that adds 4 parts in a hundred billion: the square of the rounding is no part of what reads as adding nothing."""
+    that adds 4 parts in a hundred billion: the square of the rounding is no part of what reads as adding nothing. A
+    square under half of what White's test needs clear of the rounding is unsure too."""
     design = dummy_beside_years(400, 4, 3e-5, wider=1, first=20100)
     adds, exact = Exact(design).white()
     found, why = answer(name, "white", design, script)
     assert found, why
     assert (found["df"], adds) == ([2], 2) and found["statistic"] == pytest.approx(float(exact), rel=TOLERANCE)
-    for effect in (3e-7, 1e-11):
+    for effect in (6e-6, 3e-7, 1e-11):
         design = dummy_beside_years(400, 4, effect, wider=1, first=20100)
         assert Exact(design).white()[0] == 2
         assert answer(name, "white", design, script) == (None, UNSURE["white"])
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+def test_reset_beside_years_in_the_20_000s_is_unsure_of_a_cube_a_fifth_of_what_its_f_needs_clear_of_rounding(
+    script, name
+):
+    design = dummy_beside_years(400, 4, 3e-4, wider=1, first=20100)
+    assert Exact(design).reset()[0] == 2
+    assert answer(name, "reset", design, script) == (None, UNSURE["reset"])
 
 
 def noisy_years(start: float) -> Design:
