@@ -10,7 +10,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, wald_f
+from .wald import Ols, combined, no_f, no_se, ols, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -57,6 +57,10 @@ def listed_rows(positions: list[int]) -> str:
     """Rows by their positions in the original file, counted from 1 as the app does."""
     numbers = [f"{position + 1:,}" for position in positions]
     return f"row {numbers[0]}" if len(numbers) == 1 else f"rows {listed(numbers)}"
+
+
+def _perfect(fit: Ols) -> bool:
+    return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
@@ -108,7 +112,12 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    classical = ols(endog.to_numpy(), exog.to_numpy(), "classical", None)
+    y = endog.to_numpy()
+    first = ols(y, exog.to_numpy(), "classical", None)
+    # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
+    # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
+    plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+    classical = first if plain else settled(first, y)
     exact = classical.exact
     if exact.any():
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
@@ -120,7 +129,7 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "estimated from the other rows, so robust standard errors mean nothing there, as when a dummy is 1 for one "
             "row only. Combine the category with another, leave the term out, or filter the row out.",
         )
-    if classical.residuals @ classical.residuals <= EXACT_FIT * classical.length**2:
+    if _perfect(classical):
         raise EngineError(
             "bad-request",
             f"The regressors fit {outcome} exactly, with no residual left to estimate standard errors from, as when "
