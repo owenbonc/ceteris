@@ -553,6 +553,21 @@ describe('Robustness', () => {
     await rowsIn(4);
   });
 
+  test('two right-to-left names keep their order in the name of the Retry beside a row that couldn’t be added (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ'] });
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 5);
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    expect(await screen.findByRole('button', { name: 'Retry Without \u2068خبرة\u2069, \u2068عمر\u2069' })).toBeTruthy();
+  });
+
   const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
 
   test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {

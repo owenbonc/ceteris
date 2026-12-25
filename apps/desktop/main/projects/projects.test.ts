@@ -1421,7 +1421,7 @@ describe('closing and quitting', () => {
       if (target === log) throw Object.assign(new Error('i/o error'), { code: 'EIO' });
       return fs.readFile(target);
     }) as typeof readFile);
-    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(/couldn’t write returns\.ctrs: .*Save As/);
+    await expect(invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null })).rejects.toThrow(`Ceteris couldn’t write returns.ctrs: ${UNCHECKED} Your work is safe`);
     vi.mocked(readFile).mockReset();
     vi.mocked(readFile).mockImplementation(fs.readFile);
 

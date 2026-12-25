@@ -1775,6 +1775,19 @@ describe('Check', () => {
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Mark tenure as debatable' }).getAttribute('aria-pressed')).toBe('true');
   });
 
+  test('two right-to-left terms of one control keep their order where Bad controls names it (section 10)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]);
+    await store.actions.changeTerms(hash, () => [{ id: 'sq', name: 'مربع', kind: 'power', inputs: ['خبرة'], params: { power: 2 } }]);
+    await store.actions.estimate(threadId, model(['educ', 'خبرة', 'مربع']));
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Bad controls' }));
+    expect(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Is \u2068خبرة\u2069, \u2068مربع\u2069 a channel of educ?' })).toBeTruthy();
+  });
+
   test('criterion 24: MLR.2 suggests cluster-robust SEs by the grouping column the user names, and No grouping column takes it back', async () => {
     const threadId = await ready();
     show(threadId);

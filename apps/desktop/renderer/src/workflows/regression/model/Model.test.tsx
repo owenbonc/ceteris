@@ -628,6 +628,16 @@ describe('Model', () => {
     expect(offered).toEqual(['exper']);
   });
 
+  test('the tooltip of the run on screen keeps a rename’s right-to-left name beside its arrow in order (section 10)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await estimate();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]));
+    await add('خبرة');
+    await estimate();
+    expect(document.querySelector('.res-run')?.getAttribute('title')).toMatch(/^Run 2: .*\u2068خبرة\u2069/);
+  });
+
   test('a Clean change since the run on screen says so and offers Estimate; the old data reopens its run', async () => {
     const threadId = await ready();
     const setFilter = (enabled: boolean) =>

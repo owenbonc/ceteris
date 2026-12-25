@@ -1734,6 +1734,23 @@ describe('log first', () => {
     expect(session().warnings).toEqual([]);
   });
 
+  it('counts a lost row the app filled in under a lock only the log has, and no longer once it is unlocked (5.8, 5.11)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
+    main.writesFail(new Error('disk full'));
+    await store.actions.lock(threadId, a, []);
+    await store.actions.estimateAlternative(threadId, a, { ...spec(['educ']), se: 'HC2' }, true);
+    const row = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
+    await store.actions.promote(threadId, a, row, true);
+    main.writesFail(null);
+    await crashAndRestore();
+    expect(lockOf(threadId)).toBe(a);
+    expect(session().warnings).toEqual([expect.stringContaining('1 model estimated then is in its log but not in the project')]);
+    await store.actions.unlock(threadId);
+    await crashAndRestore();
+    expect(session().warnings).toEqual([]);
+  });
+
   /** Leaves the run fitted with its hidden columns unjudged, then releases one, so only its reveal asks for them, and gets no answer. */
   async function viewUnanswered(threadId: string, runId: string, kind: 'cancelled' | 'internal') {
     await crashAndRestore();
