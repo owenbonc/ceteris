@@ -294,12 +294,10 @@ def powers_of_fitted(
     of these columns adds something to beside, the fit's own basis when None: None when rounding leaves that unsure.
     That one adds nothing is said only by the rows, since a column that adds less than rounding shows can't be told
     from none: the fitted values take at most one value per distinct row of x, so once the basis has as many columns
-    as there are such rows less one, at most one more adds something, and with as many as the rows none does. A fit
-    that keeps more rounding than corrected leaves is judged again with it taken out, where that could change the
-    answer."""
+    as there are such rows less one, at most one more adds something, and with as many as the rows none does,
+    whatever rounding makes of them. A fit that keeps more rounding than corrected leaves is judged again with it taken
+    out, where that could change the answer."""
     powers, sure = clear_powers(fit, exponents, beside, enough)
-    if all(sure):
-        return powers, sure
     room = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum() - (fit.basis if beside is None else beside).shape[1]
     if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
         powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
