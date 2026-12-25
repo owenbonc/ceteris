@@ -18,7 +18,8 @@ import { Name, Said, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { KIND_NAMES, OP_SIGNS, afterLook, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
-import { useAsLoaded, usePipeline, useRequest, type Answer } from './requests';
+import { useAsLoaded, usePipeline, useRequest, type Answer, type Failure } from './requests';
+import { TryAgain } from './TryAgain';
 import { RowsGrid } from './RowsGrid';
 import { datasetLabel } from '../tree';
 import './datasets.css';
@@ -166,7 +167,7 @@ export function Clean({ dataset: hash }: { dataset: string }) {
 /** The dataset's last answer while the next one runs, so the health check doesn't blink at each pipeline change. */
 function useLatest<T>(dataset: string, answer: Answer<T>): Answer<T> {
   const last = useRef({ dataset, answer });
-  if (answer.data !== null || answer.error !== null || last.current.dataset !== dataset) last.current = { dataset, answer };
+  if (answer.data !== null || answer.error !== null || last.current.answer.error !== null || last.current.dataset !== dataset) last.current = { dataset, answer };
   return last.current.answer;
 }
 
@@ -180,12 +181,12 @@ function Health({
 }: {
   dataset: Dataset;
   findings: Finding[] | null;
-  error: string | null;
+  error: Failure | null;
   selected: string | undefined;
   onSelect: (finding: Finding) => void;
   onAdd: (block: CleanBlock) => void;
 }) {
-  if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error}</p></Card>;
+  if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error.message} <TryAgain failure={error} /></p></Card>;
   if (!found) {
     return (
       <Card className="ds-card cl-health" title="Data health" aria-busy="true">
@@ -329,7 +330,7 @@ function FindingRows({
       {frame.data ? (
         <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={finding.rows.length} positions={finding.rows} label={`Rows of ${plain(title)}`} />
       ) : (
-        frame.error && <p className="pad grid-error">{frame.error}</p>
+        frame.error && <p className="pad grid-error">{frame.error.message} <TryAgain failure={frame.error} /></p>
       )}
       {more > 0 && (
         <p className="pad small muted tn">
@@ -680,7 +681,7 @@ function Editor({
       {frame.data ? (
         <RowsGrid frame={frame.data.key} columns={frame.data.meta.columns.map((c) => c.name)} total={frame.data.meta.rows} label={made ? (changed ? 'Rows after the change' : `Rows after ${KIND_NAMES[draft.kind]}`) : block ? `Rows after ${KIND_NAMES[draft.kind]}` : 'Rows before the new block'} />
       ) : (
-        frame.error && <p className="pad grid-error">{frame.error}</p>
+        frame.error && <p className="pad grid-error">{frame.error.message} <TryAgain failure={frame.error} /></p>
       )}
     </Card>
   );
