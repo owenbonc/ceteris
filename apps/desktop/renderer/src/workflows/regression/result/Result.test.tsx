@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Result over the real store and bridge, the engine faked: rule 5 on the page (criterion 7), the expected sign beside
 // the result (criterion 5), the reading under rule 10, and hypothesis tests limited to the estimand.
+import type { HelperRequest } from '@ceteris/contracts';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -122,16 +123,20 @@ describe('Result', () => {
   test.each([
     ['a square built here and a cube loaded', ['educ2', 'educ3']],
     ['a loaded cube alone', ['educ3']],
-  ])('5.5: with %s of the variable of interest, the reading is its coefficient, where it is 0', async (_, powers) => {
+  ])('5.5: with %s of the variable of interest, the size, its verdict and its row are the effect at the averages, never the coefficient at 0', async (_, powers) => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
     const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: [...MAIN.regressors, ...powers] });
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
-      expect(page()).toContain('+0.432 lwage per one more educ at educ = 0 · p = 0.032');
+      expect(page()).toContain('−21.87% wage per one more educ, at the average educ (12.560) · not significant at 5% (p = 0.211)');
     });
-    expect(state.asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper)).not.toContainEqual(expect.objectContaining({ term: 'educ' }));
+    expect(state.asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper).filter((h) => (h as HelperRequest).term === 'educ')).toEqual([{ kind: 'average', term: 'educ' }]);
+    // The coefficient itself is positive and significant.
+    expect(screen.getByText(/^Expected/).textContent).toContain('Expected +, found −');
+    const row = within(screen.getByRole('group', { name: 'Estimate on educ' })).getAllByRole('row').at(-1);
+    expect([...(row?.children ?? [])].slice(0, 5).map((cell) => cell.textContent)).toEqual(['educ’s effect at the averages', '−0.247', '0.196', '−1.26', '0.211']);
   });
 
   test('a right-to-left name in the reading is isolated, so the numbers around it keep their order', async () => {
@@ -149,7 +154,7 @@ describe('Result', () => {
     expect(within(await screen.findByRole('dialog')).getByText('عمر', { selector: '.result-headline bdi' })).toBeTruthy();
   });
 
-  test('5.7: a variable named only for where the coefficient holds is isolated, and cut, like the model’s own', async () => {
+  test('5.7: a variable named only for the average the effect is read at is isolated, and cut, like the model’s own', async () => {
     const threadId = await ready(kit);
     const long = 'years_of_tenure_at_the_current_employer';
     await kit.store.actions.changeClean(hash, () => [
@@ -158,11 +163,12 @@ describe('Result', () => {
     ]);
     const product = (by: string) => ({ id: by, name: `educ_${by}`, kind: 'interaction' as const, inputs: ['educ', by] as [string, string], params: {} });
     await kit.store.actions.changeTerms(hash, () => [product(long), product('عمر')]);
+    state.averages = { [long]: 5.1, عمر: 17.02 };
     const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', `educ_${long}`, 'educ_عمر'] });
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
-      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at ${long} = 0 and عمر = 0`);
+      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average عمر (17.020)`);
     });
     const names = [...document.querySelectorAll('.result-headline bdi')].map((name) => name.textContent);
     expect(names).toHaveLength(2);

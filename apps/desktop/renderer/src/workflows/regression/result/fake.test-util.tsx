@@ -85,6 +85,8 @@ export const state = {
   logs: (): void => undefined,
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
   helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
+  /** The means the effect at the averages is read at. */
+  averages: { educ: 12.56 } as Record<string, number>,
   /** Whether the exact percentage change is beyond what a number holds. */
   percentTooLarge: false,
   /** A model the engine refuses to estimate. */
@@ -193,10 +195,17 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'helper':
+      if ((payload.helper as HelperRequest).kind === 'average')
+        return {
+          kind: 'average',
+          form: 'log-level',
+          at: state.averages,
+          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
+        };
       return {
         kind: 'logs',
         form: 'log-level',
-        effect: { estimate: 43.21, se: 0.74, ci: [31.23, 51.23] },
+        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], conclusion: { significant: true, borderline: false } },
         ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
     case 'diagnose': {
@@ -305,6 +314,7 @@ export async function setUp(): Promise<Kit> {
     looking: Promise.resolve(),
     logs: () => undefined,
     helping: () => Promise.resolve(),
+    averages: { educ: 12.56 },
     percentTooLarge: false,
     refuses: () => false,
     noSe: () => ({}),

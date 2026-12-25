@@ -173,7 +173,7 @@ export class Bridge {
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
     const hidden = await this.#hidden(context, session);
-    const terms = helperTerms(helper);
+    const terms = helperTerms(helper, context.run.spec.regressors);
     const recipes = context.recipesNow;
     const key = JSON.stringify([helper, recipes]);
     let result = held.helpers.get(key);

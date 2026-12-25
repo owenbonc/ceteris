@@ -522,6 +522,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               helpers={helpers}
               seType={shown.seType}
               binary={binary}
+              gap={shown.gap}
               level={levelName}
               onAt={(request, next) => {
                 attempt(

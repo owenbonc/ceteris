@@ -57,7 +57,7 @@ let noHc3: Partial<Record<string, string>> = {};
 // While true, educ's estimate is exactly 0 in every model.
 let zero = false;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
-let square: { turningPoint: object } | EngineFailure | null = null;
+let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
 const educsq = { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } };
 
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -118,7 +118,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       tested.push(payload.test);
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, 520], p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     case 'helper':
-      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, ci: [0.076, 0.105] }, ...square };
+      return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
       return { script: '# analysis\n' };
     default:
@@ -1000,6 +1000,30 @@ describe('Report', () => {
     });
     // Both runs' lists, each drawn at display and at full precision.
     expect(saved[0]?.content.match(/RESET adds nothing new here\./g)).toHaveLength(4);
+  });
+
+  test('beside a square the found sign, its row and the chance line follow the effect at the mean, not the coefficient at 0 (5.7, 5.10)', async () => {
+    const turningPoint = { estimate: 10, se: 1, ci: [8, 12] };
+    square = { turningPoint, marginal: { estimate: -0.0456, se: 0.0401, t: -1.137, p: 0.2561, ci: [-0.1244, 0.0332], conclusion: { significant: false, borderline: false } } };
+    const first = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
+    await store.actions.lock(first, await run(first, ['educ', 'educsq']), []);
+    for (const regressors of [['educ', 'educsq'], ['educ', 'exper']]) {
+      await store.actions.newEstimand('Does schooling raise wages again?', hash);
+      const threadId = project().threads.at(-1)?.id ?? '';
+      await store.actions.editEstimand(threadId, { ...asked, text: 'Does schooling raise wages again?' });
+      await store.actions.lock(threadId, await run(threadId, regressors, undefined, 'HC0'), []);
+    }
+    await report(first);
+    expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found negative');
+    const row = screen.getByRole('row', { name: /^educ’s effect at educ = 12\.560 \(its mean\)/ });
+    expect(within(row).getAllByRole('cell').map((c) => c.textContent)).toEqual(['−0.046', '0.040', '−1.14', '0.256', '−0.124', '0.033']);
+    // Only the model without the square has a significant reading.
+    expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 1 of 2 significant; about 0.1 expected by chance');
+    // The table that copies is still the model's own.
+    await userEvent.setup().click(within(screen.getByRole('heading', { name: 'Result' }).closest('[data-copy]') as HTMLElement).getByRole('button', { name: 'Copy table' }));
+    expect(JSON.stringify(copied)).toContain('constant');
   });
 
   test('a square with a coefficient of 0 leaves the report its marginal effect, with why there is no turning point (5.5)', async () => {

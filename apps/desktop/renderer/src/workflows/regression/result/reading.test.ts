@@ -1,7 +1,7 @@
 import type { HelperRequest, HelperView } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import type { ShownCoef } from '../shared';
-import { conclusionOf, foundSign, percentTooLarge, sizeOf } from './reading';
+import { conclusionOf, readsOf, whereOf, type ShownCoef } from '../shared';
+import { foundSign, percentTooLarge, significanceOf, sizeOf } from './reading';
 
 // p and the conclusion as the engine gives them together.
 const coef = (estimate: number, p: number, conclusion: Extract<ShownCoef, { conclusion: unknown }>['conclusion'], hc3p?: number): ShownCoef => ({
@@ -21,6 +21,9 @@ const coef = (estimate: number, p: number, conclusion: Extract<ShownCoef, { conc
 });
 const significant = { significant: true, borderline: false };
 const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
+// A combination of coefficients carries its own t, p and conclusion.
+const told = { ...ci, t: 9.9, p: 0.0001, conclusion: significant };
+const none: ReadonlySet<string> = new Set();
 const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
   sizeOf({
     coef: coef(estimate, 0.0001, significant),
@@ -29,8 +32,7 @@ const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate 
     outcome: 'lwage',
     level: 'wage',
     focusLevel: 'educ',
-    binary: false,
-    zero: [],
+    dummies: none,
   });
 
 describe('the reading on Result (5.7, rule 10)', () => {
@@ -72,7 +74,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
       state: 'shown',
       kind: 'logs',
       form: 'log-level',
-      effect: { estimate: 7.891, ...ci },
+      effect: { estimate: 7.891, ...told },
       exact: { estimate: 8.211, ...ci },
     };
     expect(size([{ request: logs, view }])).toBe('+8.21% wage per one more educ');
@@ -92,7 +94,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
           state: 'shown',
           kind: 'logs',
           form: 'log-level',
-          effect: { estimate: 7.9, ...ci },
+          effect: { estimate: 7.9, ...told },
         },
       },
       {
@@ -102,7 +104,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
           kind: 'quadratic',
           form: 'level',
           at: 12.56,
-          marginal: { estimate: 0.0521, ...ci },
+          marginal: { estimate: 0.0521, ...told },
           turningPoint: { estimate: 30, ...ci },
           sharePast: 0,
         },
@@ -113,7 +115,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
           state: 'shown',
           kind: 'logs',
           form: 'log-level',
-          effect: { estimate: 1, ...ci },
+          effect: { estimate: 1, ...told },
         },
       },
     ];
@@ -134,7 +136,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('an interaction with a 0/1 variable reads at 0 and at 1, both in the line; a continuous one at its mean', () => {
     const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
-    const view = (ats: number[]): HelperView => ({ state: 'shown', kind: 'interaction', form: 'level', effects: ats.map((at, i) => ({ at, estimate: 0.08 - 0.03 * i, ...ci })) });
+    const view = (ats: number[]): HelperView => ({ state: 'shown', kind: 'interaction', form: 'level', effects: ats.map((at, i) => ({ at, estimate: 0.08 - 0.03 * i, ...told })) });
     expect(size([{ request: interaction, view: view([0, 1]) }])).toBe('+0.080 lwage per one more educ at female = 0, +0.050 at female = 1');
     const atMean: HelperRequest = { kind: 'interaction', term: 'educ', by: 'exper', interaction: 'educ_exper' };
     expect(size([{ request: atMean, view: view([17.0175]) }])).toBe('+0.080 lwage per one more educ at exper = 17.018 (its mean)');
@@ -142,12 +144,12 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('a 0/1 variable of interest compares its two groups, other things equal, never one more of it (5.7)', () => {
     const female = (helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', focusLevel: 'female', binary: true, zero: [] });
+      sizeOf({ coef: { ...coef(-0.2967, 0.0001, significant), term: 'female' }, helpers, focus: 'female', outcome: 'lwage', level: 'wage', focusLevel: 'female', dummies: new Set(['female']) });
     expect(female([])).toBe('−0.297 lwage for female = 1 against female = 0, other things equal');
-    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...ci }, exact: { estimate: -25.67, ...ci } };
+    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -29.67, ...told }, exact: { estimate: -25.67, ...ci } };
     expect(female([{ request: { kind: 'logs', term: 'female' }, view: logs }])).toBe('−25.67% wage for female = 1 against female = 0, other things equal');
     const interaction: HelperRequest = { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ' };
-    const atMean: HelperView = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12.56, estimate: -0.31, ...ci }] };
+    const atMean: HelperView = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12.56, estimate: -0.31, ...told }] };
     expect(female([{ request: interaction, view: atMean }])).toBe('−0.310 lwage for female = 1 against female = 0 at educ = 12.560 (its mean)');
   });
 
@@ -160,47 +162,93 @@ describe('the reading on Result (5.7, rule 10)', () => {
         outcome: 'lwage',
         level: 'wage',
         focusLevel: 'female_married',
-        binary: true,
+        dummies: new Set(['female_married']),
         gap: { term: 'female_married', of: 'married', at: 'female' },
-        zero: [],
       });
     expect(fm(-0.3006)).toBe('The gap between married = 1 and married = 0 is 0.301 lwage lower at female = 1 than at female = 0, other things equal');
     expect(fm(0.1234)).toBe('The gap between married = 1 and married = 0 is 0.123 lwage higher at female = 1 than at female = 0, other things equal');
     expect(fm(0)).toBe('The gap between married = 1 and married = 0 is no different at female = 1 than at female = 0, other things equal');
     // In a further interaction the extra gap changes with the third variable, so it reads at its value.
     const request: HelperRequest = { kind: 'interaction', term: 'female_married', by: 'educ', interaction: 'fm_educ' };
-    const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...ci }] };
+    const view: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [{ at: 12.5627, estimate: -0.2512, ...told }] };
     expect(fm(-0.9, [{ request, view }])).toBe('The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0 at educ = 12.563 (its mean)');
   });
 
-  test('with more than one term built from the variable of interest, the size is its coefficient, where the rest are 0', () => {
-    const read = (focus: string, binary: boolean, zero: string[], gap?: Parameters<typeof sizeOf>[0]['gap']) =>
-      sizeOf({ coef: { ...coef(0.083, 0.0001, significant), term: focus }, helpers: [], focus, outcome: 'lwage', level: 'wage', focusLevel: focus, binary, gap, zero });
-    expect(read('educ', false, ['exper', 'female'])).toBe('+0.083 lwage per one more educ at exper = 0 and female = 0');
-    expect(read('female', true, ['educ', 'exper'])).toBe('+0.083 lwage for female = 1 against female = 0 at educ = 0 and exper = 0');
-    expect(read('fm', true, ['educ', 'exper'], { term: 'fm', of: 'married', at: 'female' })).toBe(
-      'The gap between married = 1 and married = 0 is 0.083 lwage higher at female = 1 than at female = 0, at educ = 0 and exper = 0, other things equal',
+  test('with more than one term built from the variable of interest, the size is its effect at the averages, each mean named as Check names it', () => {
+    const read = (focus: string, dummies: string[], view: Extract<HelperView, { state: 'shown'; kind: 'average' }>, gap?: Parameters<typeof sizeOf>[0]['gap']) =>
+      sizeOf({ coef: { ...coef(0.9, 0.9, significant), term: focus }, helpers: [{ request: { kind: 'average', term: focus }, view }], focus, outcome: 'lwage', level: 'wage', focusLevel: focus, dummies: new Set(dummies), gap });
+    const at = { exper: 17.0171, female: 0.479 };
+    const average = { state: 'shown', kind: 'average', form: 'log-level', at, effect: { estimate: 0.083, ...told, exact: { estimate: 8.654, ...ci } } } as const;
+    expect(read('educ', ['female'], average)).toBe('+8.65% wage per one more educ, at the average exper (17.017) and the share of female (0.479)');
+    expect(read('educ', ['female'], { ...average, form: 'level', effect: { estimate: -3.374, ...told } })).toBe('−3.374 lwage per one more educ, at the average exper (17.017) and the share of female (0.479)');
+    expect(read('fm', ['fm'], { ...average, at: { educ: 12.5627 }, effect: { estimate: -0.2512, ...told } }, { term: 'fm', of: 'married', at: 'female' })).toBe(
+      'The gap between married = 1 and married = 0 is 0.251 lwage lower at female = 1 than at female = 0, at the average educ (12.563), other things equal',
     );
+  });
+
+  describe('the verdict is of the size it stands beside, never of the coefficient at 0 (5.7)', () => {
+    // educ's own coefficient, its effect at 0, is positive and significant throughout.
+    const own = coef(0.9, 0.0001, significant);
+    const not = { significant: false, borderline: false };
+    const square: HelperRequest = { kind: 'quadratic', term: 'educ', square: 'educsq' };
+    const byFemale: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
+    const quadratic = (marginal: object): HelperView => ({ state: 'shown', kind: 'quadratic', form: 'level', at: 12.56, marginal, turningPoint: { estimate: 30, ...ci }, sharePast: 0 }) as HelperView;
+    const both = (first: object, second: object): HelperView => ({ state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 0, ...first }, { at: 1, ...second }] }) as HelperView;
+    const reads = (request: HelperRequest, view: HelperView) => readsOf(own, [{ request, view }], 'educ', none);
+
+    test('at a mean: its p, its sign and its row, not the coefficient’s', () => {
+      const found = reads(square, quadratic({ estimate: -0.02, ...ci, t: -1.2, p: 0.2134, conclusion: not }));
+      expect(significanceOf(found)).toBe('not significant at 5% (p = 0.213)');
+      expect(foundSign(found)).toBe('−');
+      expect(found.map(({ label }) => label)).toEqual(['educ’s effect at educ = 12.560 (its mean)']);
+      const typed = reads({ ...square, at: 20 }, { ...quadratic({ estimate: -0.02, ...told }), at: 20 } as HelperView);
+      expect(typed.map(({ label }) => label)).toEqual(['educ’s effect at educ = 20']);
+      expect(significanceOf(typed)).toBe('p < 0.001');
+    });
+
+    test('at 0 and at 1: each effect’s own verdict and sign, said once where they agree', () => {
+      const found = reads(byFemale, both({ estimate: 0.08, ...told }, { estimate: -0.01, ...ci, t: -1, p: 0.21, conclusion: not }));
+      expect(significanceOf(found)).toBe('p < 0.001 at female = 0, not significant at 5% (p = 0.210) at female = 1');
+      expect(foundSign(found)).toBe('+ at female = 0, − at female = 1');
+      const same = reads(byFemale, both({ estimate: 0.08, ...told }, { estimate: 0.05, ...told }));
+      expect(significanceOf(same)).toBe('p < 0.001');
+      expect(foundSign(same)).toBe('+');
+    });
+
+    test('borderline and an SE that can’t be given are the effect’s own, and are named by where it is read', () => {
+      const hc3 = { se: 1, t: 1.9, p: 0.06, ci: [-1, 2] as [number, number] };
+      const found = reads(byFemale, both({ estimate: 0.08, ...told, p: 0.04, conclusion: { significant: false, borderline: true }, hc3 }, { estimate: 0.05, unavailable: 'No SE here.', hc3 }));
+      expect(significanceOf(found)).toBe('borderline at female = 0, the data can’t test it at female = 1');
+      expect(whereOf(found, ({ effect }) => 'conclusion' in effect && effect.conclusion.borderline)).toBe(' at female = 0');
+      expect(whereOf(found, () => true)).toBe('');
+      expect(conclusionOf(found[1]?.effect ?? own)).toMatchObject({ unavailable: 'No SE here.' });
+    });
+
+    test('a withheld helper, one of another variable and a plain log reading leave the coefficient’s own row', () => {
+      expect(reads(square, { state: 'withheld', kind: 'quadratic', terms: ['educ'] })).toEqual([{ effect: own, where: '', label: 'educ' }]);
+      expect(reads({ ...square, term: 'exper' }, quadratic({ estimate: 1, ...told }))[0]?.effect).toBe(own);
+      expect(reads({ kind: 'logs', term: 'educ' }, { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 7.9, ...told } })[0]?.effect).toBe(own);
+    });
   });
 
   test('an estimate of exactly 0 reads with no sign before it, and is found zero', () => {
     expect(size([], 0)).toBe('0.000 lwage per one more educ');
-    expect(foundSign(0)).toBe('zero');
+    expect(foundSign(readsOf(coef(0, 0.9, { significant: false, borderline: false }), [], 'educ', none))).toBe('zero');
   });
 
   test('with a logged outcome a square or an interaction reads the engine’s exact percentage change, never log points (C12)', () => {
     const interaction: HelperRequest = { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] };
     const effects = [
-      { at: 0, estimate: 0.09027, ...ci, exact: { estimate: 9.448, ...ci } },
-      { at: 1, estimate: 0.08303, ...ci, exact: { estimate: 8.658, ...ci } },
+      { at: 0, estimate: 0.09027, ...told, exact: { estimate: 9.448, ...ci } },
+      { at: 1, estimate: 0.08303, ...told, exact: { estimate: 8.658, ...ci } },
     ];
     const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects };
     expect(size([{ request: interaction, view: byFemale }])).toBe('+9.45% wage per one more educ at female = 0, +8.66% at female = 1');
     const quadratic: HelperRequest = { kind: 'quadratic', term: 'educ', square: 'educsq' };
-    const marginal = { estimate: 0.1004, ...ci, exact: { estimate: 10.56, ...ci } };
+    const marginal = { estimate: 0.1004, ...told, exact: { estimate: 10.56, ...ci } };
     const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'log-level', at: 12.5627, marginal, turningPoint: { estimate: 30, ...ci }, sharePast: 0 };
     expect(size([{ request: quadratic, view: square }])).toBe('+10.56% wage per one more educ at educ = 12.563 (its mean)');
-    const elasticity: HelperView = { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 17.18, estimate: 0.2544, ...ci }] };
+    const elasticity: HelperView = { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 17.18, estimate: 0.2544, ...told }] };
     const byRoe: HelperRequest = { kind: 'interaction', term: 'educ', by: 'roe', interaction: 'educ_roe' };
     expect(size([{ request: byRoe, view: elasticity }])).toBe('+0.25% wage per 1% more educ at roe = 17.180 (its mean)');
   });
@@ -208,16 +256,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
   test('with a logged outcome and no exact percentage from the engine, the reading is in log points of the outcome, as the detectable effect is (5.7)', () => {
     // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
     const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
-      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', binary: false, zero: [] });
-    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, ci: [-10369876.034334552, 5897516.806649717] } };
+      sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', dummies: none });
+    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, t: -0.54, p: 0.59, ci: [-10369876.034334552, 5897516.806649717], conclusion: { significant: false, borderline: false } } };
     expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
-    const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, ci: [-106156.55324985788, 56849.29355481068] as [number, number] };
+    const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, t: -0.59, p: 0.55, ci: [-106156.55324985788, 56849.29355481068] as [number, number], conclusion: { significant: false, borderline: false } };
     const byZ: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [atZero] };
     expect(rate(-1, [{ request: { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [0] }, view: byZ }])).toBe(
       '−24,653.630 lwage per one more rate at z = 0',
     );
     // Where one value's exact change fits a number and another's doesn't, each names its own unit.
-    const mixed: HelperView = { ...byZ, effects: [{ at: 1, estimate: 0.05, se: 0.01, ci: [0.03, 0.07], exact: { estimate: 5.13, se: 1, ci: [3, 7] } }, atZero] };
+    const mixed: HelperView = { ...byZ, effects: [{ at: 1, estimate: 0.05, ...told, exact: { estimate: 5.13, se: 1, ci: [3, 7] } }, atZero] };
     expect(rate(-1, [{ request: { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [1, 0] }, view: mixed }])).toBe(
       '+5.13% wage per one more rate at z = 1, −24,653.630 lwage at z = 0',
     );
@@ -226,7 +274,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
       kind: 'quadratic',
       form: 'log-level',
       at: 3.0167093872762993e-6,
-      marginal: { estimate: -23447.399424724295, se: 41213.45882007798, ci: [-104471.93056528541, 57577.13171583682] },
+      marginal: { estimate: -23447.399424724295, se: 41213.45882007798, t: -0.57, p: 0.57, ci: [-104471.93056528541, 57577.13171583682], conclusion: { significant: false, borderline: false } },
       turningPoint: { estimate: 2.541517087413255e-6, se: 1.2144261462545903e-6, ci: [1.539885488674944e-7, 4.929045625959016e-6] },
       sharePast: 0.6125,
     };
@@ -234,16 +282,16 @@ describe('the reading on Result (5.7, rule 10)', () => {
   });
 
   test('P2.1: the engine’s flag, not a missing percentage, says it was too large for a number', () => {
-    const one = { estimate: 5, ...ci };
+    const one = { estimate: 5, ...told };
     const tooLarge = (request: HelperRequest, view: HelperView) => percentTooLarge([{ request, view }], 'rate');
     const logs: HelperRequest = { kind: 'logs', term: 'rate' };
     expect(tooLarge(logs, { state: 'shown', kind: 'logs', form: 'log-level', effect: one, percentTooLarge: true })).toBe(true);
     expect(tooLarge(logs, { state: 'shown', kind: 'logs', form: 'log-log', effect: one })).toBe(false);
     const byZ: HelperRequest = { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [0, 1] };
-    const effects = [{ at: 0, ...one, exact: one }, { at: 1, ...one, percentTooLarge: true as const }];
+    const effects = [{ at: 0, ...one, exact: { estimate: 5, ...ci } }, { at: 1, ...one, percentTooLarge: true as const }];
     expect(tooLarge(byZ, { state: 'shown', kind: 'interaction', form: 'log-level', effects })).toBe(true);
     const squared: HelperRequest = { kind: 'quadratic', term: 'rate', square: 'ratesq' };
-    const square = { state: 'shown', kind: 'quadratic', at: 1, turningPoint: one, sharePast: 0.5 } as const;
+    const square = { state: 'shown', kind: 'quadratic', at: 1, turningPoint: { estimate: 5, ...ci }, sharePast: 0.5 } as const;
     expect(tooLarge(squared, { ...square, form: 'log-level', marginal: { ...one, percentTooLarge: true } })).toBe(true);
     expect(tooLarge(squared, { ...square, form: 'level', marginal: one })).toBe(false);
     expect(tooLarge({ kind: 'logs', term: 'z' }, { state: 'shown', kind: 'logs', form: 'log-level', effect: one, percentTooLarge: true })).toBe(false);
@@ -251,11 +299,11 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
   test('with only the variable of interest logged a square or an interaction reads per 1% more of its level, as Check does (5.5)', () => {
     const lexper = (request: HelperRequest, view: HelperView) =>
-      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', binary: false, zero: [] });
-    const marginal = { estimate: 0.01008, ...ci };
+      sizeOf({ coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' }, helpers: [{ request, view }], focus: 'lexper', outcome: 'wage', level: 'wage', focusLevel: 'exper', dummies: none });
+    const marginal = { estimate: 0.01008, ...told };
     const square: HelperView = { state: 'shown', kind: 'quadratic', form: 'level-log', at: 2.6, marginal, turningPoint: { estimate: 3, ...ci }, sharePast: 0 };
     expect(lexper({ kind: 'quadratic', term: 'lexper', square: 'lexpersq' }, square)).toBe('+0.010 wage per 1% more exper at lexper = 2.600 (its mean)');
-    const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }, { at: 1, estimate: 0.004, ...ci }] };
+    const byFemale: HelperView = { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...told }, { at: 1, estimate: 0.004, ...told }] };
     const interaction: HelperRequest = { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0, 1] };
     expect(lexper(interaction, byFemale)).toBe('+0.012 wage per 1% more exper at female = 0, +0.004 at female = 1');
   });
@@ -264,13 +312,12 @@ describe('the reading on Result (5.7, rule 10)', () => {
     const read = (form: 'level-log' | 'log-log', focusLevel: string) =>
       sizeOf({
         coef: { ...coef(1.2, 0.0001, significant), term: 'lexper' },
-        helpers: [{ request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form, effect: { estimate: 0.012, ...ci } } }],
+        helpers: [{ request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form, effect: { estimate: 0.012, ...told } } }],
         focus: 'lexper',
         outcome: form === 'log-log' ? 'lwage' : 'wage',
         level: 'wage',
         focusLevel,
-        binary: false,
-        zero: [],
+        dummies: none,
       });
     expect(read('level-log', 'exper')).toBe('+0.012 wage per 1% more exper');
     expect(read('log-log', 'exper')).toBe('+0.01% wage per 1% more exper');

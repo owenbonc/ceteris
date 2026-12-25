@@ -12,12 +12,12 @@ import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, type CardId } from '../../workflows/regression/check';
-import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { rowInputs, stillAsked } from '../../workflows/regression/robustness/alternatives';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
-import type { EstimandData, ReportData, RunData } from './load';
+import { readsIn, type EstimandData, type ReportData, type RunData } from './load';
 
 export function Context({ data }: { data: ReportData }) {
   const { project, log } = data;
@@ -129,6 +129,8 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
   if (!locked) return null;
   const focus = focusName(data.project, thread, locked.run);
   const coef = locked.view.coefs.find((c) => c.term === focus);
+  const reads = coef?.state === 'shown' ? readsIn(coef, estimand) : [];
+  const names = namesOf(data.project);
   const expected = thread.estimand.expected;
   return (
     <section className="rep-sec" data-copy>
@@ -136,14 +138,19 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Result</h3>
         <CopyTableButton />
       </div>
-      {coef?.state === 'shown' && expected && (
+      {reads.length > 0 && expected && (
         <p className="small">
-          Expected {SIGNS[expected.sign]}, found {coef.estimate > 0 ? 'positive' : coef.estimate < 0 ? 'negative' : 'zero'}
+          Expected {SIGNS[expected.sign]}, found <Sentence text={saidOf(reads, ({ effect: { estimate } }) => (estimate > 0 ? 'positive' : estimate < 0 ? 'negative' : 'zero'))} names={names} />
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
+      {reads.some(({ where }) => where !== '') && (
+        <div className="rep-table">
+          <CoefTable run={locked.view} focus={focus} only={reads} precision={precision} />
+        </div>
+      )}
       {refused.map(({ term, why }, i) => (
         <p key={i} className="small muted">
           Couldn’t give a reading of {term}: {why}

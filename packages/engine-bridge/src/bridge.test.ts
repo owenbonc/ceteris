@@ -124,6 +124,8 @@ const coef = (term: string, i: number): Coef => {
     conclusion: { significant: true, borderline: false },
   };
 };
+/** A combination of coefficients as the engine answers it: even its SE is hidden before the look, with its own t, p and conclusion. */
+const combination = () => ({ estimate: secret(), se: secret(), t: secret(), p: secret(), ci: [secret(), secret()] as [number, number], conclusion: { significant: true, borderline: false } });
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
   test,
   statistic: secret(),
@@ -188,17 +190,18 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
       helperRecipes.push(payload.recipes);
       const refusal = refuse(payload);
       if (refusal) throw new EngineError(refusal);
-      if (payload.helper.kind === 'gap') return { kind: 'gap', of: 'female', at: 'educ', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] } };
-      if (payload.helper.kind === 'logs') return { kind: 'logs', form: 'log-level', effect: { estimate: secret(), se: 0.5, ci: [secret(), secret()] }, percentTooLarge: true };
+      if (payload.helper.kind === 'gap') return { kind: 'gap', of: 'female', at: 'educ', effect: combination() };
+      if (payload.helper.kind === 'logs') return { kind: 'logs', form: 'log-level', effect: combination(), percentTooLarge: true };
+      if (payload.helper.kind === 'average') return { kind: 'average', form: 'level', at: { exper: 17.02 }, effect: combination() };
       if (payload.helper.kind === 'interaction') {
-        const effect = (at: number) => ({ at, estimate: secret(), se: 0.5, ci: [secret(), secret()] as [number, number], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] as [number, number] } });
+        const effect = (at: number) => ({ at, ...combination(), exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] as [number, number] } });
         return { kind: 'interaction', form: 'log-level', effects: [effect(0), effect(1)] };
       }
       return {
         kind: 'quadratic',
         form: 'log-level',
         at: 12.56,
-        marginal: { estimate: secret(), se: 0.5, ci: [secret(), secret()], exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] } },
+        marginal: { ...combination(), exact: { estimate: secret(), se: secret(), ci: [secret(), secret()] } },
         turningPoint: { estimate: secret(), se: 0.6, ci: [secret(), secret()] },
         sharePast: 0.25,
       };
@@ -281,6 +284,7 @@ describe('the bridge before a run is revealed', () => {
       }),
       await bridge.helper(project, 'A', { kind: 'quadratic', term: 'educ', square: 'educsq' }),
       await bridge.helper(project, 'A', { kind: 'interaction', term: 'educ', by: 'female', interaction: 'educ_female', at: [0, 1] }),
+      await bridge.helper(project, 'A', { kind: 'average', term: 'educ' }),
     ];
     expect(views.flatMap(leaks)).toEqual([]);
   });
@@ -304,6 +308,19 @@ describe('the bridge before a run is revealed', () => {
     expect(await bridge.test(project, 'A', joint(['expersq', 'educ_female']))).toEqual({ state: 'withheld', test: 'joint', terms: ['expersq', 'educ_female'] });
     expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'leduc' })).state).toBe('withheld');
+  });
+
+  it('withholds the effect at the averages with its SE, t, p and conclusion, a control’s too where a hidden term is in the model, and gives them at the look', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    for (const term of ['educ', 'exper']) {
+      const view = await bridge.helper(project, 'A', { kind: 'average', term });
+      expect(view).toEqual({ state: 'withheld', kind: 'average', terms: [...builtFromEduc, ...others].filter((t) => project.runs[0]?.spec.regressors.includes(t)) });
+    }
+    await bridge.reveal('A', logged);
+    const view = await bridge.helper(project, 'A', { kind: 'average', term: 'educ' });
+    expect(view).toMatchObject({ state: 'shown', effect: { conclusion: { significant: true } } });
+    expect(leaks(view)).toHaveLength(6);
   });
 
   it('says before the look that the focus reads as an extra gap, and withholds the gap itself (P2.1)', async () => {
