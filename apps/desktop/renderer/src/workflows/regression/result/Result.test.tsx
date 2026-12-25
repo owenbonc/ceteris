@@ -145,7 +145,7 @@ describe('Result', () => {
       expect(document.querySelector('.result-headline')?.textContent).toContain('per one more عمر · p = 0.032');
     });
     expect(document.querySelector('.result-headline bdi')?.textContent).toBe('عمر');
-    await userEvent.setup().click(screen.getAllByRole('button', { name: 'Expand' })[0] as HTMLElement);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Result' }));
     expect(within(await screen.findByRole('dialog')).getByText('عمر', { selector: '.result-headline bdi' })).toBeTruthy();
   });
 
