@@ -37,12 +37,12 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
-      # Only here: a job that never runs uv would save an empty cache under the same key.
-      - if: contains(matrix.parts, 'engine')
-        uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: 0.13.7
           enable-cache: true
+          # The jobs share one key, and one that never runs uv would save it empty.
+          save-cache: ${{ contains(matrix.parts, 'engine') }}
           cache-dependency-glob: engine/uv.lock
       # Pyodide's wheels, fetched by the build and checked against pyodide-lock.json.
       - uses: actions/cache@v6.1.0
