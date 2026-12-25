@@ -47,7 +47,6 @@ export const answerFor = ({ endogenous }: IvModel, { ref }: Named) => (a: Instru
 export const answersFor = (cards: CardState[], model: IvModel): InstrumentAnswer[] =>
   model.instruments.map((i) => instrumentAnswers(cards).find(answerFor(model, i)) ?? { instrument: i.ref, endogenous: model.endogenous.ref, reasoned: false });
 
-/** The card's two questions of each instrument, by the answer each is kept as. */
 export const INSTRUMENT_QUESTIONS = {
   only: (instrument: string, outcome: string, endogenous: string) => `Does ${instrument} affect ${outcome} only through ${endogenous}?`,
   unrelated: (instrument: string) => `Is ${instrument} unrelated to what the model leaves out, such as ability?`,

@@ -363,6 +363,20 @@ describe('Robustness', () => {
     expect(unadded()).toEqual([]);
   });
 
+  test('a refused row’s line goes once the same model is added from History', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: HC2/)).toBeTruthy();
+    state.refuses = () => false;
+    await act(async () => {
+      const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2' }));
+      await kit.store.actions.promote(threadId, main, run.id);
+    });
+    await rowsIn(5);
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
   test('a refused row’s line goes when the choice that asked for it does (5.8)', async () => {
     state.refuses = (spec) => spec.se === 'cluster';
     const { threadId } = await locked();

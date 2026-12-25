@@ -120,7 +120,6 @@
 .rep-list li > p {
   max-width: 75ch;
 }
-/* The user's words as they wrote them. */
 .rep-why {
   white-space: pre-wrap;
 }

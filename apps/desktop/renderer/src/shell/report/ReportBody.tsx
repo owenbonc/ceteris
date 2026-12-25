@@ -4,7 +4,7 @@
 // and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
 // looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, ModelSpec } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sameSpec, sampleChanges, unitOf, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -13,7 +13,7 @@ import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
-import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillAsked } from '../../workflows/regression/robustness/alternatives';
+import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
 import { Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorLabel, formats, judgingHc3, namesOf, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
@@ -261,9 +261,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const inputs = dataset && { ...rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null), panel: estimand.panel.answer };
   const standsOn = dataset && panelOf(frameOf(data.project, dataset, locked.run), locked.run.spec);
   const cannotExist = inputs?.panel && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
-  const refused = inputs
-    ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
-    : [];
+  const refused = inputs ? stillRefused(inputs, refusedRows(data.log, thread.id, locked.run.id), rows.map((row) => row.run.spec)) : [];
   const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged) : null;
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
@@ -365,7 +363,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
       )}
       {estimand.panel.unread !== undefined && (
         <p className="small">
-          {panelUnread} {estimand.panel.unread}
+          {panelUnread} <Sentence text={estimand.panel.unread} names={names} />
         </p>
       )}
       {cannotExist.map((line) => (
@@ -375,7 +373,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
       ))}
       {refused.map(({ spec, reason }, i) => (
         <p key={i} className="small">
-          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: {reason}
+          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: <Sentence text={reason} names={names} />
         </p>
       ))}
     </section>

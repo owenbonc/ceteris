@@ -60,6 +60,7 @@ let noSe: Partial<Record<string, string>> = {};
 let noHc3: Partial<Record<string, string>> = {};
 // What a 2SLS model's first stage holds in place of its usual answer.
 let first: object = {};
+let reduced: object = {};
 // The regressors that never change within a unit, which fixed effects can't hold.
 let neverChange: string[] = [];
 // While true, educ's estimate is exactly 0 in every model.
@@ -115,8 +116,8 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
           coefs: ['const', ...spec.regressors.filter((r) => r !== endogenous), ...instruments].map((term, i) => ({ term, estimate: estimate + i / 1000, se: 0.0361, classicalSe: 0.0352, t: 7.42, p: 0.0002, ci: [0.1971, 0.3391], ownSignificant: true, conclusion: { significant: true, borderline: false } })),
           f: { stat: 49.5312, p: 0.00001, df: [instruments.length, 520], classical: { statistic: 55.4, df: [instruments.length, 520], p: 0.00001 } },
         });
-        const reduced = on(0.7171);
-        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.207643, weak: false, ...first }, reducedForm: { ...reduced, f: { ...reduced.f, stat: 81.8123, p: 0.0777 } } };
+        const second = on(0.7171);
+        return { estimator: kind, n: 526 - k, df: 520, rowsLost: {}, coefs, binary: [], f: { stat: 65.43, p: 0.00001, df: [k, 520], robust: true }, seType: spec.se, mde: { value: 0.0207, se: 0.0074, unit: 'level' }, firstStage: { ...on(0.2681), partialR2: 0.207643, weak: false, ...first }, reducedForm: { ...second, f: { ...second.f, stat: 81.8123, p: 0.0777 }, ...reduced } };
       }
       return {
         estimator: kind,
@@ -234,6 +235,7 @@ beforeEach(async () => {
   noSe = {};
   noHc3 = {};
   first = {};
+  reduced = {};
   neverChange = [];
   zero = false;
   square = null;
@@ -296,7 +298,6 @@ function History({ threadId, current = null, reopened = false }: { threadId: str
   return wrap(threadId, <views.History threadId={threadId} current={current} reopened={reopened} compared={null} onCompare={() => undefined} onStart={() => undefined} />);
 }
 
-/** The open project as the menus read it. */
 function session() {
   let open = null as ReturnType<typeof store.useSession>;
   function Read() {
@@ -894,6 +895,7 @@ describe('Report', () => {
       await exportAs('report', session(), threadId);
       for (const held of [onScreen, saved.at(-1)?.content ?? '']) {
         expect(held).toContain('Run 2');
+        expect(held).not.toMatch(/first stage ·|reasoning for the instruments/i);
         for (const secret of ['81.81', '0.0777', '0.717', '0.719']) expect(held).not.toContain(secret);
         expect(held).not.toMatch(/reduced form/i);
       }
@@ -974,6 +976,33 @@ describe('Report', () => {
       expect(within(stage).getByText('Too few clusters for this F.')).toBeTruthy();
       expect(stage.querySelectorAll('table')).toHaveLength(1);
       expect(stage.textContent).not.toMatch(/F\(|Weak instruments/);
+    });
+
+    test('a reduced form without an F says so in its heading and gives the reason under its table', async () => {
+      reduced = { f: { kind: 'too-few-clusters', unavailable: 'Too few clusters for this F.' } };
+      await report(await lockedOn(['south']));
+      expect(section(/^Reduced form · F can’t be given$/).textContent).toContain('Too few clusters for this F.');
+    });
+
+    test('the answers follow a Rename made after the lock, and its undoing, under the names the run was estimated with', async () => {
+      const threadId = await lockedOn(['south']);
+      await store.actions.setCard(threadId, () => ({
+        card: 'iv4',
+        status: 'cant-test',
+        answers: { instruments: [{ instrument: { column: 'south' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes' }] },
+      }));
+      await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region' } }]);
+      const rename = await store.actions.estimate(threadId, twoStage(['region']));
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does south affect lwage only through educ? Yes');
+      cleanup();
+      await store.actions.unlock(threadId);
+      await store.actions.lock(threadId, rename.run.id, []);
+      await report(threadId);
+      cleanup();
+      await store.actions.changeClean(hash, () => []);
+      await report(threadId);
+      expect(section(/^Reasoning for the instruments/).textContent).toContain('Does region affect lwage only through educ? Yes');
     });
 
     test('a weak first stage opens with 2SLS.3’s warning', async () => {
@@ -1064,10 +1093,10 @@ describe('Report', () => {
       const { run: iv } = await store.actions.estimate(threadId, twoStage(['married']));
       await store.actions.lock(threadId, iv.id, []);
       await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'منطقة' } }));
-      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
+      await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, 'منطقة has 2 clusters.');
       await report(threadId);
-      expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: 2 clusters.']);
-      expect([...screen.getByText(/^Couldn’t add/).querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة']);
+      expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: منطقة has 2 clusters.']);
+      expect([...screen.getByText(/^Couldn’t add/).querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['منطقة', 'منطقة']);
     });
 
     const onPanel = async () => {

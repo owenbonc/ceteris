@@ -1,10 +1,10 @@
 // Instrumental variables on MROZ (P2.3), through the UI alone: naming the instruments by pointer and keyboard, the engine's
 // refusal, the first stage before the lock and the reduced form only after it, Check's cards, and the reading.
 import { expect, test, type Page } from '@playwright/test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample, pickVariable, type Launched } from './support';
+import { launch, openSample, pickVariable, saveTo, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 let dir: string;
@@ -173,8 +173,8 @@ test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => 
 });
 
 /** The first stage's and the reduced form's tables as drawn, by cell. */
-const stages = (inside: string) =>
-  page.evaluate<string[][][]>(`[...document.querySelectorAll('${inside} :is(.stage-table, .stage-strength) table')].map((table) => [...table.rows].map((row) => [...row.cells].map((cell) => cell.textContent)))`);
+const stages = (inside: string, root = 'document') =>
+  page.evaluate<string[][][]>(`[...${root}.querySelectorAll('${inside} :is(.stage-table, .stage-strength) table')].map((table) => [...table.rows].map((row) => [...row.cells].map((cell) => cell.textContent)))`);
 let onResult: string[][][] = [];
 
 test('the lock names the open cards, and Result shows the first stage and the reduced form under the table', async () => {
@@ -224,4 +224,24 @@ test('Robustness has the classical SEs and OLS beside 2SLS, and the report names
   await shoot('5-report-stages');
   await section(/^Robustness$/).scrollIntoViewIfNeeded();
   await shoot('5-report-reasons');
+
+  const file = path.join(dir, 'report.html');
+  await saveTo(app.ceteris, file);
+  await press('Export HTML');
+  await press('Save the file');
+  await expect(page.getByText(/^Saved to .*report\.html/)).toBeVisible();
+  expect(await stages('main.display', `new DOMParser().parseFromString(${JSON.stringify(await readFile(file, 'utf8'))}, 'text/html')`)).toEqual(onResult);
+
+  // Reopened from its file by an app that never filled Robustness in, the report still names the refused row.
+  const project = path.join(dir, 'mroz.ctrs');
+  await saveTo(app.ceteris, project);
+  await app.ceteris.evaluate(({ Menu }) => {
+    const items = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items;
+    (items?.find((m) => m.label.startsWith('Save As'))?.click as () => void)();
+  });
+  await expect.poll(() => readFile(project).then((bytes) => bytes.length, () => 0), { timeout: 60_000 }).toBeGreaterThan(0);
+  await app.ceteris.close();
+  app = await launch(path.join(dir, 'fresh'), {}, [project]);
+  page = app.page;
+  await expect(section(/^Robustness$/)).toContainText(why, { timeout: 120_000 });
 });

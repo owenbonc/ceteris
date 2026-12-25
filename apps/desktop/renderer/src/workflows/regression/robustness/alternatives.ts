@@ -5,7 +5,7 @@
 // choice, without each control marked debatable in the Bad controls card.
 import type { Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { builtFrom, datasetColumns, frameOf, panelOf, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import { debatableControls, groupingColumn } from '../check/answers';
 import { listed } from '../shared/hypothesis';
@@ -57,8 +57,12 @@ export function rowInputs(project: Project, thread: Thread, dataset: Dataset, lo
 }
 
 /** Whether the app would still fill the row in: its grouping column may have been cleared since, its control unmarked (5.8). */
-export const stillAsked = (inputs: Omit<Inputs, 'influential'>, spec: ModelSpec): boolean =>
+const stillAsked = (inputs: Omit<Inputs, 'influential'>, spec: ModelSpec): boolean =>
   automaticRows({ ...inputs, influential: spec.excludeRows ?? [] }, []).some((row) => sameValue(row.spec, spec));
+
+/** The refused rows to name: those still asked for that haven't been added since. */
+export const stillRefused = <R extends { spec: ModelSpec }>(inputs: Omit<Inputs, 'influential'>, refusals: R[], added: ModelSpec[]): R[] =>
+  refusals.filter(({ spec }) => stillAsked(inputs, spec) && !added.some((row) => sameSpec(row, spec)));
 
 /**
  * What the estimator rows need of the panel, in the model's frame. fixedTerms: what the equation's fixed effects model

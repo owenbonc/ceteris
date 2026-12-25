@@ -55,5 +55,5 @@ export const rowName = (project: Project, run: Run, locked: Run): string => runN
 export const namesOf = ({ datasets, pipelines, runs }: Project): string[] => [
   ...datasets.flatMap(({ meta }) => meta.columns.map((c) => c.name)),
   ...[...datasets.map((d) => d.clean), ...Object.values(pipelines)].flat().flatMap((b) => (b.kind === 'rename' ? [b.params.from, b.params.to] : [])),
-  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors]),
+  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors, ...(spec.estimator.kind === '2sls' ? spec.estimator.instruments : [])]),
 ];

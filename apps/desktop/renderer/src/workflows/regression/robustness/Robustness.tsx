@@ -2,7 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { frameOf, panelNow, panelOf, sameSpec, unitOf } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, unitOf } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -18,7 +18,7 @@ import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
-import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillAsked, type Alternative, type PanelAnswer } from './alternatives';
+import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
 import './robustness.css';
 
 export function Robustness({ threadId }: { threadId: string }) {
@@ -179,7 +179,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
   }, [locked.id, main.coef !== null, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
-  const refusals = (refused.get(locked.id) ?? []).filter(({ spec }) => stillAsked(inputs, spec) && !rowRuns.some((r) => sameSpec(r.spec, spec))).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
+  const refusals = stillRefused(inputs, refused.get(locked.id) ?? [], rowRuns.map((r) => r.spec)).map(({ spec, reason }) => ({ spec, reason, label: rowName(project, { ...locked, id: '', spec }, locked) }));
 
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
@@ -287,7 +287,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   </Button>
                 }
               >
-                {panelUnread} {panel.message}
+                {panelUnread} <Sentence text={panel.message} names={names} />
               </Notice>
             )}
             {cannotExist.map((line) => (
@@ -297,7 +297,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
             ))}
             {refusals.map(({ spec, reason, label }) => (
               <p key={label} className="rob-refused small muted">
-                Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
+                Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />{' '}
                 <Button
                   variant="quiet"
                   aria-label={`Retry ${label}`}
