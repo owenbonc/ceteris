@@ -435,10 +435,10 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         huge=[str(10**19)] + [str(3 * 10**18 + int(v)) for v in rng.integers(1, 6 * 10**18, 59)],
     )
     inch = "wage,age,size\n" + "".join(f'{w},{a},{n % 9}" pipe\n' for n, w, a in zip(i, wage, age, strict=True))
-    header = ["wage", "age", "code", "sales", "union", "firm"]
-    codes, firms = [5, "5", "none", "x"], ["1", "2", "3"]
+    header = ["wage", "age", "code", "sales", "union", "firm", "post"]
+    codes, firms, posts = [5, "5", "none", "x"], ["1", "2", "3"], ["1", "2", "01"]
     sales = ["n/a" if n % 9 == 0 else 100 + n / 7 for n in range(60)]
-    typed = [[float(wage[n]), int(age[n]), codes[n % 4], sales[n], 0, firms[n % 3]] for n in range(60)]
+    typed = [[float(wage[n]), int(age[n]), codes[n % 4], sales[n], 0, firms[n % 3], posts[n % 3]] for n in range(60)]
     cells = {f"E{n + 2}": ("b", str(n // 3 % 2)) for n in range(60)} | {"B4": ("e", "#N/A"), "B9": ("e", "#DIV/0!")}
     homes = [["wage", "age", "home"], *([float(wage[n]), int(age[n]), 1 + n % 7] for n in range(60))]
     error = special({"C4": ("e", "#N/A")}, xlsx(homes))
@@ -482,9 +482,9 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-xlsx": case(
             "edge.xlsx",
             special(cells, xlsx([header, *typed])),
-            robust | {"regressors": ["age", "text", "sales", "union", "firm"]},
+            robust | {"regressors": ["age", "text", "sales", "union", "firm", "zero"]},
             clean=[block("markMissing", columns=["sales"], values=["n/a"])],
-            terms=[dummies(["code"], ["none"], text=["5"])],
+            terms=[dummies(["code"], ["none"], text=["5"]), dummies(["post"], ["1"], zero=["01"])],
         ),
         "edge-error": case("error.xlsx", error, robust | {"regressors": ["age", "home"]}),
         "edge-dta": case(
