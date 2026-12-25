@@ -70,6 +70,8 @@ let zeroOne = ['female'];
 let neverChanges = false;
 // Whether the instruments' first-stage F is under 10.
 let weak = false;
+// Whether the instruments add up to the constant.
+let withConstant = false;
 // On a panel: the rows repeating a unit and period, the variables that never change within a unit, and what fixed effects can't hold.
 let repeats = 0;
 let constantWithin = ['educ'];
@@ -81,6 +83,7 @@ let noTest: string | null = null;
 const FAILS = { kind: 'bad-request' as const, message: 'Cluster-robust SEs need more clusters than slopes.' };
 const NEVER = { kind: 'never-changes' as const, message: 'educ and female never change within a unit.', terms: ['educ', 'female'] };
 const BAD_INSTRUMENT = { kind: 'bad-instrument' as const, message: "wage can't be an instrument. lwage is the log of wage, so the first stage would show the result that waits for the lock.", terms: ['wage'] };
+const WITH_CONSTANT = { kind: 'collinear' as const, message: 'the intercept, female and tenure move together exactly.', terms: ['const', 'female', 'tenure'] };
 const BAD_TERM = { kind: 'bad-instrument' as const, message: 'educ2 is built from educ, so it is endogenous too and needs its own instrument. Take it out, or estimate without instruments.', terms: ['educ2'] };
 const REFUSED = { kind: 'bad-request' as const, message: 'female is the same for every row left.' };
 function engine(type: string, payload: Record<string, unknown>): unknown {
@@ -131,6 +134,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       if (spec.estimator.kind === '2sls') {
         if (spec.estimator.instruments.includes('wage')) return { failure: BAD_INSTRUMENT };
         if (spec.regressors.includes('educ2')) return { failure: BAD_TERM };
+        if (withConstant) return { failure: WITH_CONSTANT };
       }
       if (kind === 'fe' && unheld.neverChange.some((t) => spec.regressors.includes(t))) return { failure: { kind: 'never-changes', message: 'The first reason only.', terms: unheld.neverChange } };
       if (kind === 'fe' && unheld.collinear.some((set) => set.terms.every((t) => spec.regressors.includes(t)))) return { failure: { kind: 'collinear', message: 'The first reason only.', terms: unheld.collinear[0]?.terms } };
@@ -327,6 +331,7 @@ beforeEach(async () => {
   focus = 'educ';
   neverChanges = false;
   weak = false;
+  withConstant = false;
   columns = WAGE1;
   repeats = 0;
   constantWithin = ['educ'];
@@ -1708,6 +1713,11 @@ describe('instruments (P2.3)', () => {
     within(tray()).getByRole('button', { name: `${name}. Enter adds it to the instruments for educ` }).focus();
     await userEvent.keyboard('{Enter}');
   }
+  /** Values left on Model by another step or an earlier visit. */
+  async function leave(threadId: string, drafts: Record<string, unknown>) {
+    const { leaveDraft } = await import('../../../ui/place');
+    for (const [name, value] of Object.entries(drafts)) leaveDraft(`project/estimand/${threadId}/model`, name, value);
+  }
   const estimateNow = async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
   };
@@ -1829,6 +1839,65 @@ describe('instruments (P2.3)', () => {
     expect(line()).toEqual(['educ', 'educ2']);
     await userEvent.keyboard('{Enter}');
     await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
+  });
+
+  test('instruments that add up to the constant are refused in the line too, which offers to take out each of them and never the constant', async () => {
+    withConstant = true;
+    show(await ready());
+    await use('educ');
+    for (const name of ['female', 'tenure']) await instrument(name);
+    await estimateNow();
+    const refusal = await screen.findByRole('group', { name: WITH_CONSTANT.message });
+    expect(within(refusal).getAllByRole('button').map((b) => b.getAttribute('aria-label')).filter((label) => label?.endsWith(' out'))).toEqual(['Take female out', 'Take tenure out']);
+  });
+
+  test('a set of dummies is never in the equation and among the instruments at once, whichever takes the rest of it', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.click(screen.getByRole('button', { name: 'Choose estimator' }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    await use('educ');
+    await instrument('year, 2 dummies');
+    expect(held()).toEqual(['d81', 'd82']);
+    const takeOut = async (name: string) => {
+      within(row()).getByRole('button', { name: new RegExp(`^${name}`) }).focus();
+      await userEvent.keyboard('{Delete}');
+    };
+    await takeOut('d81');
+    act(() => { chip('educ').focus(); });
+    await add('year, 2 dummies');
+    // The period dummies' chip, with how many of them it holds.
+    expect(line()).toEqual(['educ', 'year1']);
+    expect(held()).toEqual(['d82']);
+    await takeOut('d82');
+    await instrument('year, 2 dummies');
+    expect(line()).toEqual(['educ', 'year1']);
+    expect(held()).toEqual(['d82']);
+  });
+
+  test('a row left open under fixed effects makes no 2SLS model', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, estimator: 'fe' });
+    show(threadId);
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'fe', unit: 'nr' } }); });
+  });
+
+  test('SEs brought by a robustness row go when the model gains its first instrument', async () => {
+    const threadId = await ready();
+    await leave(threadId, { se: { se: 'classical' } });
+    show(threadId);
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: '2sls' }, se: 'HC1' }); });
   });
 
   test('a run’s SEs are HC1, classical or clustered, and an OLS run’s HC3 doesn’t follow it into 2SLS', async () => {

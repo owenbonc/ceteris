@@ -689,7 +689,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
 /** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. */
 async function specOn(dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
   const panel = domain.panelNow(dataset);
-  const periods = panel?.time && draft.estimator !== 'ols' ? (await engine.request('panelShape', { key, panel })).periods : null;
+  const periods = panel?.time && (draft.estimator === 'fe' || draft.estimator === 're') ? (await engine.request('panelShape', { key, panel })).periods : null;
   const made = domain.specToEstimate(dataset, draft, periods?.repeats.count ?? 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;

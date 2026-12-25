@@ -38,7 +38,6 @@ export function refusalNow(refused: Refused | null, estimator: Estimator['kind']
   return left.neverChange.length + left.collinear.length > 0 ? left : null;
 }
 
-/** The terms and instruments a refusal marks where they stand. */
 export function marksOf(refused: Refused | null, focus: string): Set<string> {
   if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped)) return new Set();
   return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));

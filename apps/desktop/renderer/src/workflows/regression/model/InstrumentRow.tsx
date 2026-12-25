@@ -13,7 +13,6 @@ import type { DetailsHandlers } from './Tray';
 
 /** The row as the draft holds it, so a Rename since leaves it on the same variables. */
 export type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
-/** The row under the dataset's names now. */
 export type Instruments = { endogenous: string; instruments: string[] };
 
 /** Null while no row is open, or once its regressor has left the equation; a deleted variable leaves the row. */
@@ -32,7 +31,6 @@ type Props = Instruments & {
   terms: string[];
   recipes: TermRecipe[];
   periods: PeriodSet | null;
-  /** The instruments the engine refused, which carry the warning mark. */
   refused: ReadonlySet<string>;
   /** Whether Enter in the tray adds here, or a variable is being dragged, so the slot is drawn beside the instruments. */
   open: boolean;

@@ -751,6 +751,18 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(engine.of('panelShape').at(-1)?.panel).toEqual({ unit: 'exper', time: 'schooling' });
   });
 
+  it('asks the panel about repeats only for the estimators they stop, so 2SLS on a panel never waits for it (P2.3)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const checks = engine.of('panelShape').length;
+    engine.intercept((type) => type === 'estimate', () => Promise.reject(new Error('Asked to estimate.')));
+    const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator })).rejects.toThrow('Asked to estimate.');
+    await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['exper'] });
+    expect(engine.of('panelShape')).toHaveLength(checks);
+    await estimate('fe');
+    expect(engine.of('panelShape')).toHaveLength(checks + 1);
+  });
+
   it('keeps pooled OLS as the choice when it reopens a run made before the panel was declared (P2.2)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));

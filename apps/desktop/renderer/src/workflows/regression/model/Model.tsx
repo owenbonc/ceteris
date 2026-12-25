@@ -385,7 +385,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const add = (item: TrayItem, at?: number) => {
     const current = latestTerms.current;
-    const fresh = item.terms.filter((t) => !current.includes(t));
+    const instruments = instrumentsNow(latestRow.current, current, dataset)?.instruments ?? [];
+    const fresh = item.terms.filter((t) => !current.includes(t) && !instruments.includes(t));
     if (fresh.length === 0) return;
     const where = at ?? current.length;
     setModel(arrange([...current.slice(0, where), ...fresh, ...current.slice(where)], focusTerms));
@@ -411,7 +412,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const refusedBy = async (error: unknown, to: Next): Promise<Refused | null> => {
     if (error instanceof DraftRefusedError && error.refusal.refused === 'repeated-periods') return { repeats: error.refusal.rows };
     if (error instanceof EngineError && kindOf(to.estimator) === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
-      return { message: error.failure.message, terms: error.failure.terms };
+      // The constant can be in a collinear set, but nobody can take it out.
+      return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const') };
     }
     if (!(error instanceof EngineError) || to.estimator !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
     const made = specToEstimate(dataset, { outcome, ...to }, 0);
