@@ -240,7 +240,7 @@ const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t r
 function load(): void {
   if (loading) return;
   loading = true;
-  api().on('app:closeRequested', () => void quit());
+  api().on('app:closeRequested', () => void quit().catch(actions.fail));
   readSettings().then(() => {
     void pruneViews().catch(actions.fail);
   }, actions.fail);
@@ -319,12 +319,21 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
   await append(next);
   take(next);
   // A change that changes nothing still saves what an earlier write couldn't.
-  if (next.project !== project || unwritten) await write(next.project);
+  if (next.project !== project || unwritten) {
+    await write(next.project).catch((error: unknown) => {
+      throw unsaved(error, ' Your change is still here, and Ceteris tries again with your next change and when the project closes.');
+    });
+  }
   return next;
 }
 
-async function append({ project, entries }: domain.Change): Promise<void> {
-  if (entries.length > 0) await api().invoke('project:appendLog', { projectId: project.id, entries });
+async function append({ project, entries }: domain.Change, failed = 'nothing was changed'): Promise<void> {
+  if (entries.length === 0) return;
+  await api()
+    .invoke('project:appendLog', { projectId: project.id, entries })
+    .catch((error: unknown) => {
+      throw new Error(`Ceteris couldn’t write to this project’s log, so ${failed}. Try again: ${plainMessage(error)}`, { cause: error });
+    });
 }
 
 function take({ project, entries }: domain.Change): void {
@@ -336,7 +345,18 @@ async function write(project: Project): Promise<void> {
   unwritten = true;
   await trying(SAVING, () => api().invoke('project:write', { project }));
   unwritten = false;
+  warned = null;
 }
+
+/** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */
+async function catchUp(): Promise<void> {
+  if (!unwritten) return;
+  await write(current().project).catch((error: unknown) => {
+    throw unsaved(error, ' No file was written, and your changes are still here.');
+  });
+}
+
+const unsaved = (error: unknown, then = '') => new Error(`Ceteris couldn’t save the project: ${plainMessage(error).replace(/\.?$/, '.')}${then}`, { cause: error });
 
 /** Every write holds the whole project, so any that goes through saves what an earlier one couldn't. */
 const SAVING = 'saving the project';
@@ -500,8 +520,8 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
-let quitFailed = false;
+/** What a failed quit said it would leave behind: this state of the project, unsaved or only not in its file. Asked again, a quit leaves that and no more. */
+let warned: { project: Project; unsaved: boolean } | null = null;
 
 const lostWarning = (lost: number) => {
   const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
@@ -527,9 +547,6 @@ function enter(saved: OpenedProject, route?: Route): void {
   void refreshLibrary();
 }
 
-/** A close whose working-copy write failed after a change's own write had failed: that change is in the session alone. */
-class UnsavedError extends Error {}
-
 /**
  * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
  * write of the working copy or the file keeps it open. Closing again, or with none open, does nothing.
@@ -545,13 +562,12 @@ async function close(): Promise<void> {
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
     await trying(SAVING, () => api().invoke('project:write', { project })).catch((error: unknown) => {
-      throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
+      throw unsaved(error);
     });
     unwritten = false;
     const file = path === null ? null : { analysis: await script(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
-    quitFailed = false;
     sessions++;
     set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
@@ -561,76 +577,51 @@ async function close(): Promise<void> {
 
 /** How long a quit waits on the work queued before its close (the engine, a Save dialog) before it says so (5.11). */
 const QUIT_WAIT_MS = 20_000;
-/** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
-let stalled = false;
+/** The quit under way: closing the project, or stalled once it has said that it still waits. */
+let quitting: 'closing' | 'stalled' | null = null;
 
 /**
- * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; past
- * QUIT_WAIT_MS it says so and quits once the close is done. Asked again, it quits, keeping the working copy (5.11).
+ * Quitting closes the open project as Close does, once the project starting or opening and every change before it are
+ * done. When that fails the app stays open to say so, and asked again it leaves what it said it would. Past QUIT_WAIT_MS
+ * it says it still waits: asked again it quits at once, else once the close is done. A quit asked while the first hasn't
+ * answered waits for that answer (5.11).
  */
 async function quit(): Promise<void> {
-  try {
-    if (!stalled) await closeWithin(QUIT_WAIT_MS);
-  } catch (error) {
-    if (!quitFailed) {
-      quitFailed = true;
-      actions.fail(error);
-      return;
+  if (quitting === 'closing') return;
+  if (quitting === null) {
+    quitting = 'closing';
+    const timer = setTimeout(() => {
+      quitting = 'stalled';
+      actions.fail(new Error(stillWaiting()));
+    }, QUIT_WAIT_MS);
+    try {
+      // A project still starting or opening is open once its turn is done, so the close waits for it.
+      await queuedOpen(() => Promise.resolve());
+      await queued(() => Promise.resolve());
+      await close();
+    } catch (error) {
+      const { project } = current();
+      if (warned?.project !== project || (unwritten && !warned.unsaved)) {
+        warned = { project, unsaved: unwritten };
+        actions.fail(unclosed(error));
+        return;
+      }
+    } finally {
+      clearTimeout(timer);
+      quitting = null;
     }
   }
   await api().invoke('app:quit');
 }
 
+const stillWaiting = () =>
+  `Ceteris has waited ${String(QUIT_WAIT_MS / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost${unwritten ? ', and so are the changes Ceteris couldn’t save' : ''}.`;
+
 const unclosed = (error: unknown) =>
   new Error(
-    `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+    `${plainMessage(error)} Quit again to leave it: ${unwritten ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
     { cause: error },
   );
-
-/**
- * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
- * and the close carries on: done, the app quits; failed, it says why.
- */
-function closeWithin(ms: number): Promise<void> {
-  const closing = (async () => {
-    // A project still starting or opening is open once its turn is done, so the close waits for it.
-    await queuedOpen(() => Promise.resolve());
-    await queued(() => Promise.resolve());
-    await close();
-  })();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stalled = true;
-      reject(
-        new Error(
-          `Ceteris has waited ${String(ms / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.`,
-        ),
-      );
-      closing
-        .then(
-          () => {
-            stalled = false;
-            return api().invoke('app:quit');
-          },
-          (error: unknown) => {
-            stalled = false;
-            actions.fail(unclosed(error));
-          },
-        )
-        .catch(actions.fail);
-    }, ms);
-    closing.then(
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(unclosed(error));
-      },
-    );
-  });
-}
 
 /**
  * Fits the run, refitting it after a reopen, then puts change (a lock or a row) and the run's first look in the log in
@@ -652,9 +643,7 @@ async function reveal(runId: string, change: (project: Project) => domain.Change
     const seen = log.some((e) => e.type === 'look' && e.runId === runId);
     const shown = await bridge.reveal(runId, async (look) => {
       if (!seen) next = { project: domain.markLooked(next.project, look), entries: [...next.entries, look] };
-      await append(next).catch((error: unknown) => {
-        throw new Error(`Ceteris couldn’t write to this project’s log, so nothing was changed and no result was shown. Try again: ${plainMessage(error)}`, { cause: error });
-      });
+      await append(next, 'nothing was changed and no result was shown');
     });
     take(next);
     // The look is logged, so the result shows whether or not the project saves.
@@ -751,6 +740,7 @@ export const actions = {
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
     await queued(async () => {
+      await catchUp();
       const { project } = current();
       const [analysis, running] = await Promise.all([script(project), versions()]);
       const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
@@ -768,7 +758,11 @@ export const actions = {
       return project;
     };
     const [analysis, running] = await Promise.all([script(still()), versions()]);
-    return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
+    return queued(async () => {
+      const { id } = still();
+      await catchUp();
+      return api().invoke('project:exportPackage', { projectId: id, report, analysis, versions: running });
+    });
   },
 
   /** The warnings the project opened with stay dismissed while it is open, on every step. */
