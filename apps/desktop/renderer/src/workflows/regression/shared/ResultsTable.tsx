@@ -7,6 +7,7 @@ import type { CoefView, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
+import { Cut } from '../../../ui/name';
 import { formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { oncePerSe, seName } from './hypothesis';
@@ -31,7 +32,7 @@ export function Num({ x, format }: { x: number; format: (x: number) => string })
 }
 
 /** The variable of interest's name, in its gradient (DESIGN.md, the No-Text Rule's exception). */
-const FocusName = ({ name }: { name: string }) => <span className="res-focus-name">{name}</span>;
+const FocusName = ({ name, among }: { name: string; among: string[] }) => <Cut className="res-focus-name" name={name} among={among} />;
 
 export type ResultsTableProps = {
   /** One to four runs, side by side when several. */
@@ -186,6 +187,7 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
   const sesOf = (coef: CoefView) => [seIn(coef), ...(small ? [coef.hc3 && seIn(coef.hc3)] : []), ...(showClassical ? [coef.classicalSe] : [])];
   // Alone under its reading, the row's reason is the reading's own.
   const { reasons, whyOf } = noSeReasons(useId(), only ? [] : run.coefs.map((c) => ({ name: termLabel(c.term), ses: sesOf(c) })));
+  const names = run.coefs.map((c) => termLabel(c.term));
   const heads: { head: string; span?: number }[] = [
     { head: 'Estimate' },
     { head: seHead(run) },
@@ -219,8 +221,8 @@ export function CoefTable({ run, focus, only = false, classical = false, precisi
     ];
     return (
       <tr key={coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={termLabel(coef.term)}>
-          {isFocus ? <FocusName name={termLabel(coef.term)} /> : termLabel(coef.term)}
+        <th scope="row" className="nm" title={termLabel(coef.term)} aria-label={termLabel(coef.term)}>
+          {isFocus ? <FocusName name={termLabel(coef.term)} among={names} /> : <Cut name={termLabel(coef.term)} among={names} />}
         </th>
         {cells.map((cell, i) => (
           // The SE columns follow the estimate's.
@@ -298,10 +300,11 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
 function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
-  const termRow = (key: string, name: ReactNode, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
+  const names = [focusLabel, ...others.map(termLabel)];
+  const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
-      <th scope="row" className="nm" title={title}>
-        {name}
+      <th scope="row" className="nm" title={title} aria-label={title}>
+        {key === 'focus' ? <FocusName name={title} among={names} /> : <Cut name={title} among={names} />}
       </th>
       {runs.map((run, i) => (
         <Td key={run.runId} num>
@@ -337,7 +340,6 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
             {focusLabel &&
               termRow(
                 'focus',
-                <FocusName name={focusLabel} />,
                 focusLabel,
                 (run, i) => run.coefs.find((c) => c.term === focus[i]),
                 'res-focus',
@@ -345,7 +347,7 @@ function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
           </thead>
           <tbody>
             {others.map((term) =>
-              termRow(term, termLabel(term), termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
+              termRow(term, termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
             )}
           </tbody>
           <tfoot>

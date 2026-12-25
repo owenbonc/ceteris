@@ -307,7 +307,8 @@ export const engineError = z.discriminatedUnion('kind', [
   // The engine no longer holds the dataset or pipeline a request names; the client re-sends it and retries once.
   z.strictObject({ kind: z.literal('missing-dataset'), message: name }),
   z.strictObject({ kind: z.literal('missing-pipeline'), message: name }),
-  z.strictObject({ kind: z.literal('unreadable-file'), message: name }),
+  // fault: where the parser failed, for the console only, when it was the parser that refused the file.
+  z.strictObject({ kind: z.literal('unreadable-file'), message: name, fault: name.optional() }),
   // MLR.3: estimation stops and names the collinear terms.
   z.strictObject({ kind: z.literal('collinear'), message: name, terms: z.array(name).min(2) }),
   z.strictObject({ kind: z.literal('log-nonpositive'), message: name, column: name, rows: z.int().positive() }),

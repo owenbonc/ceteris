@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+import re
 import tracemalloc
 import zipfile
 from datetime import date, timedelta
@@ -125,12 +126,63 @@ def test_a_csv_saved_in_a_windows_code_page_still_reads():
 
 
 @pytest.mark.parametrize(
-    ("data", "fmt"), [(b"", "csv"), (b"not a workbook", "xlsx"), (b"not a workbook", "xls"), (b"not stata", "dta")]
+    ("data", "fmt", "label"),
+    [
+        (b'wage,educ\n"3.1,Ana Secret\n', "csv", "a CSV file"),
+        (b"wage\n3.1\nAna Secret,4,5\n", "csv", "a CSV file"),
+        (b"not a workbook", "xlsx", "an Excel workbook"),
+        (b"not a workbook", "xls", "an .xls workbook"),
+        (b"not stata", "dta", "a Stata .dta file"),
+    ],
 )
-def test_bytes_that_are_not_that_format_are_an_unreadable_file(data, fmt):
+def test_a_file_that_is_not_that_format_is_refused_by_name_with_the_parsers_detail_apart(data, fmt, label):
+    error = ask("loadDataset", {"name": f"wages.{fmt}", "format": fmt}, data)["error"]
+    fault = error.pop("fault")
+    assert error == {
+        "kind": "unreadable-file",
+        "message": f"wages.{fmt} can't be read as {label}. It may be damaged, or not {label} at all.",
+    }
+    assert re.match(r"\w+\n  File ", fault)
+    assert "in read_file" in fault
     with pytest.raises(EngineError) as raised:
         io.read_file(data, fmt)
-    assert raised.value.kind == "unreadable-file"
+    assert str(raised.value.__cause__) not in fault
+    assert "Ana Secret" not in fault
+
+
+@pytest.mark.parametrize(
+    ("module", "step", "error"),
+    [
+        (io.pd, "read_csv", MemoryError("Unable to allocate 288. MiB")),
+        # How pandas' C tokenizer reports it.
+        (io.pd, "read_csv", pd.errors.ParserError("Error tokenizing data. C error: out of memory")),
+        (io, "column_meta", MemoryError()),
+    ],
+)
+def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large(monkeypatch, module, step, error):
+    def out_of_memory(*_, **__):
+        raise error
+
+    monkeypatch.setattr(module, step, out_of_memory)
+    data = f"wage\n{step} {error}\n".encode()
+    assert ask("loadDataset", {"name": "wages.csv", "format": "csv"}, data)["error"] == {
+        "kind": "unreadable-file",
+        "message": "wages.csv is too large for the engine's memory. Try a file with fewer rows or columns.",
+    }
+    held = ask("compareRows", {"a": hashlib.sha256(data).hexdigest(), "b": "x"})
+    assert held["error"]["kind"] == "missing-dataset"
+
+
+def test_bytes_the_engine_has_no_memory_to_copy_are_refused_as_too_large():
+    class Large(bytearray):
+        def __bytes__(self):
+            raise MemoryError
+
+    try:
+        answer = ask("loadDataset", {"name": "wages.csv", "format": "csv"}, Large(b"wage\n1\n"))
+    except MemoryError:
+        pytest.fail("the error left the engine, which ends its worker")
+    assert answer["error"]["message"].startswith("wages.csv is too large for the engine's memory.")
 
 
 @pytest.mark.parametrize(

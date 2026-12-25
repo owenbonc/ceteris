@@ -1,0 +1,235 @@
+// Long names on Model, Result and Robustness: WAGE1's rows under descriptive column names, many alike up to their last
+// word, with a one-letter and two non-Latin ones among them, at 1280 × 800 and 1024 × 700.
+import type { ColumnMeta, LogEntry, Project, Run } from '@ceteris/contracts';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import * as support from './support';
+
+const shots = process.env.SHOTS ?? path.join(import.meta.dirname, 'screenshots');
+const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
+const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
+const question = 'What is the effect of education on wages?';
+const empty = createHash('sha256').update('[]').digest('hex');
+
+const NAMES: Record<string, string> = {
+  lwage: 'log_of_average_hourly_earnings_in_1976_dollars',
+  educ: 'years_of_completed_schooling_including_vocational_training',
+  exper: 'years_of_potential_labour_market_experience',
+  expersq: 'years_of_potential_labour_market_experience_squared',
+  tenure: 'years_with_the_current_employer_at_the_survey_date',
+  tenursq: 'years_with_the_current_employer_at_the_survey_date_squared',
+  female: 'f',
+  married: '已婚',
+  nonwhite: 'غير_أبيض',
+  numdep: 'number_of_dependants_living_in_the_household',
+  smsa: 'lives_in_a_standard_metropolitan_statistical_area',
+  northcen: 'lives_in_census_region_of_the_united_states_north_central',
+  south: 'lives_in_census_region_of_the_united_states_south',
+  west: 'lives_in_census_region_of_the_united_states_west',
+  construc: 'works_in_the_industry_classified_as_construction',
+  ndurman: 'works_in_the_industry_classified_as_nondurables',
+  trcommpu: 'works_in_the_industry_classified_as_transport',
+  trade: 'works_in_the_industry_classified_as_trade',
+  services: 'works_in_the_industry_classified_as_services',
+  profserv: 'works_in_the_industry_classified_as_professional_services',
+  profocc: 'works_in_the_occupation_classified_as_professional',
+  clerocc: 'works_in_the_occupation_classified_as_clerical',
+  wage: 'average_hourly_earnings_in_1976_dollars',
+  servocc: 'works_in_the_occupation_classified_as_service',
+};
+const named = (column: string) => NAMES[column] ?? column;
+const Y = named('lwage');
+const X = named('educ');
+const CONTROLS = Object.keys(NAMES).slice(2).filter((column) => column !== 'wage').map(named);
+const numeric = new Set(['wage', 'lwage', 'educ', 'exper', 'tenure', 'numdep', 'expersq', 'tenursq']);
+
+let dir: string;
+let ceteris: ElectronApplication;
+let page: Page;
+
+/** A project locked on the full model, an earlier run without the last control in its History; rows: how many of WAGE1's. */
+async function seed(name: string, se: 'HC1' | 'classical', rows: number, product?: { of: [string, string]; name: string; focus: string }): Promise<string> {
+  const [head = '', ...body] = (await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'), 'utf8')).trim().split(/\r?\n/);
+  const header = head.split(',').map((column) => column.replaceAll('"', ''));
+  const lines = body.slice(0, rows).map((line) => {
+    if (!product) return line;
+    const cells = line.split(',');
+    const [a, b] = product.of.map((column) => Number(cells[header.indexOf(column)]));
+    return `${line},${String((a ?? 0) * (b ?? 0))}`;
+  });
+  const bytes = new TextEncoder().encode([[...header.map(named), ...(product ? [product.name] : [])].join(','), ...lines].join('\n'));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const columns = header.map((column): ColumnMeta => ({ name: named(column), kind: numeric.has(column) ? 'numeric' : 'binary' }));
+  if (product) {
+    columns.push({ name: product.name, kind: 'numeric', recipe: { kind: 'interaction', inputs: [named(product.of[0]), named(product.of[1])], params: {} } });
+    const outcome = columns.find((c) => c.name === Y);
+    if (outcome) Object.assign(outcome, { kind: 'log', recipe: { kind: 'log', inputs: [named('wage')], params: {} } });
+  }
+  const focus = product?.focus ?? X;
+  const regressors = [focus, ...[X, ...CONTROLS, ...(product ? [product.name] : [])].filter((term) => term !== focus)];
+  const created = createProject({ id: `long-names-${name}`, name: question, track: 'data-first', now: at(0) });
+  const entries: LogEntry[] = [];
+  const step = (change: { project: Project; entries: LogEntry[] }): Project => {
+    entries.push(...change.entries);
+    return change.project;
+  };
+  let project = step(addDataset(created, { dataset: { meta: { name: 'survey.csv', format: 'csv', rows, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [] }, now: at(1) }));
+  project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
+  project = editEstimand(project, {
+    threadId: 't1',
+    estimand: { text: question, outcome: { column: Y }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(3) } },
+    now: at(0),
+  }).project;
+  const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, se }, pipelineHash: empty, recipeHash: empty, tests: [] });
+  project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: [], n: rows, now: at(4) }));
+  project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: [], n: rows, now: at(5) }));
+  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  project = step(lock(project, { threadId: 't1', runId: 'B', openCards: [], now: at(6), log: entries }));
+  entries.push({ type: 'look', at: at(6), runId: 'B', threadId: 't1' });
+  project = markLooked(project, { runId: 'B', at: at(6) });
+
+  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:addData', { projectId: created.id, hash, name: 'survey.csv', bytes });
+  await support.invoke(page, 'project:appendLog', { projectId: created.id, entries });
+  await support.invoke(page, 'project:write', { project });
+  const file = path.join(dir, `${name}.ctrs`);
+  await support.saveTo(ceteris, file);
+  await support.invoke(page, 'project:save', { projectId: created.id, as: false, analysis: '', versions });
+  await support.invoke(page, 'project:close', { projectId: created.id, file: { analysis: '', versions }, place: null });
+  return file;
+}
+
+async function size(width: number, height: number) {
+  await ceteris.evaluate(({ BrowserWindow }, [w, h]) => { BrowserWindow.getAllWindows()[0]?.setContentSize(w ?? 0, h ?? 0); }, [width, height]);
+  await page.waitForTimeout(300);
+}
+const SIZES = [[1280, 800], [1024, 700]] as const;
+const step = (name: string) => page.locator('.steps').getByRole('button', { name, exact: true });
+
+test.beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-long-names-'));
+  await mkdir(shots, { recursive: true });
+  ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
+});
+test.afterEach(async () => {
+  await ceteris.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+/** What each of the elements shows of its text on screen: the letters inside every box that cuts them, before its ellipsis. */
+const read = (selector: string) =>
+  page.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].map((el) => {
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let seen = '';
+    for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+      const cuts = [];
+      for (let box = node.parentElement; box; box = box === el ? null : box.parentElement) {
+        const style = getComputedStyle(box);
+        if (style.overflowX === 'visible') continue;
+        const cut = box.scrollWidth > box.clientWidth && style.textOverflow === 'ellipsis' ? parseFloat(style.fontSize) * 0.7 : 0;
+        const { left, right } = box.getBoundingClientRect();
+        cuts.push(style.direction === 'rtl' ? [left + cut, right] : [left, right - cut]);
+      }
+      for (let i = 0; i < node.length; i++) {
+        range.setStart(node, i);
+        range.setEnd(node, i + 1);
+        const letter = range.getBoundingClientRect();
+        if (cuts.every(([left, right]) => letter.left >= left - 1 && letter.right <= right + 1)) seen += node.data[i];
+      }
+    }
+    return seen;
+  })`);
+
+async function expectTellable(selector: string, count: number) {
+  const seen = await read(selector);
+  expect.soft(seen.length, selector).toBe(count);
+  expect.soft(seen.filter((text, i) => seen.indexOf(text) !== i), `names in ${selector} that read alike`).toEqual([]);
+}
+
+/** The scroll areas wider than their box, the window among them. */
+const sideways = () =>
+  page.evaluate<string[]>(`[...document.querySelectorAll('html, main, .step-body, .res-scroll, .rob-scroll')].filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.className || el.tagName)`);
+
+async function atEach(name: string, look: () => Promise<void>) {
+  for (const [width, height] of SIZES) {
+    await size(width, height);
+    await page.screenshot({ path: path.join(shots, `long-names-${name}-${String(width)}.png`) });
+    await test.step(`${name} at ${String(width)} × ${String(height)}`, look);
+  }
+}
+
+async function openResult(file: string) {
+  await expect(page.getByRole('main')).toBeVisible({ timeout: 60_000 });
+  await support.openFile(ceteris, file);
+  await step('Result').click({ timeout: 60_000 });
+  await expect(page.locator('.result-headline')).toContainText(' · ', { timeout: 60_000 });
+  await expect(page.locator('.result-table .res-table')).toBeVisible();
+}
+const rows = '.res-table tr > th[scope="row"]';
+const toggle = () => page.getByRole('button', { name: /classical SEs/ });
+/** Shows the terms the equation's line folds, whichever chip holds them at this width. */
+const openGroup = async () => {
+  const closed = page.locator('button.eq-group[aria-expanded="false"]');
+  if (await closed.count()) await closed.first().click();
+};
+const headlineLines = () => page.locator('.result-headline').evaluate((el: { offsetHeight: number }) => Math.round(el.offsetHeight / (18 * 1.5)));
+
+for (const [name, size] of [['HC1', 526], ['HC3 columns', 200]] as const)
+  test(`${name}: no two names read alike on Result and Model, and Robustness fits`, async () => {
+    await openResult(await seed(name.slice(0, 3), 'HC1', size));
+    await atEach(`${name.slice(0, 3)}-result`, () => expectTellable(`.result-table ${rows}`, CONTROLS.length + 2));
+    await toggle().click();
+    await expect(page.locator('.result-table thead').first()).toContainText('classical');
+    await atEach(`${name.slice(0, 3)}-result-classical`, () => expectTellable(`.result-table ${rows}`, CONTROLS.length + 2));
+
+    await step('Robustness').click();
+    await page.getByRole('button', { name: 'Add row' }).click();
+    await page.getByRole('menuitem', { name: 'A run from History' }).click();
+    await page.getByRole('menuitem', { name: /^Run 1/ }).click();
+    await expect(page.locator('.rob-table')).toContainText(`Without ${CONTROLS.at(-1) ?? ''}`, { timeout: 60_000 });
+    await expect(page.locator('.rob-summary')).toBeVisible({ timeout: 60_000 });
+    await atEach(`${name.slice(0, 3)}-robustness`, async () => {
+      expect.soft(await sideways()).toEqual([]);
+    });
+
+    await step('Model').click();
+    await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+    await atEach(`${name.slice(0, 3)}-model`, async () => {
+      await expectTellable(`.res-card ${rows}`, CONTROLS.length + 2);
+      await openGroup();
+      await expectTellable('.eq-panel .term', CONTROLS.length);
+    });
+    for (const control of CONTROLS) {
+      await openGroup();
+      await page.getByRole('button', { name: new RegExp(`^${control}\\. Delete removes it`) }).press('Delete');
+    }
+    await atEach(`${name.slice(0, 3)}-tray`, () => expectTellable('.tray .var .nm', CONTROLS.length + 1));
+  });
+
+test('a model with classical SEs has no toggle for them on Result or Model', async () => {
+  await openResult(await seed('classical', 'classical', 526));
+  await expect(toggle()).toHaveCount(0);
+  await atEach('classical-result', () => Promise.resolve());
+  await step('Model').click();
+  await expect(page.locator('.res-card .res-table')).toBeVisible({ timeout: 60_000 });
+  await expect(toggle()).toHaveCount(0);
+});
+
+for (const [name, lines, shown, product] of [
+  ['interaction', 3, [named('wage'), X, named('smsa'), named('smsa')], { of: ['educ', 'smsa'], name: 'schooling_by_metropolitan_area', focus: X }],
+  ['gap', 4, [named('trade'), named('trade'), Y, named('smsa'), named('smsa')], { of: ['smsa', 'trade'], name: 'metropolitan_by_trade', focus: 'metropolitan_by_trade' }],
+] as const)
+  test(`the headline of a model read at two values (${name}) stays within ${String(lines)} lines, its names whole in their tooltips`, async () => {
+    await openResult(await seed(name, 'HC1', 526, { ...product, of: [...product.of] }));
+    await atEach(`${name}-result`, async () => {
+      expect.soft(await headlineLines()).toBeLessThanOrEqual(lines);
+      const names = await page.locator('.result-name').evaluateAll((all: { title: string }[]) => all.map((el) => el.title));
+      expect.soft(names).toEqual(shown);
+      expect.soft(new Set(await read('.result-name')).size).toBe(new Set(shown).size);
+    });
+  });
