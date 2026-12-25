@@ -779,7 +779,7 @@ Slice 2c:
 Every slice:
 
 - P2-26. Owen approved the slice's wireframes before its UI code was written, and the `impeccable` audit reports no critical or high-severity issue.
-- P2-27. Help (5.13) has an entry, and an info link beside its effect, for each rule the slice adds: SEs clustered by unit and the few-units warning; why no test chooses the estimator, and what the Hausman and endogeneity tests give away before the lock; the rule of thumb of 10; why exclusion stops at reasoned through; why the first stage shows before the lock and the reduced form doesn't.
+- P2-27. Help (5.13) has an entry, and an info link beside its effect, for each rule the slice adds: SEs clustered by unit and the few-units warning; what fixed effects can't estimate; why no test chooses the estimator, and what the Hausman and endogeneity tests give away before the lock; the rule of thumb of 10; why exclusion stops at reasoned through; why the first stage shows before the lock and the reduced form doesn't.
 - P2-28. `scripts/verify.sh` prints READY, its end-to-end suite takes one of the slice's samples from loading to the report, and the opt-in intrusive run passed once before the slice's PR into `main`.
 - P2-29. Before Phase 2's first release, the outside-user test of Phase 1's criterion 26 has run and its findings are triaged into this file.
 
