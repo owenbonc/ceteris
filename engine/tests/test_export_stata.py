@@ -1380,8 +1380,11 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
     kept = [one, block("filter", column="age", op=">", value=-50), block("dropDuplicates")]
     f.run(thread, "age", AGE, clean=kept)
     f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=[block("filter", column="age", op=">=", value=30)])
+    neither = [block("filter", column="age", op="!=", value=word) for word in ("inf", "-Infinity")]
+    f.run(thread, "age", AGE, clean=neither)
     script, _ = check(f)
     assert "replace age = . if age == maxdouble() & !missing(age)" in commands(script)
+    assert 'local value1 = cond(_rc == 0, char(34) + "inf" + char(34), "maxdouble()")' in commands(script)
     # Ceteris drops a row whose term is infinity times 0, and Stata's number times 0 is 0.
     for recipe in (
         square[0],
@@ -1389,9 +1392,11 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
         {"id": "i", "name": "t", "kind": "interaction", "inputs": ["tenure", "age"], "params": {}},
         {"id": "r", "name": "t", "kind": "rescale", "inputs": ["age"], "params": {"factor": 2}},
     ):
-        f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, terms=[recipe])
-        stops(f, UNSURE)
-        f.project["runs"].pop()
+        for sign in ("<", ">"):
+            clean = [block("filter", column="age", op=sign, value=0)]
+            f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=clean, terms=[recipe])
+            stops(f, UNSURE)
+            f.project["runs"].pop()
 
 
 def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
@@ -1399,6 +1404,7 @@ def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
     frame = synthetic()[["wage", "age"]].head(n)
     frame["union"] = [["TRUE", "FALSE", "NA"][i // 6 % 3] for i in range(n)]
     frame["grade"] = [["9", "10", "0.1", "NA", "+7", "5e0"][i % 6] for i in range(n)]
+    frame["year"] = [["2019", "2020", "2021", "NA"][i % 4] for i in range(n)]
     mark = block("markMissing", columns=["union", "grade"], values=["NA"])
     terms = [
         dummies(["union"], ["FALSE"], member=["TRUE"]),
@@ -1413,8 +1419,10 @@ def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
     f.run(thread, "age", AGE, clean=[mark, block("filter", column="grade", op=">=", value="9")])
     f.run(thread, "age", AGE, clean=[mark, block("filter", column="grade", op="!=", value="+7")])
     f.run(thread, "age", AGE, clean=[block("filter", column="grade", op="!=", value="10")])
+    marked = block("markMissing", columns=["year"], values=["NA"])
+    f.run(thread, "age", AGE, clean=[marked, block("filter", column="year", op=">=", value="2020")])
     script, stata = check(f)
-    assert [stata.runs[i][0]["n"] for i in (3, 4, 5, 6)] == [42, 40, 80, 100]
+    assert [stata.runs[i][0]["n"] for i in (3, 4, 5, 6, 7)] == [42, 40, 80, 100, 60]
     assert 'local value1 = cond(_rc == 0, char(34) + "TRUE" + char(34), "1.0")' in commands(script)
     assert "keep if union == `value1' & !missing(union)" in commands(script)
 
@@ -1504,6 +1512,11 @@ def test_dates_as_text_are_filtered_as_dates_or_the_do_file_stops(tmp_path):
     f.project["runs"].pop()
     f.run(thread, "age", AGE, clean=[block("filter", column="day", op="<", value="2020-06-01T10:00")])
     assert "isn't in the do-file: one of its steps puts day in order around a time of day." in export_stata(f.project)
+    frame["day"] = [f"{day}T10:00" for day in days]
+    stops(
+        one_run(tmp_path / "times", frame, AGE, clean=[block("filter", column="day", op="<", value="2020-06-01")]),
+        UNSURE,
+    )
     frame["day"] = [day if i % 5 else day.replace("-", "") for i, day in enumerate(days)]
     for op in ("!=", "<"):
         clean = [block("filter", column="day", op=op, value="2020-11-05")]

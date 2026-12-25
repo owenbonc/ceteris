@@ -14,7 +14,6 @@ from pathlib import PurePath
 from string import Template
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
 from . import EngineError
@@ -607,8 +606,10 @@ def _known(columns: list[str], *, compared: bool = False) -> str:
 
 def _number_in(value: str) -> str | None:
     """The number the app takes a value for once Clean has left its text column numbers: None for other text."""
-    number = BOOLS.get(value, pd.to_numeric(value, errors="coerce"))
-    return _number(float(number)) if np.isfinite(number) else None
+    number = float(BOOLS.get(value, pd.to_numeric(value, errors="coerce")))
+    if math.isinf(number):
+        return "maxdouble()" if number > 0 else "mindouble()"
+    return None if math.isnan(number) else _number(number)
 
 
 def _meant(data: _Data, x: str, value: str | float, place: int = 1) -> tuple[list[str], str]:

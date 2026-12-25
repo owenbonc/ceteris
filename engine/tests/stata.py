@@ -387,8 +387,10 @@ class Stata:
             preserve_dtypes=True,
         ) as reader:
             data, labels, names = reader.read(), reader.value_labels(), reader._lbllist
+            # The type the file has: pandas makes a column of whole numbers with a missing one doubles.
+            stored = [str(kind) for kind in reader._dtyplist]
         formats = dict(zip(data, reader._fmtlist, strict=True))
-        types = {name: STORAGE.get(str(data[name].dtype), "str") for name in data}
+        types = {name: STORAGE.get(kind, "str") for name, kind in zip(data, stored, strict=True)}
         attached = {n: labels[label] for n, label in zip(data, names, strict=True) if label in labels}
         if not self.path(rest.removesuffix(", clear")).read_bytes().startswith(UNICODE_DTA):
             # Stata reads the bytes as UTF-8, whatever they are.
