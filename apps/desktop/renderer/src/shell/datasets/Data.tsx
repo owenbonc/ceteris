@@ -21,13 +21,13 @@ import { EngineWait } from '../EngineWait';
 import { datasetLabel } from '../tree';
 import './datasets.css';
 
-const NO_TERMS: never[] = [];
+const NONE: never[] = [];
 
 export function Data({ dataset: hash }: { dataset: string }) {
   const session = useSession();
   const dataset = session?.project.datasets.find((d) => d.meta.hash === hash);
   const loaded = useAsLoaded(hash);
-  const cleaned = usePipeline(hash, dataset?.clean ?? NO_TERMS, NO_TERMS);
+  const cleaned = usePipeline(hash, dataset?.clean ?? NONE, NONE);
   const missing = useRequest(
     'summarize',
     loaded.data && { key: loaded.data.key, columns: loaded.data.meta.columns.map(({ name }) => ({ name, kind: 'text' as const })), correlate: [], scatter: [] },
