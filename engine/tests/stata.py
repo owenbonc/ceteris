@@ -60,6 +60,8 @@ class Stata:
         # Each matrix's column names, for those that have them.
         self.columns: dict[str, list[str]] = {}
         self.rc = 0
+        # The small-sample factors of xtreg's SEs, over those Ceteris takes them to have. A test sets others.
+        self.xtreg_factor = {"cluster": 1.0, "conventional": 1.0}
         # What each run printed, by the number in its heading.
         self.runs: dict[int, list[dict]] = {}
         # The data each estimation used, by the same number.
@@ -117,9 +119,10 @@ class Stata:
                 taken = self.truth(self.expand(line[3:-1], local))
                 if taken:
                     self.block(body, local)
-                if other := re.match(r"else (?:if (.*) )?\{$", lines[end + 1].strip() if lines[end + 1 :] else ""):
+                while other := re.match(r"else (?:if (.*) )?\{$", lines[end + 1].strip() if lines[end + 1 :] else ""):
                     start, end = end + 1, self.closing(lines, end + 1)
                     if not taken and (not other[1] or self.truth(self.expand(other[1], local))):
+                        taken = True
                         self.block(lines[start + 1 : end], local)
             else:
                 self.line(line, local)
@@ -187,11 +190,12 @@ class Stata:
         if command in self.programs:
             rest, _, options = rest.partition(",")
             # An option that the program doesn't declare is an error in Stata.
-            declared = self.programs[command][0].partition("[,")[2].rstrip("]").split()
+            declared = self.programs[command][0].partition(",")[2].rstrip("]").split()
             inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
-            for option, value in re.findall(r"(\w+)(?:\((\w+)\))?", options):
-                assert (f"{option}(varname)" if value else option) in declared, f"{command} has no option {option}"
-                assert not value or value in self.data.columns, value
+            for option, value in re.findall(r"(\w+)(?:\(([\w ]+)\))?", options):
+                kinds = {f"{option}(varlist)", *([f"{option}(varname)"] if len(value.split()) == 1 else [])}
+                assert (kinds if value else {option}) & set(declared), f"{command} has no option {option}"
+                assert set(value.split()) <= set(self.data.columns), value
                 inner[option] = value or option
             for name in rest.split():
                 assert name == "_all" or name in self.data.columns, name
@@ -496,9 +500,6 @@ class Stata:
             raise StataError("string variables not allowed")
         self.frame.panel = rest
 
-    # The small-sample factors xtreg has here, over those Ceteris takes it to have. A test sets another.
-    xtreg_factor = 1.0
-
     def do_xtreg(self, rest: str) -> None:
         """Written from the methods and formulas of [XT] xtreg, on unit dummies and by GLS longhand."""
         names, condition, options = self.split(rest)
@@ -544,10 +545,20 @@ class Stata:
         if vce:
             scores = np.array([(design * fit.resid[:, None])[units == unit].sum(axis=0) for unit in range(count)])
             bread = np.linalg.inv(design.T @ design)
-            v = bread @ scores.T @ scores @ bread * count / (count - 1) * (n - 1) / (n - k) * self.xtreg_factor
+            v = (
+                bread
+                @ scores.T
+                @ scores
+                @ bread
+                * count
+                / (count - 1)
+                * (n - 1)
+                / (n - k)
+                * self.xtreg_factor["cluster"]
+            )
         else:
             v = fit.normalized_cov_params * fit.ssr / (n - count - k + 1 if model == "fe" else n - k)
-            v = v * (self.xtreg_factor if model == "re" else 1)
+            v = v * (self.xtreg_factor["conventional"] if model == "re" else 1)
         every = [*regressors, "_cons"]
         self.e = {
             "b": fit.params,
@@ -617,14 +628,101 @@ class Stata:
             "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
             "N": float(sample.sum()),
             "df_r": float(df),
+            "rank": float(len(kept)),
             "sample": pd.Series(sample, index=self.data.index),
             "vce": kind,
+            "cmd": "regress",
             "resid": fit.resid,
             "x": x[:, kept],
         }
         if self.current == "work":
             self.used[max(self.runs)] = self.data[sample]
         self.print(regress=rest, **self.table())
+
+    def do_ivregress(self, rest: str) -> None:
+        """Written from the methods and formulas of [R] ivregress, which give small's factors as here: n / (n - k), and
+        n g / ((n - k) (g - 1)) for g clusters, where regress has n - 1 for n."""
+        names, condition, options = self.split(rest)
+        outcome, others, endogenous, instruments = re.fullmatch(
+            r"2sls (\w+)((?: \w+)*) \((\w+) = ([\w ]+)\)", names
+        ).groups()
+        others, instruments = others.split(), instruments.split()
+        vce = re.fullmatch(r"small(?: vce\((robust|cluster (\w+))\))?", options)
+        used = [outcome, *others, endogenous, *instruments]
+        if any(self.data[name].dtype == object for name in used):
+            raise StataError("no observations")
+        sample = self.rows(condition) & self.data[used].notna().all(axis=1).to_numpy()
+        data, n = self.data[sample], int(sample.sum())
+        assert not vce[2] or not absent(data[vce[2]].to_numpy()).any(), "the manual doesn't say what a missing one does"
+        y, one = data[outcome].to_numpy(), np.ones(n)
+        x = np.column_stack([data[[endogenous, *others]], one])
+        z = np.column_stack([data[[*others, *instruments]], one])
+        # Scaled, or least squares takes a small column beside a very large one for rounding.
+        held = z[:, independent(z)] / np.linalg.norm(z[:, independent(z)], axis=0)
+        fitted = held @ np.linalg.lstsq(held, x, rcond=None)[0]
+        kept = [*independent(np.column_stack([one, fitted[:, :-1]]))[1:]]
+        kept = [*(i - 1 for i in kept), x.shape[1] - 1]
+        x, fitted, k = x[:, kept], fitted[:, kept], len(kept)
+        bread = np.linalg.inv(fitted.T @ fitted)
+        b = bread @ fitted.T @ y
+        resid, df = y - x @ b, n - k
+        if not vce[1]:
+            v = bread * (resid @ resid) / (n - k)
+        else:
+            scores, factor = fitted * resid[:, None], n / (n - k)
+            if vce[2]:
+                scores = pd.DataFrame(scores).groupby(data[vce[2]].to_numpy()).sum().to_numpy()
+                df, factor = len(scores) - 1, factor * len(scores) / (len(scores) - 1)
+            v = bread @ scores.T @ scores @ bread * factor
+        every = [endogenous, *others, "_cons"]
+        self.e = {
+            "b": b,
+            "V": v,
+            "names": [every[i] for i in kept],
+            "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
+            "N": float(n),
+            "df_r": float(df),
+            "rank": float(k),
+            "sample": pd.Series(sample, index=self.data.index),
+            "vce": (vce[1] or "unadjusted").split()[0],
+            "cmd": "ivregress",
+            "resid": resid,
+            "iv": {"y": y, "x": x, "held": held, "endogenous": data[endogenous].to_numpy(), "count": len(instruments)},
+        }
+        self.used[max(self.runs)] = data
+        self.print(ivregress=rest, **self.table())
+
+    def iv_estat(self, rest: str) -> None:
+        """[R] ivregress postestimation, after 2SLS with classical or robust SEs."""
+        iv, resid, robust = self.e["iv"], self.e["resid"], self.e["vce"] == "robust"
+        assert self.e["vce"] in {"unadjusted", "robust"}, "the manual doesn't settle these after clustered SEs"
+        held, count = iv["held"], iv["count"]
+        n = len(held)
+        first = sm.OLS(iv["endogenous"], held).fit()
+        if rest == "firststage":
+            # held is the other regressors, the instruments and the constant.
+            own = np.eye(held.shape[1])[-1 - count : -1]
+            f = first.f_test(own)
+            rows = np.delete(held, range(held.shape[1] - 1 - count, held.shape[1] - 1), axis=1)
+            without = sm.OLS(iv["endogenous"], rows).fit().ssr
+            return self.print(firststage=float(f.fvalue), partial=(without - first.ssr) / without)
+        if rest == "endogenous":
+            fit = sm.OLS(iv["y"], np.column_stack([iv["x"], first.resid])).fit(
+                cov_type="HC1" if robust else "nonrobust"
+            )
+            return self.print(endogenous=float(fit.tvalues[-1] ** 2), df=(1, n - iv["x"].shape[1] - 1))
+        assert rest == "overid"
+        if count == 1:
+            raise StataError("no overidentifying restrictions")
+        if not robust:
+            statistic = n * sm.OLS(resid, held).fit().rsquared if held.shape[1] else np.nan
+        else:
+            fitted = np.column_stack([iv["x"][:, 1:], first.fittedvalues])
+            extra = held[:, -count:-1]
+            left = extra - fitted @ np.linalg.lstsq(fitted, extra, rcond=None)[0]
+            scores = left * resid[:, None]
+            statistic = n - sm.OLS(np.ones(n), scores).fit().ssr
+        self.print(overid=statistic, df=count - 1, p=stats.chi2.sf(statistic, count - 1))
 
     def table(self) -> dict:
         se = np.sqrt(np.diag(self.e["V"]))
@@ -654,6 +752,9 @@ class Stata:
         elif names := re.fullmatch(r"(\w+) = (\w+) \* inv\((\w+)\) \* \2'", rest):
             left, middle = self.matrices[names[2]], self.matrices[names[3]]
             self.matrices[names[1]] = left @ np.linalg.inv(middle) @ left.T
+        elif names := re.fullmatch(r"(col|row)names (\w+) = (.*)", rest):
+            assert len(names[3].split()) == self.matrices[names[2]].shape[names[1] == "col"]
+            self.columns[names[2]] = names[3].split()
         else:
             name, matrix, factor = re.fullmatch(r"(\w+) = e\((\w)\)(?: \* (\w+))?", rest).groups()
             self.matrices[name] = np.atleast_2d(self.e[matrix]) * (self.scalars[factor] if factor else 1)
@@ -666,7 +767,8 @@ class Stata:
             return None
         # A post replaces every result, and leaves only what it is given.
         b, v, used, n, df = re.fullmatch(r"post (\w+) (\w+), esample\((\w+)\) obs\((\d+)\) dof\((\d+)\)", rest).groups()
-        kept = {name: self.e[name] for name in ("names", "colnames")}
+        assert self.columns[b] == self.columns[v], "conformability error"
+        kept = {"names": self.columns[b], "colnames": self.columns[b]}
         sample = self.data.pop(used) == 1
         self.e = kept | {"b": self.matrices[b][0], "V": self.matrices[v], "N": float(n), "df_r": float(df)}
         self.e |= {"sample": sample, "vce": "posted"}
@@ -679,11 +781,20 @@ class Stata:
             self.e = dict(self.stored[name])
 
     def do_predict(self, rest: str) -> None:
-        name = re.fullmatch(r"double (\w+) if e\(sample\)", rest)[1]
+        name, option = re.fullmatch(r"double (\w+) if e\(sample\)(?:, (\w+))?", rest).groups()
+        assert self.e.get("cmd") == "regress" and name not in self.data
+        if option == "leverage":
+            # Not for a robust model: [R] regress postestimation.
+            assert not self.e["vce"]
+            values = (np.linalg.qr(self.e["x"] / np.linalg.norm(self.e["x"], axis=0))[0] ** 2).sum(axis=1)
+        else:
+            values = self.e["resid"] if option == "residuals" else self.e["x"] @ self.e["b"]
         self.data[name] = np.nan
-        self.data.loc[self.e["sample"], name] = self.e["x"] @ self.e["b"]
+        self.data.loc[self.e["sample"], name] = values
 
     def do_estat(self, rest: str) -> None:
+        if self.e.get("cmd") == "ivregress":
+            return self.iv_estat(rest)
         if self.e["vce"]:
             raise StataError("estat hettest isn't appropriate after robust or clustered estimation")
         names = re.fullmatch(r"hettest(.*), (?:rhs )?iid", rest)[1].split()
@@ -708,15 +819,19 @@ class Stata:
             pairs = [part.split(" = ") for part in re.findall(r"\(([^()]*)\)", rest)]
             rows, values = [self.weights(left) for left, _ in pairs], np.array([float(right) for _, right in pairs])
         else:
-            rows = [np.eye(len(self.e["b"]))[self.e["names"].index(name)] for name in rest.split()]
+            # A regressor the model left out is a restriction that Stata drops.
+            assert set(rest.split()) <= {name.removeprefix("o.") for name in self.e["colnames"]}
+            rows = [np.array([1.0 * (name == own) for own in self.e["names"]]) for name in rest.split()]
             values = np.zeros(len(rows))
-        rows = np.array(rows)
+        rows, df = np.array(rows), self.e["df_r"]
         gap, spread = rows @ self.e["b"] - values, rows @ self.e["V"] @ rows.T
         scale = np.sqrt(np.diag(spread)).clip(min=1e-300)
-        rank = np.linalg.matrix_rank(spread / np.outer(scale, scale), tol=1e-9)
-        f = gap @ np.linalg.pinv(spread) @ gap / rank
-        self.r = {"F": f, "p": stats.f.sf(f, rank, self.e["df_r"]), "df": float(rank), "drop": float(rank < len(rows))}
-        self.print(test=f, p=self.r["p"], df=rank)
+        gap, spread = gap / scale, spread / np.outer(scale, scale)
+        rank = np.linalg.matrix_rank(spread, tol=1e-9)
+        f = gap @ np.linalg.pinv(spread, rcond=1e-9) @ gap / rank if rank else np.nan
+        p = stats.f.sf(f, rank, df) if rank else np.nan
+        self.r = {"F": f, "p": p, "df": float(rank), "df_r": df, "drop": float(rank < len(rows))}
+        self.print(test=f, p=p, df=rank, df_r=df)
 
     def do_lincom(self, rest: str) -> None:
         row = self.weights(rest)
@@ -822,6 +937,9 @@ class Expression:
             return value
         name = token["name"]
         assert name, f"unexpected {token[0]!r}"
+        if name == "_b":
+            self.at += 3
+            return self.stata.e["b"][self.stata.e["names"].index(self.tokens[self.at - 2]["name"])]
         if self.peek() == "[" and name in self.stata.matrices:
             self.take("[")
             row = self.either()

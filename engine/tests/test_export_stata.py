@@ -48,12 +48,13 @@ OPTION = {
 STATA_17 = {
     "args", "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop",
     "duplicates", "egen", "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "forvalues",
-    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "keep", "levelsof", "lincom", "local",
+    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "levelsof", "lincom",
+    "local",
     "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
     "sort", "syntax", "tempname", "tempvar", "test", "use", "version", "xtreg", "xtset",
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
-PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook"]
+PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -130,11 +131,17 @@ def only_stata_17(script: str) -> None:
             re.findall(
                 r"\b([a-z_][a-z_0-9]*)\(",
                 re.sub(
-                    r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant).*", "", code
+                    r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant|small|cluster"
+                    r"|endogenous).*",
+                    "",
+                    code,
                 ),
             )
         )
-        allowed = {"syntax": {"time"}, "egen": EGEN | {"missing"}}.get(words.split()[0], FUNCTIONS)
+        allowed = {
+            "syntax": {"time", "tested", "endogenous", "instruments", "cluster"},
+            "egen": EGEN | {"missing"},
+        }.get(words.split()[0], FUNCTIONS)
         assert called <= allowed | {"iid", "generate"}, line
 
 
@@ -156,6 +163,9 @@ def check(f: Fixture) -> tuple[str, Stata]:
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result, names = expected["result"], [run["spec"]["outcome"], *run["spec"]["regressors"]]
         panel = run["spec"]["estimator"]["kind"]
+        if panel == "2sls":
+            same_2sls(printed, run, expected)
+            continue
         # The classical refits behind Breusch-Pagan and White are the ones on e(sample).
         tables = [e for e in printed if "coefs" in e and not e.get("regress", "").endswith("if e(sample)")]
         # So are those behind a Hausman test, which come after the run's own.
@@ -170,10 +180,8 @@ def check(f: Fixture) -> tuple[str, Stata]:
             assert len(table["coefs"]) == len(names)
             # Stata puts the intercept last and the app first, and fixed effects' only Stata shows.
             found = [*list(table["coefs"].values())[-1:], *list(table["coefs"].values())[:-1]][panel == "fe" :]
-            for coef, (b, se, t, p, low, high) in zip(result["coefs"], found, strict=True):
-                there = coef if column is None else coef[column]
-                want = [coef["estimate"], there["se"], there["t"], there["p"], *there["ci"]]
-                assert [b, se, t, p, low, high] == pytest.approx(want, rel=1e-6, abs=1e-12), coef["term"]
+            for coef, own in zip(result["coefs"], found, strict=True):
+                same_coefficient(own, coef, column)
         hypotheses = [t for t in expected["tests"] if t["test"] in {"joint", "linear", "restrictions", "nested"}]
         for column in [None, *columns]:
             for test in hypotheses:
@@ -197,12 +205,97 @@ def check(f: Fixture) -> tuple[str, Stata]:
     return script, stata
 
 
+def same_coefficient(printed: list[float], coef: dict, column: str | None = None) -> None:
+    """Its estimate, SE, t, p and interval, or its estimate alone where the engine gives no SE."""
+    there = coef if column is None else coef[column]
+    want = [coef["estimate"], *([there["se"], there["t"], there["p"], *there["ci"]] if there.get("se") else [])]
+    assert printed[: len(want)] == pytest.approx(want, rel=1e-6, abs=1e-12), coef["term"]
+
+
+def same_test(entry: dict, statistic: float, p: float) -> None:
+    assert [entry["test"], entry["p"]] == pytest.approx([statistic, p], rel=1e-6)
+
+
+def same_2sls(printed: list[dict], run: dict, expected: dict) -> None:
+    """The table, then the first stage and the reduced form with their F tests, then each test the engine gives."""
+    spec, result, printed = run["spec"], expected["result"], list(printed)
+    robust, clustered = spec["se"] != "classical", spec["se"] == "cluster"
+
+    def following(key: str) -> dict:
+        entry = next(e for e in printed if key in e)
+        del printed[: printed.index(entry) + 1]
+        return entry
+
+    def same_table(table: dict, coefs: list[dict], names: dict) -> None:
+        assert table["n"] == result["n"] and len(table["coefs"]) == len(coefs)
+        for coef in coefs:
+            same_coefficient(table["coefs"][names.get(coef["term"], coef["term"])], coef)
+
+    names = {"const": "_cons"}
+    own = following("ivregress")
+    same_table(following("ereturn") if clustered else own, result["coefs"], names)
+    others = [name for name in spec["regressors"] if name != spec["estimator"]["endogenous"]]
+    for part, outcome in (("firstStage", spec["estimator"]["endogenous"]), ("reducedForm", spec["outcome"])):
+        table = next(e for e in printed if e.get("regress", "").startswith(f"{outcome} "))
+        start = printed.index(table)
+        assert table["regress"].split(" if ")[0].split() == [outcome, *others, *spec["estimator"]["instruments"]]
+        same_table(table, result[part]["coefs"], names)
+        tests = [e for e in printed[start:] if "test" in e][: 1 + robust]
+        f = result[part]["f"]
+        same_test(tests[0], f["stat"], f["p"])
+        assert [tests[0]["df"], tests[0]["df_r"]] == f["df"]
+        if robust:
+            same_test(tests[1], f["classical"]["statistic"], f["classical"]["p"])
+        if part == "firstStage":
+            share = next(e["display"] for e in printed[start:] if len(e.get("display", [])) == 1)
+            assert share == pytest.approx([result[part]["partialR2"]], rel=1e-6)
+            stage = [e for e in printed if "firststage" in e]
+            assert len(stage) == (not robust)
+            for e in stage:
+                want = [f["stat"], result[part]["partialR2"]]
+                assert [e["firststage"], e["partial"]] == pytest.approx(want, rel=1e-6)
+        del printed[: printed.index(tests[-1]) + 1]
+    for test in expected["tests"]:
+        if test["test"] == "overid":
+            assert ("unavailable" in test) == (clustered or len(spec["estimator"]["instruments"]) == 1)
+            if "unavailable" not in test:
+                entry = following("overid")
+                assert entry["df"] == test["df"][0]
+                assert [entry["overid"], entry["p"]] == pytest.approx([test["statistic"], test["p"]], rel=1e-6)
+        elif test["test"] == "endogeneity":
+            entry = following("test")
+            assert [entry["df"], entry["df_r"]] == test["df"]
+            same_test(entry, test["statistic"], test["p"])
+            if robust:
+                same_test(following("test"), test["classical"]["statistic"], test["classical"]["p"])
+            if not clustered:
+                assert following("endogenous")["endogenous"] == pytest.approx(test["statistic"], rel=1e-6)
+        elif test["test"] == "linear":
+            assert following("display")["display"] == pytest.approx([test["statistic"], test["p"]], rel=1e-6)
+            if "oneSidedP" in test:
+                assert following("display")["display"] == pytest.approx([test["oneSidedP"]], rel=1e-6)
+        else:
+            entry = following("test")
+            assert entry["df"] == test["df"][0]
+            same_test(entry, test["statistic"], test["p"])
+    assert not any("test" in e or "display" in e for e in printed), "a test the engine doesn't give"
+
+
+# How the do-file says there is no Hausman test, and how the engine does.
+NO_HAUSMAN = {
+    "nothing to compare": "nothing to compare",
+    "aren't here: with these averages": "need more units than that",
+    "aren't here: the rows of one unit alone": "Only the rows of",
+}
+
+
 def same_hausman(printed: list[dict], test: dict) -> None:
     """What a do-file's one Hausman test printed is what the engine gives, the reason why there is none included."""
     start = next(i for i, e in enumerate(printed) if "Hausman tests" in e.get("says", ""))
     said, after = printed[start]["says"], printed[start + 1 :]
     if "terms" not in test:
-        assert "nothing to compare" in said and "nothing to compare" in test["unavailable"]
+        reason = next(why for why in NO_HAUSMAN if NO_HAUSMAN[why] in test["unavailable"])
+        assert reason in said and not any("test" in e or "hausman" in e or "display" in e for e in after)
         return
     assert said == f"The Hausman tests compare {' '.join(test['terms'])}."
     robust = next(e for e in after if "test" in e)
@@ -312,7 +405,7 @@ def test_a_csv_loads_as_text_by_position_and_stops_on_another_shape(everything):
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
         "scalar drop ceteris_rest ceteris_file",
         "rename (v1 v2 v3 v4 v5 v6 v7 v8 v9) (wage age tenure hours score sales region union firm)",
-        "ceteris_booleans _all",
+        "ceteris_booleans _all, csv",
         "ceteris_numbers _all, csv",
         "generate long ceteris_row = _n",
     ]
@@ -1638,7 +1731,7 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
     terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
-    spec = AGE | {"regressors": ["age", "first", "second"]}
+    spec = AGE | {"regressors": ["age", "first"]}
     _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
@@ -1724,6 +1817,18 @@ def test_one_infinite_value_is_enough_to_stop_a_term(tmp_path):
     frame.loc[3, "age"] = "inf"
     terms = [{"id": "p", "name": "age2", "kind": "power", "inputs": ["age"], "params": {"power": 2}}]
     stops(one_run(tmp_path, frame, AGE | {"regressors": ["tenure"]}, terms=terms), UNSURE)
+
+
+def test_true_and_false_in_any_case_are_numbers_in_a_csv_as_loaded_and_text_after_clean(tmp_path):
+    frame = pd.DataFrame({"age": np.arange(40) % 7, "y": np.random.default_rng(5).normal(size=40)})
+    frame["on"] = np.where(frame.index % 3 == 0, "tRUE", "False")
+    check(one_run(tmp_path / "loaded", frame, AGE | {"outcome": "y", "regressors": ["on", "age"]}))
+    frame.loc[4, "on"] = "x"
+    marked = [block("markMissing", columns=["on"], values=["x"])]
+    f = one_run(tmp_path / "marked", frame, AGE | {"outcome": "y", "regressors": ["age"]}, clean=marked)
+    f.project["runs"][0]["spec"] = AGE | {"outcome": "y", "regressors": ["on", "age"]}
+    with pytest.raises(StataError, match="assertion is false"):
+        Stata(f.folder).run(export_stata(f.project))
 
 
 def test_text_left_as_numbers_by_marking_still_picks_the_same_rows(tmp_path):
@@ -1917,8 +2022,8 @@ def test_a_date_no_calendar_has_makes_its_column_text_as_in_the_app(tmp_path):
 
 def test_days_beside_months_and_years_before_100_stop_a_filter_on_dates(tmp_path):
     frame = synthetic()[["wage", "age"]]
-    for name, odd in (("mixed", "2020-02-01"), ("early", "0050-02")):
-        frame["month"] = [f"2020-{1 + i % 12:02}" if i else odd for i in range(len(frame))]
+    for name, day, odd in (("mixed", "", "2020-02-01"), ("early", "", "0050-02"), ("early day", "-01", "0050-02-03")):
+        frame["month"] = [f"2020-{1 + i % 12:02}{day}" if i else odd for i in range(len(frame))]
         clean = [block("filter", column="month", op=">", value="2020-03")]
         stops(one_run(tmp_path / name, frame, AGE, clean=clean), UNSURE)
 
@@ -1938,9 +2043,24 @@ def test_long_whole_numbers_in_a_model_are_doubles_there_and_text_where_a_model_
     assert body(script, 1).index("ceteris_doubles paid amount age") < body(script, 1).index("ceteris_complete")
     assert stata.used[2].home.nunique() == 30 and stata.used[2].home.dtype == object
     # Grouped by in one model, it stays text for all on the same data, and Stata refuses to put it in another.
-    f = one_run(tmp_path / "both", frame, AGE | {"se": "cluster", "clusterBy": "home"})
-    f.run(f.project["threads"][0]["id"], "age", AGE | {"outcome": "home", "regressors": ["age"]})
-    stops(f, "no observations")
+    rows = np.arange(len(frame))
+    panel = panel_spec("re", ["age"], "classical", "wage")
+    grouping = {
+        "cluster": (AGE | {"se": "cluster", "clusterBy": "home"}, []),
+        "unit": (panel | {"estimator": {"kind": "re", "unit": "home"}}, []),
+        "time": (panel, [{"kind": "hausman", "time": "home"}]),
+    }
+    for name, (spec, tests) in grouping.items():
+        f = one_run(tmp_path / name, frame.assign(nr=rows // 5), spec, tests=tests)
+        f.run(f.project["threads"][0]["id"], "age", AGE | {"outcome": "home", "regressors": ["age"]})
+        stops(f, "no observations")
+
+
+def test_only_a_csv_column_is_made_doubles_for_a_model(tmp_path):
+    """Any other file's long whole numbers are text only where Stata can't be sure of them."""
+    f = excel_run(tmp_path, [1 + i % 9 for i in range(60)], AGE | {"regressors": ["age", "x"]}, [])
+    script, _ = check(f)
+    assert not any("ceteris_doubles" in line for line in body(script, 1))
 
 
 @pytest.mark.parametrize("kind", ["numeric", "binary", "log"])
@@ -1951,6 +2071,15 @@ def test_an_error_in_an_excel_column_that_only_its_type_calls_numbers_stops_a_ru
     f = excel_run(tmp_path / "text", cells, by_x, [], kind=kind)
     assert f.expected[f.project["runs"][0]["id"]]["result"]["n"] == 60
     stops(f, UNSURE)
+    # Nor does a step that is off, one on text or a dummy show that it holds numbers.
+    for name, other in {
+        "a step that is off": {"clean": [block("filter", column="x", op=">", value=1) | {"enabled": False}]},
+        "a step on text": {"clean": [block("filter", column="x", op="!=", value="2")]},
+        "a dummy": {"terms": [dummies(["x"], [2], three=[3])]},
+    }.items():
+        f = excel_run(tmp_path / name, cells, AGE, [], kind=kind)
+        f.run(f.project["threads"][0]["id"], "age", AGE, **other)
+        assert 'local doubted ""\nforeach column in x {' in export_stata(f.project), name
     # With no error in it, or once a run has used it as numbers, nothing is in doubt.
     check(excel_run(tmp_path / "plain", [1 + i % 9 for i in range(60)], by_x, [], kind=kind))
 
@@ -2128,6 +2257,22 @@ def test_a_time_column_with_a_period_per_row_leaves_nothing_out(tmp_path):
     check(hausman_run(tmp_path, frame, ["x", "z"]))
 
 
+def test_a_row_without_a_period_shares_none(tmp_path):
+    frame = small_panel(2)
+    frame["year"] = np.where(np.arange(len(frame)) % 9 == 0, np.nan, np.arange(len(frame)))
+    f = hausman_run(tmp_path, frame, ["x", "z"])
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x", "z"]
+    check(f)
+
+
+def test_a_factor_that_only_one_coefficient_has_stops_the_do_file(tmp_path):
+    f = one_run(tmp_path, small_panel(4), panel_spec("fe", ["x", "z"], "cluster", "y"))
+    stata = Stata(f.folder)
+    stata.xtreg_factor["cluster"] = np.array([[1, 1, 1], [1, 1.01, 1], [1, 1, 1]])
+    with pytest.raises(StataError, match=UNSURE):
+        stata.run(export_stata(f.project))
+
+
 def test_no_textbook_statistic_where_the_variances_difference_isnt_positive_definite(tmp_path):
     seen = set()
     for seed in range(12):
@@ -2144,7 +2289,7 @@ def test_a_small_sample_factor_of_statas_own_stops_the_do_file(tmp_path, kind, s
     f = one_run(tmp_path, small_panel(4), panel_spec(kind, ["x", "z"], se, "y"))
     script, _ = check(f)
     stata = Stata(f.folder)
-    stata.xtreg_factor = 1 - 1 / 200
+    stata.xtreg_factor["cluster" if se == "cluster" else "conventional"] = 1 - 1 / 200
     with pytest.raises(StataError, match=UNSURE):
         stata.run(script)
     assert "Stata's standard errors for this model aren't Ceteris's" in stata.runs[1][-1]["error"]
@@ -2153,6 +2298,52 @@ def test_a_small_sample_factor_of_statas_own_stops_the_do_file(tmp_path, kind, s
         assert "ceteris_factor y" not in export_stata(
             one_run(tmp_path / "c", small_panel(4), panel_spec("fe", ["x"], "classical", "y")).project
         )
+
+
+def test_statas_own_factor_for_classical_random_effects_stops_a_hausman_test_on_any_run(tmp_path):
+    for kind in ("fe", "re"):
+        f = hausman_run(tmp_path / kind, small_panel(4), ["x", "z"], kind=kind)
+        script, _ = check(f)
+        stata = Stata(f.folder)
+        stata.xtreg_factor["conventional"] = 1 - 1 / 200
+        with pytest.raises(StataError, match=UNSURE):
+            stata.run(script)
+        assert "Stata's standard errors for this model aren't Ceteris's" in stata.runs[1][-1]["error"]
+
+
+def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_path):
+    """The model fits one unit's dummy so that every unit's scores cancel, in the app and in Stata alike."""
+    frame = small_panel(9, units=30, periods=4)
+    # x moves in the first two periods only, the other way round in the second, so that the outcome's change is all it
+    # and the dummy of the last period give.
+    base = np.where(frame.year == 2003, 1.0, 0.0)
+    frame["late"] = base
+    noise = np.random.default_rng(1).normal(size=30)[frame.nr] * np.select(
+        [frame.year == 2000, frame.year == 2001, frame.year == 2002], [1, -1, 0], 0
+    )
+    frame["y"] = 2 * base + noise
+    f = one_run(tmp_path, frame, panel_spec("fe", ["late"], "cluster", "y"))
+    f.run(f.project["threads"][0]["id"], "x", panel_spec("fe", ["x", "z"], "cluster", "y"))
+    assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
+    _, stata = check(f)
+    assert any("no standard error for late" in e.get("says", "") for e in stata.runs[1])
+
+
+def test_no_hausman_test_where_the_app_gives_none(tmp_path):
+    few = small_panel(10, units=6, periods=8)
+    rng = np.random.default_rng(10)
+    names = ["x", "z", "a"]
+    few["a"] = rng.normal(size=len(few))
+    lone = small_panel(11)
+    lone["once"] = np.where(lone.nr == 7, lone.x.round(1) + lone.year, 0)
+    for name, frame, regressors, why in (
+        ("few", few, names, "need more units than that"),
+        ("lone", lone, ["x", "once"], "Only the rows of"),
+    ):
+        for kind in ("fe", "re"):
+            f = hausman_run(tmp_path / (name + kind), frame, regressors, kind=kind, se="classical")
+            assert why in f.expected["run-0"]["tests"][0]["unavailable"], name
+            check(f)
 
 
 def test_a_regressor_xtreg_leaves_out_stops_the_file(tmp_path):
@@ -2199,3 +2390,114 @@ def check_reasons(f: Fixture) -> tuple[str, Stata]:
     f.expected[f.project["runs"][0]["id"]]["tests"] = []
     f.project["runs"][0]["tests"] = kept
     return check(f)
+
+
+IV = [("mroz", ["exper", "expersq"], ["motheduc", "fatheduc"], "age"), ("card", ["exper", "smsa"], ["nearc4"], "KWW")]
+IV_SE = ("classical", "HC1", "cluster")
+
+
+def iv_spec(controls: list[str], instruments: list[str], se: str, cluster: str = "") -> dict:
+    """The endogenous regressor stands among the others, where Stata's tables put it first."""
+    estimator = {"kind": "2sls", "endogenous": "educ", "instruments": instruments}
+    spec = {"outcome": "lwage", "regressors": [controls[0], "educ", *controls[1:]], "estimator": estimator, "se": se}
+    return spec | ({"clusterBy": cluster} if se == "cluster" else {})
+
+
+@pytest.mark.parametrize(("sample", "controls", "instruments", "cluster"), IV)
+def test_every_2sls_run_gives_the_engines_numbers_with_its_first_stage_and_tests(
+    tmp_path, sample, controls, instruments, cluster
+):
+    """Wooldridge Examples 15.5, 15.7 and 15.8 and CARD, whose rows include some without an instrument or a cluster."""
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample(sample), {"column": "educ"}, small_sample=True)
+    for se in IV_SE:
+        spec = iv_spec(controls, instruments, se, cluster)
+        smaller = f.run(thread, "educ", spec | {"regressors": ["educ"]})
+        against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+        tests = [
+            {"kind": "overid"},
+            {"kind": "joint", "terms": controls},
+            {"kind": "endogeneity"},
+            {"kind": "linear", "combination": [{"term": "educ", "weight": 1}], "value": 0.1, "direction": "+"},
+            {"kind": "nested", "against": against},
+        ]
+        f.run(thread, "educ", spec, tests=tests)
+    f.run(thread, "educ", spec | {"excludeRows": [3, 10, 50]}, tests=tests[:3])
+    script, _ = check(f)
+    model = f"lwage {' '.join(controls)} (educ = {' '.join(instruments)})"
+    assert f"ivregress 2sls {model}, small" in body(script, 2)
+    assert f"ivregress 2sls {model}, small vce(robust)" in body(script, 4)
+    clustered = f"small vce(cluster {cluster})"
+    assert f"quietly ivregress 2sls {model} if !missing({cluster}), {clustered}" in body(script, 6)
+    assert f"quietly ivregress 2sls {model} if ceteris_kept == 1 & !missing({cluster}), {clustered}" in body(script, 7)
+    assert f"2SLS with instruments for educ: {', '.join(instruments)}, cluster SEs by {cluster}" in script
+    # 2SLS has no HC3 column.
+    assert "vce(hc3)" not in script
+    one = len(instruments) == 1
+    assert script.count("One instrument: nothing in the data can test it") == (4 if one else 0)
+    assert script.count("No overidentification test is defined here for clustered SEs") == (0 if one else 2)
+
+
+def iv_frame(seed: int, n: int = 90) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    z, w, exper, ability = rng.normal(size=(4, n))
+    educ = z + 0.5 * w + 0.4 * exper + ability + rng.normal(size=n)
+    lwage = 0.3 * educ + 0.2 * exper + ability + rng.normal(size=n)
+    return pd.DataFrame({"lwage": lwage, "educ": educ, "exper": exper, "z": z, "w": w, "g": np.arange(n) % 11})
+
+
+@pytest.mark.parametrize("se", IV_SE)
+def test_a_2sls_run_uses_the_rows_that_have_every_instrument_and_cluster(tmp_path, se):
+    frame = iv_frame(1)
+    frame.loc[::9, "w"], frame.loc[4::13, "g"] = np.nan, np.nan
+    f = one_run(tmp_path, frame, iv_spec(["exper"], ["z", "w"], se, "g"), tests=[{"kind": "overid"}])
+    _, stata = check(f)
+    assert len(stata.used[1]) == f.expected["run-0"]["result"]["n"] < 81
+
+
+@pytest.mark.parametrize("se", IV_SE)
+def test_long_whole_numbers_as_an_instrument_are_doubles(tmp_path, se):
+    frame = iv_frame(2)
+    frame["z"] = [2**60 + int(value * 1e17) for value in frame.z]
+    f = one_run(tmp_path, frame, iv_spec(["exper"], ["z", "w"], se, "g"))
+    f.project["datasets"][0]["meta"]["columns"][3]["kind"] = "id"
+    check(f)
+
+
+def test_an_instrument_shows_that_an_excel_column_with_an_error_holds_numbers(tmp_path):
+    frame = iv_frame(3, 40).round(3)
+    rows = [list(frame), *([float(value) for value in row] for row in frame.to_numpy())]
+    f = Fixture(tmp_path)
+    data = f.dataset("e.xlsx", "xlsx", special({"D4": ("e", "#N/A")}, xlsx(rows)))
+    f.run(f.thread(data, {"column": "educ"}, small_sample=False), "educ", iv_spec(["exper"], ["z", "w"], "HC1"))
+    _, stata = check(f)
+    assert len(stata.used[1]) == 39
+
+
+@pytest.mark.parametrize("name", ["z", "w"])
+def test_an_instrument_stata_leaves_out_stops_the_file(tmp_path, name):
+    for se in IV_SE:
+        f = one_run(tmp_path / se, iv_frame(4), iv_spec(["exper"], ["z", "w"], se, "g"))
+        script = export_stata(f.project)
+        spoiled = re.sub(r"^((?:quietly )?ivregress )", rf"replace {name} = 2 * exper\n\1", script, flags=re.M)
+        assert spoiled != script
+        with pytest.raises(StataError, match=UNSURE):
+            Stata(f.folder).run(spoiled)
+
+
+def test_clustered_2sls_doesnt_rest_on_ivregress_own_factor(tmp_path):
+    """[R] ivregress gives n / (n - k), and the app (n - 1) / (n - k)."""
+    f = one_run(tmp_path, iv_frame(5), iv_spec(["exper"], ["z", "w"], "cluster", "g"))
+    _, stata = check(f)
+    own = next(e for e in stata.runs[1] if "ivregress" in e)["coefs"]["educ"][1]
+    shown = next(e for e in stata.runs[1] if "ereturn" in e)["coefs"]["educ"][1]
+    assert own / shown == pytest.approx(np.sqrt(90 / 89), rel=1e-9)
+
+
+def test_a_2sls_model_has_no_test_it_isnt_established_for(tmp_path):
+    f = one_run(tmp_path, iv_frame(6), iv_spec(["exper"], ["z", "w"], "HC1"), tests=DIAGNOSTICS)
+    kept = f.project["runs"][0]["tests"]
+    f.expected["run-0"]["tests"] = []
+    script, stata = check(f)
+    assert kept and script.count("aren't here: they aren't established for") == 2
+    assert not any("hettest" in entry for entry in stata.runs[1])

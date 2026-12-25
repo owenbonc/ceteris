@@ -108,7 +108,7 @@ function rerunStata(script: string): string {
   if (!/^(?!\*)./m.test(script)) return 'Ceteris couldn’t write analysis.do for this project: the file holds only the reason.\n';
   return `To rerun it in Stata 17 or later, unzip this file, change to the unzipped folder with Stata's cd command and run
 "do analysis.do". It uses only the commands Stata ships. Where Stata might not give Ceteris's numbers, it stops and says
-why.
+why. The exception: where the data can't give a standard error or a test, Ceteris gives none and Stata may still print one.
 `;
 }
 

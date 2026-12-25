@@ -431,20 +431,20 @@ describe('an engine that gives no answer', () => {
       expect([...ended].sort()).toEqual(['exportPython', 'exportStata']);
       expect(JSON.stringify(main.sent('project:save').at(-1)?.analysis)).not.toContain('No answer.');
     }
-    let asked = 0;
-    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('cancelled'));
+    const asked: string[] = [];
+    engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('cancelled'));
     await store.actions.saveProject(false);
-    expect(asked).toBe(2);
-    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* analysis\n' });
+    expect(asked.sort()).toEqual(['exportPython', 'exportPython', 'exportStata', 'exportStata']);
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
-    let asked = 0;
-    engine.intercept((type) => type === 'exportPython' && ++asked > 0, failing('internal'));
+    const asked: string[] = [];
+    engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('internal'));
     await store.actions.saveProject(false);
-    expect(asked).toBe(1);
-    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* analysis\n' });
+    expect(asked.sort()).toEqual(['exportPython', 'exportStata']);
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
