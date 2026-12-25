@@ -150,7 +150,7 @@ export function RuleEntry({ entry }: { entry: HelpEntry }) {
 }
 
 /** The statuses entry carries the legend above its rule. */
-export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend /> : null);
+export const entryExtra = (id: string) => (id === 'status' ? <StatusLegend handled /> : null);
 
 /** A small link beside a rule's effect that opens its entry in Help (section 10). */
 export function InfoLink({ entry }: { entry: string }) {

@@ -3,7 +3,8 @@ import type { CardState } from '@ceteris/contracts';
 import { Tip } from './buttons';
 import { Icon, type IconName } from './icons';
 
-export type Status = CardState['status'];
+/** handled: on fixed and random effects, the SEs clustered by unit allow for a failure, which nothing has tested (P2.2). */
+export type Status = CardState['status'] | 'handled';
 
 export const STATUS: Record<Status, { icon: IconName; label: string }> = {
   'looks-fine': { icon: 'checkc', label: 'Looks fine' },
@@ -11,6 +12,7 @@ export const STATUS: Record<Status, { icon: IconName; label: string }> = {
   'cant-test': { icon: 'help', label: "Can't be tested" },
   reasoned: { icon: 'pen', label: 'Reasoned through' },
   'not-checked': { icon: 'dashc', label: 'Not checked' },
+  handled: { icon: 'minusc', label: 'Handled by the SEs' },
 };
 
 export function StatusSymbol({ status }: { status: Status }) {
@@ -24,11 +26,11 @@ export function StatusSymbol({ status }: { status: Status }) {
   );
 }
 
-/** The legend on Check and in Help. */
-export function StatusLegend() {
+/** The legend on Check and in Help. handled: with the status only fixed and random effects models have. */
+export function StatusLegend({ handled = false }: { handled?: boolean }) {
   return (
     <ul className="legend" aria-label="Assumption statuses">
-      {(Object.keys(STATUS) as Status[]).map((status) => (
+      {(Object.keys(STATUS) as Status[]).filter((status) => handled || status !== 'handled').map((status) => (
         <li key={status}>
           <span className={`status status-${status}`} aria-hidden="true">
             <Icon name={STATUS[status].icon} />

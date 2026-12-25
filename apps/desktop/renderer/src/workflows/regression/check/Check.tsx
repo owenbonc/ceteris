@@ -1,10 +1,10 @@
 // Check (5.6): the assumption cards as rows, each opening in the side peek, and the decision bar with the model's
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
-import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, variableName } from '@ceteris/project';
+import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, panelOf, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
+import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
@@ -15,14 +15,52 @@ import { Icon } from '../../../ui/icons';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
+import { periodSet } from '../model/panel';
 import { DataChanged, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
-import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type Failed, type ReasoningId, type Tests } from './cards';
+import {
+  asksWhySwitch,
+  cardOf,
+  cardStatus,
+  cardWithoutNumbers,
+  DIAGNOSTICS,
+  firstLook,
+  GROUPS,
+  hausmanVerdict,
+  labelIfLocked,
+  openCards,
+  openPanelCards,
+  PANEL_CARDS,
+  PANEL_GROUPS,
+  PANEL_REASONING,
+  PANEL_TABS,
+  PANEL_TESTS,
+  panelCardStatus,
+  REASONING,
+  reasonedLine,
+  verdictsOf,
+  type AnyCardId,
+  type Diagnosed,
+  type Failed,
+  type PanelCardId,
+  type PanelReasoningId,
+  type ReasoningId,
+  type Tests,
+} from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
-import { cardNotes, LIST_NOTES } from './notes';
+import { cardNotes, LIST_NOTES, panelNotes } from './notes';
+import { HandledBySes, handledFinding, Hausman, hausmanRow, StrictExogeneity, UnitEffectShape, useLeftOut, type LeftOut, type PanelModel } from './PanelCards';
 import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
 import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence } from './TestCards';
 import './check.css';
+
+type Tab = ReasoningId | PanelReasoningId;
+const isPanelCard = (card: AnyCardId): card is PanelCardId => card in PANEL_CARDS;
+/** A card's reasoning tabs, if it has any. */
+const tabsOf = (card: AnyCardId): { id: Tab; name: string }[] =>
+  card === 'mlr4' ? REASONING : card === 'fe4' || card === 're4' ? PANEL_REASONING[card].map((id) => ({ id, name: PANEL_TABS[id] ?? '' })) : [];
+/** The reasoning a card's Mark as reasoned through marks: the open tab's or the card's own; null on a card the data checks. */
+const reasoningOf = (card: AnyCardId, tab: Tab): 'mlr2' | Tab | null => (tabsOf(card).length > 0 ? tab : card === 'mlr2' || card === 'fe1' || card === 'fe2' ? card : null);
 
 export function Check({ threadId }: { threadId: string }) {
   const session = useSession();
@@ -144,21 +182,30 @@ function CheckStep({
   focus: string;
 }) {
   const outcome = run.spec.outcome;
+  const { estimator } = run.spec;
+  // The run's data as declared now, or for a fixed or random effects model by its own unit.
+  const snapshot = { ...dataset, clean, terms: recipes };
+  const declared = panelOf(snapshot, run.spec);
+  const panel: PanelModel | null = estimator.kind === 'ols' || !declared ? null : { ...declared, kind: estimator.kind };
+  const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : GROUPS;
+  const order = groups.flatMap((group) => group.cards);
   const [view, setView] = useState<RunView | null>(null);
   const [viewFailed, setViewFailed] = useState<Failed | null>(null);
   const [answers, setAnswers] = useState<Tests>({});
   const [diagnosed, setDiagnosed] = useState<Diagnosed>(null);
-  const tests: Tests = viewFailed ? Object.fromEntries(DIAGNOSTICS.map((kind) => [kind, viewFailed])) : answers;
+  const tests: Tests = viewFailed ? Object.fromEntries((panel ? PANEL_TESTS[panel.kind] : DIAGNOSTICS).map((kind) => [kind, viewFailed])) : answers;
   const diagnose = viewFailed ?? diagnosed;
   const [cleaned, setCleaned] = useState<number | null>(null);
-  const [open, setOpen] = useState<CardId | null>(null);
-  const [tab, setTab] = useDraft<ReasoningId>(usePlaceKey(), 'mlr4-tab', 'mlr4-omitted');
+  const [open, setOpen] = useState<AnyCardId | null>(null);
+  const [lastTab, setTab] = useDraft<Tab>(usePlaceKey(), panel ? 'fe4-tab' : 'mlr4-tab', panel ? 'fe4-omitted' : 'mlr4-omitted');
+  // Random effects' last tab isn't one of fixed effects'.
+  const tab: Tab = panel?.kind === 'fe' && lastTab === 're4-unit' ? 'fe4-omitted' : lastTab;
   const [expanded, setExpanded] = useState<'list' | 'card' | 'mde' | null>(null);
   const [locking, setLocking] = useState(false);
   const [busy, setBusy] = useState(false);
   // A second press can land before React re-renders, when `busy` still reads false (rules 2 and 5: one lock, one look).
   const inFlight = useRef(false);
-  const rows = useRef(new Map<CardId, HTMLButtonElement>());
+  const rows = useRef(new Map<AnyCardId, HTMLButtonElement>());
   const back = useRef<HTMLElement | null>(null);
   // Where focus lands in the peek: Done on a testable card; on a reasoning card, which has no Done, the card's content,
   // never the mark (a stray Enter would press it) nor the title's status (its tooltip would take the first Escape).
@@ -178,8 +225,13 @@ function CheckStep({
         if (!live) return;
         setView(next);
         await Promise.all(
-          DIAGNOSTICS.map(async (kind) => {
-            const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
+          (panel ? PANEL_TESTS[panel.kind] : DIAGNOSTICS).map(async (kind) => {
+            const request: TestRequest = kind === 'hausman' && panel?.time ? { kind, time: panel.time } : { kind };
+            const test = await actions.runTest(run.id, request).catch((error: unknown) => ({
+              state: 'failed' as const,
+              message: plainMessage(error),
+              kind: failureKind(error),
+            }));
             if (live) setAnswers((done) => ({ ...done, [kind]: test }));
           }),
         );
@@ -215,7 +267,8 @@ function CheckStep({
   const verdicts = verdictsOf(tests);
   const ses = view && sesOf(view);
   const context = { cards: thread.cards, verdicts, diagnose, estimated: view !== null };
-  const status = (card: CardId) => cardStatus(card, context);
+  const panelContext = panel && { estimator: panel.kind, cards: thread.cards, se: run.spec.se, n: view?.n ?? 0, estimated: view !== null, diagnose, jarqueBera: verdicts.jarqueBera, hausman: hausmanVerdict(tests.hausman) };
+  const status = (card: AnyCardId): Status | null => (isPanelCard(card) ? panelContext && panelCardStatus(card, panelContext) : cardStatus(card, context));
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
   const loaded = columnRecipes(dataset.meta.columns, clean);
@@ -227,9 +280,10 @@ function CheckStep({
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },
   );
-  const reasoned = reasonedLine(thread.cards);
+  const reasoned = (card: AnyCardId) => reasonedLine(thread.cards, tabsOf(card).map((t) => t.id));
+  const left = useLeftOut(run.spec, { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash }, panel, tests, new Set(periodSet(snapshot, [])?.dummies.map((d) => d.name)));
 
-  function finding(card: CardId, precision: Precision): string {
+  function finding(card: AnyCardId, precision: Precision): string {
     const f = formats(precision);
     const p = (kind: TestKind) => {
       const test = tests[kind];
@@ -240,21 +294,37 @@ function CheckStep({
     switch (card) {
       case 'mlr1':
         return tests.reset ? `RESET ${p('reset')}` : '';
-      case 'mlr3': {
+      case 'mlr3':
+      case 'fe3':
+      case 're3': {
         const highest = diagnose?.state === 'shown' && diagnose.vif.reduce((top, v) => (v.value > top ? v.value : top), 0);
         return highest ? `No exact combination · highest VIF ${f.stat(highest)}` : '';
       }
-      case 'mlr2': {
-        if (status('mlr2') === 'reasoned') return 'Reasoned through';
+      case 'mlr2':
+      case 'fe2': {
+        if (status(card) === 'reasoned') return 'Reasoned through';
         if (!view) return '';
         const lost = Object.entries(view.rowsLost).filter(([, n]) => n > 0);
         return lost.length === 0 ? 'No rows lost to missing values' : `Rows lost to missing ${lost.map(([v]) => v).join(', ')}`;
       }
       case 'mlr4':
-        return reasoned;
+      case 'fe4':
+      case 're4':
+        return reasoned(card);
+      case 'fe1':
+        return status(card) === 'reasoned' ? 'Reasoned through' : 'No test for these estimators';
+      case 'fe5':
+      case 're5':
+      case 'fe6':
+        return view && panel ? handledFinding(view.seType, panel.unit) : '';
+      case 'hausman':
+        return panel ? hausmanRow(evidence, panel.kind, left, precision) : '';
       case 'mlr5':
         if (status('mlr5') === 'violated') return ses === 'classical' ? 'Classical SEs assume equal spread' : `Handled by ${ses === 'hc3' ? 'HC3' : 'robust'} SEs`;
         return status('mlr5') === 'looks-fine' ? 'No evidence against equal spread' : '';
+      case 'fe7':
+        if (view && verdicts.jarqueBera === true && status(card) === 'looks-fine') return `Not needed: ${view.seType === 'cluster' ? `SEs clustered by ${view.clusterBy ?? ''}` : `${formatCount(view.n)} rows`}`;
+        return tests.jarqueBera ? `Jarque-Bera ${p('jarqueBera')}` : '';
       case 'mlr6':
         if (view && ses && verdicts.jarqueBera) return `Not needed: ${{ robust: 'robust SEs, ', hc3: 'HC3 SEs, ', classical: '' }[ses]}${formatCount(view.n)} rows`;
         return status('mlr6') === 'looks-fine' ? `Jarque-Bera ${p('jarqueBera')}` : '';
@@ -268,7 +338,7 @@ function CheckStep({
 
   const go = (step: number) => {
     if (open === null) return;
-    setOpen(ORDER[(ORDER.indexOf(open) + step + ORDER.length) % ORDER.length] ?? open);
+    setOpen(order[(order.indexOf(open) + step + order.length) % order.length] ?? open);
   };
   // Kept after closing, so the peek's close finds the row of the card it showed last.
   if (open !== null) back.current = rows.current.get(open) ?? null;
@@ -300,11 +370,11 @@ function CheckStep({
     actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
-  const stillOpen = openCards(context);
+  const stillOpen: AnyCardId[] = panelContext ? openPanelCards(panelContext) : openCards(context);
   const openList: OpenCard[] = stillOpen.map((card) => {
     const s = status(card) ?? 'not-checked';
     const missing = cardWithoutNumbers(card, tests, diagnose);
-    return { id: card, name: CARDS[card].name, status: s, detail: card === 'mlr4' ? reasoned : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
+    return { id: card, name: cardOf(card).name, status: s, detail: tabsOf(card).length > 0 ? reasoned(card) : (missing?.lead ?? (s === 'cant-test' ? 'no reasoning yet' : 'still checking')) };
   });
   const whySwitch = asksWhySwitch(log, thread.id, run.id);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
@@ -329,6 +399,13 @@ function CheckStep({
     }
   };
 
+  const reasoning = open && reasoningOf(open, tab);
+  // On fixed effects the Hausman test can't show the choice failed, so its card says nothing of failing.
+  const fails = open && !(open === 'hausman' && panel?.kind === 'fe') && cardOf(open).fails;
+  const fixable =
+    open !== null &&
+    (open === 'mlr1' || open === 'mlr5' || (open === 'hausman' && panel?.kind === 're') || (open === 'fe7' && status(open) === 'violated') || (['fe5', 're5', 'fe6'].includes(open) && run.spec.se === 'classical'));
+
   const focusCoef = view?.coefs.find((c) => c.term === focus);
   const precision = focusCoef && view && { label: focusCoef.hc3 ? 'HC3' : seName(view.seType), mde: view.mde };
   const lockedAt = lastLock(thread, run.id)?.at;
@@ -346,10 +423,10 @@ function CheckStep({
           >
             <DataChanged project={project} dataset={dataset} run={run} />
             <div className="check-legend">
-              <StatusLegend />
+              <StatusLegend handled={panel !== null} />
               <InfoLink entry="status" />
             </div>
-            {GROUPS.map((group) => (
+            {groups.map((group) => (
               <section key={group.name} className="check-group" aria-labelledby={`check-${group.name}`}>
                 <h4 className="check-group-name" id={`check-${group.name}`}>
                   {group.name}
@@ -383,8 +460,8 @@ function CheckStep({
                         </span>
                       )}
                       <span className="check-name">
-                        {CARDS[card].name}
-                        {CARDS[card].subtitle && <span className="check-sub">{CARDS[card].subtitle}</span>}
+                        {cardOf(card).name}
+                        {cardOf(card).subtitle && <span className="check-sub">{cardOf(card).subtitle}</span>}
                       </span>
                       <span className="check-found tn">{found || (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
@@ -484,15 +561,15 @@ function CheckStep({
           open && (
             <span className="peek-name">
               {status(open) ? <StatusSymbol status={status(open) as Status} /> : <Icon name="pin" />}
-              {CARDS[open].name}
-              {CARDS[open].subtitle && <span className="check-sub">{CARDS[open].subtitle}</span>}
+              {cardOf(open).name}
+              {cardOf(open).subtitle && <span className="check-sub">{cardOf(open).subtitle}</span>}
               {status(open) && <InfoLink entry="status" />}
             </span>
           )
         }
         actions={
           <>
-            {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence'].includes(open) && (
+            {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence', 'fe3', 're3', 'fe7', 'hausman'].includes(open) && (
               <IconButton
                 icon="expand"
                 label="Expand"
@@ -509,16 +586,16 @@ function CheckStep({
           open && (
             <>
               <span className="small check-fails">
-                {CARDS[open].fails && (
+                {fails && (
                   <>
-                    <b>If it fails</b> · {open === 'mlr4' ? `the estimate on ${focus} is biased, and more data doesn't fix it` : CARDS[open].fails}
+                    <b>If it fails</b> · {tabsOf(open).length > 0 ? `the estimate on ${focus} is biased, and more data doesn't fix it` : fails}
                   </>
                 )}
               </span>
-              {(open === 'mlr1' || open === 'mlr5') && <Button onClick={fixInModel}>Fix in Model</Button>}
-              {open === 'mlr2' && <MarkReasoned saved={savedCard(thread.id, thread.cards, 'mlr2')} />}
-              {open === 'mlr4' && <MarkReasoned saved={savedCard(thread.id, thread.cards, tab)} />}
-              {open !== 'mlr2' && open !== 'mlr4' && (
+              {fixable && <Button onClick={fixInModel}>Fix in Model</Button>}
+              {reasoning ? (
+                <MarkReasoned saved={savedCard(thread.id, thread.cards, reasoning)} />
+              ) : (
                 <Button
                   ref={land}
                   variant="primary"
@@ -535,12 +612,12 @@ function CheckStep({
       >
         {open && (
           <div
-            ref={open === 'mlr2' || open === 'mlr4' ? land : undefined}
+            ref={reasoning ? land : undefined}
             tabIndex={-1}
             className={cx('peek-wrap', explanations === 'detailed' && 'peek-cols')}
           >
             <div className="peek-main">
-              {open === 'mlr4' && <Tabs value={tab} onChange={setTab} />}
+              {tabsOf(open).length > 0 && <Tabs tabs={tabsOf(open)} value={tab} onChange={setTab} />}
               <CardBody
                 card={open}
                 tab={tab}
@@ -551,6 +628,9 @@ function CheckStep({
                 cleaned={cleaned}
                 columns={columns}
                 controls={controls}
+                unit={declared?.unit ?? null}
+                panel={panel}
+                left={left}
                 fixInModel={fixInModel}
               />
             </div>
@@ -563,7 +643,7 @@ function CheckStep({
                 {readings(open, tests).map((text) => (
                   <Teach key={text}>{text}</Teach>
                 ))}
-                {cardNotes(open, tab, { focus, outcome }).map(([title, text]) => (
+                {(isPanelCard(open) ? panelNotes(open, tab as PanelReasoningId, { focus, outcome, unit: panel?.unit ?? '' }) : cardNotes(open, tab as ReasoningId, { focus, outcome })).map(([title, text]) => (
                   <Teach key={title} title={title}>
                     {text}
                   </Teach>
@@ -575,18 +655,18 @@ function CheckStep({
       </SidePeek>
 
       <ExpandView
-        className={cx('check-x', expanded === 'card' && open === 'mlr3' && 'check-x-wide')}
+        className={cx('check-x', expanded === 'card' && open && ['mlr3', 'fe3', 're3'].includes(open) && 'check-x-wide')}
         open={expanded !== null}
         onOpenChange={(next) => {
           if (!next) setExpanded(null);
         }}
-        title={expanded === 'list' ? 'Assumptions' : expanded === 'mde' ? 'Minimum detectable effect' : open ? CARDS[open].name : ''}
+        title={expanded === 'list' ? 'Assumptions' : expanded === 'mde' ? 'Minimum detectable effect' : open ? cardOf(open).name : ''}
       >
         {expanded === 'list' && (
           <ul className="check-full pad">
-            {ORDER.map((card) => (
+            {order.map((card) => (
               <li key={card}>
-                <b>{CARDS[card].name}</b> <span className="tn">{finding(card, 'full')}</span>
+                <b>{cardOf(card).name}</b> <span className="tn">{finding(card, 'full')}</span>
               </li>
             ))}
           </ul>
@@ -608,6 +688,9 @@ function CheckStep({
               cleaned={cleaned}
               columns={columns}
               controls={controls}
+              unit={declared?.unit ?? null}
+              panel={panel}
+              left={left}
               fixInModel={fixInModel}
             />
           </div>
@@ -630,18 +713,18 @@ function CheckStep({
   );
 }
 
-/** MLR.4's four reasoning cards as tabs: left and right move between them, as people expect of tabs. */
-function Tabs({ value, onChange }: { value: ReasoningId; onChange: (tab: ReasoningId) => void }) {
+/** MLR.4's, FE.4's or RE.4's reasoning cards as tabs: left and right move between them, as people expect of tabs. */
+function Tabs({ tabs, value, onChange }: { tabs: { id: Tab; name: string }[]; value: Tab; onChange: (tab: Tab) => void }) {
   const move = (event: ReactKeyboardEvent, at: number) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
-    const next = REASONING[(at + (event.key === 'ArrowRight' ? 1 : -1) + REASONING.length) % REASONING.length];
+    const next = tabs[(at + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
     if (!next) return;
     onChange(next.id);
     document.getElementById(`tab-${next.id}`)?.focus();
   };
   return (
     <div className="check-tabs" role="tablist" aria-label="Reasoning cards">
-      {REASONING.map((r, i) => (
+      {tabs.map((r, i) => (
         <button
           key={r.id}
           id={`tab-${r.id}`}
@@ -676,10 +759,13 @@ function CardBody({
   cleaned,
   columns,
   controls,
+  unit,
+  panel,
+  left,
   fixInModel,
 }: {
-  card: CardId;
-  tab: ReasoningId;
+  card: AnyCardId;
+  tab: Tab;
   evidence: Evidence;
   precision: Precision;
   thread: Thread;
@@ -687,10 +773,14 @@ function CardBody({
   cleaned: number | null;
   columns: string[];
   controls: ControlRow[];
+  /** The declared panel's unit, a pooled OLS model's too. */
+  unit: string | null;
+  panel: PanelModel | null;
+  /** What the Hausman test left out of its comparison. */
+  left: LeftOut | null;
   fixInModel: () => void;
 }) {
-  const selection = savedCard(thread.id, thread.cards, 'mlr2');
-  const reasoning = savedCard(thread.id, thread.cards, tab);
+  const saved = savedCard(thread.id, thread.cards, reasoningOf(card, tab) ?? tab);
   const { focus, outcome } = evidence;
   switch (card) {
     case 'mlr1':
@@ -699,19 +789,35 @@ function CardBody({
       return <Mlr3 evidence={evidence} precision={precision} />;
     case 'mlr5':
       return <Mlr5 evidence={evidence} precision={precision} />;
+    case 'fe3':
+    case 're3':
+      return <Mlr3 evidence={evidence} precision={precision} unit={unit ?? ''} varies={card === 'fe3'} />;
+    case 'fe5':
+    case 're5':
+    case 'fe6':
+      return <HandledBySes card={card} view={evidence.view} unit={unit ?? ''} />;
+    case 'hausman':
+      return panel && <Hausman evidence={evidence} panel={panel} left={left} precision={precision} />;
+    case 'fe1':
+      return <UnitEffectShape saved={saved} evidence={evidence} precision={precision} />;
+    case 'fe7':
     case 'mlr6':
       return <Mlr6 evidence={evidence} precision={precision} />;
     case 'influence':
       return <Influence evidence={evidence} precision={precision} />;
     case 'mlr2':
-      return <Selection saved={selection} view={evidence.view} loaded={loaded} cleaned={cleaned} columns={columns} fixInModel={fixInModel} />;
+    case 'fe2':
+      return <Selection saved={saved} unit={unit} outcome={outcome} view={evidence.view} loaded={loaded} cleaned={cleaned} columns={columns} fixInModel={fixInModel} />;
     case 'mlr4':
+    case 'fe4':
+    case 're4':
       return (
         <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
-          {tab === 'mlr4-omitted' && <Omitted saved={reasoning} focus={focus} outcome={outcome} />}
-          {tab === 'mlr4-measurement' && <Measurement saved={reasoning} focus={focus} outcome={outcome} />}
-          {tab === 'mlr4-proxy' && <Proxy saved={reasoning} focus={focus} outcome={outcome} columns={columns} />}
-          {tab === 'mlr4-bad' && <BadControls saved={reasoning} cards={thread.cards} focus={focus} outcome={outcome} controls={controls} />}
+          {(tab === 'mlr4-omitted' || tab === 'fe4-omitted') && <Omitted saved={saved} focus={focus} outcome={outcome} over={panel?.unit} />}
+          {(tab === 'mlr4-measurement' || tab === 'fe4-measurement') && <Measurement saved={saved} focus={focus} outcome={outcome} />}
+          {tab === 'mlr4-proxy' && <Proxy saved={saved} focus={focus} outcome={outcome} columns={columns} />}
+          {(tab === 'mlr4-bad' || tab === 'fe4-bad') && <BadControls saved={saved} focus={focus} outcome={outcome} controls={controls} />}
+          {(tab === 'fe4-feedback' || tab === 'fe4-lagged' || tab === 're4-unit') && <StrictExogeneity saved={saved} id={tab} focus={focus} outcome={outcome} unit={unit ?? ''} />}
         </div>
       );
   }

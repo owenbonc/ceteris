@@ -312,6 +312,9 @@
 .status-not-checked {
   color: var(--nc);
 }
+.status-handled {
+  color: var(--ink-2);
+}
 .legend {
   display: flex;
   flex-wrap: wrap;

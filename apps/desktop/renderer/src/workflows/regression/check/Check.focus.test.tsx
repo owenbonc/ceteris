@@ -21,6 +21,7 @@ vi.mock('../../../state', () => ({
   useTipsDone: () => [],
   onProjectClosed: () => undefined,
   plainMessage: (error: unknown) => String(error),
+  failureKind: () => undefined,
   actions: store.actions,
   engine: { request: store.request },
 }));

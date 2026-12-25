@@ -2,7 +2,7 @@
 import type { CardState, CleanBlock, ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { controlRows, pairReason } from './controls';
-import { CARDS, debatableControls, groupingColumn } from './index';
+import { cardName, debatableControls, groupingColumn } from './index';
 
 const columns = ['wage', 'lwage', 'educ', 'exper', 'tenure', 'female', 'married'].map((name) => ({ name, kind: 'numeric' as const }));
 const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenyears' } }];
@@ -58,9 +58,15 @@ describe('what the cards store, read for other steps', () => {
   const card = (id: string, answers: Record<string, unknown>): CardState => ({ card: id, status: 'cant-test', answers });
 
   test('the controls marked debatable, as variable refs, and only well-formed ones', () => {
-    expect(debatableControls([])).toEqual([]);
-    expect(debatableControls([card('mlr4-bad', { debatable: [{ column: 'tenure' }, { term: 'mar' }] })])).toEqual([{ column: 'tenure' }, { term: 'mar' }]);
-    expect(debatableControls([card('mlr4-bad', { debatable: 'tenure' })])).toEqual([]);
+    expect(debatableControls([], 'ols')).toEqual([]);
+    expect(debatableControls([card('mlr4-bad', { debatable: [{ column: 'tenure' }, { term: 'mar' }] })], 'ols')).toEqual([{ column: 'tenure' }, { term: 'mar' }]);
+    expect(debatableControls([card('mlr4-bad', { debatable: 'tenure' })], 'ols')).toEqual([]);
+  });
+
+  test('fixed and random effects read their own card’s marks', () => {
+    const cards = [card('mlr4-bad', { debatable: [{ column: 'tenure' }] }), card('fe4-bad', { debatable: [{ column: 'hours' }] })];
+    expect(debatableControls(cards, 'ols')).toEqual([{ column: 'tenure' }]);
+    for (const kind of ['fe', 're'] as const) expect(debatableControls(cards, kind)).toEqual([{ column: 'hours' }]);
   });
 
   test("the grouping column the MLR.2 card names, or null", () => {
@@ -72,6 +78,6 @@ describe('what the cards store, read for other steps', () => {
   });
 
   test("the cards' ids and names, for the report", () => {
-    expect(CARDS.mlr4.name).toBe('MLR.4 Zero conditional mean');
+    expect(['mlr4', 'fe4', 'hausman', 'other'].map(cardName)).toEqual(['MLR.4 Zero conditional mean', 'FE.4 Strict exogeneity', 'Fixed or random effects', 'other']);
   });
 });

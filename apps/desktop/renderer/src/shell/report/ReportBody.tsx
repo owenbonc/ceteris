@@ -10,7 +10,7 @@ import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
-import { CARDS, type CardId } from '../../workflows/regression/check';
+import { cardName } from '../../workflows/regression/check';
 import { Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, noSeReasons, robustnessSummary, rowName, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
@@ -284,7 +284,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
       {thread.lockedRunId && (
         <section className="rep-sec">
           <h3>Assumptions open at lock</h3>
-          {list(open.map((card) => <li key={card}>{card in CARDS ? CARDS[card as CardId].name : card}</li>))}
+          {list(open.map((card) => <li key={card}>{cardName(card)}</li>))}
         </section>
       )}
       <section className="rep-sec">

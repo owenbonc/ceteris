@@ -180,6 +180,9 @@ function show(threadId: string, runId: string): void {
 export const plainMessage = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, '');
 
+/** What kind of answer the engine refused with; undefined when the error isn't the engine's. */
+export const failureKind = (error: unknown) => (error instanceof EngineError ? error.failure.kind : undefined);
+
 const closedListeners = new Set<() => void>();
 /** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
 export function onProjectClosed(closed: () => void): void {

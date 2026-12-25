@@ -161,7 +161,7 @@ describe('criterion 8: the cards a lock leaves open', () => {
 
 // P2.2's Check table: which cards each panel estimator has, and what each may read (P2-7, P2-9).
 const KINDS: PanelKind[] = ['fe', 're'];
-const panelContext = (change: Partial<PanelContext> = {}): PanelContext => ({ estimator: 'fe', cards: [], se: 'cluster', n: 4360, estimated: true, ...change });
+const panelContext = (change: Partial<PanelContext> = {}): PanelContext => ({ estimator: 'fe', cards: [], se: 'cluster', n: 4360, estimated: true, diagnose: DIAGNOSE, ...change });
 const cardsOf = (kind: PanelKind) => PANEL_GROUPS[kind].flatMap((g) => g.cards);
 const reasoned = (ids: string[]): CardState[] => ids.map((card) => ({ card, status: 'reasoned', answers: {} }));
 
@@ -174,7 +174,7 @@ function* everyContext(): Generator<PanelContext> {
         for (const estimated of [true, false])
           for (const jarqueBera of [true, false, 'cant-test', undefined] as const)
             for (const hausman of [true, false, 'cant-test', 'nothing-to-compare', undefined] as const)
-              for (const status of STATES) yield { estimator, se, n, estimated, jarqueBera, hausman, cards: ids.map((card) => ({ card, status, answers: {} })) };
+              for (const status of STATES) yield { estimator, se, n, estimated, diagnose: DIAGNOSE, jarqueBera, hausman, cards: ids.map((card) => ({ card, status, answers: {} })) };
 }
 
 describe('the cards each estimator has (P2-9)', () => {
@@ -224,10 +224,11 @@ describe('an untestable card never shows looks fine (rule 7)', () => {
 });
 
 describe('the cards the estimate and the SE type decide', () => {
-  test('FE.3 and RE.3 are checked by the estimate itself', () => {
+  test('FE.3 and RE.3 are checked once their VIFs have answered, as MLR.3 is', () => {
     for (const card of ['fe3', 're3'] as const) {
       expect(panelCardStatus(card, panelContext())).toBe('looks-fine');
       expect(panelCardStatus(card, panelContext({ estimated: false }))).toBe('not-checked');
+      for (const diagnose of [null, { state: 'failed' as const, message: 'Out of memory.' }]) expect(panelCardStatus(card, panelContext({ diagnose }))).toBe('not-checked');
     }
   });
 
@@ -271,9 +272,9 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
 
   test('a refused test is told apart by the engine’s kind, never by its words', () => {
     const words = 'There is nothing to compare: too few clusters.';
-    expect(hausmanVerdict({ kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
-    expect(hausmanVerdict({ kind: 'internal', message: words })).toBeUndefined();
-    expect(hausmanVerdict({ kind: 'bad-request', message: words })).toBeUndefined();
+    expect(hausmanVerdict({ state: 'failed', kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
+    expect(hausmanVerdict({ state: 'failed', kind: 'internal', message: words })).toBeUndefined();
+    expect(hausmanVerdict({ state: 'failed', kind: 'bad-request', message: words })).toBeUndefined();
   });
 
   test('one the data can’t give can’t be tested, and the lock lists it as open', () => {

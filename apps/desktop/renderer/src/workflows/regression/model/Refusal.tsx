@@ -24,7 +24,7 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
 export const markedTerms = ({ neverChange, collinear }: FixedEffectsTerms): string[] => [...neverChange, ...collinear.flatMap((set) => set.leaveOut ?? set.terms)];
 
 /** "exper, age and the period dummies": the variables as names, then what else the list ends with. */
-const names = (variables: string[], last?: string): Words => {
+export const names = (variables: string[], last?: string): Words => {
   const items: Words = [...variables.map((name) => ({ name })), ...(last === undefined ? [] : [last])];
   return items.flatMap((item, i) => (i === 0 ? [item] : [i === items.length - 1 ? ' and ' : ', ', item]));
 };

@@ -148,7 +148,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const built = datasetColumns(dataset, clean);
   const model = { main: locked.spec, focusTerms: builtFrom(focus, recipes, built), builtFrom: (term: string) => builtFrom(term, recipes, built) };
-  const debatable = debatableControls(thread.cards).map((ref) => controlTerms(ref, clean, recipes));
+  const debatable = debatableControls(thread.cards, locked.spec.estimator.kind).map((ref) => controlTerms(ref, clean, recipes));
   const grouping = groupingColumn(thread.cards);
 
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
