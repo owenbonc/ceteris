@@ -193,7 +193,7 @@ export const useLoadingDataset = () => useStore((s) => s.loading);
 function shownOf({ session, shown }: State, threadId: string): Run | null {
   if (!session) return null;
   const thread = session.project.threads.find((t) => t.id === threadId);
-  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.appMade(session.log, r.id));
+  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.rowMade(session.log, r.id));
   const rows = new Set(Object.values(thread?.robustness ?? {}).flatMap((row) => row.map((r) => r.runId)));
   return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
 }
@@ -1246,7 +1246,7 @@ export const actions = {
 
   /**
    * Runs, through the bridge: an existing run of this model whose data hasn't changed as 5.5 compares it reopens, with no
-   * new run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
+   * new run and no new look (5.10), except that one the app made for a robustness row becomes the user's, as a new
    * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    * Fails with DraftRefusedError when the draft makes no model.
@@ -1279,12 +1279,12 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
-        // Logged again under the panel, so the choice of pooled OLS on it is on record (P2.2).
+        // Logged again, so the choice of pooled OLS on the panel, or of a row's model, is on record (P2.2).
         const run = await queuedHere(async () => {
           stillAsked();
           const { project } = current();
           const held = project.runs.find((r) => r.id === existing.id) ?? existing;
-          if (!own.panel || held.panel) return held;
+          if ((!own.panel || held.panel) && !domain.rowMade(current().log, held.id)) return held;
           const claimed = domain.claimRun(project, { runId: held.id, n: view.n, panel: own.panel, now: now() });
           await saveShown(claimed);
           return claimed.run;
@@ -1304,7 +1304,7 @@ export const actions = {
         const held = domain.findRunNow(latest, own, threadId, spec);
         const { run, ...change } = !held
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
-          : domain.appMade(current().log, held.id) || (own.panel && !held.panel)
+          : domain.rowMade(current().log, held.id) || (own.panel && !held.panel)
             ? domain.claimRun(latest, { runId: held.id, n, panel: own.panel, now: now() })
             : { project: latest, entries: [], run: held };
         await saveShown(change);
@@ -1342,7 +1342,8 @@ export const actions = {
   /**
    * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
    * small-sample rule as it stands. It never switches the rule on nor refits another run (rule 2, rule 10); an existing
-   * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, which the log records.
+   * run with the same spec and snapshots reopens. standard: the app makes it for a standard row, else for one without a
+   * debatable control, which the log records.
    * null, with nothing kept, once lockedId is no longer the locked model. Fails with DraftRefusedError for fixed or random
    * effects by a unit other than the one the locked model stands on.
    */
@@ -1370,7 +1371,7 @@ export const actions = {
       // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
       await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
       const added = await persist((latest) =>
-        stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+        stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, ...(standard ? { standard } : { debatable: true }) }),
       ).catch((error: unknown) => {
         // In the project though its save failed, the run is still a row to add.
         const run = state.session?.project.runs.find((r) => r.id === fresh.id);

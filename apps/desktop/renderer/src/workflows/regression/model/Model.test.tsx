@@ -2987,6 +2987,324 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(seChip().getAttribute('aria-disabled')).toBe('true');
   });
 
+  /** Asked for under one declaration, or none, with another since: what each of Model's actions does with the run (P2.2). */
+  describe('once the panel is declared, changed or removed since a run', () => {
+    type Panel = { unit: string; time: string | null } | null;
+    const NR = { unit: 'nr', time: 'year' };
+    const YEAR = { unit: 'year', time: null };
+    const NR_ALONE = { unit: 'nr', time: null };
+    const BY_NR = { se: 'cluster', clusterBy: 'nr' } as const;
+    const ols: ModelSpec = { outcome: 'lwage', regressors: ['union', 'educ'], estimator: { kind: 'ols' }, se: 'HC1' };
+    const robust = { ols, '2sls': { ...ols, estimator: { kind: '2sls', endogenous: 'union', instruments: ['exper'] } } } satisfies Record<string, ModelSpec>;
+    const byNr = {
+      ols: { ...ols, ...BY_NR },
+      '2sls': { ...robust['2sls'], ...BY_NR },
+      fe: { ...ols, estimator: { kind: 'fe', unit: 'nr' }, ...BY_NR },
+    } satisfies Record<string, ModelSpec>;
+    const nameOf = (spec: ModelSpec) => `${spec.estimator.kind}${'unit' in spec.estimator ? ` by ${spec.estimator.unit}` : ''}, ${spec.se === 'cluster' ? spec.clusterBy : spec.se}`;
+
+    const UNCHOSEN = 'Choose estimator';
+    const ASKED_UNDER_NONE = 'Off: this run was asked for under no panel. Estimate it with an estimator first.';
+    const IV_UNDER_NONE = 'Off: this run was asked for under no panel. Choose Pooled OLS, then name its instruments again.';
+    const UNIT_GONE = 'Off: nr is no longer the panel’s unit. Estimate the equation again first.';
+    const RETRY_UNDER_NONE = 'It has no Retry, since it was asked for under no panel. Choose an estimator first.';
+    const RETRY_UNIT_GONE = 'It has no Retry, since nr is no longer the panel’s unit.';
+
+    type Cell = { asked: string; spec: ModelSpec; under: Panel; since: Panel; next: string; retry: string; se: string; row: string };
+    // next: what Estimate gives with a term added, also on a start from the run; row: on a start from an SE row or one
+    // without a debatable control. A comma has the estimator and its SEs; anything else is why the action is off.
+    const cells: Cell[] = [
+      { asked: 'OLS under none, one declared', spec: robust.ols, under: null, since: NR, next: UNCHOSEN, retry: RETRY_UNDER_NONE, se: ASKED_UNDER_NONE, row: UNCHOSEN },
+      { asked: 'OLS under none clustered by the unit declared since', spec: byNr.ols, under: null, since: NR, next: UNCHOSEN, retry: RETRY_UNDER_NONE, se: ASKED_UNDER_NONE, row: UNCHOSEN },
+      { asked: '2SLS under none, one declared', spec: robust['2sls'], under: null, since: NR, next: UNCHOSEN, retry: RETRY_UNDER_NONE, se: IV_UNDER_NONE, row: UNCHOSEN },
+      { asked: 'OLS under none, none since', spec: robust.ols, under: null, since: null, next: 'ols, HC1', retry: 'ols, HC1', se: 'ols, classical', row: 'ols, HC1' },
+      { asked: 'pooled OLS, another unit', spec: byNr.ols, under: NR, since: YEAR, next: 'ols, year', retry: 'ols, nr', se: 'ols, classical', row: 'ols, year' },
+      { asked: 'pooled OLS, removed', spec: byNr.ols, under: NR, since: null, next: 'ols, nr', retry: 'ols, nr', se: 'ols, classical', row: 'ols, nr' },
+      { asked: 'pooled OLS, no time column', spec: byNr.ols, under: NR, since: NR_ALONE, next: 'ols, nr', retry: 'ols, nr', se: 'ols, classical', row: 'ols, nr' },
+      { asked: '2SLS, another unit', spec: byNr['2sls'], under: NR, since: YEAR, next: '2sls, year', retry: '2sls, nr', se: '2sls, classical', row: '2sls, year' },
+      { asked: '2SLS, removed', spec: byNr['2sls'], under: NR, since: null, next: '2sls, nr', retry: '2sls, nr', se: '2sls, classical', row: '2sls, nr' },
+      { asked: 'fixed effects, another unit', spec: byNr.fe, under: NR, since: YEAR, next: 'fe by year, year', retry: RETRY_UNIT_GONE, se: UNIT_GONE, row: 'fe by year, year' },
+      { asked: 'fixed effects, removed', spec: byNr.fe, under: NR, since: null, next: 'ols, HC1', retry: RETRY_UNIT_GONE, se: UNIT_GONE, row: 'ols, HC1' },
+      { asked: 'fixed effects, no time column', spec: byNr.fe, under: NR, since: NR_ALONE, next: 'fe by nr, nr', retry: 'fe by nr, nr', se: 'fe by nr, classical', row: 'fe by nr, nr' },
+    ];
+
+    async function made({ spec, under }: Cell) {
+      columns = PANEL;
+      focus = 'union';
+      constantWithin = [];
+      const threadId = await ready();
+      await store.actions.setPanel(hash, under);
+      return { threadId, first: (await store.actions.estimate(threadId, draftOf(spec))).run.id };
+    }
+    /** The model on screen, and that it is on record under the panel declared now. */
+    const onRecord = async (threadId: string, since: Panel) => {
+      await settle();
+      const run = written?.runs.find((r) => r.id === store.shownRun(threadId)?.id);
+      if (!run) throw new Error('no run on screen');
+      expect(run.panel).toEqual(since);
+      return nameOf(run.spec);
+    };
+    /** 2SLS's results are two tables. */
+    const tables = () => screen.findAllByRole('table');
+    const estimateNow = async () => {
+      await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+      await tables();
+      await settle();
+    };
+    /** What the next estimate is of once a term is added, or what the chip asks for first. */
+    async function nextOf(threadId: string, since: Panel) {
+      await add('wage');
+      if (!estimateButton()) return chip().textContent;
+      await estimateNow();
+      expect(written?.runs.at(-1)?.spec.regressors).toContain('wage');
+      return onRecord(threadId, since);
+    }
+
+    test.each(cells)('Estimate: $asked', async (cell) => {
+      const { threadId } = await made(cell);
+      await store.actions.setPanel(hash, cell.since);
+      show(threadId);
+      await tables();
+      expect(await nextOf(threadId, cell.since)).toBe(cell.next);
+    });
+
+    test.each(cells)('the start from a run: $asked', async (cell) => {
+      const { threadId } = await made(cell);
+      await store.actions.estimate(threadId, draftOf({ ...cell.spec, regressors: ['union'] }));
+      await store.actions.setPanel(hash, cell.since);
+      show(threadId);
+      await onScreen('Run 2:');
+      await startsFrom(1);
+      await onScreen('Run 1:');
+      expect(await nextOf(threadId, cell.since)).toBe(cell.next);
+    });
+
+    test.each(cells)('Retry: $asked', async (cell) => {
+      columns = PANEL;
+      focus = 'union';
+      constantWithin = [];
+      const threadId = await ready();
+      await store.actions.setPanel(hash, cell.under);
+      show(threadId);
+      heldRequest = { type: 'estimate', until: failing(await lost()) };
+      await act(() => store.actions.estimate(threadId, draftOf(cell.spec)).catch(() => undefined));
+      heldRequest = null;
+      await act(() => store.actions.setPanel(hash, cell.since));
+      expect(note()).toContain('No answer came.');
+      const retry = screen.queryByRole('button', { name: 'Retry' });
+      if (!retry) {
+        expect(note()).toContain(`No answer came. ${cell.retry}`);
+        // A way on is there: an estimator to choose, or the equation to estimate.
+        expect(cell.since === null ? estimateButton() : chip()).toBeTruthy();
+        return;
+      }
+      expect(note()).not.toContain('no Retry');
+      await userEvent.setup().click(retry);
+      await onScreen('Run 1:');
+      expect(await onRecord(threadId, cell.since)).toBe(cell.retry);
+    });
+
+    test.each(cells)('the SE type chip: $asked', async (cell) => {
+      const { threadId } = await made(cell);
+      await store.actions.setPanel(hash, cell.since);
+      show(threadId);
+      await tables();
+      const off = seChip().getAttribute('aria-description');
+      if (off !== null) {
+        expect([seChip().getAttribute('aria-disabled'), off]).toEqual(['true', cell.se]);
+        return;
+      }
+      await pickSe('Classical');
+      await waitFor(() => { expect(runs()).toHaveLength(2); });
+      expect(await onRecord(threadId, cell.since)).toBe(cell.se);
+    });
+
+    test.each(cells.flatMap((cell) => (['SE', 'debatable'] as const).flatMap((row) => (['before', 'after'] as const).map((filled) => ({ ...cell, kindOfRow: row, filled })))))('the start from a row ($kindOfRow, filled in $filled): $asked', async (cell) => {
+      const { threadId, first } = await made(cell);
+      await store.actions.lock(threadId, first, []);
+      const fill = async () => {
+        const [spec, standard] = cell.kindOfRow === 'debatable' ? [{ ...cell.spec, regressors: ['union'] }, undefined] : [{ ...ols, estimator: cell.spec.estimator, se: 'classical' as const }, true as const];
+        const row = await store.actions.estimateAlternative(threadId, first, spec, standard);
+        await store.actions.promote(threadId, first, row?.id ?? '', standard);
+      };
+      if (cell.filled === 'before') await fill();
+      await store.actions.setPanel(hash, cell.since);
+      if (cell.filled === 'after') await fill();
+      show(threadId);
+      await onScreen('Run 1:');
+      await startsFrom(2);
+      // The row stands beside the locked model it was made under, never on screen itself.
+      expect(store.shownRun(threadId)?.id).toBe(first);
+      expect(line()).toEqual(cell.kindOfRow === 'debatable' ? ['union'] : ['union', 'educ']);
+      const next = await nextOf(threadId, cell.since);
+      // The SE row's own SEs come along, where its estimator does.
+      const own = cell.kindOfRow === 'SE' && cell.row !== UNCHOSEN && !(cell.spec.estimator.kind === 'fe' && cell.since === null);
+      expect(next).toBe(own ? cell.row.replace(/, \w+$/, ', classical') : cell.row);
+    });
+
+    const onPanel = cells.filter(({ since }) => since !== null).flatMap((cell) => ([['Pooled OLS', 'ols'], ['Fixed effects', 'fe']] as const).map(([option, kind]) => ({ ...cell, option, kind })));
+    const chosen = ({ kind, since }: (typeof onPanel)[number]) => `${kind === 'fe' ? `fe by ${since?.unit ?? ''}` : 'ols'}, ${since?.unit ?? ''}`;
+    test.each(onPanel)('$option chosen: $asked', async (cell) => {
+      const { threadId } = await made(cell);
+      await store.actions.setPanel(hash, cell.since);
+      show(threadId);
+      await tables();
+      await userEvent.setup().click(chip());
+      const option = await screen.findByRole('menuitemradio', { name: new RegExp(`^${cell.option}`) });
+      if (cell.kind === 'fe' && cell.spec.estimator.kind === '2sls' && cell.under) {
+        expect([option.getAttribute('aria-disabled'), option.textContent]).toEqual(['true', expect.stringContaining('Off: instruments with fixed effects come later.')]);
+        return;
+      }
+      fireEvent.click(option);
+      // The run's own model reopens it, under the panel it was asked for on.
+      expect(await onRecord(threadId, chosen(cell) === nameOf(cell.spec) && cell.under ? cell.under : cell.since)).toBe(chosen(cell));
+      expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    });
+
+    test.each(onPanel.filter((cell) => chosen(cell) !== nameOf(cell.spec) && !(cell.kind === 'fe' && cell.under && cell.spec.estimator.kind === '2sls')).flatMap((cell) => (['stopped', 'bad-request'] as const).map((failure) => ({ ...cell, failure }))))('$option refused ($failure): $asked', async (cell) => {
+      const { EngineError } = await import('@ceteris/engine-bridge');
+      const { threadId, first } = await made(cell);
+      await store.actions.lock(threadId, first, []);
+      await store.actions.setPanel(hash, cell.since);
+      const step = show(threadId);
+      await tables();
+      heldRequest = { type: 'estimate', until: failing(new EngineError({ kind: cell.failure, message: 'No answer came.' })) };
+      await choose(cell.option);
+      await settle();
+      heldRequest = null;
+      // Kept too once the user has left Model and come back.
+      step.unmount();
+      show(threadId);
+      await tables();
+      expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
+      expect(estimateButton()).toBeTruthy();
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+      await estimateNow();
+      expect(await onRecord(threadId, cell.since)).toBe(chosen(cell));
+      // The model changed, so the lock goes, as it does when nothing refuses the choice (4.3).
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
+    });
+  });
+
+  test('a first Estimate with no answer under no panel is no choice of pooled OLS once a panel is declared (P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    show(threadId);
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    expect(chip().textContent).toBe('Choose estimator');
+    expect(estimateButton()).toBeNull();
+    expect(note()).toMatch(/asked for under no panel\. Choose an estimator first\.$/);
+    await choose('Pooled OLS');
+    expect(estimateButton()).toBeTruthy();
+  });
+
+  test('an estimate asked for under no panel asks for no estimator where the run on screen has one chosen (P2.2)', async () => {
+    const PANEL_NOW = { unit: 'nr', time: 'year' };
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.setPanel(hash, PANEL_NOW);
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.setPanel(hash, null);
+    show(threadId);
+    await screen.findByRole('table');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('HC3');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.setPanel(hash, PANEL_NOW));
+    expect(chip().textContent).toBe('Pooled OLS');
+    expect(note()).toMatch(/It has no Retry, since it was asked for under no panel\.$/);
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  test('the instrument of a 2SLS run asked for under no panel can be added to the equation once a panel is declared (P2.3)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['union'], estimator: { kind: '2sls', endogenous: 'union', instruments: ['exper'] }, se: 'HC1' }));
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await screen.findAllByRole('table');
+    await add('exper');
+    expect(line()).toEqual(['union', 'exper']);
+  });
+
+  test('a fixed effects run whose unit was renamed keeps its SE type chip (P2.2)', async () => {
+    const threadId = await panel();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'fe', se: { se: 'classical' } });
+    await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
+    show(threadId);
+    await screen.findByRole('table');
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  test('a fixed effects estimate with no answer has no Retry once its unit is renamed, and says nothing of the panel (5.5, P2.2)', async () => {
+    const threadId = await panel();
+    show(threadId);
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await act(() => store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'fe', se: { se: 'classical' } }).catch(() => undefined));
+    heldRequest = null;
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]));
+    expect(note()).toMatch(/No answer came\.$/);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  test('pooled OLS chosen for a run already clustered by the unit declared since waits for Estimate, named as what changed (P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' }));
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await screen.findByRole('table');
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+    await add('exper');
+    await choose('Pooled OLS');
+    within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
+    await userEvent.keyboard('{Delete}');
+    expect(line()).toEqual(['union']);
+    expect(screen.getByText('Equation changed since Run 1 (estimator: pooled OLS). Showing Run 1.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
+    await estimate();
+    await waitFor(() => { expect(seChip().getAttribute('aria-disabled')).toBe('false'); });
+    expect(written?.runs.map((r) => r.panel)).toEqual([{ unit: 'nr', time: 'year' }]);
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+  });
+
+  test('a row without a debatable control is the user’s once they estimate its model, and brings the pooled OLS they chose (5.8, P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['union', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
+    const { run } = await store.actions.estimate(threadId, draftOf(spec));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec, regressors: ['union'] });
+    await store.actions.promote(threadId, run.id, row?.id ?? '');
+    show(threadId);
+    await onScreen('Run 1:');
+    await startsFrom(2);
+    expect(chip().textContent).toBe('Choose estimator');
+    expect(estimateButton()).toBeNull();
+    await choose('Pooled OLS');
+    await estimate();
+    await onScreen('Run 2:');
+    expect(screen.getByText(/^Reopened Run 2/)).toBeTruthy();
+    expect(runs()).toHaveLength(2);
+    await startsFrom(1);
+    await startsFrom(2);
+    await onScreen('Run 2:');
+    expect(chip().textContent).toBe('Pooled OLS');
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+  });
+
   test('the Standard errors note says nothing of HC1 or HC3 on a panel estimator, which has neither', async () => {
     explanations = 'detailed';
     show(await panel());

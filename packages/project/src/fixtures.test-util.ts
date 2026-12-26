@@ -53,12 +53,15 @@ export class Story {
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
   }
-  /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
-  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
+  /** A run the app makes for a robustness row of the locked model, as the store's estimateAlternative does: a standard one, else one without a debatable control. */
+  rowRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, made: { standard: true } | { debatable: true }, excludeRows?: number[]): this {
     const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
     const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se, ...(excludeRows && { excludeRows }) };
     const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [], ...(parentId && { parentId }) };
-    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
+    return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), ...made }));
+  }
+  standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
+    return this.rowRun(threadId, runId, regressors, minute, se, { standard: true }, excludeRows);
   }
   claim(runId: string, minute: number, n = 526): this {
     return this.apply(claimRun(this.project, { runId, n, panel: null, now: at(minute) }));
