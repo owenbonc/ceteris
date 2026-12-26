@@ -21,7 +21,7 @@ from ..contracts import (
     TestRequest,
     TestResult,
 )
-from ..summary import correlations
+from ..summary import of_centered
 from .diagnose import closest_pairs, inflation, residual_plots, vif_table
 from .estimate import (
     LAST_DIGITS,
@@ -302,8 +302,13 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     residuals = np.ldexp(f.model.residuals, f.model.unit)
     second = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     slopes = second.drop(columns="const")
+    centered = slopes - slopes.mean()
+    centered -= centered.mean()
+    # What the first stage fits carries the rounding of the endogenous regressor's own size, in the fit's units.
+    before = np.ldexp(f.sample.exog, -f.model.powers)[slopes.columns]
+    correlation = of_centered(centered.to_numpy(), np.linalg.norm(centered, axis=0), np.linalg.norm(before, axis=0))
     return {
         **residual_plots(f.sample.exog.index, f.sample.endog - residuals, f.model),
         "vif": vif_table(list(slopes.columns), inflation(f.model.x)),
-        "pairs": closest_pairs(list(slopes.columns), correlations(slopes.to_numpy())),
+        "pairs": closest_pairs(list(slopes.columns), correlation),
     }

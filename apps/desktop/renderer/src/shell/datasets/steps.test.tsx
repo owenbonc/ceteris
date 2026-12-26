@@ -1344,5 +1344,7 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(screen.getAllByText(/never changes within/)).toHaveLength(1);
     expect(screen.getByText('never changes within nr').closest('td')?.textContent).toBe('educnever changes within nr');
     expect(store.requests.find((r) => r.type === 'summarize' && 'unit' in r.payload)?.payload.unit).toBe('nr');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
+    expect(within(await screen.findByRole('dialog')).getAllByText(/never changes within/).map((note) => note.textContent)).toEqual(['never changes within nr']);
   });
 });

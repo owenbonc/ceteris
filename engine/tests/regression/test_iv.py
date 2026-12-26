@@ -476,6 +476,15 @@ def test_a_pair_whose_correlation_only_rounding_makes_has_none():
     assert {"terms": ["year", "moves"], "correlation": 0} in pairs
 
 
+def test_rounding_in_what_a_nearly_irrelevant_instrument_fits_makes_no_correlation():
+    rng = np.random.default_rng(3)
+    wave, z = np.tile(np.arange(1.0, 9), 100), np.tile([0.1, 0.2, 0.3, 0.2, 0.2, 0.3, 0.2, 0.1], 100)
+    block = np.repeat(np.append(np.arange(-50.0, 0), np.arange(1.0, 51)), 8)
+    frame = pd.DataFrame({"wave": wave, "z": z, "educ": z / 16384 + block, "lwage": rng.normal(size=800)})
+    pairs = iv.diagnose(frame, iv_spec(["educ", "wave"], ["z"]))["pairs"]
+    assert pairs == [{"terms": ["educ", "wave"], "correlation": 0}]
+
+
 # Precision
 
 

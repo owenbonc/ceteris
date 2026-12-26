@@ -573,10 +573,9 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    x, powers = scaled(f.model.x)
-    exog = pd.DataFrame(x, columns=f.sample.exog.columns)
+    exog = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     # The columns as they were, in the units of what the transform left of them.
-    before = _slopes(np.ldexp(f.sample.exog, -(f.model.powers + powers)))
+    before = _slopes(np.ldexp(f.sample.exog, -f.model.powers))
     if "const" not in exog:
         exog.insert(0, "const", 1.0)
     # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
