@@ -21,9 +21,9 @@ export type Readings = {
 };
 
 export async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, asked: (request: HelperRequest, level: Readings['level']) => boolean = () => true): Promise<Readings> {
-  const { clean, terms: recipes } = frameOf(project, dataset, run);
+  const { clean, terms: recipes, meta } = frameOf(project, dataset, run);
   const binary = new Set(view?.binary);
-  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const loaded = columnRecipes(meta.columns, clean);
   const level = (term: string) => levelOf(term, recipes, loaded);
   const requests = atDummyValues(helperRequests(run.spec, recipes, loaded, focus, view?.gap), binary).filter((request) => asked(request, level));
   const refused: Readings['refused'] = [];

@@ -20,9 +20,12 @@ from test_export import (
     MARRIAGE,
     MODEL,
     TERMS,
+    TITLES,
     Fixture,
+    asked_under,
     few_identify,
     identified_by_few,
+    named_again,
     printed,
     readings,
     synthetic,
@@ -2123,9 +2126,19 @@ def test_only_names_the_dataset_has_in_a_run_are_given(tmp_path):
 def test_a_runs_heading_names_its_cluster_its_note_and_the_rows_left_out(everything):
     script = export_stata(everything.project)
     model = f"lwage on {', '.join(MODEL)}"
-    assert f"* Run 7: {model}, cluster SEs by firm (all terms)" in script
+    assert f"* Run 7: {model}, OLS, cluster SEs by firm (all terms)" in script
     assert "* Without some rows, by their number in the loaded file." in script
     assert script.count('expecting +: " %21.0g (ttail(') == script.count('expecting -: " %21.0g (t(') > 0
+
+
+def test_a_run_is_read_by_the_recipes_its_columns_had_once_one_is_named_again(tmp_path):
+    script = check(named_again(tmp_path))[0]
+    assert "The effect of years, as Ceteris reads it, at the averages" in script
+
+
+def test_a_runs_heading_names_its_estimator_and_the_panel_it_was_asked_for_under(tmp_path):
+    script = export_stata(asked_under(tmp_path).project)
+    assert re.findall(r"^\* Run \d: lwage on union, married, (.*)", script, re.M) == TITLES
 
 
 def test_the_runs_come_in_the_order_they_were_made_with_their_estimand_and_look(tmp_path):
@@ -2141,9 +2154,9 @@ def test_the_runs_come_in_the_order_they_were_made_with_their_estimand_and_look(
     headings = re.findall(r"^\* (?:Run|Estimand|Looked|Not looked).*", script, re.M)
     question = "Does it matter? Really?"
     assert headings == [
-        *("* Run 1: wage on age, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
-        *("* Run 2: wage on tenure, HC1 SEs", f"* Estimand 2: {question}", "* Looked at 2026-12-25T01:02:03Z."),
-        *("* Run 3: wage on age, firm, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
+        *("* Run 1: wage on age, OLS, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
+        *("* Run 2: wage on tenure, OLS, HC1 SEs", f"* Estimand 2: {question}", "* Looked at 2026-12-25T01:02:03Z."),
+        *("* Run 3: wage on age, firm, OLS, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
     ]
 
 

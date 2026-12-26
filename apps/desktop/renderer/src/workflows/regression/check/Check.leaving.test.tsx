@@ -32,7 +32,7 @@ const { Check } = await import('./Check');
 
 const never = () => new Promise<never>(() => undefined);
 const hash = 'a'.repeat(64);
-const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+const run: Run = { id: 'r1', threadId: 't1', createdAt: '2026-12-13T09:00:00.000Z', spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
 const view: RunView = {
   runId: 'r1',
   visibility: 'hidden',

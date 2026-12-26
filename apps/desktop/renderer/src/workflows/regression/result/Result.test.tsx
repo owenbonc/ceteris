@@ -125,16 +125,38 @@ describe('Result', () => {
     expect(navigate).toHaveBeenCalledWith({ screen: 'estimand', threadId, step: 'model' });
   });
 
-  test('P2.2: on a declared panel the line that names the model has its estimator’s chip, before the SE type’s; a cross-section has none', async () => {
+  test('5.1: the reading keeps the recipes the columns had when the run was asked for, and the page says its data changed once one is named again', async () => {
+    const { threadId } = await locked();
+    const CHANGED = 'Data changed since Run 1. Showing Run 1.Estimate on Model';
+    const read = async () => {
+      showResult(threadId);
+      await waitFor(() => { expect(page()).toContain('54.05'); });
+      const text = document.querySelector('.result-reading')?.textContent ?? '';
+      cleanup();
+      return text;
+    };
+    const first = await read();
+    await kit.store.actions.setColumnRecipe(hash, 'lwage', null);
+    const again = await read();
+    expect(first).not.toContain(CHANGED);
+    expect(again).toContain(CHANGED);
+    expect(again.replace(CHANGED, '')).toBe(first);
+  });
+
+  test('P2.2: on a declared panel the line that names the model has its estimator’s chip, before the SE type’s, pooled only once it is asked for there; a cross-section has none', async () => {
     const { threadId } = await locked();
     showResult(threadId);
     await waitFor(() => {
       expect(page()).toContain('54.05');
     });
     const chips = () => [...document.querySelectorAll('.result-spec .chip')].map((c) => c.textContent);
-    expect(chips()).not.toContain('Pooled OLS');
     const before = chips();
     await act(() => kit.store.actions.setPanel(hash, { unit: 'female', time: null }));
+    expect(before.join()).not.toContain('OLS');
+    expect(chips()).toEqual(['OLS', ...before]);
+    await act(() => kit.store.actions.estimate(threadId, draftOf(MAIN)));
+    expect(chips()).toEqual(['Pooled OLS', ...before]);
+    await act(() => kit.store.actions.setPanel(hash, null));
     expect(chips()).toEqual(['Pooled OLS', ...before]);
   });
 

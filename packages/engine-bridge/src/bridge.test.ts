@@ -2,6 +2,7 @@ import { READING } from '@ceteris/contracts/reading.test-util';
 import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type LogEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
+import { recipesOf } from '@ceteris/project';
 import { Bridge } from './bridge';
 import { EngineError, type EngineFailure } from './client';
 
@@ -63,6 +64,8 @@ const makeRun = (id: string, { spec, ...change }: Partial<Omit<Run, 'spec'>> & {
   spec: { outcome: 'lwage', regressors: [...builtFromEduc, ...others], estimator: { kind: 'ols' }, se: 'HC1', ...spec },
   pipelineHash: hash('b'),
   recipeHash: hash('c'),
+  panel: null,
+  columnRecipes: {},
   tests: [],
   ...change,
 });
@@ -101,7 +104,8 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     recipes: change.recipes ?? { [hash('c')]: recipes, [hash('e')]: cubed, [hash('f')]: schoolingRecipes },
     threads: [thread('t1'), thread('t2')],
     reached: {},
-    runs,
+    // Asked for with the recipes the columns have; a test changes the dataset's to name them again since.
+    runs: runs.map((run) => ({ ...run, columnRecipes: recipesOf(change.columns ?? []) })),
   };
 }
 
@@ -533,15 +537,17 @@ describe('a 2SLS model (P2.3)', () => {
     expect(engine.recordedRecipes).toEqual([[{ name: 'lwage', inputs: ['pay'] }, { name: 'hours', inputs: ['pay', 'tenure'] }], undefined]);
   });
 
-  it('asks for the instruments to be judged until the look, and never after it, so a recipe recorded later takes back nothing seen (rule 5)', async () => {
+  it('asks for the instruments to be judged, again once a recipe is recorded, until the look and never after it, so one recorded later takes back nothing seen (rule 5)', async () => {
     const { bridge, engine } = setup();
     const project = makeProject([iv('A'), iv('B', { regressors: ['educ'] })]);
     const later = { ...project, datasets: project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: [{ name: 'motheduc', kind: 'numeric' as const, recipe: { kind: 'other' as const, inputs: ['educ'], params: {} } }] } })) };
     await bridge.estimate(project, 'A');
     await bridge.reveal('A', logged);
+    await bridge.estimate(project, 'B');
+    await bridge.estimate(project, 'B');
     await bridge.estimate(later, 'A');
     await bridge.estimate(later, 'B');
-    expect(engine.recordedRecipes.slice(1)).toEqual([null, [{ name: 'motheduc', inputs: ['educ'] }]]);
+    expect(engine.recordedRecipes).toEqual([[], [], [{ name: 'motheduc', inputs: ['educ'] }]]);
     bridge.open({ ...later, runs: later.runs.map((r) => ({ ...r, lookedAt: at })) }, []);
     await bridge.estimate(later, 'B');
     expect(engine.recordedRecipes.at(-1)).toBeNull();
@@ -654,7 +660,7 @@ describe('a run the project cannot place', () => {
 });
 
 describe('columns of type log', () => {
-  it('reach the logs helper under the run’s frame names, and a changed type asks the engine again', async () => {
+  it('reach the logs helper under the run’s frame names, asked once', async () => {
     const toLogPay: CleanBlock = { id: 'b3', enabled: true, kind: 'rename', params: { from: 'lwage', to: 'logpay' } };
     const columns: ColumnMeta[] = [
       { name: 'lwage', kind: 'log', recipe: logOf('wage') },
@@ -667,9 +673,7 @@ describe('columns of type log', () => {
     const logs = { kind: 'logs', term: 'exper' } as const;
     await bridge.helper(project, 'A', logs);
     await bridge.helper(project, 'A', logs);
-    const numeric = makeProject([run], { columns: columns.slice(1), pipelines: { [hash('h')]: [toLogPay] } });
-    await bridge.helper(numeric, 'A', logs);
-    expect(engine.helperRecipes).toEqual([{ logpay: logOf('wage'), lexper: logOf('exper') }, { lexper: logOf('exper') }]);
+    expect(engine.helperRecipes).toEqual([{ logpay: logOf('wage'), lexper: logOf('exper') }]);
   });
 });
 
@@ -914,7 +918,7 @@ describe('a loaded column built from the focus', () => {
     expect(engine.releases.every((r) => r.length === 1 && r[0] === 'bins')).toBe(true);
   });
 
-  it('sends the engine the loaded columns’ recipes now, under the run’s frame names', async () => {
+  it('sends the engine the loaded columns’ recipes under the run’s frame names', async () => {
     const { bridge, engine } = setup();
     const toYears: CleanBlock = { id: 'b9', enabled: true, kind: 'rename', params: { from: 'age', to: 'years' } };
     const run = makeRun('A', { pipelineHash: hash('h'), spec: { outcome: 'pira', regressors: ['years', 'agesq'] } });
@@ -927,26 +931,18 @@ describe('a loaded column built from the focus', () => {
     expect(engine.estimateRecipes).toEqual([{ agesq: power('years') }]);
   });
 
-  it('asks the engine again once a loaded column is retyped mid-session, so the detectable effect’s unit follows its recipe now', async () => {
+  it('reads a run by the recipes its columns had when it was asked for, whatever they are named since, and hides through every one (5.1, rule 5)', async () => {
     const { bridge, engine } = setup();
     const before = ageProject(columnsOf({ agesq: power('age') }));
     await bridge.estimate(before, 'A');
-    await bridge.estimate(before, 'A');
-    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }]);
-    const pira: ColumnRecipe = { kind: 'log', inputs: ['wealth'], params: {} };
-    await bridge.estimate(ageProject(columnsOf({ agesq: power('age'), pira })), 'A');
-    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }, { agesq: power('age'), pira }]);
-  });
-
-  it('fits again for a caller that waited on a fit made under the recipes before a retype', async () => {
-    const { bridge, engine } = setup();
-    const pira: ColumnRecipe = { kind: 'log', inputs: ['wealth'], params: {} };
-    const release = engine.gate('estimate');
-    const before = bridge.estimate(ageProject(columnsOf({ agesq: power('age') })), 'A');
-    const after = bridge.estimate(ageProject(columnsOf({ agesq: power('age'), pira })), 'A');
-    release();
-    await Promise.all([before, after]);
-    expect(engine.estimateRecipes).toEqual([{ agesq: power('age') }, { agesq: power('age'), pira }]);
+    const retyped = columnsOf({ agesq: { kind: 'interaction', inputs: ['age', 'agebin'], params: {} }, agebin: other('age') });
+    const after = { ...before, datasets: before.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: retyped } })) };
+    expect(states(await bridge.estimate(after, 'A'))).toMatchObject({ agebin: 'hidden' });
+    const reopened = setup();
+    await reopened.bridge.estimate(after, 'A');
+    await reopened.bridge.helper(after, 'A', { kind: 'quadratic', term: 'age', square: 'agesq' });
+    await reopened.bridge.test(after, 'A', joint(['agesq']));
+    expect([engine.estimateRecipes, reopened.engine.estimateRecipes, reopened.engine.helperRecipes, reopened.engine.testRecipes]).toEqual(Array(4).fill([{ agesq: power('age') }]));
   });
 });
 

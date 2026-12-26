@@ -1078,7 +1078,7 @@ def export_python(project: Project) -> str:
                 built[key] = f"frame_{len(built) + 1}"
                 parts.append(_frame(built[key], loaded[meta["hash"]], clean, recipes))
             focus = _focus(thread, clean, recipes)
-            known = {"recipes": recipes, "columns": _column_recipes(meta, clean)}
+            known = {"recipes": recipes, "columns": _column_recipes(run, clean)}
             unit, held = mde_form(run["spec"], focus, **known)
             reading = [focus, unit, [tuple(h) for h in held]]
             by, product = interaction_by(run["spec"], focus, **known), product_of(focus, **known)
@@ -1208,13 +1208,12 @@ def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _column_recipes(meta: dict[str, Any], clean: list[CleanBlock]) -> dict[str, ColumnRecipe]:
-    """The loaded columns' recipes by their names after the Rename blocks, inputs renamed too, as the app sends them."""
+def _column_recipes(run: dict[str, Any], clean: list[CleanBlock]) -> dict[str, ColumnRecipe]:
+    """The recipes the loaded columns had when the run was asked for, by their names after the Rename blocks, inputs
+    renamed too, as the app sends them."""
     return {
-        renamed(column["name"], clean): column["recipe"]
-        | {"inputs": [renamed(name, clean) for name in column["recipe"]["inputs"]]}
-        for column in meta["columns"]
-        if "recipe" in column
+        renamed(name, clean): recipe | {"inputs": [renamed(source, clean) for source in recipe["inputs"]]}
+        for name, recipe in run["columnRecipes"].items()
     }
 
 
@@ -1238,6 +1237,19 @@ def _focus(thread: dict[str, Any], clean: list[CleanBlock], recipes: list[TermRe
 _PANEL_ESTIMATORS = {"fe": "fixed effects", "re": "random effects"}
 
 
+def _estimator(run: dict[str, Any]) -> str:
+    """The estimator's name in a run's title, with the panel the run was asked for under (P2.2)."""
+    estimator, panel = run["spec"]["estimator"], run["panel"]
+    if estimator["kind"] in _PANEL_ESTIMATORS:
+        return f"{_PANEL_ESTIMATORS[estimator['kind']]} by {estimator['unit']}"
+    name = "pooled OLS" if panel else "OLS"
+    if estimator["kind"] == "2sls":
+        name = f"2SLS with instruments for {estimator['endogenous']}: {', '.join(estimator['instruments'])}"
+    if not panel:
+        return name
+    return f"{name} on the panel {panel['unit']}" + (f" over {panel['time']}" if panel["time"] is not None else "")
+
+
 def _run(
     index: int,
     run: dict[str, Any],
@@ -1252,12 +1264,7 @@ def _run(
     show, level."""
     spec = run["spec"]
     estimator = spec["estimator"]
-    title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
-    if estimator["kind"] == "2sls":
-        title += f"2SLS with instruments for {estimator['endogenous']}: {', '.join(estimator['instruments'])}, "
-    elif estimator["kind"] != "ols":
-        title += f"{_PANEL_ESTIMATORS[estimator['kind']]} by {estimator['unit']}, "
-    title += f"{spec['se']} SEs"
+    title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {_estimator(run)}, {spec['se']} SEs"
     if spec["se"] == "cluster":
         title += f" by {spec['clusterBy']}"
     if spec.get("excludeRows"):

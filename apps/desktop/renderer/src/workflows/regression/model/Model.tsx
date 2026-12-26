@@ -159,7 +159,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // The draft names its cluster column as loaded, so a Rename since leaves it on the same column.
   const loaded = (choice: SeChoice): SeChoice =>
     choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
-  const start = startingModel(project, log, dataset, run);
+  const start = startingModel(project, dataset, run);
   // Only a robustness row the user starts from brings SEs of its own; null: those the next model starts with.
   const [draftSe, setDraftSe] = useDraft<SeChoice | null>(key, 'se', null);
   // The estimator the user chose for the next model; until they do on this place, the shown run's (P2.2).
@@ -229,7 +229,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
-  const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
+  const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(frame.meta.columns, frame.clean)) : name);
   const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
   const [tests, runTest] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
@@ -249,7 +249,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const draft = { outcome, ...to };
     const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
     if ('spec' in made) {
-      if (!followsUnit(project, log, dataset, r)) return changedSince(project, dataset, r, made.spec);
+      if (!followsUnit(project, dataset, r)) return changedSince(project, dataset, r, made.spec);
       // A pooled model that only follows the panel's unit has the same equation.
       const same = sameValue(draftOf(made.spec).se, start.se) ? { ...made.spec, ...draftOf(specNow(project, dataset, r)).se } : made.spec;
       return { equation: changedSince(project, dataset, r, same).equation, data: true };
@@ -293,7 +293,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setHelpers([]);
     if (!run || !frame || !shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(dataset.meta.columns, frame.clean), runFocus, shown.gap), binary);
+    const requests = atDummyValues(helperRequests(run.spec, frame.terms, columnRecipes(frame.meta.columns, frame.clean), runFocus, shown.gap), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -560,7 +560,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const shown = appMade(log, from.id) ? from.parentId : from.id;
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
-    const from_ = startingModel(project, log, dataset, from);
+    const from_ = startingModel(project, dataset, from);
     const spec = specNow(project, dataset, from);
     setTerms(spec.regressors);
     setRow(rowOf(spec));
@@ -696,12 +696,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = runNow ? describeChange(next, runNow) : '';
-  const chipFor = (shown: ReturnType<typeof kindOf>) =>
+  const change = runNow ? describeChange(next, runNow, panel !== null) : '';
+  const chipFor = (shown: ReturnType<typeof kindOf>, onPanel: boolean) =>
     panel && (
       <EstimatorChip
         ref={estimatorChip}
-        shown={shown}
+        shown={shown && estimatorName(shown, onPanel)}
         chosen={kindOf(estimator)}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
@@ -824,7 +824,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          {chipFor(kindOf(estimator))}
+          {chipFor(kindOf(estimator), true)}
           {estimator !== null && estimateAction}
         </div>
       )}
@@ -901,11 +901,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           units={[unitOf(run.spec)]}
-          groups={[groupedBy(project, run)]}
+          groups={[groupedBy(run)]}
           classical={classical}
           controls={
             <>
-              {chipFor(estimator === null && stale ? null : runNow.estimator.kind)}
+              {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
               {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
               <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
@@ -980,7 +980,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     >
       {shownTests.length > 0 ? (
         <div className="spec-scroll">
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(run)} />
         </div>
       ) : (
         <ul className="spec-asks">
@@ -1219,7 +1219,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} groups={[groupedBy(project, run)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} groups={[groupedBy(run)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (
@@ -1230,7 +1230,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title="Specification tests"
         >
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} precision="full" />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(run)} precision="full" />
         </ExpandView>
       )}
     </>
@@ -1238,7 +1238,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 }
 
 /** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. */
-function describeChange({ regressors, estimator }: Next, before: ModelSpec): string {
+function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean): string {
   const kind = kindOf(estimator);
   const then = before.estimator;
   const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
@@ -1250,7 +1250,7 @@ function describeChange({ regressors, estimator }: Next, before: ModelSpec): str
   return [
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `without ${removed.join(', ')}`,
-    kind && kind !== then.kind && `estimator: ${estimatorName(kind, then.kind)}`,
+    kind && kind !== then.kind && `estimator: ${estimatorName(kind, onPanel)}`,
     now && was && now.endogenous !== was.endogenous && `instruments for ${now.endogenous}`,
     gained.length > 0 && `+ ${instruments(gained)}`,
     lost.length > 0 && `without ${instruments(lost)}`,

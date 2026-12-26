@@ -1,6 +1,6 @@
 // The estimator chip (P2.2), on a declared panel only: pooled OLS, fixed or random effects, each with what it assumes.
 // The app picks none (section 1), and a change makes a new run.
-import type { Estimator } from '@ceteris/contracts';
+import type { Estimator, Run } from '@ceteris/contracts';
 import { estimatorName } from '@ceteris/project';
 import { useState, type Ref } from 'react';
 import { Icon } from '../../../ui/icons';
@@ -11,8 +11,8 @@ type Kind = Estimator['kind'];
 export type PanelChoice = Exclude<Kind, '2sls'>;
 
 const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
-/** other: the estimator it stands beside, itself on a panel (estimatorName). */
-export const estimatorLabel = (kind: Kind, other: Kind = kind): string => capital(estimatorName(kind, other));
+export const estimatorLabel = (kind: Kind, onPanel: boolean): string => capital(estimatorName(kind, onPanel));
+export const estimatorOf = ({ spec, panel }: Pick<Run, 'spec' | 'panel'>): string => estimatorLabel(spec.estimator.kind, panel !== null);
 
 const assumes = (unit: string): Record<PanelChoice, string> => ({
   ols: `Treats every row as a separate observation. Biased if something fixed about each ${unit} is related to your regressors.`,
@@ -21,7 +21,7 @@ const assumes = (unit: string): Record<PanelChoice, string> => ({
 });
 
 /**
- * shown: the estimator the chip names. chosen: the one the next estimate uses, ticked in the menu. Each is null while
+ * shown: the name of the estimator the chip shows. chosen: the one the next estimate uses, ticked in the menu. Each is null while
  * the user has yet to choose. neverChanges: the variable of interest, when it never changes within a unit, so fixed
  * effects is off. endogenous: the regressor that has instruments, with which fixed and random effects are off too (P2.3).
  */
@@ -35,7 +35,7 @@ export function EstimatorChip({
   ref,
   onChange,
 }: {
-  shown: Kind | null;
+  shown: string | null;
   chosen: Kind | null;
   unit: string;
   neverChanges: string | null;
@@ -54,8 +54,8 @@ export function EstimatorChip({
         setOpen(next && !busy);
       }}
       trigger={
-        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${estimatorName(shown, shown)}. Change it` : 'Choose estimator'}>
-          {shown ? estimatorLabel(shown) : 'Choose estimator'}
+        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${shown}. Change it` : 'Choose estimator'}>
+          {shown ? capital(shown) : 'Choose estimator'}
           <Icon name="chevd" small />
         </button>
       }
@@ -67,11 +67,11 @@ export function EstimatorChip({
         }}
         options={(['ols', ...(endogenous === null ? [] : (['2sls'] as const)), 'fe', 're'] as const).map((kind) => ({
           value: kind,
-          label: estimatorLabel(kind),
+          label: estimatorLabel(kind, true),
           ...(kind === '2sls'
             ? { hint: `Pooled, with the instruments you named for ${endogenous ?? ''}. Choosing Pooled OLS stops using them.` }
             : endogenous !== null && kind !== 'ols'
-              ? { hint: `Off: instruments with ${estimatorName(kind, kind)} come later.`, disabled: true }
+              ? { hint: `Off: instruments with ${estimatorName(kind, true)} come later.`, disabled: true }
               : kind === 'fe' && neverChanges !== null
                 ? { hint: `Off: ${neverChanges}, your variable of interest, never changes within ${unit}, so fixed effects can’t estimate it.`, disabled: true }
                 : { hint: hints[kind] }),

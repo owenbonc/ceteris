@@ -1,6 +1,6 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
-import type { LogEntry, Panel, Thread } from '@ceteris/contracts';
+import type { LogEntry, Run, Thread } from '@ceteris/contracts';
 import { sameRef } from './variables';
 
 /** The reported model's label (5.10). */
@@ -39,11 +39,10 @@ export const appMade = (log: LogEntry[], runId: string): boolean => {
   return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
 };
 
-/** The panel its dataset was declared as when the run was last estimated, or null: one row per unit, so the user chose no estimator (P2.2). */
-export function panelAt(log: LogEntry[], dataset: string, runId: string): Panel | null {
-  const run = log.findLastIndex((e) => e.type === 'run' && e.runId === runId);
-  const declared = log.slice(0, run + 1).findLast((e) => e.type === 'panelChange' && e.dataset === dataset);
-  return declared?.type === 'panelChange' ? declared.panel : null;
+/** The run with the panel its last entry has, which a save that failed after a claim left out of the project (5.11). */
+export function underLogged(log: LogEntry[], run: Run): Run {
+  const last = log.findLast((e) => e.type === 'run' && e.runId === run.id);
+  return last?.type === 'run' ? { ...run, panel: last.panel } : run;
 }
 
 /** The estimand's own entries. */

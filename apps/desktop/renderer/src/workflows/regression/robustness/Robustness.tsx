@@ -200,7 +200,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const key = { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash };
   const frame = frameOf(project, dataset, locked);
 
-  const rowOf = (run: Run, label: string): Row => ({ run, label, groups: groupedBy(project, run), judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
+  const rowOf = (run: Run, label: string): Row => ({ run, label, groups: groupedBy(run), judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
   const names = namesOf(project);
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));

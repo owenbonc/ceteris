@@ -366,7 +366,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
 
 const at = '2026-12-13T11:00:00.000Z';
 const spec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
-const ran = (runId: string): LogEntry => ({ type: 'run', at, runId, threadId: 't', spec, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64) });
+const ran = (runId: string): LogEntry => ({ type: 'run', at, runId, threadId: 't', spec, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null });
 const locked = (runId: string): LogEntry[] => [
   { type: 'lock', at, threadId: 't', runId, openCards: [] },
   { type: 'look', at, runId, threadId: 't' },

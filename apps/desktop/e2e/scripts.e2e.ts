@@ -4,7 +4,7 @@
 // readings only the variable of interest's exact percentage change is asked for. analysis.do runs in the engine tests'
 // imitation of Stata and gives the reading's own size, that percentage and the smallest detectable effect as analysis.py does.
 import type { LogEntry, ModelSpec, Project, TestRequest } from '@ceteris/contracts';
-import { addRun, addTest, editEstimand, lock, markLooked, newEstimand, promote, setPanel, threadOf, type Change } from '@ceteris/project';
+import { addRun, addTest, datasetOf, editEstimand, lock, markLooked, newEstimand, panelNow, promote, recipesOf, setPanel, threadOf, type Change } from '@ceteris/project';
 import { expect, test } from '@playwright/test';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
@@ -115,9 +115,11 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
     const text = `What does ${focus} do to pay?`;
     make(newEstimand(now, { threadId, text, dataset: hashOf(name), now: at(1) }));
     make(editEstimand(now, { threadId, estimand: { ...threadOf(now, threadId).estimand, outcome: { column: 'lwage' }, focus: { column: focus }, unit: 'person', reading: 'causal' }, now: at(2) }));
+    const dataset = datasetOf(now, hashOf(name));
+    const under = { panel: panelNow(dataset), columnRecipes: recipesOf(dataset.meta.columns) };
     models.forEach(({ spec, tests = [] }, i) => {
       const id = `${threadId}${String(i + 1)}`;
-      make(addRun(now, { run: { id, threadId, createdAt: at(3), spec, pipelineHash: NONE, recipeHash: NONE, tests: [] }, clean: [], terms: [], now: at(3) }));
+      make(addRun(now, { run: { id, threadId, createdAt: at(3), spec, pipelineHash: NONE, recipeHash: NONE, ...under, tests: [] }, clean: [], terms: [], now: at(3) }));
       for (const asked of tests) now = addTest(now, { runId: id, test: asked });
     });
     make(lock(now, { threadId, runId: `${threadId}1`, openCards: [], now: at(4), log: entries }));

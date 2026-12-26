@@ -56,10 +56,10 @@ async function seed(): Promise<string> {
   // Earlier runs, enough that History is longer than the room it is given under the table.
   const earlier: ModelSpec[] = (['classical', 'HC1', 'HC3'] as const).flatMap((se) => [['stores'], ['staff'], ['stores', 'staff']].map((regressors) => ({ outcome: 'revenue', regressors, estimator: { kind: 'ols' as const }, se }))).filter((older) => older.se !== spec.se || older.regressors.length < 2);
   for (const [i, older] of earlier.entries()) {
-    const past: Run = { id: `P${String(i)}`, threadId: 't1', createdAt: at(4), spec: older, pipelineHash: empty, recipeHash: empty, tests: [] };
+    const past: Run = { id: `P${String(i)}`, threadId: 't1', createdAt: at(4), spec: older, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
     project = step(recordRun(project, { run: past, clean: [], terms: [], n: 200, now: at(4) }));
   }
-  const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
+  const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
   project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null, entries: [] });
