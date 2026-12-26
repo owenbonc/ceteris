@@ -778,7 +778,7 @@ export function runName(project: Project, run: Run): string {
 }
 
 /** A run's name for a variable under the dataset's names as they stand: renamed since the run, in Clean or as a built variable, by its new name. */
-function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
+export function nameNow(project: Project, dataset: Dataset, run: Run): (name: string) => string {
   const { clean, terms } = frameOf(project, dataset, run);
   return (name) => {
     const ref = refOf(name, dataset.meta.columns, clean, terms);

@@ -55,7 +55,7 @@ describe('a coefficient before its look', () => {
 });
 
 describe('a helper before its look', () => {
-  const marginal = { estimate: 1000, se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number], conclusion: { significant: true, borderline: false } };
+  const marginal = { estimate: 1000, se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number], ownSignificant: false, conclusion: { significant: true, borderline: false } };
   const helpers: [name: string, result: HelperResult][] = [
     ['its SE given', { kind: 'gap', of: 'a', at: 'b', effect: marginal }],
     ['its SE not given', { kind: 'logs', form: 'log-level', effect: { estimate: 1000, ...why } }],

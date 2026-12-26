@@ -72,10 +72,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.rob-where {
+  display: block;
+  max-width: 34ch;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
 .rob-main th[scope='row'] {
   font-weight: 600;
 }
-.rob-main > * {
+.rob-main:not(:has(+ .rob-main)) > * {
   border-bottom: 1px solid var(--line) !important;
 }
 .rob-yes {

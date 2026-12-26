@@ -126,7 +126,7 @@ const coef = (term: string, i: number): Coef => {
   };
 };
 /** A combination of coefficients as the engine answers it: even its SE is hidden before the look, with its own t, p and conclusion. */
-const combination = () => ({ estimate: secret(), se: secret(), t: secret(), p: secret(), ci: [secret(), secret()] as [number, number], conclusion: { significant: true, borderline: false } });
+const combination = () => ({ estimate: secret(), se: secret(), t: secret(), p: secret(), ci: [secret(), secret()] as [number, number], ownSignificant: true, conclusion: { significant: true, borderline: false } });
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
   test,
   statistic: secret(),
