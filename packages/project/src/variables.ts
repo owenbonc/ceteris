@@ -123,9 +123,9 @@ function withRecipe({ recipe: _recipe, ...column }: ColumnMeta, recipe: ColumnRe
 }
 
 /** The dataset as the run read it: its Clean pipeline, term recipes and columns' recipes then. */
-export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
+export const frameOf = (project: Project, dataset: Dataset, run: Pick<Run, 'pipelineHash' | 'recipeHash' | 'columnRecipes'>): Dataset => ({
   ...dataset,
-  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, run.columnRecipes[c.name])) },
+  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, Object.hasOwn(run.columnRecipes, c.name) ? run.columnRecipes[c.name] : undefined)) },
   clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
   terms: project.recipes[run.recipeHash] ?? dataset.terms,
 });

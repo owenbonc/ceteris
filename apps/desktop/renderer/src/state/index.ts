@@ -616,8 +616,8 @@ const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
-  // A run's lookedAt and panel and each estimand's lock, rows and small-sample rule are what the log says, so a project write that failed
-  // after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
+  // A run's lookedAt and panel and each estimand's lock, rows and small-sample rule are what the log says, so a project
+  // write that failed after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
   const marked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
   const looked = { ...marked, runs: marked.runs.map((r) => domain.underLogged(saved.log, r)) };
   const held = new Set(looked.runs.map((r) => r.id));

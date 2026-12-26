@@ -452,8 +452,8 @@ function rebuild(project: Project, dataset: string, column: string, next: (befor
 }
 
 /**
- * Changes no data and no run: a run keeps the recipes its columns had (frameOf). Log
- * records what the column is the log of; leaving Log leaves its log recipe behind; any other change keeps the recipe.
+ * Changes no data and no run: a run keeps the recipes its columns had (frameOf). Log records what the column is the log
+ * of; leaving Log leaves its log recipe behind; any other change keeps the recipe.
  */
 export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
   if (type.kind === 'log' && !type.of.trim()) throw new Error('A log column names the variable it is the log of.');
@@ -650,9 +650,13 @@ type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash' | 
 export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
   a.outcome === b.outcome && sameEstimator(a, b) && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
 
-/** Run identity (5.10, P2.5): an existing run of the same model under the same SE type. */
+/** Run identity (5.10, P2.5): an existing run of the same model under the same SE type, its variables read by the same recipes. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
-  return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameValue(r.columnRecipes, key.columnRecipes) && sameSpec(r.spec, key.spec));
+  const read = (of: ModelKey) => {
+    const { dataset } = threadOf(project, key.threadId);
+    return dataset !== null && recipesRead(frameOf(project, datasetOf(project, dataset), of), variablesOf(key.spec));
+  };
+  return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameSpec(r.spec, key.spec) && sameValue(read(r), read(key)));
 }
 
 /**
@@ -829,11 +833,10 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
 /**
  * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
  * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
- * term, an instrument, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in order, each
- * column named as loaded, or what makes a recipe the run's outcome or terms are built from, a loaded column's too,
- * against the run's own;
- * or a unit column other than the one declared now (P2.2). A Rename of another column, a disabled block, a block's id or
- * a recipe's note changes nothing the run reads.
+ * term, an instrument, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in
+ * order, each column named as loaded, what makes a recipe the run's outcome or terms are built from, a loaded column's
+ * too, against the run's own, or a unit column other than the one declared now (P2.2). A Rename of another column, a
+ * disabled block, a block's id or a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const now = specNow(project, dataset, run);

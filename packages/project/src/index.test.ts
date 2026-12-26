@@ -126,6 +126,9 @@ describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
     ['a term’s, cleared', (story) => { name(story, 'exper', null); }],
     ['the outcome’s', (story) => { name(story, 'lwage', log('wage')); }],
     ['one a term’s recipe is built from', (story) => { name(story, 'tenure', square('married')); }],
+    ['a term’s, as a product', (story) => { name(story, 'educ', { kind: 'interaction', inputs: ['tenure', 'married'], params: {} }); }],
+    ['a term’s, as a multiple', (story) => { name(story, 'educ', { kind: 'rescale', inputs: ['tenure'], params: { factor: 12 } }); }],
+    ['one built back from the term', (story) => { name(story, 'tenure', square('exper')); }],
   ])('are a data change since the run when named again: %s; naming it back reopens the run', (_, change) => {
     const story = asked();
     const before = data(story).meta.columns;
@@ -166,6 +169,15 @@ describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
     expect(runName(story.project, b)).toBe('Recipe changed: lwage, exper');
     expect([sameModel(story.project, a, b), sameModel(story.project, a, a)]).toEqual([false, true]);
     expect([findRun(story.project, a)?.id, findRun(story.project, b)?.id]).toEqual(['A', 'B']);
+    // Of a column the model doesn't read, it is the same run (5.10).
+    expect(findRun(story.project, { ...a, columnRecipes: { ...a.columnRecipes, female: square('married') } })?.id).toBe('A');
+  });
+
+  it('are none for a column named as an object’s own method is', () => {
+    const story = asked();
+    const columns = [...data(story).meta.columns, { name: 'constructor', kind: 'text' as const }];
+    const dataset = { ...data(story), meta: { ...data(story).meta, columns } };
+    expect(frameOf(story.project, dataset, story.project.runs[0] as Run).meta.columns.at(-1)).toEqual({ name: 'constructor', kind: 'text' });
   });
 });
 
@@ -937,6 +949,8 @@ describe('locking', () => {
     const made = run('S', ['educ'], { parentId: 'A', pipelineHash: hash('f'), createdAt: at(6) });
     story.apply(addRun(story.project, { run: made, clean: [rename('r1', 'married', 'wed')], terms: [], now: at(6) }));
     const claimed = claimRun(story.project, { runId: 'S', n: 200, panel: { unit: 'married', time: 'exper' }, now: at(7) });
+    expect(claimed.project.threads[0]?.smallSample).toBe(true);
+    expect(claimed.project.runs.find((r) => r.id === 'S')).toEqual(claimed.run);
     expect(claimed.run.panel).toEqual({ unit: 'wed', time: 'exper' });
     expect(claimed.entries).toMatchObject([{ type: 'run', panel: { unit: 'wed', time: 'exper' } }]);
   });

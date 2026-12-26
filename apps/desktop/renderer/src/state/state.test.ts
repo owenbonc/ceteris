@@ -882,6 +882,29 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(session().project.runs.map((r) => r.panel)).toEqual([panel]);
   });
 
+  it('logs a model once, asked for twice on a panel before its answer comes (5.10)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const answer = Promise.withResolvers<undefined>();
+    let asked = 0;
+    engine.intercept((type) => type === 'estimate' && ++asked > 0, () => answer.promise);
+    const twice = [1, 2].map(() => store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: 'ols' }));
+    await vi.waitFor(() => { expect(asked).toBe(2); });
+    answer.resolve(undefined);
+    await Promise.all(twice);
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(1);
+  });
+
+  it('gives a robustness row the run already made of its model, whatever a column neither reads was named between them (5.8, 5.10)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    await store.actions.setColumnRecipe(file, 'exper', { kind: 'power', inputs: ['tenure'], params: { power: 2 } });
+    const hc3 = { ...spec(['educ']), se: 'HC3' as const };
+    const b = (await store.actions.estimate(threadId, draftOf(hc3))).run.id;
+    await store.actions.lock(threadId, a, []);
+    expect((await store.actions.estimateAlternative(threadId, a, hc3, true))?.id).toBe(b);
+  });
+
   it('gives a robustness row the recipes of the locked model it stands beside, whatever the columns are named now (5.8)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
@@ -2034,6 +2057,7 @@ describe('log first', () => {
     const threadId = await ready();
     const model = draftOf(spec(['educ']));
     await store.actions.estimate(threadId, model);
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const panel = { unit: 'exper', time: null };
     await store.actions.setPanel(file, panel);
     main.writesFail(new Error('disk full'));
@@ -2041,7 +2065,7 @@ describe('log first', () => {
     main.writesFail(null);
     expect(main.copies.get(session().project.id)?.project.runs[0]?.panel).toBeNull();
     await crashAndRestore();
-    expect(session().project.runs[0]?.panel).toEqual(panel);
+    expect(session().project.runs.map((r) => r.panel)).toEqual([panel, null]);
   });
 
   it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {

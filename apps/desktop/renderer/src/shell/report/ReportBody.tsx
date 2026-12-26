@@ -453,7 +453,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
-  const named = runs.some((r) => estimatorOf(r.run) !== 'OLS');
+  const named = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
   return (
     <section className="rep-sec rep-models" data-copy>

@@ -1648,6 +1648,7 @@ describe('Model on a declared panel (P2.2)', () => {
   test('while the equation differs from the run shown, a new estimator waits for Estimate, and the line that says so names it', async () => {
     show(await panel());
     await choose('Pooled OLS');
+    expect(chip().textContent).toBe('Pooled OLS');
     await estimate();
     await add('exper');
     await choose('Fixed effects');

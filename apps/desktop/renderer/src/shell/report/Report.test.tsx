@@ -947,6 +947,24 @@ describe('Report', () => {
       expect(project().runs.find((r) => r.id === pooled)?.tests).toEqual([]);
     });
 
+    test('the models’ table names each estimator on a panel, whichever the models were asked for under, and not on a cross-section', async () => {
+      const threadId = await ready();
+      const alone = await run(threadId, ['educ']);
+      const heads = async () => {
+        await report(threadId);
+        const row = cellsOf(listed()).map((cells) => cells[2]);
+        cleanup();
+        return row;
+      };
+      await store.actions.lock(threadId, alone, []);
+      expect(await heads()).toEqual(['SE', 'HC1']);
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      expect(await heads()).toEqual(['Estimator', 'OLS']);
+      await under(threadId, { kind: 'ols' });
+      await store.actions.setPanel(hash, null);
+      expect(await heads()).toEqual(['Estimator', 'OLS', 'Pooled OLS']);
+    });
+
     test('names a model by the panel it was asked for under, OLS under none and pooled OLS on one, in the report, Compare and why no F test applies', async () => {
       const threadId = await ready();
       const alone = await run(threadId, ['educ']);

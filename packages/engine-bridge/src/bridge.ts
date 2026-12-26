@@ -218,7 +218,7 @@ export class Bridge {
     return runView(run, this.#visibility(context), result, hidden);
   }
 
-  /** Whether the run's instruments are judged by the recipes on record, never once looked at: one recorded later must not take back what was seen (rule 5). */
+  /** Whether the run's instruments are still judged: a recipe recorded after the look must not take back what was seen (rule 5). */
   #judged({ run }: RunContext): boolean {
     return run.spec.estimator.kind === '2sls' && !this.#revealed.has(run.id);
   }
