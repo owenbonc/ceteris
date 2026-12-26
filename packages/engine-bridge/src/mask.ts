@@ -15,13 +15,12 @@ export function visibility(project: Project, run: Run, revealed: Iterable<Run>):
 /** All a column may show before the lock: its standard error, or why the data can't give it. */
 const seOnly = (column: { se: number } | NoSe) => ('unavailable' in column ? { unavailable: column.unavailable } : { se: column.se });
 
-/** The rows each variable costs, a set of dummies' once under the columns it was built from: the same rows lack them all (5.2). */
+/** The rows each variable costs, a built set of dummies' once under the columns it was built from: the same rows lack them all (5.2). */
 function rowsLost(lost: EstimateResult['rowsLost'], recipes: TermRecipe[]): RunView['rowsLost'] {
   const builtOf = new Map(recipes.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => [d.name, r.inputs.join(' or ')] as const) : [])));
   return Object.fromEntries(Object.entries(lost).map(([name, rows]) => [builtOf.get(name) ?? name, rows]));
 }
 
-/** recipes: the built terms in the run's snapshot. */
 export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>, recipes: TermRecipe[]): RunView {
   const coefs = result.coefs.map((coef): CoefView => {
     if (state === 'revealed' || !hidden.has(coef.term)) return { state: 'shown', ...coef };

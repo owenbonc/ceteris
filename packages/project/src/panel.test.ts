@@ -1,6 +1,6 @@
 import type { Estimator, TestRequest } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { addRun, addTest, setPanel, withPrintedTests } from './index';
+import { addRun, addTest, changeClean, setPanel, withPrintedTests } from './index';
 import { Story, at, hash } from './fixtures.test-util';
 
 describe('the tests the report prints under each run (P2.2)', () => {
@@ -10,6 +10,14 @@ describe('the tests the report prints under each run (P2.2)', () => {
     story.project = addTest(story.project, { runId, test: asked });
   };
   const joint: TestRequest = { kind: 'joint', terms: ['educ'] };
+
+  it('read the run under its own names, whatever its columns are called now', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(setPanel(story.project, { dataset: hash('a'), panel: { unit: 'female', time: 'exper' }, now: at(3) }));
+    run(story, 'fe', { kind: 'fe', unit: 'female' });
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'years' } }], pipelineHash: hash('d'), now: at(5) }));
+    expect(withPrintedTests(story.project).runs[0]?.tests).toEqual([{ kind: 'hausman', time: 'exper' }]);
+  });
 
   it('are its own, then under fixed or random effects a Hausman test none was run of, over the panel the model stands on', () => {
     const story = new Story().dataset().estimand('t1', 2);

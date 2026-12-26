@@ -200,7 +200,7 @@ function Health({
   const opened = useRef<HTMLButtonElement>(null);
   const checked = found !== null;
   useEffect(() => {
-    if (arriving === null || !checked) return;
+    if (!checked) return;
     // Unless the user has moved the keyboard since.
     if (document.activeElement === document.body) opened.current?.focus();
     onArrived();

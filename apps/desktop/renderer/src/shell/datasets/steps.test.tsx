@@ -1263,7 +1263,8 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('72px');
     await opened();
     expect(document.activeElement).toBe(document.body);
-    // It leaves the keyboard where the user has since put it.
+    // It leaves the keyboard where the user puts it while a pipeline not seen before is still being checked.
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'worker' } }]);
     showRepeats(hash);
     const arriving = opened();
     const add = screen.getByRole('button', { name: 'Add a block' });
