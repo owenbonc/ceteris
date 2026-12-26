@@ -212,7 +212,9 @@ def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatev
     assert read == [rows for rows in BLANK_LINES.values() for _ in range(2)], child.stderr[:500]
 
 
-# Tables written with each separator, the other three standing in names and values with quotes around them and without.
+# Tables written with each separator, the other three standing in names and values with quotes around them and without,
+# and most of them then damaged: rows cut short, separators and blanks left at their ends, a line break in a name, and a
+# short row of separators above the names.
 # A generated file can make pandas take memory without end, so a process apart reads them and ends itself past 1.5 GB.
 TABLES = r"""
 import json, os, random, resource, sys, threading, time
@@ -229,11 +231,13 @@ def watch():
         time.sleep(0.02)
 
 
-def cell(draw, separator, share):
+def cell(draw, separator, share, edges=True):
     others = [other for other in ",;\t|" if other != separator]
     text = draw.choice(PARTS)
     for _ in range(draw.choice([1, 1, 2]) if draw.random() < share else 0):
         text += draw.choice(["", "", " "]) + draw.choice(others) + draw.choice(PARTS)
+    if edges and draw.random() < share / 5:
+        text = draw.choice([draw.choice(others) + text, text + draw.choice(others)])
     if draw.random() < 0.08:
         text += draw.choice([separator, "\n", '"', separator + '"', '"' + draw.choice(others)]) + "z"
     return text
@@ -245,8 +249,30 @@ def written(draw, value, separator, quoted):
     return value
 
 
+def damaged(draw, table, lines, separator, quoted):
+    width, some, ends = len(table[0]), draw.choice([0.2, 0.6, 1]), draw.choice([0, 0, 0.3, 1])
+    for i in range(1, len(table)):
+        if draw.random() < some:
+            table[i] = table[i][: draw.randint(1, width)]
+            lines[i] = separator.join(written(draw, value, separator, quoted) for value in table[i])
+        if draw.random() < ends:
+            lines[i] += draw.choice([separator, separator + " ", separator + '""', separator * 2])
+        elif draw.random() < ends:
+            end = draw.choice(",;\t|".replace(separator, ""))
+            table[i][-1] += end
+            lines[i] += end
+    # Where every row is cut before its first separator, nothing shows it.
+    if all(len(row) == 1 for row in table[1:]):
+        table[1].append("Ann")
+        lines[1] = separator.join(written(draw, value, separator, quoted) for value in table[1])
+
+
+def plain(value):
+    return "" if value != value else str(value).strip().removesuffix(".0")
+
+
 threading.Thread(target=watch, daemon=True).start()
-counts = {"exact": 0, "refused": 0}
+counts = {"exact": 0, "refused": 0, "damaged": 0}
 for seed in range(int(sys.argv[1])):
     draw = random.Random(seed)
     separator, width, rows = draw.choice(",;\t|"), draw.randint(1, 5), draw.randint(1, 6)
@@ -255,13 +281,17 @@ for seed in range(int(sys.argv[1])):
     while len(names) < width:
         # A name of one column that holds another separator, over values that do, is that separator's table.
         name = cell(draw, separator, share) if width > 1 else "note"
+        name = name.replace("a", "a\n", draw.random() < 0.1)
         names += [name] if name not in names else []
-    table = [names, *([cell(draw, separator, share) for _ in names] for _ in range(rows))]
+    table = [names, *([cell(draw, separator, share, width > 1) for _ in names] for _ in range(rows))]
     lines = [separator.join(written(draw, value, separator, quoted) for value in row) for row in table]
     if draw.random() < 0.2 and width > 1:
         lines = [lines[0], *(line + separator for line in lines[1:])]
+    damage = width > 1 and draw.random() < 0.6
+    if damage:
+        damaged(draw, table, lines, separator, quoted)
     if draw.random() < 0.2:
-        lines.insert(0, separator * (width - 1))
+        lines.insert(0, separator * draw.randint(1, max(width - 1, 1)) if damage else separator * (width - 1))
     text = draw.choice(["\n", "\r\n"]).join([*lines, ""])
     data = text.encode(draw.choice(["utf-8", "utf-8-sig", "utf-16", "cp1252"]))
     try:
@@ -271,10 +301,12 @@ for seed in range(int(sys.argv[1])):
         continue
     again = io.read_file(data, "csv", first_row=read.reading["firstRow"])
     found = [list(read.frame), *read.frame.to_numpy().tolist()]
-    exact = [[str(value).removesuffix(".0") for value in row] for row in found] == table
+    whole = [row + [""] * (width - len(row)) for row in table]
+    exact = [[plain(value) for value in row] for row in found] == [[plain(value) for value in row] for row in whole]
     if not exact or not again.frame.equals(read.frame) or again.reading != read.reading:
         sys.exit(f"{seed}: {text!r} written as {table} is read as {found}")
     counts["exact"] += 1
+    counts["damaged"] += damage
 print(json.dumps(counts))
 """
 
@@ -285,3 +317,4 @@ def test_a_table_is_read_exactly_or_refused_whatever_separates_it_and_whatever_i
     counts = json.loads(child.stdout)
     assert counts["exact"] > 1000
     assert counts["refused"] > 100
+    assert counts["damaged"] > 200

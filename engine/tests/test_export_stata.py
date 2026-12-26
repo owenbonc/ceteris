@@ -1471,12 +1471,12 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
     tmp_path, encoding, separator, ending, quoting
 ):
     frame = synthetic()[["age", "wage", "region"]]
-    frame["note; or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
+    frame["note or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
     text = frame.to_csv(index=False, sep=separator, quoting=quoting)
     if ending:
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
-    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
+    terms = [dummies(["note or not"], ["d"], first=["ø, å"], second=["b; c"])]
     spec = AGE | {"regressors": ["age", "first", "second"]}
     _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
     assert len(stata.frames["dataset_1"].data.columns) == 5
@@ -1500,18 +1500,19 @@ def test_a_first_name_that_holds_quotes_blanks_or_a_separator_still_shows_which_
 
 
 @pytest.mark.parametrize(("separator", "other"), [(",", "; "), (";", ","), ("\t", "|"), ("|", "\t")])
+@pytest.mark.parametrize(("name", "cell"), [("pay (EUR{}gross)", "ab"), ("pay", "a{}b")])
 def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_stands_in_its_cells(
-    tmp_path, separator, other
+    tmp_path, name, cell, separator, other
 ):
     frame = synthetic()[["region", "wage", "age"]]
-    frame.insert(1, f"pay (EUR{other}gross)", ["c" if i % 3 else f"a{other}b" for i in range(len(frame))])
+    frame.insert(1, name.format(other), ["c" if i % 3 else cell.format(other) for i in range(len(frame))])
     _, stata = check(csv_run(tmp_path, frame.to_csv(index=False, sep=separator).encode()))
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
 def test_a_file_of_one_column_is_split_at_commas_only(tmp_path):
     f = Fixture(tmp_path)
-    f.dataset("one.csv", "csv", b"a;b\n1\n2\n4\n")
+    f.dataset("one.csv", "csv", b'"a;b"\n1\n2\n4\n')
     meta = f.project["datasets"][0]["meta"]
     lines = commands("\n".join(_load(meta, _Data("dataset_1", "csv", {"a;b": "a_b"}, {"a;b": "numeric"}))))
     assert 'local separator ","' in lines and not any("foreach" in line for line in lines)
