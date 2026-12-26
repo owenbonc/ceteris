@@ -276,6 +276,8 @@ def test_a_name_that_is_one_of_its_column_s_values_shows_a_file_with_no_header_r
     assert names({"Ines Duarte": PEOPLE, "TRUE": truths, "score": NUMBERS}) == ["column 1", "column 2", "column 3"]
     # The value of another column, or part of a value, is no such name.
     assert names({"Leeds": PEOPLE, "town": towns, "Yor": towns}) == ["Leeds", "town", "Yor"]
+    # Nor is a name's whole part, which only looks like a name the file repeats.
+    assert names({"Ines Duarte": PEOPLE, "3.5": ["refused", *range(19)]}) == ["Ines Duarte", "column 2"]
     # A renamed column's name is the user's, even one of its values.
     rename = block("rename", {"from": "Leeds", "to": "York"})
     assert names({"Ines Duarte": PEOPLE, "Leeds": towns}, [rename]) == ["column 1", "York"]
@@ -328,6 +330,7 @@ def test_a_withheld_name_counts_its_place_in_the_loaded_file_and_a_rename_is_the
         "TRUE",
         "false",
         "True.1",
+        " TRUE",
         "inf",
         "-Infinity",
         "nan",

@@ -62,7 +62,7 @@ def agent_summary(
 def _headerless(loaded: pd.DataFrame) -> bool:
     """Whether the file's first row of values became its names: a column holds its own name as a value, or every column
     of numbers or dates has a name that reads as data. A missing word, or pandas' name for a blank, settles neither."""
-    if any((loaded[name] == meant(loaded[name], text)).any() for name in loaded.columns for text in _as_written(name)):
+    if any(_holds_its_name(loaded, name) for name in loaded.columns):
         return True
     names = [
         name for name in loaded.columns if not name.startswith("Unnamed: ") and not _is_missing(_REPEAT.sub("", name))
@@ -72,6 +72,13 @@ def _headerless(loaded: pd.DataFrame) -> bool:
     return any(_holds_numbers_or_dates(loaded[name]) for name in data) and not any(
         _holds_numbers_or_dates(loaded[name]) for name in own
     )
+
+
+def _holds_its_name(loaded: pd.DataFrame, name: str) -> bool:
+    values = loaded[name]
+    # pandas numbers only a name that is there without the number.
+    written = {name, _REPEAT.sub("", name)}.intersection(loaded.columns)
+    return any((values == meant(values, text)).any() for text in written)
 
 
 def _holds_numbers_or_dates(values: pd.Series) -> bool:
@@ -87,16 +94,12 @@ def _is_missing(text: str) -> bool:
     return text.strip().lower() in _MISSING_TEXT
 
 
-def _as_written(name: str) -> set[str]:
-    """A name as loaded, and as the file has it if pandas numbered it."""
-    return {name, _REPEAT.sub("", name)}
-
-
 def _reads_as_data(name: str) -> bool:
     """Whether a name or a value reads as a number, a date or a true-or-false value; text with a digit and no letter
     does too, such as 1,250 or 18-24."""
     return any(
-        text in BOOLS or _is_number(text) or _is_written_number_or_date(text) for text in _as_written(name.strip())
+        text in BOOLS or _is_number(text) or _is_written_number_or_date(text)
+        for text in (name.strip(), _REPEAT.sub("", name.strip()))
     )
 
 
