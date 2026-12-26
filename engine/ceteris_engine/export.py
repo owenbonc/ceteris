@@ -819,7 +819,8 @@ def f_test(run, test, restrictions):
     if run.hc3 is not None:
         result["hc3"] = wald(run.hc3, rows, values)
     result["classical"] = wald(run.classical, rows, values)
-    return {**result, **identified(run, rows)}
+    terms = list(dict.fromkeys(term for weights, _ in restrictions for term, _ in weights))
+    return {**result, "terms": terms, **identified(run, rows)}
 
 
 def joint(run, terms):
@@ -849,7 +850,8 @@ def linear(run, combination, value, direction=None):
     result = {"test": "linear", **t(run.model, True), "classical": t(run.classical, False)}
     if run.hc3 is not None:
         result["hc3"] = t(run.hc3, True)
-    return {**result, **identified(run, rows)}
+    terms = list(dict.fromkeys(term for term, _ in combination))
+    return {**result, "terms": terms, **identified(run, rows)}
 
 
 def hausman(run, time=None):
@@ -1009,6 +1011,11 @@ def show(name, focus, unit, record, level=None):
             book = test["textbook"]
             said = book.get("unavailable") or f"chi-squared {book['statistic']:.4g}, p = {book['p']:.4g}"
             print(f"hausman, textbook: {said}")
+        few = test.get("identifyingUnits")
+        if few is not None and few < 10:
+            # At least 2, since what one cluster alone identifies has no test.
+            tested = "this term" if len(test["terms"]) == 1 else "these terms"
+            print(f"Only {few} clusters identify {tested}, so this clustered test tends to reject too often.")
 ''')
 
 

@@ -1414,6 +1414,84 @@ describe('Model', () => {
     expect(writes).toBe(0);
   });
 
+  test('a test asked on Run 1 that is answered while Run 2 is on screen is listed under Run 1 alone (5.5)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await add('tenure');
+    await estimate();
+    const answer = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'runTest', until: answer.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    await add('female');
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const onScreen = (run: string) => waitFor(() => { expect(document.querySelector('.res-run')?.textContent).toMatch(run); });
+    await onScreen('Run 2:');
+    answer.resolve(undefined);
+    await waitFor(() => { expect(written?.runs.map((r) => r.tests.length)).toEqual([1, 0]); });
+    await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull(); });
+    expect(screen.queryByText(/tenure and tenursq matter together/)).toBeNull();
+    expect(screen.getByText('No tests yet.')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await onScreen('Run 1:');
+    expect(await screen.findByText(/tenure and tenursq matter together/)).toBeTruthy();
+  });
+
+  test('a test asked while the run’s own tests load is listed beside them, once, whichever answers last (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper', 'tenure', 'female'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
+    const runTest = store.actions.runTest.bind(store.actions);
+    const kept = Promise.withResolvers<undefined>();
+    vi.spyOn(store.actions, 'runTest').mockImplementationOnce(async (...args) => {
+      await kept.promise;
+      return runTest(...args);
+    });
+    show(threadId);
+    const listed = () => document.querySelectorAll('.spec-card .tl-item').length;
+    const user = userEvent.setup();
+    const ask = async (term: string) => {
+      await user.click(await screen.findByRole('button', { name: 'New test' }));
+      const builder = screen.getByRole('dialog', { name: 'New test' });
+      await user.click(within(builder).getByRole('button', { name: term }));
+      await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+      await waitFor(() => { expect(screen.queryByRole('dialog', { name: 'New test' })).toBeNull(); });
+    };
+    await ask('tenure');
+    expect(listed()).toBe(1);
+    kept.resolve(undefined);
+    await waitFor(() => { expect(listed()).toBe(2); });
+    await ask('tenure');
+    expect(listed()).toBe(2);
+  });
+
+  test('one of the run’s own tests asked again while they load is listed once (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
+    const runTest = store.actions.runTest.bind(store.actions);
+    const kept = Promise.withResolvers<undefined>();
+    vi.spyOn(store.actions, 'runTest').mockImplementationOnce(async (...args) => {
+      await kept.promise;
+      return runTest(...args);
+    });
+    show(threadId);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => { expect(document.querySelectorAll('.spec-card .tl-item')).toHaveLength(1); });
+    kept.resolve(undefined);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.querySelectorAll('.spec-card .tl-item')).toHaveLength(1);
+  });
+
   test('a term dragged out lands after a keyboard add made in the same moment, and neither is lost', async () => {
     show(await ready());
     await add('exper');
@@ -1971,6 +2049,22 @@ describe('instruments (P2.3)', () => {
     expect(screen.getByText(/estimator: OLS/)).toBeTruthy();
     await estimateNow();
     await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
+  });
+
+  test('one added while the first estimate runs keeps that model, under the instruments it was asked for, and the row waits for Estimate (5.4)', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await waitFor(() => { expect(specs()).toHaveLength(1); });
+    await instrument('female');
+    gate.resolve(undefined);
+    heldRequest = null;
+    expect(await screen.findByText(/^Equation changed since Run 1 \(\+ instrument: female\)\./)).toBeTruthy();
+    expect(written?.runs.map((r) => r.spec.estimator)).toEqual([{ kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }]);
+    expect(held()).toEqual(['tenure', 'female']);
   });
 
   test('are one regressor’s: another card’s action is off with why, and its own stops using them', async () => {

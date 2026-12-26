@@ -9,6 +9,7 @@ inside comments, so any other way in could run as code.
 import math
 import re
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from itertools import groupby
 from string import Template
 from typing import Any
@@ -19,8 +20,8 @@ from . import EngineError
 from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, stored_name
-from .io import BOOLS, EXACT, iso_dates
-from .regression.estimate import interaction_by, mde_form
+from .io import BOOLS, EXACT, SIGNS, iso_dates
+from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.panel import POSITIVE
 from .regression.wald import ALONE
 from .terms import built_columns
@@ -65,6 +66,10 @@ _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
 _LIKE_A_DATE = rf"^{_BLANK}*[0-9]{{4}}({_BLANK}*$|[-/. ]|[0-9]{{4}}([T ]|{_BLANK}*$))"
 _MONTH = "^(?!00)[0-9]{4}-[0-9]{2}$"
 _DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+
+# How Read as number's marks and separators are written in a regular expression.
+_MARKS = {".": "[.]", ",": ","}
+_GROUPS = _MARKS | {" ": "[ \\u00a0\\u2009\\u202f]", "'": "['\\u2019]"}
 
 # r"" and $$ keep the regular expressions and the end-of-text sign as Stata reads them.
 _PRELUDE = Template(r"""$title
@@ -236,11 +241,11 @@ program ceteris_grouped
                 generate ceteris_shape = ustrregexra(`column', "[0-9]", "0")
                 egen long ceteris_written = group(ceteris_shape)
                 quietly count if (ceteris_written > 1 | ustrregexm(`column', "[0-9][T ].*[+-]")) & `column' != ""
+                drop ceteris_shape ceteris_written
                 if r(N) > 0 {
                     display as error "`column' may hold one date written in two ways, so the do-file stops here."
                     exit 459
                 }
-                drop ceteris_shape ceteris_written
             }
         }
     }
@@ -466,7 +471,7 @@ program ceteris_rests
             local at = rownumb(ceteris_ways, "`word'")
         }
         else {
-            matrix ceteris_weights`sums'[1, `at'] = ceteris_weights`sums'[1, `at'] + real("`word'")
+            matrix ceteris_weights`sums'[1, `at'] = ceteris_weights`sums'[1, `at'] + (`word')
             local at ""
         }
     }
@@ -518,8 +523,104 @@ program ceteris_rests
     }
 end
 
+* Warns when under 10 clusters identify the 0/1 terms of the test above it, whose sums ceteris_rests read last: such a
+* test tends to reject too often. Its arguments are what to call the terms, the clusters' column and, under fixed
+* effects, which leave a term only what changes within a unit, the units' column.
+program ceteris_few_identify
+    args tested by unit
+    local so "so this clustered test tends to reject too often."
+    local names : rownames ceteris_ways
+    local sums = rowsof(ceteris_tested)
+    local left ""
+    foreach name of local names {
+        local at = rownumb(ceteris_ways, "`name'")
+        local weighed = 0
+        forvalues i = 1/`sums' {
+            local weighed = `weighed' + (ceteris_weights`i'[1, `at'] != 0)
+        }
+        if "`name'" != "_cons" & `weighed' > 0 {
+            quietly count if e(sample) & !inlist(`name', 0, 1)
+            if r(N) == 0 {
+                local left "`left' `name'"
+            }
+        }
+    }
+    * The most common first.
+    local dummies ""
+    local count = wordcount("`left'")
+    forvalues i = 1/`count' {
+        scalar ceteris_most = -1
+        foreach name of local left {
+            quietly count if e(sample) & `name' == 1
+            if r(N) > ceteris_most {
+                scalar ceteris_most = r(N)
+                local next "`name'"
+            }
+        }
+        local dummies "`dummies' `next'"
+        local left : list left - next
+    }
+    scalar ceteris_identify = .
+    foreach first of local dummies {
+        ceteris_identified `first' `by' `unit'
+        * The group left out by a category's dummies, which are those never 1 together.
+        quietly generate double ceteris_base = 1 - `first' if e(sample)
+        local category "`first'"
+        foreach name of local dummies {
+            quietly count if ceteris_base == 0 & `name' == 1
+            if r(N) == 0 {
+                quietly replace ceteris_base = ceteris_base - `name' if e(sample)
+                local category "`category' `name'"
+            }
+        }
+        * Weighing one category's dummies against each other alone says nothing of that group.
+        local weighed = 0
+        forvalues i = 1/`sums' {
+            scalar ceteris_total = 0
+            scalar ceteris_size = 0
+            foreach name of local category {
+                local at = rownumb(ceteris_ways, "`name'")
+                scalar ceteris_total = ceteris_total + ceteris_weights`i'[1, `at']
+                scalar ceteris_size = ceteris_size + abs(ceteris_weights`i'[1, `at'])
+            }
+            local weighed = `weighed' + (abs(ceteris_total) > 1e-8 * ceteris_size)
+        }
+        if `weighed' > 0 {
+            ceteris_identified ceteris_base `by' `unit'
+        }
+        drop ceteris_base
+    }
+    * At least 2, since what one cluster alone identifies has no test.
+    if ceteris_identify < 10 {
+        display "Only " ceteris_identify " clusters identify `tested', `so'"
+    }
+end
+
+* Lowers ceteris_identify to the number of clusters that identify this 0/1 column, when that is smaller. They are the
+* clusters on its scarcer side or, given the units' column, those with a unit it changes in.
+program ceteris_identified
+    args column by unit
+    quietly generate double ceteris_value = `column' if e(sample)
+    if "`unit'" != "" {
+        quietly egen double ceteris_low = min(ceteris_value), by(`unit')
+        quietly egen double ceteris_high = max(ceteris_value), by(`unit')
+        quietly replace ceteris_value = cond(ceteris_low < ceteris_high, 1, .) if e(sample)
+        drop ceteris_low ceteris_high
+    }
+    forvalues side = 0/1 {
+        quietly egen byte ceteris_tag = tag(`by') if ceteris_value == `side'
+        quietly count if ceteris_tag == 1
+        if r(N) > 0 {
+            scalar ceteris_identify = min(ceteris_identify, r(N))
+        }
+        drop ceteris_tag
+    }
+    drop ceteris_value
+end
+
 * The variable of interest's effect as Ceteris's Result and Robustness read it: a sum of the last model's coefficients,
-* written "term weight term weight", with its SE, t and p on the model's degrees of freedom.
+* written "term weight term weight", with its SE, t, p and interval on the model's degrees of freedom. A weight is a
+* number or a scalar: a macro would keep fewer of its digits.
 program ceteris_effect
     matrix ceteris_spread = e(V)
     matrix ceteris_weighed = J(1, rowsof(ceteris_spread), 0)
@@ -531,8 +632,8 @@ program ceteris_effect
         }
         else {
             local at = colnumb(ceteris_spread, "`term'")
-            matrix ceteris_weighed[1, `at'] = ceteris_weighed[1, `at'] + real("`word'")
-            scalar ceteris_effect = ceteris_effect + real("`word'") * _b[`term']
+            matrix ceteris_weighed[1, `at'] = ceteris_weighed[1, `at'] + (`word')
+            scalar ceteris_effect = ceteris_effect + (`word') * _b[`term']
             local term ""
         }
     }
@@ -540,19 +641,114 @@ program ceteris_effect
     scalar ceteris_effect_se = sqrt(ceteris_spread[1, 1])
     scalar ceteris_effect_t = ceteris_effect / ceteris_effect_se
     scalar ceteris_effect_p = 2 * ttail(e(df_r), abs(ceteris_effect_t))
-    display "Effect = " ceteris_effect ", SE = " ceteris_effect_se ", t = " ceteris_effect_t ", p = " ceteris_effect_p
+    scalar ceteris_effect_low = ceteris_effect - invttail(e(df_r), 0.025) * ceteris_effect_se
+    scalar ceteris_effect_high = ceteris_effect + invttail(e(df_r), 0.025) * ceteris_effect_se
+    display "Effect = " %21.0g ceteris_effect
+    display "  SE = " %21.0g ceteris_effect_se
+    display "  t = " %21.0g ceteris_effect_t
+    display "  p = " %21.0g ceteris_effect_p
+    display "  95% interval: " %21.0g ceteris_effect_low " to " %21.0g ceteris_effect_high
 end
 
 * The same under clustered standard errors, without the numbers that too few clusters decide.
 program ceteris_effect_clustered
-    ceteris_rests `0'
+    quietly ceteris_rests `0'
     if ceteris_rest == 0 {
         ceteris_effect `0'
     }
     else {
         quietly ceteris_effect `0'
-        display "Effect = " ceteris_effect
+        scalar ceteris_effect_se = .
+        display "Effect = " %21.0g ceteris_effect
+        display "Ceteris gives it no standard error: the rows of one cluster alone identify it."
     }
+end
+
+* The last effect, in log points of the outcome, as its exact percentage change: the SE by the delta method, and the
+* interval from the ends of the effect's.
+program ceteris_percent
+    scalar ceteris_exact = 100 * expm1(ceteris_effect)
+    scalar ceteris_exact_se = 100 * exp(ceteris_effect) * ceteris_effect_se
+    scalar ceteris_exact_low = 100 * expm1(ceteris_effect_low)
+    scalar ceteris_exact_high = 100 * expm1(ceteris_effect_high)
+    local given = !missing(ceteris_effect_se)
+    if missing(ceteris_exact) | (`given' == 1 & (missing(ceteris_exact_se, ceteris_exact_low, ceteris_exact_high) | ///
+        ceteris_exact_se < c(smallestdouble))) {
+        display "Ceteris gives no exact percentage change: it is too large for a number, or its SE too close to zero."
+    }
+    else {
+        display "Exact percentage change = " %21.0g ceteris_exact
+        if `given' == 1 {
+            display "  SE = " %21.0g ceteris_exact_se
+            display "  95% interval: " %21.0g ceteris_exact_low " to " %21.0g ceteris_exact_high
+        }
+    }
+end
+
+* The smallest effect the model has an 80 percent chance to detect at the 5 percent level, by the standard
+* approximation, from the last effect's SE.
+program ceteris_detectable
+    args unit
+    if missing(ceteris_effect_se) {
+        display "Ceteris gives no smallest detectable effect: the effect has no standard error."
+    }
+    else {
+        scalar ceteris_smallest = (invttail(e(df_r), 0.025) + invttail(e(df_r), 0.2)) * ceteris_effect_se
+        local measure "in the effect's own units"
+        if "`unit'" == "percent" {
+            local measure "in log points, since the percentage is too large for a number"
+            if !missing(100 * expm1(ceteris_smallest)) {
+                scalar ceteris_smallest = 100 * expm1(ceteris_smallest)
+                local measure "percent"
+            }
+        }
+        display "Smallest detectable effect = " %21.0g ceteris_smallest " `measure'"
+    }
+end
+
+* Makes ceteris_is_gap 1 when the product of these two columns is an extra gap, which has no percentage: when each is 0
+* or 1 and the model holds it. unheld names those that aren't regressors. Fixed effects hold one of them when it never
+* changes within a unit.
+program ceteris_extra
+    syntax varlist [, unheld(varlist)]
+    scalar ceteris_is_gap = 1
+    foreach column of local varlist {
+        quietly count if e(sample) & !inlist(`column', 0, 1)
+        if r(N) > 0 {
+            scalar ceteris_is_gap = 0
+        }
+    }
+    generate byte ceteris_sample = e(sample)
+    foreach column of local unheld {
+        ceteris_changes `column' ceteris_unit
+        if ceteris_changing == 1 {
+            scalar ceteris_is_gap = 0
+        }
+    }
+    drop ceteris_sample
+end
+
+* Stata's results hold variances, the squares of such numbers, and a double can't hold those. Ceteris rescales first.
+program ceteris_sized
+    syntax varlist
+    foreach column of local varlist {
+        quietly summarize `column'
+        scalar ceteris_size = max(abs(r(min)), abs(r(max)))
+        if !missing(ceteris_size) & ceteris_size != 0 & (ceteris_size > 1e70 | ceteris_size < 1e-70) {
+            display as error "`column' is too large or too small for Stata's variances, so the do-file stops here."
+            exit 459
+        }
+    }
+end
+
+* Whether a column's nearest filled cell above the data, on the rows left, is the name given after it as an expression.
+program ceteris_above
+    gettoken column name : 0
+    replace `column' = ustrtrim(subinstr(`column', char(34), "", .))
+    generate long ceteris_place = cond(`column' == "", 0, _n)
+    quietly summarize ceteris_place
+    scalar ceteris_matched = ceteris_matched == 1 & `column'[r(max)] == (`name')
+    drop ceteris_place
 end
 
 * The last model's table without the coefficients that one cluster alone identifies, which come under it with the
@@ -630,7 +826,7 @@ program ceteris_shown, eclass
         display "alone identify each, so Stata's standard error would leave out that cluster's own error and be far"
         display "too small."
         foreach name of local alone {
-            display "`name' = " _b[`name']
+            display "`name' = " %21.0g _b[`name']
         }
     }
 end
@@ -749,6 +945,15 @@ end
 * same for every unit in a period, or whose unit averages the model already holds.
 program ceteris_hausman
     syntax varlist, cluster(varname) [time(varname)]
+    if "`time'" != "" {
+        capture ceteris_known `time'
+        local unsure = _rc
+        capture ceteris_grouped `time'
+        if `unsure' + _rc > 0 {
+            display "The Hausman tests aren't here: Stata can't be sure which rows of `time' are one period in Ceteris."
+            exit
+        }
+    }
     gettoken outcome regressors : varlist
     generate byte ceteris_sample = e(sample)
     quietly levelsof ceteris_unit if ceteris_sample == 1, local(units)
@@ -901,7 +1106,8 @@ program ceteris_textbook
     scalar ceteris_definite = ceteris_values[1, `count'] > $positive
     if ceteris_definite == 1 {
         matrix ceteris_chi2 = ceteris_gap * inv(ceteris_spread) * ceteris_gap'
-        display "Textbook: chi2(" `count' ") = " ceteris_chi2[1, 1] ", p = " chi2tail(`count', ceteris_chi2[1, 1])
+        display "Textbook: chi2(" `count' ") = " %21.0g ceteris_chi2[1, 1] ", p = " ///
+            %21.0g chi2tail(`count', ceteris_chi2[1, 1])
     }
     else {
         display "Textbook: can't be computed here. The difference between the two estimates' variances isn't positive"
@@ -974,10 +1180,6 @@ def export_stata(project: Project) -> str:
     for number, run in enumerate(project["runs"], 1):
         position, thread = threads[run["threadId"]]
         meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
-        if meta["reading"]["firstRow"] not in {None, 2}:
-            parts.append("\n".join(_heading(number, run, position, thread)))
-            parts.append(_note("This run isn't in the do-file: its file's data don't start on row 2."))
-            continue
         if meta["hash"] not in loaded:
             names, (marked, numbers) = _names(project, meta), _uses(project, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
@@ -1087,9 +1289,9 @@ def _path(meta: dict[str, Any]) -> str:
 
 
 def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
-    """What the runs show of how the file's columns loaded, by their loaded names, whatever type each was given since:
-    those a step marks text missing in, which may have loaded as text, since a number type is also offered for what
-    Clean leaves as numbers; and those used as numbers, which only a column of numbers can be."""
+    """Columns by their loaded names, whatever type each was given since: those that may have loaded as text, since a
+    step marks text missing in them or reads them as numbers, and those that loaded as numbers, since a run uses them
+    so."""
     hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
     marked, numbers = set(), set()
     for run in project["runs"]:
@@ -1106,6 +1308,8 @@ def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
                 # An infinity and a long whole number are text only on their way here.
                 text = any(isinstance(v, str) and v not in _INFINITIES and not _long(v) for v in params["values"])
                 marked |= {loaded[name] for name in params["columns"] if text}
+            if block["enabled"] and block["kind"] == "readNumber":
+                marked |= {loaded[name] for name in params["columns"]}
         used = _variables(run["spec"])
         for recipe in project["recipes"][run["recipeHash"]]:
             used += recipe["inputs"] if recipe["kind"] != "dummies" else []
@@ -1122,7 +1326,8 @@ def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
     match data.format:
         case "xlsx" | "xls":
             kinds = {data.names[x]: kind for x, kind in data.kinds.items()}
-            return lines + _load_excel(data.frame, _shape(meta), kinds, {data.names[x] for x in numbers})
+            first = f"A{_number(meta['reading']['firstRow'])}"
+            return lines + _load_excel(data.frame, first, _shape(meta), kinds, {data.names[x] for x in numbers})
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
     return lines + _load_csv(meta, names)
@@ -1151,6 +1356,8 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
         '    scalar ceteris_file = ustrfrom(ceteris_file, "`encoding\'", 1)',
         "}",
     ]
+    if meta["reading"]["firstRow"] != 2:
+        return [*lines, *_below_titles(meta, options), *_checked_csv(meta, names)]
     if count == 1:
         lines.append('local separator ","')
     else:
@@ -1178,19 +1385,61 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
         f'    assert v{count + 1} == ""',
         f"    drop v{count + 1}",
         "}",
+        *_checked_csv(meta, names),
+    ]
+
+
+def _below_titles(meta: dict[str, Any], options: str) -> list[str]:
+    """Loads a CSV file whose data don't start on its second row. Stata's manual doesn't say whether it counts blank
+    lines, so those above the data are passed by counting its rows from the end."""
+    count, rows = len(meta["columns"]), _number(meta["rows"])
+    written = {change["column"]: change["was"] for change in meta["reading"]["renamed"]}
+    found = [written.get(column["name"], column["name"]).replace('"', "").strip() for column in meta["columns"]]
+    separators = '","' if count == 1 else '"\\t" ";" ","'
+    return [
+        "* The data are the file's last rows, and a column's name is the nearest filled cell above them. The separator",
+        "* is the one that gives them all.",
+        'local found ""',
+        f"foreach separator in {separators} {{",
+        f"    import delimited using {_FILE}, {options}",
+        f"    if c(k) >= {count} & _N > {rows} {{",
+        f"        drop if _n > _N - {rows}",
+        '        replace v1 = subinstr(v1, uchar(65279), "", .)',
+        "        scalar ceteris_matched = 1",
+        *(f"        ceteris_above v{i} {_text(name)}" for i, name in enumerate(found, 1)),
+        "        if ceteris_matched == 1 {",
+        '            local found "`separator\'"',
+        "        }",
+        "    }",
+        "}",
+        'assert "`found\'" != ""',
+        'local separator "`found\'"',
+        f"import delimited using {_FILE}, {options}",
+        f"drop if _n <= _N - {rows}",
+        "* The rows above may hold more cells than there are columns.",
+        "local width = c(k)",
+        f"forvalues extra = {count + 1}/`width' {{",
+        '    assert v`extra\' == ""',
+        "    drop v`extra'",
+        "}",
+    ]
+
+
+def _checked_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
+    return [
         _shape(meta),
         "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
         f'scalar ceteris_rest = ustrregexra(ceteris_file, `"{_QUOTED}"\', "")',
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
         "scalar drop ceteris_rest ceteris_file",
-        f"rename ({' '.join(f'v{i}' for i in range(1, count + 1))}) ({' '.join(names)})",
+        f"rename ({' '.join(f'v{i}' for i in range(1, len(names) + 1))}) ({' '.join(names)})",
         "ceteris_booleans _all, csv",
         "ceteris_numbers _all, csv",
         "generate long ceteris_row = _n",
     ]
 
 
-def _load_excel(frame: str, shape: str, kinds: dict[str, str], used: set[str]) -> list[str]:
+def _load_excel(frame: str, first: str, shape: str, kinds: dict[str, str], used: set[str]) -> list[str]:
     """used: the columns some run uses as numbers."""
     names = list(kinds)
     numbers = [name for name in names if kinds[name] in _NUMBER_KINDS]
@@ -1198,12 +1447,12 @@ def _load_excel(frame: str, shape: str, kinds: dict[str, str], used: set[str]) -
     renamed = f"rename ({' '.join(map(_letters, range(len(names))))}) ({' '.join(names)})"
     lines = [
         "* Read twice: as typed, which tells the dates, and as text, which tells the number 5 from the text 5.",
-        f"import excel using {_FILE}, cellrange(A2) clear",
+        f"import excel using {_FILE}, cellrange({first}) clear",
         shape,
         renamed,
         "generate long ceteris_row = _n",
         f"frame copy {frame} ceteris_typed, replace",
-        f'import excel using {_FILE}, cellrange(A2) allstring("{_CELL}") clear',
+        f'import excel using {_FILE}, cellrange({first}) allstring("{_CELL}") clear',
         shape,
         renamed,
         "generate long ceteris_row = _n",
@@ -1538,7 +1787,33 @@ def _rename(data: _Data, params: dict[str, Any]) -> list[str]:
 
 
 def _read_number(data: _Data, params: dict[str, Any]) -> list[str]:
-    raise _CannotWrite("one of its steps reads text as numbers.")
+    decimal, thousands = params["decimal"], params["thousands"]
+    if decimal not in _MARKS or thousands not in {None, *_GROUPS} or thousands == decimal:
+        raise EngineError("bad-request", f"Numbers can't be written with {decimal!r} and {thousands!r}.")
+    mark, columns = _MARKS[decimal], [data.names[name] for name in params["columns"]]
+    whole = f"[0-9]{{1,3}}(?:{_GROUPS[thousands]}[0-9]{{3}})+|[0-9]+" if thousands else "[0-9]+"
+    sign = r"[+\u2212-]?"
+    signs = "".join(c if c == "-" else f"\\u{ord(c):04x}" for c in SIGNS)
+    money = rf"[{signs}]?\s*" if params["currency"] else ""
+    percent = r"%?\s*" if params["percent"] else ""
+    number = rf"(?:(?:{whole})(?:{mark}[0-9]*)?|{mark}[0-9]+)"
+    written = rf"^\s*{sign}\s*{money}{sign}\s*{number}\s*{money}{percent}\z"
+    return [
+        "* Text read as numbers, in the one way of writing them that Ceteris was told and found in every value.",
+        _known(columns),
+        f"foreach column in {' '.join(columns)} {{",
+        "    capture confirm string variable `column'",
+        "    if _rc == 0 {",
+        f'        assert `column\' == "" | ustrregexm(`column\', "{written}")',
+        "        * What is left is the digits, the decimal mark and a minus sign.",
+        f'        replace `column\' = ustrregexra(`column\', "[^0-9{decimal}\\u2212-]", "")',
+        '        replace `column\' = ustrregexra(`column\', "\\u2212", "-")',
+        *(['        replace `column\' = subinstr(`column\', ",", ".", .)'] if decimal == "," else []),
+        '        replace `column\' = ustrregexra(`column\', "(?<![0-9.])0+(?=[0-9])", "")',
+        "        ceteris_numbers `column', csv",
+        "    }",
+        "}",
+    ]
 
 
 _CLEAN = {
@@ -1603,9 +1878,9 @@ def _run(
     names: dict[str, str],
     small_sample: bool,
     maybe_text: list[str],
-    effect: tuple[list[str], list[str]],
+    effect: tuple[list[str], list[str], list[str]],
 ) -> list[str]:
-    averages, reading = effect
+    averages, reading, detectable = effect
     spec, kind = run["spec"], run["spec"]["estimator"]["kind"]
     panel, clustered = kind in _PANEL_ESTIMATORS, spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
@@ -1620,12 +1895,12 @@ def _run(
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
     lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
-    times = [test.get("time") for test in run["tests"]]
-    if grouped := [names[x] for x in dict.fromkeys([unit, group, *times]) if x]:
+    if grouped := [names[x] for x in dict.fromkeys([unit, group]) if x]:
         lines.append(f"ceteris_grouped {' '.join(grouped)}")
     above = panel and clustered and group != unit
     if maybe_text:
         lines.append(f"ceteris_doubles {' '.join(names[name] for name in maybe_text)}")
+    lines.append(f"ceteris_sized {' '.join(names[name] for name in _variables(spec))}")
     if panel:
         conditions.append("!missing(ceteris_unit)")
         lines += [f"egen long ceteris_unit = group({names[unit]})", "quietly xtset ceteris_unit"]
@@ -1657,7 +1932,8 @@ def _run(
     if clustered:
         # Before the tables, which post estimates that no longer hold the number of clusters.
         lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
-    lines += [*averages, *reading]
+    hc3 = small_sample and kind == "ols" and spec["se"] not in {"cluster", "HC3"}
+    lines += [*averages, *reading, *([] if hc3 else detectable)]
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:
@@ -1673,11 +1949,12 @@ def _run(
             lines += _DIAGNOSTICS[test["kind"]](model)
         else:
             lines += _hypothesis(test, spec, names)
-    if small_sample and kind == "ols" and spec["se"] not in {"cluster", "HC3"}:
+    if hc3:
         lines += [
             "* A model of this estimand has under 250 observations, so Ceteris's conclusions follow HC3.",
             f"regress {model}{kept}, vce(hc3)",
             *reading,
+            *detectable,
         ]
         for test in run["tests"]:
             lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, spec, names)
@@ -1694,57 +1971,80 @@ def _effect(
     recipes: list[TermRecipe],
     columns: dict[str, ColumnRecipe],
     names: dict[str, str],
-) -> tuple[list[str], list[str]]:
-    """The averages of the last model's rows that focus's effect is read at, and that effect as its reading gives it
-    (5.7), which a table under other SEs repeats. Nothing where it is the coefficient as it stands."""
+) -> tuple[list[str], list[str], list[str]]:
+    """The averages of the last model's rows that focus's effect is read at; that effect as its reading gives it (5.7),
+    which a table under other SEs repeats; and its smallest detectable effect (5.5), under the SE conclusions follow."""
     known = {"recipes": recipes, "columns": columns}
     unit, held = mde_form(spec, focus, **known)
-    percent = unit == "perPercent"
-    if not held and not percent:
-        return [], []
-    own = (names[focus], "0.01" if percent else "1")
-    size = f"* The effect of {own[0]}{' for 1 percent more of its level' if percent else ''}, as Ceteris reads it"
+    own = (names[focus], "0.01" if unit == "perPercent" else "1")
+    size = f"* The effect of {own[0]}{' for 1 percent more of its level' if unit == 'perPercent' else ''}"
     program = "ceteris_effect_clustered" if spec["se"] == "cluster" else "ceteris_effect"
+    detectable = [f"ceteris_detectable{' percent' if unit == 'percent' else ''}"]
+    exact = ["ceteris_percent"] if unit == "percent" else []
+    lines = []
+    if unit == "percent" and (gap := _gap(spec, product_of(focus, **known), names)):
+        lines += gap
+        exact = ["if ceteris_is_gap == 0 {", *(f"    {line}" for line in exact), "}"]
+        detectable = ["if ceteris_is_gap == 0 {", f"    {detectable[0]}", *_otherwise(["ceteris_detectable"])]
 
     def weighed(*pairs: tuple[str, str]) -> str:
         return " ".join([program, *(f"{term} {weight}" for term, weight in [own, *pairs])])
 
     if not held:
-        return [], [f"{size}.", weighed()]
+        return [*lines, f"{size}, as Ceteris reads it."], [weighed(), *exact], detectable
     averages = {v: f"ceteris_average{i}" for i, v in enumerate(dict.fromkeys(v for h in held for v in h.powers), 1)}
     by = interaction_by(spec, focus, **known)
     at = f"at 0 and at 1 of {names[by]} when it holds no other value, else at its average" if by else "at the averages"
-    lines = [f"{size}, {at} over the rows the model used."]
+    lines.append(f"{size}, as Ceteris reads it, {at} over the rows the model used.")
     if beside := [names[v] for v in averages if v not in spec["regressors"]]:
         lines.append(_known(beside))
     for v, average in averages.items():
         lines += [f"summarize {names[v]} if e(sample)", f"scalar {average} = r(mean)"]
     sums: dict[str, list[str]] = {}
     for h in held:
-        factors = [own[1]] * percent + [f"({_number(factor)})" for factor in h.factors if factor != 1]
+        factors = [own[1]] * (unit == "perPercent") + [f"({_number(factor)})" for factor in h.factors if factor != 1]
         powers = [averages[v] if k == 1 else f"{averages[v]}^({k})" for v, k in h.powers.items()]
         sums.setdefault(names[h.term], []).append(" * ".join([*factors, *powers]) or "1")
     weights = {term: f"ceteris_weight{i}" for i, term in enumerate(sums, 1)}
-    lines += [f"local {weight} = {' + '.join(sums[term])}" for term, weight in weights.items()]
-    reading = [weighed(*((term, f"`{weight}'") for term, weight in weights.items()))]
+    lines += [f"scalar {weight} = {' + '.join(sums[term])}" for term, weight in weights.items()]
+    at_averages = [weighed(*weights.items())]
     if any(k < 0 for h in held for k in h.powers.values()):
-        reading = [
-            f"if {' | '.join(f"missing(`{weight}')" for weight in weights.values())} {{",
+        at_averages = [
+            f"if missing({', '.join(weights.values())}) {{",
             '    display "Ceteris gives no effect at these averages: it would divide by one that is 0."',
-            *_otherwise(reading),
+            "    scalar ceteris_effect_se = .",
+            *_otherwise([*at_averages, *exact]),
         ]
-    if by:
-        lines.append(f"quietly levelsof {names[by]} if e(sample), local(ceteris_values)")
-        (product,) = weights
-        reading = [
-            'if "`ceteris_values\'" == "0 1" {',
-            f'    display "At {names[by]} = 0:"',
-            f"    {weighed((product, '0'))}",
-            f'    display "At {names[by]} = 1:"',
-            f"    {weighed((product, own[1]))}",
-            *_otherwise(reading),
-        ]
-    return lines, reading
+    else:
+        at_averages += exact
+    if not by:
+        return lines, at_averages, detectable
+    lines += [f"quietly count if e(sample) & !inlist({names[by]}, 0, 1)", "scalar ceteris_others = r(N)"]
+    (product,) = weights
+    reading = [
+        "if ceteris_others == 0 {",
+        f'    display "At {names[by]} = 0:"',
+        *(f"    {line}" for line in [weighed((product, "0")), *exact]),
+        f'    display "At {names[by]} = 1:"',
+        *(f"    {line}" for line in [weighed((product, own[1])), *exact]),
+        *_otherwise(at_averages),
+    ]
+    return lines, reading, [f"quietly {weighed(*weights.items())}", *detectable]
+
+
+def _gap(spec: dict[str, Any], product: tuple[str, str] | None, names: dict[str, str]) -> list[str]:
+    """The lines that find out whether a variable of interest that is this product is an extra gap (5.7); none where it
+    can't be."""
+    fixed = spec["estimator"]["kind"] == "fe"
+    unheld = [name for name in product or () if name not in spec["regressors"]]
+    if product is None or (unheld and not (fixed and names.keys() >= set(unheld))):
+        return []
+    absent = " ".join(names[name] for name in unheld)
+    beside = f", unheld({absent})" if unheld else ""
+    return [
+        *([_known(absent.split())] if unheld else []),
+        f"ceteris_extra {' '.join(names[name] for name in product)}{beside}",
+    ]
 
 
 def _otherwise(lines: list[str]) -> list[str]:
@@ -1792,8 +2092,8 @@ def _ivregress(spec: dict[str, Any], names: dict[str, str], kept: str) -> list[s
             f"quietly ceteris_second {' '.join([outcome, endogenous, *others])}, {options}",
             "ceteris_shown",
             "* ivregress's manual gives it n for n - 1, which makes its standard errors sqrt(n / (n - 1)) times these.",
-            'display "ivregress\'s own standard errors are these times " ceteris_times ///',
-            '    ", and its manual\'s factor makes that " sqrt(e(N) / (e(N) - 1))',
+            'display "ivregress\'s own standard errors are these times " %21.0g ceteris_times ///',
+            '    ", and its manual\'s factor makes that " %21.0g sqrt(e(N) / (e(N) - 1))',
         ]
     else:
         robust = " vce(robust)" if spec["se"] == "HC1" else ""
@@ -1805,7 +2105,7 @@ def _ivregress(spec: dict[str, Any], names: dict[str, str], kept: str) -> list[s
         "* The first stage, and whether the instruments move the regressor.",
         *_on_instruments(first, instruments, spec, names),
         *([f"quietly regress {first} if e(sample)", f"quietly test {' '.join(instruments)}"] if clustered else []),
-        'display "Partial R-squared = " (r(df) * r(F) / (r(df) * r(F) + r(df_r)))',
+        'display "Partial R-squared = " %21.0g (r(df) * r(F) / (r(df) * r(F) + r(df_r)))',
         "quietly estimates restore ceteris_model",
     ]
     if spec["se"] == "classical":
@@ -1881,7 +2181,6 @@ def _endogeneity(spec: dict[str, Any], names: dict[str, str]) -> list[str]:
 
 def _hausman(model: str, cluster: str, time: str | None) -> list[str]:
     return [
-        *([_known([time])] if time else []),
         f"ceteris_hausman {model}, cluster({cluster}){f' time({time})' if time else ''}",
         "quietly estimates restore ceteris_model",
     ]
@@ -1930,9 +2229,21 @@ def _if_enough_clusters(lines: list[str], sums: list[list[tuple[str, float]]], s
 
 
 def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str]) -> list[str]:
+    def by_enough(lines: list[str], sums: list[list[tuple[str, float]]]) -> list[str]:
+        if spec["se"] != "cluster":
+            return lines
+        tested = "this term" if len({term for pairs in sums for term, _ in pairs}) == 1 else "these terms"
+        kind, unit = spec["estimator"]["kind"], spec["estimator"].get("unit")
+        by = names[spec["clusterBy"]]
+        if kind in _PANEL_ESTIMATORS:
+            by = "ceteris_unit" if spec["clusterBy"] == unit else "ceteris_cluster"
+        few = f'ceteris_few_identify "{tested}" {by}{" ceteris_unit" if kind == "fe" else ""}'
+        # After lincom, which leaves no r(drop), it is missing and so isn't 1.
+        return _if_enough_clusters([*lines, f"if r(drop) != 1 {few}"], sums, spec)
+
     if test["kind"] == "linear":
         note, *lines = _linear(test, names)
-        return [note, *_if_enough_clusters(lines, [_pairs(test["combination"], names)], spec)]
+        return [note, *by_enough(lines, [_pairs(test["combination"], names)])]
     if test["kind"] == "restrictions":
         sums = [_pairs(r["combination"], names) for r in test["restrictions"]]
         parts = [f"({_sum(r['combination'], names)} = {_number(r['value'])})" for r in test["restrictions"]]
@@ -1946,7 +2257,7 @@ def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str
         title = "The terms this run adds to a smaller one, on this run's rows."
         terms = [names[term] for term in spec["regressors"] if term not in smaller]
         sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
-    return [f"* {title}", *_if_enough_clusters([f"test {tested}", _DROPPED], sums, spec)]
+    return [f"* {title}", *by_enough([f"test {tested}", _DROPPED], sums)]
 
 
 def _coefficient(term: str, names: dict[str, str]) -> str:
@@ -1955,7 +2266,14 @@ def _coefficient(term: str, names: dict[str, str]) -> str:
 
 
 def _pairs(combination: list[dict[str, Any]], names: dict[str, str]) -> list[tuple[str, float]]:
-    return [(_coefficient(part["term"], names), part["weight"]) for part in combination]
+    weights: dict[str, list[float]] = {}
+    for part in combination:
+        weights.setdefault(_coefficient(part["term"], names), []).append(part["weight"])
+    # A term given twice counts once, with its weights summed as they are written: in Stata 0.1 + 0.2 - 0.3 isn't 0.
+    return [
+        (term, own[0] if len(own) == 1 else float(sum(Fraction(_number(weight)) for weight in own)))
+        for term, own in weights.items()
+    ]
 
 
 def _sum(combination: list[dict[str, Any]], names: dict[str, str]) -> str:
@@ -1968,9 +2286,11 @@ def _linear(test: dict[str, Any], names: dict[str, str]) -> list[str]:
     lines = [
         f"* Does this sum of coefficients equal {_number(test['value'])}?",
         f"lincom {_sum(test['combination'], names)}",
-        f'display "t = " ({t}) ", p = " (2 * ttail(r(df), abs({t})))',
+        f'display "t = " %21.0g ({t}) ", p = " %21.0g (2 * ttail(r(df), abs({t})))',
     ]
     if direction := test.get("direction"):
         tail = "ttail" if direction == "+" else "t"
-        lines.append(f'display "one-sided p, expecting {"+" if direction == "+" else "-"}: " ({tail}(r(df), {t}))')
+        lines.append(
+            f'display "one-sided p, expecting {"+" if direction == "+" else "-"}: " %21.0g ({tail}(r(df), {t}))'
+        )
     return lines

@@ -1185,21 +1185,34 @@ export const actions = {
   estimate: (threadId: string, draft: domain.ModelDraft, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(`estimate ${threadId}`, async () => {
       const opened = sessions;
-      const { dataset } = domain.threadOf(current().project, threadId);
+      const { dataset, estimand } = domain.threadOf(current().project, threadId);
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
+      /**
+       * Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one
+       * (5.4). The panel can change at any time, and a run recorded after it would read as chosen on it (P2.2).
+       */
+      const stillAsked = () => {
+        const now = domain.threadOf(current().project, threadId);
+        if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
+          throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
+        if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
+          throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
+      };
       const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
       stillOpen(opened);
-      // As they stood when it was asked: a panel or a recipe may change before the answer comes.
+      stillAsked();
+      // As they stood when it was asked: a recipe may be named again before the answer comes.
       const key = { threadId, spec, pipelineHash, recipeHash, panel: domain.panelNow(own), columnRecipes: domain.recipesOf(own.meta.columns) };
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
         // Logged again under the panel, so the choice of pooled OLS on it is on record (P2.2).
         const run = await queuedHere(async () => {
+          stillAsked();
           const { project } = current();
           const held = project.runs.find((r) => r.id === existing.id) ?? existing;
           if (!own.panel || held.panel) return held;
@@ -1216,6 +1229,7 @@ export const actions = {
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
       const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
       return queuedHere(async () => {
+        stillAsked();
         const latest = current().project;
         // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
         const held = domain.findRunNow(latest, own, threadId, spec);

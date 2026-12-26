@@ -392,7 +392,10 @@ test('on macOS full screen takes the strip away with the traffic lights, as the 
       window.setFullScreen(true);
     });
   });
-  test.skip(!entered, 'the window never entered full screen within 5 s (a locked screen or no window server), so there is nothing to check');
+  const notEntered = 'the window never entered full screen within 5 s (a locked screen or no window server), so there is nothing to check';
+  // The list reporter prints no skip's reason.
+  if (!entered) console.log(`skipped: ${notEntered}`);
+  test.skip(!entered, notEntered);
   await expect.poll(async () => (await frame()).strip, { timeout: 15_000 }).toBe(0);
   expect(await frame()).toMatchObject({ sidebarTop: 0, markLeft: 18 });
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.setFullScreen(false); });

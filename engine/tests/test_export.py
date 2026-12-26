@@ -96,6 +96,7 @@ class Fixture:
             "recipes": {},
         }
         self.expected: dict[str, dict] = {}
+        self.focus: dict[str, str] = {}
 
     def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None) -> str:
         return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt, "firstRow": first_row}, data))
@@ -152,6 +153,7 @@ class Fixture:
         read = {"focus": focus, "recipes": recipes}
         if spec["estimator"]["kind"] == "2sls":
             read["recorded"] = [{"name": name, "inputs": recipe["inputs"]} for name, recipe in recipes.items()]
+        self.focus[run["id"]] = focus
         self.expected[run["id"]] = {
             "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
@@ -169,7 +171,17 @@ class Fixture:
             if request["kind"] == "interaction":
                 effects = [effect | {"at": {by: effect["at"]}} for effect in effects]
             self.expected[run["id"]]["effects"] = effects
+        elif unit == "percent" and "gap" not in self.expected[run["id"]]["result"]:
+            read = ask("helper", keyed | {"recipes": recipes, "helper": {"kind": "logs", "term": focus}})
+            # The helper's own effect is 100 times the coefficient, whose exact percentage it gives.
+            exact = {key: read[key] for key in ("exact", "percentTooLarge") if key in read}
+            self.expected[run["id"]]["effects"] = [self.coefficient(run["id"]) | exact]
         return run
+
+    def coefficient(self, run_id: str) -> dict:
+        """The variable of interest's row of a run's table, as an effect that is its coefficient as it stands."""
+        row = next(c for c in self.expected[run_id]["result"]["coefs"] if c["term"] == self.focus[run_id])
+        return {key: value for key, value in row.items() if key not in ("term", "classicalSe")} | {"at": {}}
 
     def recipes(self, dataset: str, clean) -> dict:
         """The loaded columns' recipes the app sends: by their names after the Rename blocks, inputs renamed too."""
@@ -194,6 +206,108 @@ class Fixture:
         assert not (self.folder / "pwned").exists(), "text from the project ran as code"
         assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
+
+
+def few_identify(tests: list[dict]) -> list[str]:
+    """The warnings under these results of tests that fewer than 10 clusters decide, as both scripts print them."""
+    few = [
+        (test["identifyingUnits"], "this term" if len(test["terms"]) == 1 else "these terms")
+        for test in tests
+        if (test.get("identifyingUnits") or 10) < 10
+    ]
+    return [
+        f"Only {count} clusters identify {tested}, so this clustered test tends to reject too often."
+        for count, tested in few
+    ]
+
+
+def identified_by_few(folder: Path) -> Fixture:
+    """Tests of 0/1 terms that from 2 to 30 clusters identify, under every estimator: a category's dummies whichever is
+    the base, weighed against each other, overlapping, a product, beside continuous terms and with a weight of 0."""
+    rng = np.random.default_rng(1)
+    firm = np.repeat(np.arange(60), 6)
+    year, region = np.tile(np.arange(6), 60), firm // 2
+    z, w, u = rng.normal(size=(3, 360))
+    kind = np.select([region < 4, region < 13], [1, 2], 0)
+    frame = pd.DataFrame({"z": z, "w": w, "firm": firm, "region": region, "town": [f"t{r}" for r in region]})
+    frame["s"] = z + u + rng.normal(size=360)
+    frame["y"] = frame.s + w + u + rng.normal(size=60)[firm] + rng.normal(size=360)
+    frame["first"], frame["second"], frame["third"] = (kind == 1) * 1, (kind == 2) * 1, (kind == 0) * 1
+    # Each changes within some firms: nine, ten, and those of six regions.
+    frame["nine"] = ((firm % 6 == 0) & (firm < 54) & (year > 2)) * 1
+    frame["ten"] = ((firm % 6 == 1) & (year > 1)) * 1
+    frame["even"] = ((region % 5 == 3) & (year % 2 == 0)) * 1
+    # Changes within four firms, and is 1 throughout 30.
+    frame["mover"] = ((firm >= 30) | ((firm < 4) & (year > 2))) * 1
+    # The larger of each two that overlap leave out three firms between them, and any other pair many more.
+    sides = {"left": (0, 28), "left_part": (10, 21), "right": (28, 57), "right_part": (40, 51)}
+    # These two leave out three firms as well, but overlap, so they are no category's.
+    sides |= {"early": (0, 35), "late": (25, 57)}
+    for name, (start, stop) in sides.items():
+        frame[name] = ((firm >= start) & (firm < stop)) * 1
+    # Three groups a base of three firms is left out of, whose weights below cancel only as they are written.
+    for name, start, stop in (("north", 0, 18), ("south", 18, 38), ("east", 38, 57)):
+        frame[name] = ((firm >= start) & (firm < stop)) * 1
+    # No model uses these rows, which would give each firm another cluster and each dummy a change, or a third value.
+    unused = frame[frame.index % 6 == 0].assign(y=np.nan, region=lambda d: 100 + d.firm, town="none")
+    dummies = [name for name in frame if set(frame[name].unique()) == {0, 1}]
+    unused[dummies] = 1 - unused[dummies]
+    odd = frame[:1].assign(y=np.nan, **dict.fromkeys(dummies, 2))
+    frame = pd.concat([frame, unused, odd])
+    f = Fixture(folder)
+    data = f.dataset("few.csv", "csv", frame.to_csv(index=False).encode())
+    product = {"id": "p", "name": "nine_even", "kind": "interaction", "inputs": ["nine", "even"], "params": {}}
+    scaled = {"id": "r", "name": "w10", "kind": "rescale", "inputs": ["w"], "params": {"factor": 10}}
+
+    def joint(*terms: str) -> dict:
+        return {"kind": "joint", "terms": list(terms)}
+
+    def linear(value: float = 0, **weights: float) -> dict:
+        combination = [{"term": term, "weight": weight} for term, weight in weights.items()]
+        return {"kind": "linear", "combination": combination, "value": value}
+
+    moving = ["nine", "ten", "even"]
+    tests = [joint(name) for name in moving] + [joint(*moving), joint("w10"), joint("w10", "ten")]
+    tests += [linear(nine=1, ten=-1), linear(nine=0, ten=1), linear(0.5, w10=1, nine=0.5), linear(nine=1, even=1)]
+    apart = [
+        {"combination": [{"term": a, "weight": 1}, {"term": b, "weight": -1}], "value": 0} for a, b in [moving[:2]]
+    ]
+    apart.append({"combination": [{"term": "w10", "weight": 1}], "value": 0})
+    tests.append({"kind": "restrictions", "restrictions": apart})
+    # One term three times, with weights that come to nothing.
+    thrice = [{"term": "nine", "weight": weight} for weight in (0.1, 0.2, -0.3)]
+    tests.append({"kind": "linear", "combination": [*thrice, {"term": "w10", "weight": 1}], "value": 0})
+    still = [joint("first"), joint("second"), joint("first", "second"), joint("third", "nine")]
+    for estimator in ("ols", "fe", "re", "2sls"):
+        panel = estimator in {"fe", "re"}
+        spec = {
+            "outcome": "y",
+            "estimator": {"kind": estimator, **({"unit": "firm"} if panel else {})},
+            "se": "cluster",
+        }
+        if estimator == "2sls":
+            spec["estimator"] |= {"endogenous": "s", "instruments": ["z"]}
+        thread = f.thread(data, {"column": "s"}, small_sample=False)
+        for by in ("firm", "region") if panel else ("firm", "town"):
+            own = spec | {"clusterBy": by, "regressors": ["s", "w10", *moving]}
+            smaller = f.run(thread, "s", own | {"regressors": ["s", "w10"]}, terms=[scaled])
+            against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+            f.run(thread, "s", own, terms=[scaled], tests=[*tests, {"kind": "nested", "against": against}])
+            crossed = own | {"regressors": ["s", "nine", "even", "nine_even", "mover"]}
+            asked = [joint("nine_even"), joint("nine", "nine_even"), joint("mover")]
+            f.run(thread, "s", crossed, terms=[product], tests=asked)
+            if estimator == "fe":
+                continue
+            cancel = [linear(north=0.1, south=0.2, east=-0.3), linear(north=0.1, south=0.2, east=0.3)]
+            f.run(thread, "s", own | {"regressors": ["s", "north", "south", "east"]}, tests=cancel)
+            split = ["left_part", "right_part", "left", "right"]
+            f.run(thread, "s", own | {"regressors": ["s", *split]}, tests=[joint(*split), joint(*split, "s")])
+            f.run(thread, "s", own | {"regressors": ["s", "early", "late"]}, tests=[joint("early", "late")])
+            for held in (["first", "second"], ["second", "third"], ["first", "third"]):
+                asked = [test for test in still if {*test["terms"]} <= {*held, "nine"}]
+                asked += [joint(*held), linear(**dict(zip(held, (1, -1), strict=True)))]
+                f.run(thread, "s", own | {"regressors": ["s", *held, "nine"]}, tests=asked)
+    return f
 
 
 def printed(fixture: Fixture) -> str:
@@ -1222,7 +1336,7 @@ def test_a_run_reruns_by_the_recipes_its_columns_had_once_one_is_named_again(tmp
     assert len(f.rerun()[1][run]["effects"]) == 1
 
 
-def titled(folder: Path) -> Fixture:
+def asked_under(folder: Path) -> Fixture:
     """The same models asked for under no panel, then on one with a period and on one without."""
     f = Fixture(folder)
     thread = f.thread(f.sample("wagepan"), {"column": "union"}, small_sample=False)
@@ -1247,7 +1361,7 @@ TITLES = [
 
 
 def test_a_runs_title_names_its_estimator_and_the_panel_it_was_asked_for_under(tmp_path):
-    f = titled(tmp_path)
+    f = asked_under(tmp_path)
     check(f)
     titles = re.findall(r"^Run \d: lwage on union, married, (.*)", printed(f), re.M)
     assert titles == TITLES
@@ -1328,7 +1442,8 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
 def readings(folder: Path) -> Fixture:
     """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
     of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent
-    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two."""
+    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two; and
+    of a logged outcome, an extra gap (5.7) among them whose black fixed effects hold."""
     rng = np.random.default_rng(3)
     unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
     effect = rng.normal(size=40)[unit]
@@ -1342,6 +1457,7 @@ def readings(folder: Path) -> Fixture:
     frame["y"] = (
         x - 0.1 * x**2 + 0.4 * x * frame.d - 0.6 * x * frame.black + 0.3 * x * w + effect + rng.normal(size=200)
     )
+    frame["pay"] = np.exp(0.1 * frame.y)
     frame = frame.round(4)
     frame.loc[::17, "w"], frame.loc[5::23, "x"] = np.nan, np.nan
 
@@ -1352,10 +1468,12 @@ def readings(folder: Path) -> Fixture:
     terms += [term(f"x_{by}", "interaction", "x", by) for by in ("d", "black", "w", "own")]
     terms.append(term("lx_d", "interaction", "lx", "d"))
     terms += [term("uv", "interaction", "u", "v"), term("luv", "log", "uv", dropNonPositive=False)]
+    terms += [term("lpay", "log", "pay", dropNonPositive=False), term("both", "interaction", "d", "black")]
     f = Fixture(folder)
     data = f.dataset("readings.csv", "csv", frame.to_csv(index=False).encode())
-    x, lx, u = (
-        f.thread(data, focus, small_sample=True) for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"})
+    x, lx, u, both = (
+        f.thread(data, focus, small_sample=True)
+        for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"}, {"term": "both"})
     )
     models = [
         (x, ["x", "xsq", "d"]),
@@ -1376,17 +1494,27 @@ def readings(folder: Path) -> Fixture:
         "re": [{"se": "classical"}, region],
         "2sls": [{"se": "HC1"}, region],
     }
-    for thread, regressors in models:
-        for kind, errors in kinds.items():
+    logged = [
+        (x, ["x", "d"]),
+        (x, ["x", "xsq"]),
+        (x, ["x", "x_d", "d"]),
+        (x, ["x", "x_own", "own"]),
+        (lx, ["lx", "d"]),
+        (both, ["both", "d", "black"]),
+    ]
+    # Under one kind of SE each, for time.
+    some = {kind: errors[-1 if kind in ("fe", "2sls") else 0 :][:1] for kind, errors in kinds.items()}
+    asked = [("y", *model, kinds) for model in models] + [("lpay", *model, some) for model in logged]
+    for outcome, thread, regressors, under in asked:
+        for kind, errors in under.items():
             estimator = {"kind": kind} | ({"unit": "nr"} if kind in ("fe", "re") else {})
             if kind == "2sls":
                 # What is built from the endogenous regressor would need instruments of its own.
                 estimator |= {"endogenous": "q", "instruments": ["z1", "z2"]}
             own = [name for name in regressors if kind != "fe" or name != "black"] + ["q"] * (kind == "2sls")
             for se in errors:
-                f.run(
-                    thread, regressors[0], {"outcome": "y", "regressors": own, "estimator": estimator} | se, terms=terms
-                )
+                spec = {"outcome": outcome, "regressors": own, "estimator": estimator} | se
+                f.run(thread, regressors[0], spec, terms=terms)
     return f
 
 
@@ -1394,7 +1522,7 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     f = readings(tmp_path)
     check(f)
     # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
-    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
+    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"][:100]]
     by_model = [effects[i : i + 10] for i in range(0, 100, 10)]
     counts = [{len(found) for found in model} for model in by_model]
     assert counts == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
@@ -1403,6 +1531,11 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
     # A share, though the model leaves black out.
     assert f.expected["run-23"]["result"]["binary"] == ["black"]
+    # Four runs each of the models with a logged outcome.
+    logged = [f.expected[run["id"]] for run in f.project["runs"][100:]]
+    exact = [["exact" in effect for effect in run.get("effects", [])] for run in logged]
+    assert exact == [*[[True]] * 8, *[[True, True]] * 8, *[[]] * 8]
+    assert ["gap" in run["result"] for run in logged] == [False] * 20 + [True] * 4
 
 
 @pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
@@ -1429,6 +1562,15 @@ def test_the_script_warns_of_under_40_clusters_and_not_of_40(tmp_path, kind):
     before, warned = printed(f).split("\nRun 3: ")
     assert "Only 39 clusters: clustered SEs tend to be too small with under 40.\n" in warned
     assert "clusters:" not in before
+
+
+def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
+    f = identified_by_few(tmp_path)
+    check(f)
+    tests = [test for expected in f.expected.values() for test in expected["tests"]]
+    assert {test["identifyingUnits"] for test in tests} >= {None, 2, 4, 6, 9, 10}
+    warned = [line for line in printed(f).splitlines() if "reject too often" in line]
+    assert warned == few_identify(tests) and any("this term" in line for line in warned)
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):

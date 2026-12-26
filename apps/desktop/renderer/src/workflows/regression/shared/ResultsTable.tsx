@@ -54,7 +54,7 @@ export type ResultsTableProps = {
   groups: RowGroups[];
   /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
   pooled?: boolean[];
-  /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
+  /** Column headings for runs side by side, such as "Run 2" with its looked-at mark: with them, one run is a column too. */
   titles?: ReactNode[];
   /** One run: the classical SEs for comparison. */
   classical?: boolean;
@@ -136,7 +136,7 @@ export const pText = (formatted: string) => (formatted.startsWith('<') ? formatt
 export function ResultsTable(props: ResultsTableProps) {
   const [only, ...others] = props.runs;
   if (!only) return null;
-  return others.length === 0 ? <OneRun run={only} {...props} /> : <Compared {...props} />;
+  return others.length === 0 && !props.titles ? <OneRun run={only} {...props} /> : <Compared {...props} />;
 }
 
 /** The terms in the textbook's order: the model's own, the constant last. */
