@@ -734,6 +734,44 @@
 .hausman-sets {
   display: block;
 }
+.hausman-room {
+  container-type: inline-size;
+}
+/* Only a name breaks inside a word, so a column is never narrower than the longest word in it. */
+.hausman-room .tbl td:not(.num) {
+  overflow-wrap: break-word;
+}
+.hausman bdi {
+  overflow-wrap: anywhere;
+}
+/* Too narrow for four columns whole (5.6's peek at 1,024 px with notes): what a test assumes goes on a line under its name. */
+@container (max-width: 420px) {
+  .hausman {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .hausman :is(thead, tbody, tr) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+  }
+  .hausman tr {
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .hausman thead tr {
+    border-bottom-color: var(--line);
+  }
+  .hausman tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .hausman :is(th, td) {
+    border-bottom: 0;
+  }
+  .hausman :is(th, td):nth-child(2) {
+    grid-area: 2 / 1 / auto / -1;
+    padding: 0 0 7px;
+  }
+}
 
 /* 2SLS.4's instruments side by side, one under the other where the peek is narrow (P2.3). */
 .iv-asks {

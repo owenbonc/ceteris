@@ -128,43 +128,45 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
           </>
         )}
       </p>
-      <Table className="hausman">
-        <thead>
-          <tr>
-            <Th>Test</Th>
-            <Th>Assumes</Th>
-            <Th num>Statistic</Th>
-            <Th num>p</Th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <Td>
-              <b>Robust</b>
-              <span className="hausman-sets small muted">sets the status</span>
-            </Td>
-            <Td>
-              nothing about how errors move within <Name>{view.clusterBy ?? unit}</Name>
-            </Td>
-            <Td num>{written(test.test, test, f.stat)}</Td>
-            <Td num>{f.p(test.p)}</Td>
-          </tr>
-          <tr>
-            <Td>Textbook Hausman</Td>
-            {'unavailable' in textbook ? (
-              <Td colSpan={3} className="muted">
-                {NO_TEXTBOOK}
+      <div className="hausman-room">
+        <Table className="hausman">
+          <thead>
+            <tr>
+              <Th>Test</Th>
+              <Th>Assumes</Th>
+              <Th num>Statistic</Th>
+              <Th num>p</Th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <Td>
+                <b>Robust</b>
+                <span className="hausman-sets small muted">sets the status</span>
               </Td>
-            ) : (
-              <>
-                <Td>no heteroskedasticity, no serial correlation</Td>
-                <Td num>{`χ²(${String(textbook.df)}) = ${f.stat(textbook.statistic)}`}</Td>
-                <Td num>{f.p(textbook.p)}</Td>
-              </>
-            )}
-          </tr>
-        </tbody>
-      </Table>
+              <Td>
+                nothing about how errors move within <Name>{view.clusterBy ?? unit}</Name>
+              </Td>
+              <Td num>{written(test.test, test, f.stat)}</Td>
+              <Td num>{f.p(test.p)}</Td>
+            </tr>
+            <tr>
+              <Td>Textbook Hausman</Td>
+              {'unavailable' in textbook ? (
+                <Td colSpan={3} className="muted">
+                  {NO_TEXTBOOK}
+                </Td>
+              ) : (
+                <>
+                  <Td>no heteroskedasticity, no serial correlation</Td>
+                  <Td num>{`χ²(${String(textbook.df)}) = ${f.stat(textbook.statistic)}`}</Td>
+                  <Td num>{f.p(textbook.p)}</Td>
+                </>
+              )}
+            </tr>
+          </tbody>
+        </Table>
+      </div>
       <p className="small">
         <Sentence words={['Compares ', ...names(compared), '. ', ...(left ? leftOutWords(left, panel) : [])]} />
       </p>
