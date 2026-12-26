@@ -1,4 +1,6 @@
 import json
+from fractions import Fraction
+from math import sqrt
 
 import numpy as np
 import pandas as pd
@@ -57,10 +59,68 @@ def test_a_correlation_is_that_of_the_rows_a_pair_shares_however_far_they_lie_fr
     assert matrix[0][1] == matrix[1][0] == pytest.approx(np.corrcoef(x, x + error)[0, 1], rel=1e-12)
 
 
+def _exact_correlation(x: np.ndarray, y: np.ndarray) -> float:
+    """In exact fractions of the numbers the doubles hold, rounded once at the end."""
+    xs, ys = ([Fraction(float(v)) for v in column] for column in (x, y))
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    sxy = sum((a - mx) * (b - my) for a, b in zip(xs, ys, strict=True))
+    squared = sxy**2 / (sum((a - mx) ** 2 for a in xs) * sum((b - my) ** 2 for b in ys))
+    return sqrt(squared) * (1 if sxy > 0 else -1)
+
+
+def _correlation(x, y) -> float:
+    return summary.summarize(pd.DataFrame({"x": x, "y": y}), [], ["x", "y"], [])["correlations"]["matrix"][0][1]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_a_correlation_that_is_exactly_zero_is_given_as_zero(missing):
+    """A balanced panel's unit and year, whose means round, and decimals that no double holds exactly."""
+    unit, year = np.repeat(np.arange(1.0, 42) * 311, 7), np.tile(np.arange(1976.0, 1983), 41)
+    assert _exact_correlation(unit, year) == 0
+    step, wave = np.tile([0.1, 0.2, 0.3, 0.2], 70), np.tile([1.1, -2.2, 1.1, 3.3], 70)
+    assert 0 < abs(_exact_correlation(step, wave)) < 1e-15
+    for x, y in ((unit, year), (year, unit), (step, wave)):
+        if missing:
+            x, y = np.append(x, np.nan), np.append(y, 1e6)
+        assert _correlation(x, y) == 0
+
+
+@pytest.mark.parametrize("level", [0, 1976])
+def test_a_small_correlation_the_data_hold_is_given_as_exact_arithmetic_has_it(level):
+    x = np.tile([1.0, 2, 3, 4], 250) + level
+    y = np.tile([1.0, -1, -1, 1], 250)
+    y[3] += 1e-7
+    exact = _exact_correlation(x, y)
+    assert 0 < exact < 1e-8
+    assert _correlation(x, y) == pytest.approx(exact, rel=1e-4)
+
+
+def test_columns_far_from_zero_that_barely_vary_keep_their_correlation():
+    assert _correlation([1e17, 1e17 + 16, 1e17 + 32], [1, 2, 3]) == pytest.approx(1)
+    assert _correlation([1e17, 1e17 + 16, 1e17 + 32], [1, 2, 1]) == pytest.approx(0, abs=1e-15)
+
+
+def test_a_correlation_never_passes_one_and_a_column_that_never_varies_has_none():
+    x = np.random.default_rng(3).normal(size=(200, 9))
+    frame = pd.DataFrame(np.hstack([x, -3 * x, np.full((200, 1), 0.1)]), columns=[f"c{i}" for i in range(19)])
+    matrix = summary.summarize(frame, [], list(frame), [])["correlations"]["matrix"]
+    assert max(abs(r) for row in matrix[:-1] for r in row[:-1]) == 1
+    assert matrix[-1] == [None] * 19
+
+
 def test_a_mean_whose_sum_passes_a_doubles_range_is_given():
     frame = pd.DataFrame({"x": np.ldexp([1.0, 1.25, 1.5, 1.75], 1023)})
     column = summary.summarize(frame, [{"name": "x", "kind": "numeric"}], [], [])["columns"][0]
     assert column["mean"] == np.ldexp(1.375, 1023)
+
+
+@pytest.mark.parametrize(
+    ("values", "whole"),
+    [([1976, np.nan, 1983], True), ([-0.0, 1e300], True), ([1976, 1983.5], False), ([1.0, np.inf], False)],
+)
+def test_a_column_says_whether_its_values_are_all_whole_numbers(values, whole):
+    frame = pd.DataFrame({"x": values})
+    assert summary.summarize(frame, [{"name": "x", "kind": "numeric"}], [], [])["columns"][0]["whole"] is whole
 
 
 def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
