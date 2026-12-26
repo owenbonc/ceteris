@@ -63,7 +63,7 @@ ul.tl { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space
 .tl-item { display: flex; flex-direction: column; gap: 2px; }
 .tl-label { display: none; }
 .stage-strength { margin-top: var(--space-2); font-size: var(--text-sm); }
-.res-pairs { display: flex; gap: var(--space-3); margin: 0; }
+.res-pairs { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: 0; }
 .res-pairs dt { color: var(--ink-2); }
 .res-pairs dd { margin: 0; }
 .rep-list > li { min-width: 0; }
