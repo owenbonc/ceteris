@@ -3,6 +3,7 @@ import { app, BrowserWindow, ClipboardItem, Menu, clipboard, dialog, nativeTheme
 import { appendFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { askHandlers } from './asks';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
 import { keepOffScreen, testHooks } from './hooks';
@@ -202,6 +203,7 @@ void app.whenReady().then(async () => {
     'file:save': (input) => saveFile(window, input),
     'clipboard:table': ({ html, text }) => clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
     ...projects.handlers,
+    ...askHandlers({ userData, settings, projects }),
     'app:openRequested': ({ request, versions }) => projects.handlers['project:open']({ path: requests.take(request), groupId: null, versions }),
     'app:openDropped': ({ request }) => {
       requests.drop(request);

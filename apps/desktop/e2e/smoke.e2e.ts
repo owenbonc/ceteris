@@ -1,4 +1,4 @@
-import type { CeterisApi, Settings } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type CeterisApi, type Settings } from '@ceteris/contracts';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -46,7 +46,7 @@ test('the built app opens, its engine reports ready, and nothing is requested ou
   // macOS checks spelling with the OS's own dictionaries; elsewhere a spellchecker left on would fetch them, and any
   // download it starts is in the request log below.
   expect(await ceteris.evaluate(({ session }) => session.defaultSession.isSpellCheckerEnabled())).toBe(process.platform === 'darwin');
-  const settings = { explanations: 'loud', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } as unknown as Settings;
+  const settings = { ...DEFAULT_SETTINGS, explanations: 'loud' } as unknown as Settings;
   const malformed = page.evaluate((input) => (globalThis as PageGlobal).ceteris.invoke('settings:set', input), settings);
   await expect(malformed).rejects.toThrow('explanations');
 

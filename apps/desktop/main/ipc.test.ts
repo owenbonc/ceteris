@@ -30,6 +30,8 @@ const opened: OpenedProject = {
     threads: [],
     reached: {},
     runs: [run],
+    ai: true,
+    suggestions: [],
   },
   path: null,
   log: [],

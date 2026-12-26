@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -23,7 +24,7 @@ beforeEach(() => {
         return Promise.resolve(groups.at(-1));
       }
       const answers: Record<string, unknown> = {
-        'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+        'settings:get': DEFAULT_SETTINGS,
         'project:recent': [],
         'groups:list': groups,
         'project:archived': [],

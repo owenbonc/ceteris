@@ -1,8 +1,10 @@
 // The renderer ↔ main API. Main parses every input with these schemas; the preload exposes only these channels.
 import { z } from 'zod';
+import { ask, askModel, askOutcome, askPlace, askRequest, askedFrom } from './ask';
 import { initResult, runResults } from './engine';
 import { logEntry } from './log';
-import { datasetStep, estimandStep, fileFormat, isoTime, project, projectGroup, sampleName, sha256 } from './model';
+import { datasetStep, estimandStep, fileFormat, isoTime, projectGroup, sampleName, sha256 } from './model';
+import { project } from './project';
 
 const id = z.string().min(1);
 const none = z.undefined();
@@ -91,8 +93,25 @@ export const settings = z.strictObject({
   sidebarWidth: z.number().int().min(SIDEBAR_WIDTH.min).max(SIDEBAR_WIDTH.max),
   // By project id, on the device and never in a project's file (4.1).
   projectViews: z.record(id, projectView),
+  // AI autofill and the model that answers every ask (P3.1). The key is never a setting: see key:save.
+  autofill: z.boolean(),
+  model: askModel,
 });
 export type Settings = z.infer<typeof settings>;
+
+/** What the app starts with, and what a setting missing or bad on disk falls back to. */
+export const DEFAULT_SETTINGS: Settings = {
+  explanations: 'concise',
+  tipsDone: [],
+  updateDismissed: null,
+  sidebarWidth: SIDEBAR_WIDTH.start,
+  projectViews: {},
+  autofill: false,
+  model: 'claude-sonnet-5-6',
+};
+
+// All the renderer ever learns of a saved key (rule 9): exactly four characters, so no answer can hold a whole one.
+const lastFour = z.string().regex(/^[\w-]{4}$/, 'exactly four characters');
 
 export const appInfo = z.strictObject({ version: id, electron: id, chrome: id, node: id });
 export type AppInfo = z.infer<typeof appInfo>;
@@ -109,6 +128,29 @@ export const channels = {
   'app:openUpdate': { input: z.strictObject({ url: id }), output: done },
   'settings:get': { input: none, output: settings },
   'settings:set': { input: settings, output: done },
+  // Checks a pasted Anthropic key with Anthropic, then saves it encrypted; any answer but saved kept nothing (P3.1).
+  // noKeychain: the system offers no keychain encryption, and the app never stores a key as plain text.
+  'key:save': {
+    input: z.strictObject({ key: z.string().trim().min(1).max(300) }),
+    output: z.discriminatedUnion('result', [
+      z.strictObject({ result: z.literal('saved'), lastFour }),
+      z.strictObject({ result: z.enum(['notRecognised', 'unreachable', 'noKeychain']) }),
+    ]),
+  },
+  // Removes the key, turns AI autofill off, ends the ask under way and drops those waiting (P3.1, P3.10).
+  'key:forget': { input: none, output: done },
+  // lastFour null: no key is saved.
+  'key:status': { input: none, output: z.strictObject({ lastFour: lastFour.nullable() }) },
+  // Sends an ask of the open project once its turn comes, with the model in settings, and answers how it ended (P3.10). id:
+  // the renderer's, as a run's is, so it can stop the ask while this waits. A request outside its job's schema is refused.
+  'ask:send': {
+    input: projectId.extend({ id, automatic: z.boolean(), ...askPlace, request: askRequest }).refine((input) => askedFrom(input.request, input), 'asked from where its job is'),
+    output: askOutcome,
+  },
+  // Stops one ask, under way or waiting its turn; one that has ended is left as it is.
+  'ask:stop': { input: projectId.extend({ askId: id }), output: done },
+  // Every ask of the open project, in the order they went.
+  'ask:list': { input: projectId, output: z.array(ask) },
   // Opens the file dialog for CSV, XLSX, XLS or .dta and reads the chosen file; null when cancelled.
   'dataset:pick': { input: none, output: pickedFile.nullable() },
   // Which of File › Export's items apply: a project is open, it has an estimand, an estimand is open.

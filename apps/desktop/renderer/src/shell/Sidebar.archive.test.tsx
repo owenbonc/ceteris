@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Archive at any stage, the open project included; Archive group; Show in Finder (4.1).
-import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -34,7 +34,7 @@ const groups: ProjectGroup[] = [
 ];
 
 const answers: Record<string, unknown> = {
-  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+  'settings:get': DEFAULT_SETTINGS,
   'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } },
   'project:recent': [houses, rents, wages],
   'project:archived': [],

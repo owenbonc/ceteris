@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { clock } from '../ui/format';
@@ -13,7 +14,7 @@ afterEach(() => {
 });
 
 const answers = (recoverable: unknown[]): Record<string, unknown> => ({
-  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+  'settings:get': DEFAULT_SETTINGS,
   'project:recent': [],
   'groups:list': [],
   'project:archived': [],

@@ -13,7 +13,7 @@ afterEach(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {}, autofill: false, model: 'claude-sonnet-5-6' };
 const write = (value: unknown) => writeFile(path.join(dir, 'settings.json'), JSON.stringify(value));
 
 test('a value missing from the file takes its default and the rest keep theirs', async () => {
@@ -29,6 +29,13 @@ test('a bad stored width or the only view falls back to its default, never read 
   }
   await write({ ...defaults, sidebarWidth: 330, projectViews: { p: { open: 'all', last: {} } } });
   expect(await settingsFile(dir).get()).toEqual({ ...defaults, sidebarWidth: 330 });
+});
+
+test('AI autofill is off until it is turned on, and a model the app doesn’t offer falls back to Sonnet 5.6', async () => {
+  await write({ ...defaults, autofill: 'yes', model: 'claude-2' });
+  expect(await settingsFile(dir).get()).toEqual(defaults);
+  await write({ ...defaults, autofill: true, model: 'claude-haiku-5-5' });
+  expect(await settingsFile(dir).get()).toEqual({ ...defaults, autofill: true, model: 'claude-haiku-5-5' });
 });
 
 test('one bad project view is dropped alone and every other project keeps its view', async () => {

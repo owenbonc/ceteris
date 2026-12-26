@@ -1,17 +1,15 @@
-import { SIDEBAR_WIDTH, projectView, settings, type Settings } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, projectView, settings, type Settings } from '@ceteris/contracts';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { serial, writeAtomic } from './projects/files';
 
-const defaults: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
-
 // Settings are preferences, never data: each value missing or bad on disk falls back to its default, keeping the rest.
 const stored = z.object({
-  explanations: settings.shape.explanations.catch(defaults.explanations),
-  tipsDone: settings.shape.tipsDone.catch(defaults.tipsDone),
-  updateDismissed: settings.shape.updateDismissed.catch(defaults.updateDismissed),
-  sidebarWidth: settings.shape.sidebarWidth.catch(defaults.sidebarWidth),
+  explanations: settings.shape.explanations.catch(DEFAULT_SETTINGS.explanations),
+  tipsDone: settings.shape.tipsDone.catch(DEFAULT_SETTINGS.tipsDone),
+  updateDismissed: settings.shape.updateDismissed.catch(DEFAULT_SETTINGS.updateDismissed),
+  sidebarWidth: settings.shape.sidebarWidth.catch(DEFAULT_SETTINGS.sidebarWidth),
   // Per project: one bad view is dropped alone, the others keep theirs.
   projectViews: z
     .record(z.string(), z.unknown())
@@ -19,7 +17,9 @@ const stored = z.object({
       const parsed = projectView.safeParse(view);
       return key !== '' && parsed.success ? [[key, parsed.data] as const] : [];
     })))
-    .catch(defaults.projectViews),
+    .catch(DEFAULT_SETTINGS.projectViews),
+  autofill: settings.shape.autofill.catch(DEFAULT_SETTINGS.autofill),
+  model: settings.shape.model.catch(DEFAULT_SETTINGS.model),
 });
 
 export function settingsFile(userData: string) {
@@ -31,7 +31,7 @@ export function settingsFile(userData: string) {
         try {
           return stored.parse(JSON.parse(await readFile(file, 'utf8')));
         } catch {
-          return defaults;
+          return DEFAULT_SETTINGS;
         }
       }),
     set: (value: Settings): Promise<void> => serial(file, () => writeAtomic(file, JSON.stringify(value))),

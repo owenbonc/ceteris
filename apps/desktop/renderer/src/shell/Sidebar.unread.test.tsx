@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -7,7 +8,7 @@ import { TipProvider } from '../ui/buttons';
 import { Sidebar } from './Sidebar';
 
 const answers: Record<string, unknown> = {
-  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+  'settings:get': DEFAULT_SETTINGS,
   'project:recent': [],
   'project:archived': [],
   'groups:list': [],

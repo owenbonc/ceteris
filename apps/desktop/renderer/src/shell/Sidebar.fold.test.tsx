@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The sidebar's two sections fold alike, and a folded one shows only what the user is working in (4.1). Inside the open
 // project nothing folds by itself, and a dataset's or estimand's row opens the step last open in it.
-import type { LogEntry, Project, ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type LogEntry, type Project, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, setCard } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -39,7 +39,7 @@ const unfolded = { first: 'groups', sort: 'recent', folded: { groups: false, pro
 
 const invoke = vi.fn((channel: string, _input?: unknown) => Promise.resolve(answers[channel]));
 const answers: Record<string, unknown> = {
-  'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+  'settings:get': DEFAULT_SETTINGS,
   'sidebar:get': unfolded,
   'project:recent': [wages, crime, houses, rents],
   'project:archived': [],

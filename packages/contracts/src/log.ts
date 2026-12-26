@@ -1,5 +1,6 @@
 // log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
 import { z } from 'zod';
+import { askEnding, askJob, suggestionKind } from './ask';
 import { cleanBlock, isoTime, modelSpec, overlap, panel, sha256, variableRef } from './model';
 
 const id = z.string().min(1);
@@ -48,6 +49,11 @@ export const logEntry = z.discriminatedUnion('type', [
   }),
   // A dataset's panel declared or changed, in loaded-file names, or removed (null) (P2.2).
   z.strictObject({ ...at, type: z.literal('panelChange'), dataset: sha256, panel: panel.nullable() }),
+  // An ask of Claude that has ended; asks.jsonl holds what was sent and answered (P3.9). Neither this nor the next changes
+  // the 5.10 label or a 5.4 marking.
+  z.strictObject({ ...at, type: z.literal('ask'), askId: id, job: askJob, how: askEnding }),
+  // What became of a suggestion: accepted, replaced by the user's own, or dismissed.
+  z.strictObject({ ...at, type: z.literal('suggestion'), suggestionId: id, askId: id, kind: suggestionKind, became: z.enum(['accepted', 'replaced', 'dismissed']) }),
 ]);
 export type LogEntry = z.infer<typeof logEntry>;
 export type LookEntry = Extract<LogEntry, { type: 'look' }>;

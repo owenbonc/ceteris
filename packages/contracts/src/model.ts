@@ -1,4 +1,4 @@
-// The project model (SPEC §9) and the shapes its steps send to the engine.
+// What a project is made of (SPEC §9; ./project puts it together) and the shapes its steps send to the engine.
 import { z } from 'zod';
 
 export const isoTime = z.iso.datetime();
@@ -70,6 +70,12 @@ export type DatasetMeta = z.infer<typeof datasetMeta>;
 
 const block = { id: name, enabled: z.boolean() };
 
+export const markMissing = z.strictObject({
+  ...block,
+  kind: z.literal('markMissing'),
+  params: z.strictObject({ columns, values: z.array(cell).min(1) }),
+});
+export const dropDuplicates = z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) });
 export const cleanBlock = z.discriminatedUnion('kind', [
   z.strictObject({ ...block, kind: z.literal('dropMissing'), params: z.strictObject({ columns }) }),
   z.strictObject({
@@ -77,12 +83,8 @@ export const cleanBlock = z.discriminatedUnion('kind', [
     kind: z.literal('filter'),
     params: z.strictObject({ column: name, op: z.enum(['==', '!=', '<', '<=', '>', '>=']), value: cell }),
   }),
-  z.strictObject({
-    ...block,
-    kind: z.literal('markMissing'),
-    params: z.strictObject({ columns, values: z.array(cell).min(1) }),
-  }),
-  z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) }),
+  markMissing,
+  dropDuplicates,
   z.strictObject({ ...block, kind: z.literal('rename'), params: z.strictObject({ from: name, to: name }) }),
 ]);
 export type CleanBlock = z.infer<typeof cleanBlock>;
@@ -227,22 +229,11 @@ export const estimand = z.strictObject({
 });
 export type Estimand = z.infer<typeof estimand>;
 
-export const agentGuess = z.strictObject({
-  candidate: name,
-  betaSign: z.enum(['+', '-', '?']),
-  covSign: z.enum(['+', '-', '?']),
-  reason: z.string(),
-  confidence: z.enum(['low', 'medium', 'high']),
-  overridden: z.boolean().optional(),
-});
-export type AgentGuess = z.infer<typeof agentGuess>;
-
 export const cardState = z.strictObject({
   card: name,
   status: z.enum(['not-checked', 'looks-fine', 'violated', 'cant-test', 'reasoned']),
   answers: z.record(z.string(), z.unknown()),
   note: z.string().optional(),
-  agent: z.array(agentGuess).optional(),
 });
 export type CardState = z.infer<typeof cardState>;
 
@@ -315,19 +306,3 @@ export type Run = z.infer<typeof run>;
  */
 export const projectGroup = z.strictObject({ id: name, name, projects: z.array(name), archived: z.boolean() });
 export type ProjectGroup = z.infer<typeof projectGroup>;
-
-export const project = z.strictObject({
-  id: name,
-  name,
-  createdAt: isoTime,
-  track: z.enum(['data-first', 'question-first']),
-  workflow: z.literal('regression'),
-  datasets: z.array(dataset),
-  pipelines: z.record(sha256, z.array(cleanBlock)),
-  recipes: z.record(sha256, z.array(termRecipe)),
-  threads: z.array(thread),
-  // The Datasets steps reached, per dataset hash (4.2).
-  reached: z.record(sha256, z.array(datasetStep)),
-  runs: z.array(run),
-});
-export type Project = z.infer<typeof project>;

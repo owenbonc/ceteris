@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { z } from 'zod';
 import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { DEFAULT_SETTINGS, ask, askAnswer, askJob, askJobs, askLine, askRequest, channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, settings, termRecipe, testRequest, type AskJob } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -98,6 +99,8 @@ const wage1Project = {
       lookedAt: at,
     },
   ],
+  ai: true,
+  suggestions: [],
 };
 
 describe('the project model', () => {
@@ -619,6 +622,14 @@ describe('log.jsonl entries', () => {
     for (const entry of entries) expect(logEntry.parse(entry)).toEqual(entry);
   });
 
+  it('notes an ask by its job and how it ended, and what became of a suggestion, never what was sent or said', () => {
+    const asked = { at, type: 'ask', askId: 'a1', job: 'omitted', how: 'answered' };
+    const became = { at, type: 'suggestion', suggestionId: 's1', askId: 'a1', kind: 'candidate', became: 'accepted' };
+    for (const entry of [asked, became]) expect(logEntry.parse(entry)).toEqual(entry);
+    expect(logEntry.safeParse({ ...asked, answer: {} }).success).toBe(false);
+    expect(logEntry.safeParse({ ...became, value: 'ability' }).success).toBe(false);
+  });
+
   it('rejects an entry without its time or of an unknown type', () => {
     expect(logEntry.safeParse({ type: 'look', threadId: 't1', runId: 'A' }).success).toBe(false);
     expect(logEntry.safeParse({ at, type: 'peek', threadId: 't1', runId: 'A' }).success).toBe(false);
@@ -642,5 +653,259 @@ describe('files main writes', () => {
     const huge = 'x'.repeat(2 ** 25 + 1);
     expect(channels['file:save'].input.safeParse({ ...report, content: huge }).success).toBe(false);
     expect(channels['project:exportPackage'].input.safeParse({ ...replication, report: huge }).success).toBe(false);
+  });
+});
+
+describe('the asks of Claude', () => {
+  // WAGE1 as an ask carries it; the columns' ids are the request's own.
+  const columns = [
+    { id: 'c1', name: 'wage', type: 'numeric', description: 'average hourly earnings' },
+    { id: 'c2', name: 'lwage', type: 'log', builtFrom: { kind: 'log', of: ['c1'] } },
+    { id: 'c3', name: 'educ', type: 'numeric' },
+    { id: 'c4', name: 'exper', type: 'numeric' },
+    { id: 'c5', name: 'region', type: 'categorical', labels: ['south', 'west'] },
+  ];
+  const summarised = columns.map((column) => ({ ...column, missing: 'none', distinct: 47, mean: 5.9, sd: 3.69 }));
+  const dataset = { rows: 526, source: 'CPS 1976' };
+  const meaning = { dataset, columns };
+  const summaries = {
+    dataset,
+    columns: summarised,
+    codes: [{ id: 'f1', column: 'c3', code: '-99', share: 4 }],
+    duplicates: { rows: 12, tellsApart: false },
+  };
+  const expersq = { kind: 'square', of: ['c4'] };
+  const regions = { kind: 'dummies', of: ['c5'] };
+  const estimand = { question: 'What is the effect of education on wages?', outcome: { kind: 'log', of: ['c1'] }, focus: 'c3', unit: 'person', reading: 'causal' };
+  const { question, ...undecided } = estimand;
+  const design = { ...meaning, estimand, model: { estimator: { kind: 'ols' }, terms: ['c3', 'c4', expersq, regions] } };
+  const requested: { [J in AskJob]: Record<string, unknown> & { job: J } } = {
+    columns: { job: 'columns', ...summaries },
+    findings: { job: 'findings', ...summaries },
+    estimand: { job: 'estimand', ...meaning, estimand },
+    questions: { job: 'questions', ...meaning, estimand: { ...undecided, outcome: null, focus: null } },
+    terms: { job: 'terms', ...design, model: { estimator: null, terms: ['c3'] } },
+    omitted: { job: 'omitted', ...design },
+    badControls: { job: 'badControls', ...design, controls: [{ id: 't1', terms: ['c4', expersq] }, { id: 't2', terms: [regions] }] },
+    points: { job: 'points', ...design, card: { card: 'mlr2', name: 'Random sampling', questions: [{ id: 'q1', question: 'Who was left out?' }] } },
+    review: {
+      job: 'review',
+      ...design,
+      model: { estimator: { kind: '2sls', endogenous: 'c3', instruments: ['c4'] }, terms: ['c3'] },
+      se: { type: 'cluster', by: 'c5' },
+      cards: [{ card: 'mlr2', name: 'Random sampling', questions: [{ id: 'q1', question: 'Who was left out?', answer: 'The self-employed', why: 'The survey covers employees' }] }],
+    },
+  };
+  const why = { reason: 'Labour economics', confidence: 'medium' };
+  const answers: Record<AskJob, Record<string, unknown>> = {
+    columns: {
+      descriptions: [{ column: 'c3', description: 'years of schooling', ...why }],
+      types: [{ column: 'c5', type: 'categorical', ...why }],
+      builtFrom: [{ column: 'c2', form: 'log', of: ['c1'], factor: null, categories: [], ...why }],
+    },
+    findings: { codes: [{ code: 'f1', verdict: 'notRecorded', ...why }], duplicates: { verdict: 'sameRecord', ...why } },
+    estimand: {
+      outcome: { column: 'c1', ...why },
+      focus: { columns: ['c3', 'c4'], ...why },
+      unit: null,
+      reading: { reading: 'causal', ...why },
+      builtFromFocus: [{ column: 'c2', ...why }],
+    },
+    questions: { questions: [{ question, outcome: 'c1', focus: ['c3'], ...why }] },
+    terms: { terms: [{ form: 'square', column: 'c4', ...why }] },
+    omitted: { candidates: [{ name: 'ability', effect: '+', moves: '+', column: null, proxy: 'c4', ...why }] },
+    badControls: { controls: [{ control: 't1', verdict: 'fine', ...why }] },
+    points: { points: [{ question: 'q1', point: 'The survey may miss casual workers', ...why }] },
+    review: { concerns: [{ concern: 'Ability is left out', about: 'mlr4-omitted', ...why }] },
+  };
+  const refused = (request: unknown) => !askRequest.safeParse(request).success;
+  const inColumns = (job: AskJob, change: Record<string, unknown>) => {
+    const [first, ...rest] = requested[job].columns as Record<string, unknown>[];
+    return { ...requested[job], columns: [{ ...first, ...change }, ...rest] };
+  };
+  const inDataset = (job: AskJob, change: Record<string, unknown>) => ({ ...requested[job], dataset: { ...dataset, ...change } });
+
+  describe.each(askJob.options)('%s', (job) => {
+    it('takes a request of exactly what P3.2 lists', () => {
+      expect(askRequest.parse(requested[job])).toEqual(requested[job]);
+      expect(askJobs[job].request.parse(requested[job])).toEqual(requested[job]);
+    });
+
+    it('refuses a field it doesn’t know, so no row or result can travel', () => {
+      expect(refused({ ...requested[job], sample: [[3.1, 11]] })).toBe(true);
+      expect(refused(inDataset(job, { path: '/data/wage1.csv' }))).toBe(true);
+      expect(refused(inColumns(job, { values: [3.1, 3.24] }))).toBe(true);
+      for (const field of ['estimand', 'model', 'card', 'se'])
+        if (field in requested[job]) expect(refused({ ...requested[job], [field]: { ...(requested[job][field] as object), estimate: 0.0827 } })).toBe(true);
+    });
+
+    it('refuses a column named by anything but its id', () => {
+      for (const id of ['educ', 'c0', 'c01', 'C1', '1', 'c1234', 'c1 ', 'c1\n', '']) {
+        expect(refused(inColumns(job, { id }))).toBe(true);
+        expect(refused(inDataset(job, { panel: { unit: id, time: null } }))).toBe(true);
+      }
+      expect(refused(inColumns(job, { id: 'c2' }))).toBe(true);
+    });
+
+    it('refuses text over its length and a 501st column, counting characters as Python does', () => {
+      const emoji = '📈';
+      expect(refused(inColumns(job, { name: emoji.repeat(80), description: emoji.repeat(300), labels: Array(50).fill(emoji.repeat(80)) }))).toBe(false);
+      expect(refused(inColumns(job, { name: 'x'.repeat(81) }))).toBe(true);
+      expect(refused(inColumns(job, { description: 'x'.repeat(301) }))).toBe(true);
+      expect(refused(inColumns(job, { labels: ['x'.repeat(81)] }))).toBe(true);
+      expect(refused(inColumns(job, { labels: Array(51).fill('x') }))).toBe(true);
+      expect(refused(inDataset(job, { source: 'x'.repeat(301) }))).toBe(true);
+      const [first] = requested[job].columns as object[];
+      const many = (n: number) => ({ ...requested[job], columns: Array.from({ length: n }, (_, i) => ({ ...first, id: `c${String(i + 1)}` })) });
+      expect(refused(many(500))).toBe(false);
+      expect(refused(many(501))).toBe(true);
+    });
+
+    it('takes a valid answer, and refuses one with a field it doesn’t know', () => {
+      const answer = answers[job];
+      expect(askJobs[job].answer.parse(answer)).toEqual(answer);
+      expect(askAnswer.parse({ job, ...answer })).toEqual({ job, ...answer });
+      expect(askJobs[job].answer.safeParse({ ...answer, note: 'x' }).success).toBe(false);
+      for (const [field, items] of Object.entries(answer)) {
+        const item: unknown = Array.isArray(items) ? items[0] : items;
+        if (item === undefined || item === null) continue;
+        const extra = { ...item, estimate: 0.0827 };
+        expect(askJobs[job].answer.safeParse({ ...answer, [field]: Array.isArray(items) ? [extra] : extra }).success).toBe(false);
+      }
+    });
+
+    it('asks for its answer in JSON Schema that structured outputs take', () => {
+      const allowed = new Set(['$schema', 'type', 'properties', 'required', 'additionalProperties', 'items', 'enum', 'anyOf']);
+      const check = (schema: Record<string, unknown>) => {
+        expect(Object.keys(schema).filter((key) => !allowed.has(key))).toEqual([]);
+        expect(['object', 'array', 'string', 'null', 'string,null', 'undefined']).toContain(String(schema.type));
+        if (schema.type === 'object') {
+          const properties = schema.properties as Record<string, Record<string, unknown>>;
+          expect(schema.additionalProperties).toBe(false);
+          expect(schema.required).toEqual(Object.keys(properties));
+          Object.values(properties).forEach(check);
+        }
+        if (schema.items) check(schema.items as Record<string, unknown>);
+        (schema.anyOf as Record<string, unknown>[] | undefined)?.forEach(check);
+      };
+      check(z.toJSONSchema(askJobs[job].answer));
+    });
+  });
+
+  it('refuses a number from the data in every job but columns and findings (rule 4)', () => {
+    for (const job of askJob.exclude(['columns', 'findings']).options) {
+      for (const number of [{ missing: 'none' }, { distinct: 47 }, { mean: 5.9 }, { sd: 3.69 }]) expect(refused(inColumns(job, number))).toBe(true);
+      expect(refused({ ...requested[job], codes: summaries.codes })).toBe(true);
+      expect(refused({ ...requested[job], duplicates: summaries.duplicates })).toBe(true);
+    }
+  });
+
+  it('holds a summary to what P3.2 lets out: no extremes, missing as a share, 3 significant figures', () => {
+    for (const change of [{ min: 0.53 }, { max: 24.98 }, { median: 4.65 }, { missing: 3 / 526 }, { missing: 101 }, { missing: '3 rows' }, { mean: 5.8961 }, { sd: 3.6931 }])
+      expect(refused(inColumns('columns', change))).toBe(true);
+    for (const missing of ['none', 'fewer than 10 rows', 0, 100]) expect(refused(inColumns('columns', { missing, mean: undefined, sd: undefined }))).toBe(false);
+    expect(refused({ ...requested.findings, duplicates: null })).toBe(false);
+  });
+
+  it('carries the answers and the "Why?" lines only in a review, and never a testable card', () => {
+    const { card } = requested.points as { card?: { questions: object[] } };
+    expect(refused({ ...requested.points, card: { ...card, questions: [{ id: 'q1', question: 'Who was left out?', answer: 'x' }] } })).toBe(true);
+    const [reviewed] = requested.review.cards as object[];
+    expect(refused({ ...requested.review, cards: [{ ...reviewed, card: 'mlr3' }] })).toBe(true);
+    expect(refused({ ...requested.review, cards: [{ ...reviewed, notes: 'x' }] })).toBe(true);
+    expect(refused({ ...requested.omitted, se: { type: 'HC1' } })).toBe(true);
+  });
+
+  const place = { dataset: hash('a'), threadId: 't1' };
+  const sent = { type: 'sent', id: 'a1', at, job: 'omitted', automatic: false, model: 'claude-sonnet-5-6', ...place, card: 'mlr4-omitted', sent: requested.omitted };
+  const tokens = { in: 1200, out: 300 };
+  const endings = [
+    { at, how: 'answered', answer: { job: 'omitted', ...answers.omitted }, tokens },
+    { at, how: 'declined', tokens },
+    { at, how: 'unreadable', reason: 'cutOff', tokens },
+    { at, how: 'failed', reason: 'busy' },
+    { at, how: 'stopped' },
+  ];
+
+  it('records an ask as the line before it goes and the line of how it ended', () => {
+    expect(askLine.parse(sent)).toEqual(sent);
+    for (const ended of endings) expect(askLine.parse({ type: 'ended', id: 'a1', ended })).toEqual({ type: 'ended', id: 'a1', ended });
+    expect(askLine.safeParse({ type: 'ended', id: 'a1', ended: { at, how: 'answered', tokens } }).success).toBe(false);
+    expect(askLine.safeParse({ type: 'ended', id: 'a1', ended: { at, how: 'failed', reason: 'HTTP 500: …' } }).success).toBe(false);
+    const { type, ...rest } = sent;
+    expect(type).toBe('sent');
+    expect(ask.parse({ ...rest, ended: endings[0] })).toEqual({ ...rest, ended: endings[0] });
+    expect(ask.parse(rest)).toEqual(rest);
+  });
+
+  it('refuses an ask recorded or sent from where its job isn’t asked', () => {
+    expect(askLine.safeParse({ ...sent, job: 'review' }).success).toBe(false);
+    const { input, output } = channels['ask:send'];
+    const send = { projectId: 'p1', id: 'a1', automatic: true, ...place };
+    expect(input.safeParse({ ...send, card: 'mlr4-omitted', request: requested.omitted }).success).toBe(true);
+    expect(input.safeParse({ ...send, card: 'mlr4-bad', request: requested.omitted }).success).toBe(false);
+    expect(input.safeParse({ ...send, request: requested.omitted }).success).toBe(false);
+    expect(input.safeParse({ ...send, card: 'mlr4-proxy', request: requested.points }).success).toBe(false);
+    expect(input.safeParse({ ...send, request: requested.columns }).success).toBe(false);
+    expect(input.safeParse({ projectId: 'p1', id: 'a1', automatic: true, dataset: hash('a'), request: requested.columns }).success).toBe(true);
+    expect(input.safeParse({ ...send, request: requested.review, model: 'claude-opus-5-6' }).success).toBe(false);
+    for (const ended of [...endings, { how: 'notSent', why: 'noKey' }]) expect(output.parse(ended)).toEqual(ended);
+  });
+
+  it('lets out no more of a saved key than its last four characters (rule 9)', () => {
+    const key = 'sk-ant-test-abcd';
+    const { 'key:save': save, 'key:status': status } = channels;
+    expect(save.input.parse({ key: ` ${key}\n` })).toEqual({ key });
+    expect(save.input.safeParse({ key: '  ' }).success).toBe(false);
+    expect(save.output.safeParse({ result: 'saved', lastFour: 'abcd' }).success).toBe(true);
+    expect(save.output.safeParse({ result: 'notRecognised', key }).success).toBe(false);
+    expect(status.output.safeParse({ lastFour: null }).success).toBe(true);
+    for (const lastFour of ['abc', 'abcde', 'abcd\n', key]) {
+      expect(status.output.safeParse({ lastFour }).success).toBe(false);
+      expect(save.output.safeParse({ result: 'saved', lastFour }).success).toBe(false);
+    }
+    expect(settings.parse(DEFAULT_SETTINGS)).toEqual(DEFAULT_SETTINGS);
+    expect(settings.safeParse({ ...DEFAULT_SETTINGS, key }).success).toBe(false);
+    expect(settings.safeParse({ ...DEFAULT_SETTINGS, model: key }).success).toBe(false);
+  });
+
+  it('keeps a suggestion’s value to its target’s kind', () => {
+    const suggested = { id: 's1', askId: 'a1', ...why };
+    const onDataset = { dataset: hash('a') };
+    const candidate = { name: 'ability', effect: '+', moves: '?', column: null, proxy: 'IQ' };
+    const suggestions = [
+      { ...suggested, target: { kind: 'type', ...onDataset, column: 'region' }, value: 'categorical' },
+      { ...suggested, target: { kind: 'builtFrom', ...onDataset, column: 'expersq' }, value: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
+      { ...suggested, target: { kind: 'block', ...onDataset, finding: 'duplicates' }, value: { id: 'b1', enabled: true, kind: 'dropDuplicates', params: {} } },
+      { ...suggested, target: { kind: 'estimandField', threadId: 't1', field: 'focus' }, value: { interaction: ['educ', 'exper'] } },
+      { ...suggested, target: { kind: 'candidate', threadId: 't1', card: 'mlr4-omitted' }, value: candidate },
+      { ...suggested, target: { kind: 'point', threadId: 't1', card: 'mlr4-bad', control: 'exper' }, value: 'channel', kept: true },
+      { ...suggested, target: { kind: 'point', threadId: 't1', card: 'mlr2', question: 'missing' }, value: 'The survey may miss casual workers' },
+      { ...suggested, target: { kind: 'concern', threadId: 't1', about: { step: 'model' } }, value: 'Ability is left out' },
+    ];
+    expect(project.parse({ ...wage1Project, suggestions }).suggestions).toEqual(suggestions);
+    const wrong = [
+      { ...suggestions[0], value: 'log' },
+      { ...suggestions[2], value: { id: 'b1', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } } },
+      { ...suggestions[3], value: 'causal' },
+      { ...suggestions[5], value: 'A sentence' },
+      { ...suggestions[0], kept: true },
+    ];
+    for (const one of wrong) expect(project.safeParse({ ...wage1Project, suggestions: [one] }).success).toBe(false);
+  });
+
+  it('summarises for an ask from the types alone, and lets out only what one may carry (rule 4)', () => {
+    const { payload, result } = requests.agentSummary;
+    const asked = { key: { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') }, columns: [{ column: 'educ', kind: 'numeric' }], level: 'summaries' };
+    expect(payload.parse(asked)).toEqual(asked);
+    expect(payload.safeParse({ ...asked, spec: example86 }).success).toBe(false);
+    expect(payload.safeParse({ ...asked, outcome: 'lwage' }).success).toBe(false);
+    const column = { column: '3.1', name: 'column 1', labels: [0, 'south'] };
+    const summarisedColumn = { ...column, missing: 'fewer than 10 rows', distinct: 18, mean: 12.6, sd: 2.77 };
+    const full = { level: 'summaries', columns: [summarisedColumn], codes: [{ column: 'educ', value: -99, share: 4 }], duplicates: null };
+    expect(result.parse(full)).toEqual(full);
+    expect(result.safeParse({ level: 'meaning', columns: [column] }).success).toBe(true);
+    expect(result.safeParse({ level: 'meaning', columns: [summarisedColumn] }).success).toBe(false);
+    expect(result.safeParse({ ...full, columns: [{ ...summarisedColumn, min: 0 }] }).success).toBe(false);
   });
 });

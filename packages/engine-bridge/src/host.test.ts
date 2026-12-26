@@ -77,6 +77,8 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
     ],
     reached: {},
     runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
+    ai: true,
+    suggestions: [],
   };
 }
 

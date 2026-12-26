@@ -1,6 +1,6 @@
 // A stand-in for the renderer store in component tests: the session and its changes go through @ceteris/project's own
 // operations, and the engine answers from a handler each test sets. Tests mock '../state' with this module.
-import type { CardState, Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type CardState, type Estimand, type LogEntry, type Project, type TermRecipe } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -41,7 +41,7 @@ export const useSession = () =>
     },
     () => session,
   );
-export const useSettings = () => ({ explanations: 'concise' as const, tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} });
+export const useSettings = () => DEFAULT_SETTINGS;
 export const useTipsDone = () => [];
 export const plainMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const onProjectClosed = () => undefined;

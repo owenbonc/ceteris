@@ -1,5 +1,6 @@
 // Engine messages (SPEC §8). This module carries the full results rule 5 hides, so renderer code imports it only through the bridge.
 import { z } from 'zod';
+import { ASK_LIMITS, columnNumbers, duplicateRows, percent } from './ask';
 import {
   cell,
   cleanBlock,
@@ -12,7 +13,6 @@ import {
   helperRequest,
   modelSpec,
   panel,
-  project,
   sampleName,
   seType,
   sha256,
@@ -20,6 +20,7 @@ import {
   testKind,
   testRequest,
 } from './model';
+import { project } from './project';
 
 const name = z.string().min(1);
 const count = z.int().nonnegative();
@@ -72,6 +73,26 @@ export const healthReport = z.strictObject({
   repeats: z.strictObject(findingRows),
 });
 export type HealthReport = z.infer<typeof healthReport>;
+
+const agentColumn = { column: name, name, labels: z.array(cell).max(ASK_LIMITS.labels).optional() };
+
+/**
+ * What an ask may carry about the data (P3.2), no outcome and no model in it (rule 4). columns: the ones asked for, in that
+ * order, as the cleaned data has them; column: its name in the loaded file; name: as it may be sent, "column 3" when the
+ * name may be data; labels: a categorical, text or binary column's categories held by 10 rows or more, the most common
+ * first. codes and duplicates: the health check's findings that may be sent, on the data as loaded; duplicates null: under
+ * 10 rows. Names, labels and codes are whole: whoever builds the ask cuts them to length, so each label still names its value.
+ */
+export const agentSummary = z.discriminatedUnion('level', [
+  z.strictObject({ level: z.literal('meaning'), columns: z.array(z.strictObject(agentColumn)) }),
+  z.strictObject({
+    level: z.literal('summaries'),
+    columns: z.array(z.strictObject({ ...agentColumn, ...columnNumbers })),
+    codes: z.array(z.strictObject({ column: name, value: cell, share: percent })),
+    duplicates: duplicateRows.nullable(),
+  }),
+]);
+export type AgentSummary = z.infer<typeof agentSummary>;
 
 // Rows per unit: the fewest, the average and the most.
 const rowsPerUnit = z.tuple([count, z.number().nonnegative(), count]);
@@ -359,6 +380,15 @@ export const requests = {
   },
   // panel: the dataset's declaration, in loaded-file names.
   healthCheck: { payload: z.strictObject({ key: frameKey, panel: panel.nullable() }), result: healthReport },
+  // columns: by their loaded-file names, with their types as the project holds them.
+  agentSummary: {
+    payload: z.strictObject({
+      key: frameKey,
+      columns: z.array(z.strictObject({ column: name, kind: columnKind })).min(1),
+      level: z.enum(['meaning', 'summaries']),
+    }),
+    result: agentSummary,
+  },
   // positions: only these rows of the frame, in this order, such as a health finding's.
   rows: {
     payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000), positions: z.array(count).max(1000).optional() }),
@@ -413,6 +443,9 @@ export type Requests = typeof requests;
 export type RequestType = keyof Requests;
 export type Payload<T extends RequestType> = z.infer<Requests[T]['payload']>;
 export type Result<T extends RequestType> = z.infer<Requests[T]['result']>;
+
+/** agentSummary's payload but for the frame, which whoever asks the engine adds. */
+export type AgentSummaryRequest = Omit<Payload<'agentSummary'>, 'key'>;
 
 /** What the engine answers instead of a result: a kind the caller can branch on and, but for its own faults, a plain-English message. */
 export const engineError = z.discriminatedUnion('kind', [

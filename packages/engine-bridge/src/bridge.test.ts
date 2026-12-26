@@ -101,6 +101,8 @@ function makeProject(runs: Run[], { focus = { column: 'educ' }, smallSample = tr
     threads: [thread('t1'), thread('t2')],
     reached: {},
     runs,
+    ai: true,
+    suggestions: [],
   };
 }
 
