@@ -1208,6 +1208,7 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
+        stillAsked();
         // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
         if (own.panel) {
           await queuedHere(async () => {

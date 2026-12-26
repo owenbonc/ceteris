@@ -109,8 +109,12 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   state.clusters = 25;
   const regressors = ['educ', 'exper'];
   await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: 'fe', unit: 'female' }, se: 'cluster', clusterBy: 'female' }));
+  // The runs since call the variable of interest by another name.
+  await actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } }]);
+  state.focus = 'schooling';
+  regressors[0] = 'schooling';
   await actions.estimate(threadId, draftOf({ ...MAIN, regressors, se: 'cluster', clusterBy: 'numdep' }));
-  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }, se: 'cluster', clusterBy: 'female' }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: '2sls', endogenous: 'schooling', instruments: ['tenure'] }, se: 'cluster', clusterBy: 'female' }));
   const { compare } = await reopened(threadId);
   const error = await failure('internal');
   state.refuses = (spec) => { if (spec.estimator.kind === 'fe') throw error; return false; };
@@ -118,6 +122,7 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2', 'Run 3']); });
   const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
   expect(screen.getByText('Run 1: No answer came.')).toBeTruthy();
+  expect(document.querySelector('.res-focus')?.textContent).toMatch(/^schooling/);
   expect(row(/^Estimator/)).toEqual(['OLS', '2SLS']);
   expect(row(/^SE type/)).toEqual(['clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
   expect(screen.queryByRole('row', { name: /^R-squared \(within\)/ })).toBeNull();

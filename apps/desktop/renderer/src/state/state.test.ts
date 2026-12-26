@@ -842,6 +842,7 @@ describe('a dataset’s panel (P2.2)', () => {
     await refused;
     expect(session().project.runs).toEqual([]);
     expect(types(session().log)).not.toContain('run');
+    expect(engine.of('estimate')).toHaveLength(at === 'estimate' ? 1 : 0);
     // Nothing was chosen on the new declaration, so the next model starts as any first one on it does.
     expect(startingModel(session().project, session().log, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toBe(after ? null : 'ols');
   });
@@ -866,6 +867,24 @@ describe('a dataset’s panel (P2.2)', () => {
     held.answer();
     await Promise.all([changing, again]);
     expect(types(session().log).filter((type) => type === 'run')).toHaveLength(1);
+  });
+
+  it('a panel declared while a run the engine has yet to give is chosen again says so, and shows no other run (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const later = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    store.actions.showRun(threadId, later.run.id);
+    const held = holding('estimate');
+    const again = expect(store.actions.estimate(threadId, draftOf(run.spec))).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, panel);
+    held.answer();
+    await again;
+    expect(store.shownRun(threadId)?.id).toBe(later.run.id);
   });
 
   it('a panel changed while a robustness row is estimated keeps the row, which stands on the locked model (P2.2, 5.8)', async () => {
