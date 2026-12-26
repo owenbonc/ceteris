@@ -527,8 +527,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Fixes go under the words, so a long list never squeezes the explanation. */
-.card-note-warn .card-note-actions {
+/* Fixes go under the words, so a long list never squeezes the explanation. An information button alone stays beside them. */
+.card-note-warn .card-note-actions:has(.btn) {
   flex-basis: 100%;
   padding-left: calc(var(--space-2) + 15px);
 }
