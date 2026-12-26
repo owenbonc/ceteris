@@ -4151,6 +4151,27 @@ describe('instruments (P2.3)', () => {
   const judgments = () => asked.filter((a) => a.type === 'judgeInstrument').map((a) => a.payload);
   const inTray = (name: string) => within(tray()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
 
+  test('the first one in takes the lock off an OLS model, and another one the lock off a 2SLS model, where the empty row left it (4.3)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 1:');
+    const locked = () => written?.threads[0]?.lockedRunId;
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await use('educ');
+    await settle();
+    expect(locked()).toBe(written?.runs[0]?.id);
+    await instrument('tenure');
+    await waitFor(() => { expect(locked()).toBeNull(); });
+    await estimateNow();
+    await onScreen('Run 2:');
+    await act(() => store.actions.lock(threadId, written?.runs[1]?.id ?? '', []));
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    await instrument('female');
+    await waitFor(() => { expect(locked()).toBeNull(); });
+  });
+
   test('one refused as it is added leaves the row and the lock as they were, with the reason in the line, on its chip and read out', async () => {
     const threadId = await ready();
     show(threadId);
