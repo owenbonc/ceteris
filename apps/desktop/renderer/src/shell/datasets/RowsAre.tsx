@@ -20,6 +20,9 @@ import { TryAgain } from './TryAgain';
 const NO_TERMS: never[] = [];
 const NO_TIME = '';
 
+/** Each dataset's last declaration still being saved, with its unit, while the line shows the one before it; kept here so that leaving the step doesn't lose it. */
+const saving = new Map<string, { unit: string | null }>();
+
 export function RowsAre({ dataset }: { dataset: Dataset }) {
   const { hash } = dataset.meta;
   const { panel } = dataset;
@@ -34,16 +37,14 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
   const shape = useRequest('panelShape', cleaned.data && now && { key: cleaned.data.key, panel: now });
   const over = panel !== null || choosing;
   const rowsAre = useRef<HTMLButtonElement>(null);
-  // The last change asked for while it is being saved, with its unit: until then the line shows the panel before it.
-  const saving = useRef<{ unit: string | null } | null>(null);
 
   const declare = async (unit: string | null, change: (now: Panel | null) => Panel | null): Promise<boolean> => {
     const mine = { unit };
-    saving.current = mine;
+    saving.set(hash, mine);
     setRefused(null);
     try {
       await actions.setPanel(hash, change);
-      if (saving.current === mine) {
+      if (saving.get(hash) === mine) {
         setChoosing(false);
         setTime(null);
       }
@@ -52,7 +53,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
       setRefused(plainMessage(error));
       return false;
     } finally {
-      if (saving.current === mine) saving.current = null;
+      if (saving.get(hash) === mine) saving.delete(hash);
     }
   };
   const options = (except: string | null, kinds: ReadonlySet<string>) =>
@@ -81,7 +82,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
           onChange={(next) => {
             setRefused(null);
             if (next === 'panel') setChoosing(true);
-            else if (panel || saving.current) void declare(null, () => null);
+            else if (panel || saving.has(hash)) void declare(null, () => null);
             else {
               setChoosing(false);
               setTime(null);
@@ -108,8 +109,14 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
                 options={[{ value: NO_TIME, label: 'none' }, ...options(panel?.unit ?? null, TIMES)]}
                 onChange={(next) => {
                   const column = next === NO_TIME ? null : next;
-                  const unit = saving.current?.unit ?? panel?.unit;
-                  if (unit !== undefined) void declare(unit, (now) => ({ unit: now?.unit ?? unit, time: column }));
+                  const pending = saving.get(hash);
+                  const unit = pending ? pending.unit : (panel?.unit ?? null);
+                  if (unit !== null) {
+                    void declare(unit, (now) => ({ unit: now?.unit ?? unit, time: column })).then((done) => {
+                      // An earlier time refused meanwhile is no longer the one asked for.
+                      if (done) setRefused(null);
+                    });
+                  }
                   if (!panel) setTime(column);
                 }}
               />

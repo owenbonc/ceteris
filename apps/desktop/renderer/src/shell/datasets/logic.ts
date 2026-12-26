@@ -49,7 +49,7 @@ export const counted = (n: number, thing: string) => `${formatCount(n)} ${thing}
 
 /** The article a column's name takes as it is said aloud: a year, an id, a unit, an nr (one with no vowel is spelled out). */
 export function article(name: string): 'a' | 'an' {
-  const vowel = /[aeiouy]/i.test(name) ? /^(?!uni(?!n)|use|us_)[aeiou]/i : /^[fhlmnrsx]/i;
+  const vowel = /[aeiouy]/i.test(name) ? /^(?!uni(?!n|m)|use|us_|uk|uid)[aeiou]|^hour/i : /^[fhlmnrsx]/i;
   return vowel.test(name) ? 'an' : 'a';
 }
 
