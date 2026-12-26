@@ -3,7 +3,6 @@
 import {
   columnRecipe,
   termRecipe,
-  variableRef,
   type CardState,
   type CleanBlock,
   type ColumnKind,
@@ -25,11 +24,11 @@ import {
 } from '@ceteris/contracts';
 import { appMade } from './history';
 import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
-import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
+import { confirmed, datasetOf, estimated, runOf, sameValue, threadOf, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
-export { datasetOf, sameValue, type Change } from './project';
+export { confirmCard, confirmed, datasetOf, estimated, sameValue, threadOf, type Change } from './project';
 export { buildAsk, dismissSuggestion, readAnswer, summaryRequest, type AskSubject, type AskedQuestion, type ReviewedQuestion } from './asks';
 export { instructionsFor } from './instructions';
 export {
@@ -69,18 +68,6 @@ export {
 
 const withStep = <T extends string>(steps: T[], step: T): T[] => (steps.includes(step) ? steps : [...steps, step]);
 
-export function threadOf(project: Project, threadId: string): Thread {
-  const thread = project.threads.find((t) => t.id === threadId);
-  if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
-  return thread;
-}
-
-function runOf(project: Project, threadId: string, runId: string): Run {
-  const run = project.runs.find((r) => r.id === runId && r.threadId === threadId);
-  if (!run) throw new Error(`The estimand has no run ${runId}.`);
-  return run;
-}
-
 const updateThread = (project: Project, threadId: string, update: (thread: Thread) => Thread): Project => ({
   ...project,
   threads: project.threads.map((t) => (t.id === threadId ? update(t) : t)),
@@ -90,9 +77,6 @@ const updateRun = (project: Project, runId: string, update: (run: Run) => Run): 
   ...project,
   runs: project.runs.map((r) => (r.id === runId ? update(r) : r)),
 });
-
-/** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest, reading and expected sign (5.4). */
-export const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
 
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
@@ -912,18 +896,6 @@ export function markLooked(project: Project, { runId, at }: { runId: string; at:
 
 export function setCard(project: Project, { threadId, card }: { threadId: string; card: CardState }): Project {
   return updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
-}
-
-const BUILT_FROM = 'built-from';
-
-/** No others (5.4), kept with the estimand's reasoning answers: for its variable of interest on its dataset. */
-export const confirmCard = (thread: Thread): CardState => ({ card: BUILT_FROM, status: 'reasoned', answers: { focus: thread.estimand.focus, dataset: thread.dataset } });
-
-/** Whether No others holds: pressed for the estimand's variable of interest on its dataset. */
-export function confirmed(thread: Thread): boolean {
-  const answers = thread.cards.find((c) => c.card === BUILT_FROM)?.answers;
-  const focus = variableRef.safeParse(answers?.focus);
-  return focus.success && sameRef(focus.data, thread.estimand.focus) && thread.dataset !== null && answers?.dataset === thread.dataset;
 }
 
 /** The page is complete: outcome, variable of interest, reading and expected sign set, and No others pressed (5.4). */
