@@ -12,12 +12,12 @@ import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { CARDS, unmatchedGrouping, type CardId } from '../../workflows/regression/check';
-import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, judgingHc3, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Helpers, NoSeMark, Num, ResultsTable, TestList, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
 import { rowInputs, stillAsked } from '../../workflows/regression/robustness/alternatives';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
-import { readsIn, type EstimandData, type ReportData, type RunData } from './load';
+import { type EstimandData, type ReportData, type RunData } from './load';
 
 export function Context({ data }: { data: ReportData }) {
   const { project, log } = data;
@@ -168,60 +168,63 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
 
 function Robustness({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const id = useId();
-  const { thread, runs } = estimand;
+  const { thread, runs, judged } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
   if (!locked) return null;
   const names = namesOf(data.project);
   const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
-  const coefOf = (row: RunData) => row.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focusName(data.project, thread, row.run));
-  const main = coefOf(locked);
-  const judged = rows.flatMap((row) => {
-    const coef = coefOf(row);
-    return coef ? [{ coef, se: row.run.spec.se }] : [];
-  });
+  const main = judged.get(locked.run.id);
+  const judgedRows = rows.flatMap((row) => judged.get(row.run.id) ?? []);
+  const focus = focusName(data.project, thread, locked.run);
+  const coef = locked.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focus);
   const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focusName(data.project, thread, locked.run) ?? '', main ?? null);
+  const inputs = dataset && rowInputs(data.project, thread, dataset, locked.run, focus ?? '', coef ?? null);
   const refused = inputs
     ? refusedRows(data.log, thread.id, locked.run.id).filter(({ spec }) => stillAsked(inputs, spec) && !rows.some((row) => sameSpec(row.run.spec, spec)))
     : [];
-  const summary = main && judged.length === rows.length ? robustnessSummary({ coef: main, se: locked.run.spec.se }, judged, dataset && readBeyondCoefficient(data.project, dataset, locked.run, main.term)) : null;
+  const summary = main && judgedRows.length === rows.length ? robustnessSummary(main, judgedRows) : null;
   const unmatched = unmatchedGrouping(thread.cards);
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
-  const cells = (coef: ShownCoef | undefined) => {
-    if (!coef) return ['', '', '', '', ''];
+  const cells = (effect: Read['effect'] | undefined) => {
+    if (!effect) return ['', '', '', '', ''];
     const value = (x: number) => <Num x={x} format={f.value} />;
-    const rest = 'unavailable' in coef ? ['', '', ''] : [<Num x={coef.p} format={f.p} />, ...coef.ci.map(value)];
-    return [value(coef.estimate), seCell(seIn(coef), value), ...rest];
+    const rest = 'unavailable' in effect ? ['', '', ''] : [<Num x={effect.p} format={f.p} />, ...effect.ci.map(value)];
+    return [value(effect.estimate), seCell(seIn(effect), value), ...rest];
   };
-  const labelled = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
-  const hc3Of = (row: RunData) => {
-    const coef = coefOf(row);
-    return coef && judgingHc3({ coef, se: row.run.spec.se }, locked.run.spec.se);
-  };
-  const withHc3 = labelled.some(({ row }) => hc3Of(row));
+  const named = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
+  const { models, whereOf } = asTable(named.map(({ row }) => judged.get(row.run.id) ?? null));
+  type Line = { row: RunData; label: string; effect: Read['effect'] | undefined; refused: string | undefined; holds: boolean | null | undefined };
+  const labelled = named.flatMap(({ row, label }, i): Line[] => {
+    const reads = models[i]?.reads ?? [];
+    const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
+    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.refused, holds: holds?.[0] }];
+    return reads.map((read, at) => ({ row, label: whereOf(read) ? `${label}, ${whereOf(read)}` : label, effect: read.effect, refused: undefined, holds: holds?.[at] }));
+  });
+  const hc3Of = ({ row, effect }: Line) => effect && judgingHc3(effect, row.run.spec.se, locked.run.spec.se);
+  const withHc3 = labelled.some(hc3Of);
   const { reasons, whyOf } = noSeReasons(
     id,
-    labelled.map(({ row, label }) => {
-      const [coef, hc3] = [coefOf(row), hc3Of(row)];
-      return { name: label, ses: [coef && seIn(coef), hc3 && seIn(hc3)] };
+    labelled.map((line) => {
+      const hc3 = hc3Of(line);
+      return { name: line.label, ses: [line.effect && seIn(line.effect), hc3 && seIn(hc3), line.refused === undefined ? undefined : { unavailable: line.refused }] };
     }),
     names,
   );
-  const line = (row: RunData, label: string, i: number) => {
-    const coef = coefOf(row);
-    const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    const hc3 = hc3Of(row);
+  const draw = (line: Line, i: number) => {
+    const { row, label, effect, refused: why, holds } = line;
+    const hc3 = hc3Of(line);
+    const refusal = why === undefined ? undefined : { unavailable: why };
     return (
-      <tr key={row.run.id}>
+      <tr key={i}>
         <th scope="row">
           <Sentence text={label} names={names} />
         </th>
         <Td>{runSe(row)}</Td>
-        {cells(coef).map((cell, at) => (
+        {cells(effect).map((cell, at) => (
           // The SE follows the estimate.
-          <Td key={at} num aria-describedby={at === 1 ? whyOf(coef && seIn(coef)) : undefined}>
-            {cell}
+          <Td key={at} num aria-describedby={at === 0 ? whyOf(refusal) : at === 1 ? whyOf(effect && seIn(effect)) : undefined}>
+            {at === 0 && refusal ? <NoSeMark /> : cell}
           </Td>
         ))}
         {withHc3 && (
@@ -279,7 +282,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                 </tr>
               </thead>
               <tbody>
-                {labelled.map(({ row, label }, i) => line(row, label, i))}
+                {labelled.map(draw)}
               </tbody>
             </Table>
           </div>

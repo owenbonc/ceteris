@@ -67,6 +67,8 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
 
 type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera'>;
 
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
+
 /** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
 const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
   reset: {
@@ -96,6 +98,9 @@ const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Li
 };
 
 const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: Diagnostic }> => test.kind in DIAGNOSTICS;
+
+/** The name of a test that doesn't depend on the SE type, which its row has in place of one; null for one that does. */
+export const freeOfSe = (test: TestRequest): string | null => (isDiagnostic(test) && test.kind !== 'reset' ? TEST_NAMES[test.kind] : null);
 
 /** The statistic a test reports: t for a linear test, F for joint, restrictions and nested, the diagnostics' own. */
 export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');

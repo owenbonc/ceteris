@@ -319,6 +319,12 @@ for (const [name, lines, shown, product] of [
       expect.soft(names).toEqual(shown);
       expect.soft(new Set(await read('.result-name')).size).toBe(new Set(shown).size);
     });
+    // Two lines a row, each under where it is read.
+    if (name === 'interaction') {
+      await step('Robustness').click();
+      await expect(page.locator('.rob-summary')).toBeVisible({ timeout: 60_000 });
+      await atEach(`${name}-robustness`, async () => { expect.soft(await sideways()).toEqual([]); });
+    }
   });
 
 /** What runs past the side of the card it is in (a picker's hidden input aside), and the parts of a pipeline row that lie on one another; a grid scrolls. */

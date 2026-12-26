@@ -21,8 +21,8 @@ const coef = (estimate: number, p: number, conclusion: Extract<ShownCoef, { conc
 });
 const significant = { significant: true, borderline: false };
 const ci = { se: 0.8, ci: [6.6, 9.8] as [number, number] };
-// A combination of coefficients carries its own t, p and conclusion.
-const told = { ...ci, t: 9.9, p: 0.0001, conclusion: significant };
+// A combination of coefficients carries its own t, p and verdicts.
+const told = { ...ci, t: 9.9, p: 0.0001, ownSignificant: true, conclusion: significant };
 const none: ReadonlySet<string> = new Set();
 const size = (helpers: { request: HelperRequest; view: HelperView }[], estimate = 0.07891) =>
   sizeOf({
@@ -215,7 +215,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
 
     test('borderline and an SE that can’t be given are the effect’s own, and are named by where it is read', () => {
       const hc3 = { se: 1, t: 1.9, p: 0.06, ci: [-1, 2] as [number, number] };
-      const found = reads(byFemale, both({ estimate: 0.08, ...told, p: 0.04, conclusion: { significant: false, borderline: true }, hc3 }, { estimate: 0.05, unavailable: 'No SE here.', hc3 }));
+      const found = reads(byFemale, both({ estimate: 0.08, ...told, p: 0.04, ownSignificant: true, conclusion: { significant: false, borderline: true }, hc3 }, { estimate: 0.05, unavailable: 'No SE here.', hc3 }));
       expect(significanceOf(found)).toBe('borderline at female = 0, the data can’t test it at female = 1');
       expect(whereOf(found, ({ effect }) => 'conclusion' in effect && effect.conclusion.borderline)).toBe(' at female = 0');
       expect(whereOf(found, () => true)).toBe('');
@@ -261,9 +261,9 @@ describe('the reading on Result (5.7, rule 10)', () => {
     // The engine's answers for rate in [1e-6, 5e-6] under lwage (seed 7, 400 rows, HC1): e^b is beyond a float, so it leaves exact out.
     const rate = (estimate: number, helpers: { request: HelperRequest; view: HelperView }[]) =>
       sizeOf({ coef: { ...coef(estimate, 0.59, { significant: false, borderline: false }), term: 'rate' }, helpers, focus: 'rate', outcome: 'lwage', level: 'wage', focusLevel: 'rate', dummies: none });
-    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, t: -0.54, p: 0.59, ci: [-10369876.034334552, 5897516.806649717], conclusion: { significant: false, borderline: false } } };
+    const logs: HelperView = { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: -2236179.613842418, se: 4137269.8639277923, t: -0.54, p: 0.59, ci: [-10369876.034334552, 5897516.806649717], ownSignificant: false, conclusion: { significant: false, borderline: false } } };
     expect(rate(-22361.79613842418, [{ request: { kind: 'logs', term: 'rate' }, view: logs }])).toBe('−22,361.796 lwage per one more rate');
-    const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, t: -0.59, p: 0.55, ci: [-106156.55324985788, 56849.29355481068] as [number, number], conclusion: { significant: false, borderline: false } };
+    const atZero = { at: 0, estimate: -24653.629847523604, se: 41456.79499867591, t: -0.59, p: 0.55, ci: [-106156.55324985788, 56849.29355481068] as [number, number], ownSignificant: false, conclusion: { significant: false, borderline: false } };
     const byZ: HelperView = { state: 'shown', kind: 'interaction', form: 'log-level', effects: [atZero] };
     expect(rate(-1, [{ request: { kind: 'interaction', term: 'rate', by: 'z', interaction: 'rate_z', at: [0] }, view: byZ }])).toBe(
       '−24,653.630 lwage per one more rate at z = 0',
@@ -278,7 +278,7 @@ describe('the reading on Result (5.7, rule 10)', () => {
       kind: 'quadratic',
       form: 'log-level',
       at: 3.0167093872762993e-6,
-      marginal: { estimate: -23447.399424724295, se: 41213.45882007798, t: -0.57, p: 0.57, ci: [-104471.93056528541, 57577.13171583682], conclusion: { significant: false, borderline: false } },
+      marginal: { estimate: -23447.399424724295, se: 41213.45882007798, t: -0.57, p: 0.57, ci: [-104471.93056528541, 57577.13171583682], ownSignificant: false, conclusion: { significant: false, borderline: false } },
       turningPoint: { estimate: 2.541517087413255e-6, se: 1.2144261462545903e-6, ci: [1.539885488674944e-7, 4.929045625959016e-6] },
       sharePast: 0.6125,
     };
