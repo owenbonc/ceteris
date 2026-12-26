@@ -16,7 +16,8 @@ export const ENDINGS = [
   ['403', { how: 'failed', reason: 'model' }],
   ['404', { how: 'failed', reason: 'model' }],
   ['429', { how: 'failed', reason: 'busy' }],
-  ['spending-limit', { how: 'failed', reason: 'billing' }],
+  ['tier-spending-limit', { how: 'failed', reason: 'billing' }],
+  ['own-spending-limit', { how: 'failed', reason: 'billing' }],
   ['529', { how: 'failed', reason: 'busy' }],
   ['offline', { how: 'failed', reason: 'offline' }],
 ] as const;

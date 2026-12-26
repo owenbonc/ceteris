@@ -21,16 +21,20 @@ const EFFORT = {
 const MOST_TOKENS = 16_000;
 const CHECK_TIMEOUT = 15_000;
 const SPENDING_LIMITS = ['contract_spend_limit_reached', 'enforced_spend_limit_reached'];
+// A limit the user set comes as a plain 400 with no code: Anthropic's rate-limits page gives only these words to know it by.
+const OWN_SPENDING_LIMIT = /^You have reached your specified (workspace )?API usage limits/;
 
 /**
  * fetch: what carries the requests, the system's own unless the answers are recorded. The key and the address are given
  * here, and every ANTHROPIC_ variable goes first: the SDK reads its settings from them, and the headers
- * ANTHROPIC_CUSTOM_HEADERS names replace the ones given in code, the key's included.
+ * ANTHROPIC_CUSTOM_HEADERS names replace the ones given in code, the key's included. NODE_TLS_REJECT_UNAUTHORIZED goes
+ * too, as it can let anyone in between read the key. The proxy variables stay: a proxy carries the connection still encrypted.
  */
 function client(key: string, fetch: ClientOptions['fetch']): Anthropic {
-  for (const name of Object.keys(process.env)) if (/^ANTHROPIC_/i.test(name)) Reflect.deleteProperty(process.env, name);
+  for (const name of Object.keys(process.env)) if (/^(ANTHROPIC_|NODE_TLS_REJECT_UNAUTHORIZED$)/i.test(name)) Reflect.deleteProperty(process.env, name);
   return new Anthropic({
     apiKey: key,
+    // The SDK's own default too, once the variables are gone: given so the address never rests on that (P3.10).
     baseURL: ADDRESS,
     fetch,
     // A redirect would take the ask to another address.
@@ -76,14 +80,24 @@ function answerIn(job: AskJob, text: string) {
   }
 }
 
-function failure(error: unknown): AskFailure {
-  if (error instanceof Anthropic.APIConnectionError) return 'offline';
+const unmade = z.union([
+  z.object({ syscall: z.enum(['getaddrinfo', 'connect']) }),
+  z.object({ code: z.literal('UND_ERR_CONNECT_TIMEOUT') }),
+  // Our own check of the certificate, before anything is written. An ERR_SSL_ alert can come after it.
+  z.object({ code: z.string().regex(/^(DEPTH_ZERO_SELF_SIGNED_CERT|SELF_SIGNED_CERT_|UNABLE_TO_|CERT_|ERR_TLS_CERT_ALTNAME_INVALID)/) }),
+]);
+/** What Node's fetch throws when there was never a connection; errors: one for each address it tried. */
+const neverConnected = z.object({ cause: z.union([unmade, z.object({ errors: z.array(unmade).min(1) })]) });
+
+/** left: whether any try, the SDK's retries included, may have carried the ask, when "Nothing was sent." could be false. */
+function failure(error: unknown, left: boolean): AskFailure {
+  if (error instanceof Anthropic.APIConnectionError) return left ? 'busy' : 'offline';
   if (error instanceof Anthropic.AuthenticationError) return 'key';
   if (error instanceof Anthropic.PaymentRequiredError) return 'billing';
   if (error instanceof Anthropic.PermissionDeniedError || error instanceof Anthropic.NotFoundError) return 'model';
   if (error instanceof Anthropic.RateLimitError) return SPENDING_LIMITS.includes(error.errorCode ?? '') ? 'billing' : 'busy';
   if (error instanceof Anthropic.InternalServerError || error instanceof Anthropic.ConflictError || error instanceof Anthropic.RequestTimeoutError) return 'busy';
-  return 'fault';
+  return error instanceof Anthropic.BadRequestError && OWN_SPENDING_LIMIT.test(error.apiMessage ?? '') ? 'billing' : 'fault';
 }
 
 export function anthropicProvider(fetch?: ClientOptions['fetch']): Provider {
@@ -98,9 +112,20 @@ export function anthropicProvider(fetch?: ClientOptions['fetch']): Provider {
       }
     },
     async answer({ key, model, instructions, request, signal }: AnswerInput) {
+      let left = false;
+      const watched: ClientOptions['fetch'] = async (input, init) => {
+        try {
+          const response = await (fetch ?? globalThis.fetch)(input, init);
+          left = true;
+          return response;
+        } catch (error) {
+          left ||= !neverConnected.safeParse(error).success;
+          throw error;
+        }
+      };
       try {
         // Not messages.parse: it throws on a cut-off answer, before its stop reason and its tokens can be read.
-        const message = await client(key, fetch).messages.create(
+        const message = await client(key, watched).messages.create(
           {
             model,
             max_tokens: MOST_TOKENS,
@@ -113,7 +138,7 @@ export function anthropicProvider(fetch?: ClientOptions['fetch']): Provider {
         return read(request.job, message);
       } catch (error) {
         // Only its kind goes further: a message can quote what was sent, the key's header included.
-        return { how: 'failed', reason: failure(error) };
+        return { how: 'failed', reason: failure(error, left) };
       }
     },
   };

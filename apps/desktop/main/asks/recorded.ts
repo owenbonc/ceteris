@@ -7,7 +7,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { anthropicProvider } from './anthropic';
 
-/** A response as Anthropic returns it, or a network that gives none: offline refuses the connection, silent never answers. */
+/** A response as Anthropic returns it, or a network that gives none: offline finds no address, silent never answers. */
 const recording = z.union([z.strictObject({ status: z.int(), body: z.unknown() }), z.strictObject({ network: z.enum(['offline', 'silent']) })]);
 const sent = z.object({ messages: z.tuple([z.object({ content: z.string() })]) });
 
@@ -16,17 +16,27 @@ export const recordedProvider = (folder: string) => anthropicProvider(recordedFe
 
 function recordedFetch(folder: string): NonNullable<ClientOptions['fetch']> {
   return async (input, init) => {
-    const request = new Request(input, init);
-    const name = new URL(request.url).pathname === '/v1/models' ? 'models' : jobOf(await request.text());
-    const found = recording.parse(JSON.parse(await readFile(path.join(folder, `${name}.json`), 'utf8')));
+    const found = await recorded(folder, new Request(input, init));
     if (!('network' in found)) return Response.json(found.body, { status: found.status });
-    if (found.network === 'offline') throw new TypeError('fetch failed');
+    if (found.network === 'offline') throw new TypeError('fetch failed', { cause: Object.assign(new Error('No address.'), { code: 'ENOTFOUND', syscall: 'getaddrinfo' }) });
     return new Promise((_, reject) => {
       init?.signal?.addEventListener('abort', () => {
         reject(new DOMException('This operation was aborted', 'AbortError'));
       });
     });
   };
+}
+
+/** A recording that can't be used is said aloud and answers 400, a fault in the app: thrown, it would pass for a network that is down. */
+async function recorded(folder: string, request: Request): Promise<z.infer<typeof recording>> {
+  let file = folder;
+  try {
+    file = path.join(folder, `${new URL(request.url).pathname === '/v1/models' ? 'models' : jobOf(await request.text())}.json`);
+    return recording.parse(JSON.parse(await readFile(file, 'utf8')));
+  } catch (error) {
+    console.error(`No recorded answer from ${file}:`, error);
+    return { status: 400, body: null };
+  }
 }
 
 const jobOf = (body: string) => askRequest.parse(JSON.parse(sent.parse(JSON.parse(body)).messages[0].content)).job;

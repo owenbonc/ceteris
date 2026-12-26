@@ -1,8 +1,10 @@
 import type { ClientOptions } from '@anthropic-ai/sdk';
 import { askAnswer, askJob, type AskJob } from '@ceteris/contracts';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { createServer, type Server, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { anthropicProvider } from './anthropic';
 import { ENDINGS, folderWith, KEY, RECORDINGS, requests } from './asks.test-util';
 import { recordedProvider } from './recorded';
@@ -21,11 +23,14 @@ function network(name: string) {
       redirect: request.redirect,
     });
     const found = JSON.parse(await readFile(path.join(RECORDINGS, `${name}.json`), 'utf8')) as { status: number; body: unknown } | { network: string };
-    if ('network' in found) throw new TypeError('fetch failed', { cause: new Error('getaddrinfo ENOTFOUND api.anthropic.com') });
+    if ('network' in found) throw noAddress();
     return Response.json(found.body, { status: found.status, headers: { 'retry-after-ms': '1' } });
   };
   return { fetch, seen };
 }
+/** A failure as Node's fetch throws it: why is on its cause. */
+const failed = (cause?: object) => new TypeError('fetch failed', { cause: cause && Object.assign(new Error('why'), cause) });
+const noAddress = () => failed({ code: 'ENOTFOUND', syscall: 'getaddrinfo' });
 const ask = (job: AskJob) => ({ key: KEY, model: 'claude-opus-5-6' as const, instructions: `Do ${job}.`, request: requests[job], signal: new AbortController().signal });
 const only = <T>(items: T[]): T => {
   expect(items).toHaveLength(1);
@@ -34,6 +39,7 @@ const only = <T>(items: T[]): T => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -116,7 +122,7 @@ describe('each ending of P3.10’s table', () => {
     const { fetch, seen } = network(`endings/${name}`);
     expect(await anthropicProvider(fetch).answer(ask('estimand'))).toEqual(ending);
     // The SDK's own two retries, only where another try can help.
-    expect(seen).toHaveLength(['429', 'spending-limit', '529', 'offline'].includes(name) ? 3 : 1);
+    expect(seen).toHaveLength(['429', 'tier-spending-limit', '529', 'offline'].includes(name) ? 3 : 1);
   });
 
   test.each([
@@ -135,6 +141,130 @@ describe('each ending of P3.10’s table', () => {
     const fetch = () => Promise.resolve(Response.json({ type: 'error', error: { type: 'invalid_request_error', message: 'bad' } }, { status: 400 }));
     expect(await anthropicProvider(fetch).answer(ask('terms'))).toEqual({ how: 'failed', reason: 'fault' });
   });
+});
+
+describe('a spend limit the user set at Anthropic, which it answers as a malformed request', () => {
+  test.each(['You have reached your specified API usage limits.', 'You have reached your specified workspace API usage limits.'])('%s', async (message) => {
+    const fetch = () => Promise.resolve(Response.json({ type: 'error', error: { type: 'invalid_request_error', message: `${message} You will regain access on 2027-01-01 at 00:00 UTC.` } }, { status: 400 }));
+    expect(await anthropicProvider(fetch).answer(ask('terms'))).toEqual({ how: 'failed', reason: 'billing' });
+  });
+});
+
+describe('a connection that fails', () => {
+  /** How an ask ends when its tries fail in turn, the last failure repeating; a number is a response with that status. */
+  const ending = (...tries: (number | Error)[]) => {
+    let at = 0;
+    return anthropicProvider(() => {
+      const next = tries[Math.min(at, tries.length - 1)];
+      at += 1;
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(Response.json({}, { status: next, headers: { 'retry-after-ms': '1' } }));
+    }).answer(ask('estimand'));
+  };
+  const refused = { code: 'ECONNREFUSED', syscall: 'connect' };
+  const dropped = { code: 'UND_ERR_SOCKET' };
+
+  test.each([
+    ['no address found', noAddress()],
+    ['refused', failed(refused)],
+    ['refused at each of its addresses', failed({ code: 'ECONNREFUSED', errors: [refused, { code: 'ENETUNREACH', syscall: 'connect' }] })],
+    ['not made in time', failed({ code: 'UND_ERR_CONNECT_TIMEOUT' })],
+    ['a certificate that isn’t trusted', failed({ code: 'SELF_SIGNED_CERT_IN_CHAIN' })],
+  ])('before it was made sent nothing: %s', async (_, error) => {
+    expect(await ending(error)).toEqual({ how: 'failed', reason: 'offline' });
+  });
+
+  test.each([
+    ['closed by the other side', [failed(dropped)]],
+    ['reset', [failed({ code: 'ECONNRESET', syscall: 'read' })]],
+    ['refused by a certificate alert, which can follow the request', [failed({ code: 'ERR_SSL_TLSV13_ALERT_CERTIFICATE_REQUIRED' })]],
+    ['with no reason given', [failed()]],
+    ['dropped, and no connection for the retries', [failed(dropped), noAddress()]],
+    ['answered as overloaded, and no connection for the retries', [529, noAddress()]],
+  ])('once the ask may have left never says nothing was sent: %s', async (_, tries) => {
+    expect(await ending(...tries)).toEqual({ how: 'failed', reason: 'busy' });
+  });
+
+  describe('for real', () => {
+    let server: Server;
+    let received: string[];
+    /** What the server does once it has the whole ask. */
+    let then: (response: ServerResponse) => void;
+    const send = async () => {
+      const { port } = server.address() as AddressInfo;
+      return anthropicProvider((_, init) => globalThis.fetch(`http://127.0.0.1:${String(port)}/`, init)).answer(ask('estimand'));
+    };
+    beforeEach(async () => {
+      received = [];
+      server = createServer((request, response) => {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          received.push(Buffer.concat(chunks).toString());
+          then(response);
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    });
+    afterEach(() => {
+      server.close();
+    });
+
+    test('dropped once the whole ask arrived', async () => {
+      then = (response) => response.socket?.destroy();
+      expect(await send()).toEqual({ how: 'failed', reason: 'busy' });
+      expect(received[0]).toContain('effect of education');
+    });
+
+    test('dropped halfway through the answer', async () => {
+      then = (response) => {
+        response.writeHead(200, { 'content-type': 'application/json', 'content-length': 1000 });
+        response.write('{"stop_reason":', () => response.socket?.destroy());
+      };
+      expect(await send()).toEqual({ how: 'failed', reason: 'busy' });
+    });
+
+    test('refused, with nothing listening', async () => {
+      const { port } = server.address() as AddressInfo;
+      await new Promise((resolve) => server.close(resolve));
+      const provider = anthropicProvider((_, init) => globalThis.fetch(`http://127.0.0.1:${String(port)}/`, init));
+      expect(await provider.answer(ask('estimand'))).toEqual({ how: 'failed', reason: 'offline' });
+    });
+  });
+});
+
+test('stopping an ask aborts its request', async () => {
+  const stop = new AbortController();
+  let sent: AbortSignal | null | undefined;
+  const fetch: ClientOptions['fetch'] = (_, init) => {
+    sent = init?.signal;
+    return new Promise(() => undefined);
+  };
+  void anthropicProvider(fetch).answer({ ...ask('estimand'), signal: stop.signal });
+  await vi.waitFor(() => {
+    expect(sent?.aborted).toBe(false);
+  });
+  stop.abort();
+  expect(sent?.aborted).toBe(true);
+});
+
+test('certificates are checked even when the environment turns that off', async () => {
+  vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+  let atSending: string | undefined = 'not sent';
+  await anthropicProvider(() => {
+    // Node reads it at each connection, which the real fetch makes from here on.
+    atSending = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    return Promise.resolve(Response.json({ data: [] }));
+  }).check(KEY);
+  expect(atSending).toBeUndefined();
+});
+
+test('the asks are traced nowhere, whatever OpenTelemetry the app is given', async () => {
+  const getTracer = vi.fn();
+  // Where @opentelemetry/api looks for the tracer provider an app registered.
+  vi.stubGlobal(Symbol.for('opentelemetry.js.api.1') as unknown as string, { version: '1.10.0', trace: { getTracer } });
+  const { fetch } = network('estimand');
+  expect(await anthropicProvider(fetch).answer(ask('estimand'))).toMatchObject({ how: 'answered' });
+  expect(getTracer).not.toHaveBeenCalled();
 });
 
 describe('the key check', () => {
@@ -189,5 +319,22 @@ describe('the recorded answers', () => {
     await expect(Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 50, 'waiting'))])).resolves.toBe('waiting');
     stop.abort();
     await answer;
+  });
+
+  test('a recording that is missing or misspelt fails as a fault in the app, never as a network that is down', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const folder = await folderWith('estimand');
+    expect(await recordedProvider(folder).answer(ask('terms'))).toEqual({ how: 'failed', reason: 'fault' });
+    expect(error).toHaveBeenLastCalledWith(expect.stringContaining('terms.json'), expect.anything());
+    await writeFile(path.join(folder, 'terms.json'), '{"network":"ofline"}');
+    expect(await recordedProvider(folder).answer(ask('terms'))).toEqual({ how: 'failed', reason: 'fault' });
+    expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  test('refuse an ask outside its job’s schema, so a test can’t pass on one Anthropic should never see', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const request = { ...requests.estimand, estimate: 0.0827 };
+    expect(await recordedProvider(RECORDINGS).answer({ ...ask('estimand'), request })).toEqual({ how: 'failed', reason: 'fault' });
+    expect(error).toHaveBeenCalledOnce();
   });
 });
