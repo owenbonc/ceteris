@@ -7,28 +7,40 @@ import { actions, plainMessage } from '../../../state';
 import { isRestrictionTest } from './hypothesis';
 import type { TestItem } from './tests';
 
-/** The run's masked view, read again once its look is logged; failed: why it got no answer, until retry asks again (section 8). */
-export function useRunView(run: Run | null): { view: RunView | null; failed: string | null; retry: () => void } {
-  const [answer, setAnswer] = useState<{ runId: string; view: RunView | null; failed: string | null } | null>(null);
+type Read = { of: string; view: RunView | null; failed: string | null };
+/** What a view of the run is good for: until its look is logged, which shows more. */
+const readOf = (run: Run) => `${run.id} ${run.lookedAt ?? ''}`;
+
+/**
+ * The run's masked view, read again once its look is logged. failed: why there is none, until retry asks again (section
+ * 8). take: the view an estimate of the run answered with, so it never waits to be read again, or is lost by it.
+ */
+export function useRunView(run: Run | null): { view: RunView | null; failed: string | null; retry: () => void; take: (run: Run, view: RunView) => void } {
+  const [read, setRead] = useState<Read | null>(null);
   const [asks, setAsks] = useState(0);
+  const of = run && readOf(run);
   useEffect(() => {
-    if (!run) return;
+    if (!run || of === null) return;
     let live = true;
-    const say = (view: RunView | null, failed: string | null) => {
-      if (live) setAnswer({ runId: run.id, view, failed });
-    };
-    actions.runView(run.id).then((view) => { say(view, null); }, (error: unknown) => { say(null, plainMessage(error)); });
+    actions.runView(run.id).then((view) => {
+      if (live) setRead({ of, view, failed: null });
+    }, (error: unknown) => {
+      if (live) setRead((now) => (now?.of === of && now.view ? now : { of, view: null, failed: plainMessage(error) }));
+    });
     return () => {
       live = false;
     };
-  }, [run?.id, run?.lookedAt, asks]);
-  const own = answer?.runId === run?.id ? answer : null;
+  }, [of, asks]);
+  const own = read?.of === of ? read : null;
   return {
     view: own?.view ?? null,
     failed: own?.failed ?? null,
     retry: () => {
-      setAnswer(null);
+      setRead(null);
       setAsks((n) => n + 1);
+    },
+    take: (taken, view) => {
+      setRead({ of: readOf(taken), view, failed: null });
     },
   };
 }

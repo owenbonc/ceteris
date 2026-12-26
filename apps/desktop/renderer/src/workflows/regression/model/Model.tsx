@@ -168,7 +168,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
-  const { view: shown, failed: unread, retry: readAgain } = useRunView(run);
+  const { view: shown, failed: unread, retry: readAgain, take } = useRunView(run);
   const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms, shown);
   const [tests, runTest] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
@@ -289,6 +289,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     try {
       const result = await actions.estimate(thread.id, specOf(regressors, choice), { parentId: run?.id, changes });
       setReopened(result.reopened ? result.run.id : null);
+      take(result.run, result.view);
       setWarnings(result.warnings);
       // The run on screen has this SE type now; one the user has started from since stays.
       setStartedSe((now) => (now === started ? null : now));

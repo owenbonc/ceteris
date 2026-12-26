@@ -1464,13 +1464,18 @@ describe('Model', () => {
     await settle();
     held = null;
     expect(written?.threads[0]?.lockedRunId).toBeNull();
+    expect(written?.runs[1]?.parentId).toBe(written?.runs[0]?.id);
   });
 
   test('results that get no answer say so in their place, and Retry reads them again and keeps focus in the card (5.5, section 8)', async () => {
     const threadId = await two();
     render(<Said />);
     const error = await lost();
-    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(error);
+    const again = Promise.withResolvers<undefined>();
+    const { runView } = store.actions;
+    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(error).mockImplementation((id) => again.promise.then(() => runView(id)));
+    // The hidden set asked for beside the results ends with them, and is said once.
+    vi.spyOn(store.actions, 'hidden').mockRejectedValueOnce(error);
     show(threadId);
     const card = () => document.querySelector('.res-card') as HTMLElement;
     await settle();
@@ -1478,9 +1483,27 @@ describe('Model', () => {
     expect(screen.queryByLabelText('Loading results')).toBeNull();
     expect(over()).toBe('');
     await userEvent.setup().click(within(card()).getByRole('button', { name: 'Retry' }));
+    expect(screen.getByLabelText('Loading results')).toBeTruthy();
+    again.resolve(undefined);
     await within(card()).findByRole('table');
     expect(card().textContent).not.toContain('No answer came.');
     expect(document.activeElement).not.toBe(document.body);
+  });
+
+  test('an estimated model shows with its own answer, though reading its results again then gets none (section 8)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await screen.findByRole('table');
+    await add('female');
+    const again = Promise.withResolvers<never>();
+    vi.spyOn(store.actions, 'runView').mockReturnValue(again.promise);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 3:');
+    await screen.findByRole('table');
+    await act(async () => { again.reject(await lost()); });
+    await settle();
+    expect(document.querySelector('.res-card table')).not.toBeNull();
+    expect(document.querySelector('.res-card')?.textContent).not.toContain('No answer came');
   });
 
   test('a look logged for the model on screen shows its result there (rule 5)', async () => {
@@ -1494,6 +1517,22 @@ describe('Model', () => {
     expect(page()).not.toContain('43.21');
     await act(() => store.actions.promote(threadId, one?.id ?? '', second?.id ?? ''));
     await waitFor(() => { expect(page()).toContain('43.21'); });
+  });
+
+  test('a view asked for before the look that answers after it takes nothing off the screen (rule 5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    store.actions.showRun(threadId, second?.id ?? '');
+    const masked = await store.actions.runView(second?.id ?? '');
+    const late = Promise.withResolvers<typeof masked>();
+    vi.spyOn(store.actions, 'runView').mockReturnValueOnce(late.promise);
+    show(threadId);
+    await act(() => store.actions.promote(threadId, one?.id ?? '', second?.id ?? ''));
+    await waitFor(() => { expect(page()).toContain('43.21'); });
+    await act(async () => { late.resolve(masked); await Promise.resolve(); });
+    await settle();
+    expect(page()).toContain('43.21');
   });
 
   test('beside another model on screen, the decision bar names the locked one (5.5)', async () => {
