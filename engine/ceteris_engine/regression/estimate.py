@@ -617,12 +617,11 @@ def identifying_units(
     dummies = zero_one(x.loc[:, weights.any(axis=0)])
     if not dummies:
         return None
-    # The most common first, one row for each cluster, unit and combination.
-    held = x[dummies].to_numpy() == 1
-    order = np.argsort(-held.sum(axis=0), kind="stable")
-    own = pd.DataFrame(held[:, order]).assign(cluster=groups, unit=groups if units is None else units).drop_duplicates()
+    # One row for each cluster, unit and combination.
+    own = pd.DataFrame(x[dummies].to_numpy() == 1)
+    own = own.assign(cluster=groups, unit=groups if units is None else units).drop_duplicates()
     cluster, unit = (pd.factorize(own.pop(name))[0] for name in ("cluster", "unit"))
-    weighed = weights[:, x.columns.isin(dummies)][:, order]
+    weighed = weights[:, x.columns.isin(dummies)]
 
     def count(rows: np.ndarray) -> int:
         if units is not None:
@@ -630,17 +629,22 @@ def identifying_units(
             rows = ((ones > 0) & (ones < np.bincount(unit)))[unit]
         return len(np.unique(cluster[rows]))
 
+    # Each set's rows, what they weigh in each restriction and their clusters.
     sets = list(own.to_numpy().T)
-    # What a set's rows weigh in each restriction, and its weights' size, beside which that is 0 or not.
-    sums, sizes, counts = list(weighed.T), list(np.abs(weighed).T), [count(rows) for rows in sets]
+    totals, counts, known = list(weighed.T), [count(rows) for rows in sets], {rows.tobytes() for rows in sets}
 
-    def add(rows: np.ndarray, total: np.ndarray, size: np.ndarray) -> None:
-        if rows.any() and not rows.all() and not any(np.array_equal(rows, known) for known in sets):
-            for kept, new in ((sets, rows), (sums, total), (sizes, size), (counts, count(rows))):
-                kept.append(new)
+    def add(rows: np.ndarray, total: np.ndarray) -> None:
+        if rows.any() and not rows.all() and rows.tobytes() not in known and len(known) < len(dummies) + 300:
+            known.add(rows.tobytes())
+            sets.append(rows)
+            totals.append(total)
+            counts.append(count(rows))
 
     # Sets that share no row leave out a set of their own, as a category's dummies do their base. Each two such sets
     # start a family of them, unless an earlier family has both, and take in every other that fits.
+    # shortcut: a family takes the first that fits, and dozens of dummies that hardly overlap, whose sets would never
+    # end, stop at 300 more, so the fewest is missed in about 1 of 20,000 small designs with empty cells. Start a family
+    # from every pair if a real one is.
     together = set()
     for i, first in enumerate(sets):
         for j, second in enumerate(sets[: i + 1]):
@@ -649,8 +653,8 @@ def identifying_units(
             family = {i, j}
             rest = ~(first | second)
             # Under fixed effects fewer clusters may change between two sets and the rest than between the two.
-            if i != j and count(rest) < min(counts[i], counts[j]):
-                add(~rest, sums[i] + sums[j], sizes[i] + sizes[j])
+            if units is not None and i != j and count(rest) < min(counts[i], counts[j]):
+                add(~rest, totals[i] + totals[j])
             if (i, j) in together:
                 continue
             for k, other in enumerate(sets):
@@ -658,10 +662,10 @@ def identifying_units(
                     family.add(k)
                     rest = rest & ~other
             together |= {(a, b) for a in family for b in family}
-            members = list(family)
-            add(rest, -sum(sums[k] for k in members), sum(sizes[k] for k in members))
+            add(rest, -sum(totals[k] for k in family))
     # A set the test puts no weight on isn't tested, as the base when it weighs a category's dummies against others.
-    return min(n for n, total, size in zip(counts, sums, sizes, strict=True) if (np.abs(total) > 1e-8 * size).any())
+    nothing = 1e-8 * np.abs(weighed).sum(axis=1)
+    return min(n for n, total in zip(counts, totals, strict=True) if (np.abs(total) > nothing).any())
 
 
 def extra_gap(

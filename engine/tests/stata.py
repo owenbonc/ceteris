@@ -140,6 +140,9 @@ class Stata:
                 for number in range(int(loop[2]), int(loop[4]) + step, step):
                     local[loop[1]] = str(number)
                     self.block(body, local)
+            elif line.startswith("while "):
+                while self.truth(self.expand(line[6:-1], local)):
+                    self.block(body, local)
             elif line.startswith("if ") and line.endswith("{"):
                 taken = self.truth(self.expand(line[3:-1], local))
                 if taken:
@@ -1184,12 +1187,13 @@ class Expression:
             self.at += 3
             self.take(")")
             return self.stata.frames[link].data[column].to_numpy()
-        if name in {"colnumb", "rownumb", "rowsof", "trace"}:
+        if name in {"colnumb", "rownumb", "rowsof", "colsof", "trace"}:
             matrix = self.tokens[self.at]["name"]
             self.at += 1
-            if name in {"rowsof", "trace"}:
+            if name in {"rowsof", "colsof", "trace"}:
                 self.take(")")
-                return float({"rowsof": len, "trace": np.trace}[name](self.stata.matrices[matrix]))
+                found = {"rowsof": len, "colsof": lambda m: m.shape[1], "trace": np.trace}[name]
+                return float(found(self.stata.matrices[matrix]))
             self.take(",")
             found = self.either()
             self.take(")")

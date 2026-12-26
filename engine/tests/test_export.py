@@ -312,6 +312,33 @@ def identified_by_few(folder: Path) -> Fixture:
     return f
 
 
+def other_bases(folder: Path) -> Fixture:
+    """Two categories in one test, for each base of the first, whose group a0 is three firms, and one category firms
+    move between under fixed effects, three of them alone between its halves."""
+    rng = np.random.default_rng(3)
+    firm, year = np.repeat(np.arange(60), 6), np.tile(np.arange(6), 60)
+    a = np.where(firm < 3, 0, 1 + firm % 2)
+    most, late = (year > 0) | (firm > 20), year > 2
+    m = np.select([firm < 30, firm < 57], [late, 2 + late], 1 + late)
+    frame = pd.DataFrame({f"a{i}": (a == i) * 1 for i in range(3)} | {f"m{i}": (m == i) * 1 for i in range(4)})
+    # Never in a1 and never in a2, and each commoner than the group it does occur in.
+    frame["b1"] = (((a == 0) & (year < 4)) | ((a == 2) & most)) * 1
+    frame["b2"] = (((a == 0) & (year > 1)) | ((a == 1) & most)) * 1
+    frame = frame.assign(firm=firm, x=rng.normal(size=360))
+    frame["y"] = frame.x + rng.normal(size=60)[firm] + rng.normal(size=360)
+    f = Fixture(folder)
+    thread = f.thread(
+        f.dataset("bases.csv", "csv", frame.to_csv(index=False).encode()), {"column": "x"}, small_sample=False
+    )
+    spec = {"outcome": "y", "se": "cluster", "clusterBy": "firm"}
+    for held, estimator in (("a0 a1 a2", {"kind": "ols"}), ("m0 m1 m2 m3", {"kind": "fe", "unit": "firm"})):
+        for base in held.split():
+            terms = [name for name in held.split() if name != base] + ["b1", "b2"] * (estimator["kind"] == "ols")
+            tests = [{"kind": "joint", "terms": terms}]
+            f.run(thread, "x", spec | {"regressors": ["x", *terms], "estimator": estimator}, tests=tests)
+    return f
+
+
 def printed(fixture: Fixture) -> str:
     """What the script check wrote last prints when it is run as a user runs it."""
     run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
@@ -1590,6 +1617,13 @@ def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
     assert {test["identifyingUnits"] for test in tests} >= {None, 2, 4, 6, 9, 10}
     warned = [line for line in printed(f).splitlines() if "reject too often" in line]
     assert warned == few_identify(tests) and any("this term" in line for line in warned)
+
+
+def test_the_script_counts_the_same_clusters_whichever_group_of_a_category_is_the_base(tmp_path):
+    f = other_bases(tmp_path)
+    check(f)
+    assert [test["identifyingUnits"] for run in f.expected.values() for test in run["tests"]] == [3] * 7
+    assert printed(f).count("Only 3 clusters identify these terms, ") == 7
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):

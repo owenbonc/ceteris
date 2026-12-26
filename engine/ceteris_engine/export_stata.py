@@ -524,71 +524,100 @@ program ceteris_rests
 end
 
 * Warns when under 10 clusters identify the 0/1 terms of the test above it, whose sums ceteris_rests read last: such a
-* test tends to reject too often. Its arguments are what to call the terms, the clusters' column and, under fixed
-* effects, which leave a term only what changes within a unit, the units' column.
+* test tends to reject too often. They are the fewest behind any set of rows those terms set apart between them, so the
+* same whichever group of a category is its base. Its arguments are what to call the terms, the clusters' column and,
+* under fixed effects, which leave a term only what changes within a unit, the units' column.
 program ceteris_few_identify
     args tested by unit
     local so "so this clustered test tends to reject too often."
     local names : rownames ceteris_ways
     local sums = rowsof(ceteris_tested)
-    local left ""
+    matrix ceteris_weighs = ceteris_weights1
+    forvalues i = 2/`sums' {
+        matrix ceteris_weighs = ceteris_weighs \ ceteris_weights`i'
+    }
+    * Each set has a column of its rows, ceteris_set1 and so on, one in ceteris_totals of what they weigh in each sum,
+    * and its clusters in ceteris_counts.
+    local sets = 0
     foreach name of local names {
         local at = rownumb(ceteris_ways, "`name'")
         local weighed = 0
         forvalues i = 1/`sums' {
-            local weighed = `weighed' + (ceteris_weights`i'[1, `at'] != 0)
+            local weighed = `weighed' + (ceteris_weighs[`i', `at'] != 0)
         }
         if "`name'" != "_cons" & `weighed' > 0 {
             quietly count if e(sample) & !inlist(`name', 0, 1)
             if r(N) == 0 {
-                local left "`left' `name'"
+                quietly generate double ceteris_new = `name' if e(sample)
+                matrix ceteris_total = ceteris_weighs[1..., `at']
+                ceteris_add_set `sets' . `by' `unit'
+                drop ceteris_new
+                local sets = `sets' + 1
             }
         }
     }
-    * The most common first.
-    local dummies ""
-    local count = wordcount("`left'")
-    forvalues i = 1/`count' {
-        scalar ceteris_most = -1
-        foreach name of local left {
-            quietly count if e(sample) & `name' == 1
-            if r(N) > ceteris_most {
-                scalar ceteris_most = r(N)
-                local next "`name'"
+    local terms = `sets'
+    local most = `sets' + 300
+    * Sets that share no row leave out a set of their own, as a category's dummies do their base. Each two such sets
+    * start a family of them, unless an earlier family has both, and take in every other that fits.
+    local i = 1
+    while `i' <= `sets' {
+        forvalues j = 1/`i' {
+            quietly count if ceteris_set`i' == 1 & ceteris_set`j' == 1
+            if `i' == `j' | r(N) == 0 {
+                quietly generate double ceteris_new = max(ceteris_set`i', ceteris_set`j') if e(sample)
+                matrix ceteris_total = ceteris_totals[1..., `i']
+                if `i' != `j' {
+                    matrix ceteris_total = ceteris_total + ceteris_totals[1..., `j']
+                }
+                * Under fixed effects fewer clusters may change between two sets and the rest than between the two.
+                if "`unit'" != "" & `i' != `j' {
+                    ceteris_identified ceteris_new `by' `unit'
+                    if ceteris_identify < min(ceteris_counts[1, `i'], ceteris_counts[1, `j']) {
+                        ceteris_add_set `sets' `most' `by' `unit'
+                        local sets = colsof(ceteris_totals)
+                    }
+                }
+                if "`together`i'_`j''" == "" {
+                    local family "`i' `j'"
+                    forvalues k = 1/`sets' {
+                        quietly count if ceteris_new == 1 & ceteris_set`k' == 1
+                        if r(N) == 0 {
+                            quietly replace ceteris_new = 1 if ceteris_set`k' == 1
+                            matrix ceteris_total = ceteris_total + ceteris_totals[1..., `k']
+                            local family "`family' `k'"
+                        }
+                    }
+                    foreach a of local family {
+                        foreach b of local family {
+                            local together`a'_`b' "1"
+                        }
+                    }
+                    quietly replace ceteris_new = 1 - ceteris_new
+                    matrix ceteris_total = J(`sums', 1, 0) - ceteris_total
+                    ceteris_add_set `sets' `most' `by' `unit'
+                    local sets = colsof(ceteris_totals)
+                }
+                drop ceteris_new
             }
         }
-        local dummies "`dummies' `next'"
-        local left : list left - next
+        local i = `i' + 1
     }
+    * A set the test puts no weight on isn't tested, as the base when it weighs a category's dummies against others.
     scalar ceteris_identify = .
-    foreach first of local dummies {
-        ceteris_identified `first' `by' `unit'
-        * The group left out by a category's dummies, which are those never 1 together.
-        quietly generate double ceteris_base = 1 - `first' if e(sample)
-        local category "`first'"
-        foreach name of local dummies {
-            quietly count if ceteris_base == 0 & `name' == 1
-            if r(N) == 0 {
-                quietly replace ceteris_base = ceteris_base - `name' if e(sample)
-                local category "`category' `name'"
+    forvalues i = 1/`sums' {
+        scalar ceteris_size = 0
+        forvalues k = 1/`terms' {
+            scalar ceteris_size = ceteris_size + abs(ceteris_totals[`i', `k'])
+        }
+        forvalues k = 1/`sets' {
+            if abs(ceteris_totals[`i', `k']) > 1e-8 * ceteris_size {
+                scalar ceteris_identify = min(ceteris_identify, ceteris_counts[1, `k'])
             }
         }
-        * Weighing one category's dummies against each other alone says nothing of that group.
-        local weighed = 0
-        forvalues i = 1/`sums' {
-            scalar ceteris_total = 0
-            scalar ceteris_size = 0
-            foreach name of local category {
-                local at = rownumb(ceteris_ways, "`name'")
-                scalar ceteris_total = ceteris_total + ceteris_weights`i'[1, `at']
-                scalar ceteris_size = ceteris_size + abs(ceteris_weights`i'[1, `at'])
-            }
-            local weighed = `weighed' + (abs(ceteris_total) > 1e-8 * ceteris_size)
-        }
-        if `weighed' > 0 {
-            ceteris_identified ceteris_base `by' `unit'
-        }
-        drop ceteris_base
+    }
+    forvalues k = 1/`sets' {
+        drop ceteris_set`k'
     }
     * At least 2, since what one cluster alone identifies has no test.
     if ceteris_identify < 10 {
@@ -596,26 +625,50 @@ program ceteris_few_identify
     }
 end
 
-* Lowers ceteris_identify to the number of clusters that identify this 0/1 column, when that is smaller. They are the
-* clusters on its scarcer side or, given the units' column, those with a unit it changes in.
+* Adds the rows where ceteris_new is 1, which weigh ceteris_total, to the sets of ceteris_few_identify, unless they are
+* none, all or a set it has, or it has the most it may.
+program ceteris_add_set
+    args sets most by unit
+    quietly count if ceteris_new == 1
+    local kept = r(N) > 0
+    quietly count if ceteris_new == 0
+    local kept = `kept' & r(N) > 0
+    forvalues k = 1/`sets' {
+        quietly count if ceteris_new != ceteris_set`k'
+        local kept = `kept' & r(N) > 0
+    }
+    * Dozens of dummies that hardly overlap would never end, so the engine stops at 300 sets beyond the terms' own.
+    if `kept' & `sets' < `most' {
+        ceteris_identified ceteris_new `by' `unit'
+        matrix ceteris_count = J(1, 1, ceteris_identify)
+        if `sets' == 0 {
+            matrix ceteris_totals = ceteris_total
+            matrix ceteris_counts = ceteris_count
+        }
+        else {
+            matrix ceteris_totals = ceteris_totals, ceteris_total
+            matrix ceteris_counts = ceteris_counts, ceteris_count
+        }
+        local next = `sets' + 1
+        quietly generate double ceteris_set`next' = ceteris_new
+    }
+end
+
+* Sets ceteris_identify to the number of clusters that identify this 0/1 column: those with a row where it is 1 or,
+* given the units' column, those with a unit it changes in.
 program ceteris_identified
     args column by unit
-    quietly generate double ceteris_value = `column' if e(sample)
+    quietly generate double ceteris_value = `column'
     if "`unit'" != "" {
         quietly egen double ceteris_low = min(ceteris_value), by(`unit')
         quietly egen double ceteris_high = max(ceteris_value), by(`unit')
-        quietly replace ceteris_value = cond(ceteris_low < ceteris_high, 1, .) if e(sample)
+        quietly replace ceteris_value = ceteris_low < ceteris_high if !missing(ceteris_value)
         drop ceteris_low ceteris_high
     }
-    forvalues side = 0/1 {
-        quietly egen byte ceteris_tag = tag(`by') if ceteris_value == `side'
-        quietly count if ceteris_tag == 1
-        if r(N) > 0 {
-            scalar ceteris_identify = min(ceteris_identify, r(N))
-        }
-        drop ceteris_tag
-    }
-    drop ceteris_value
+    quietly egen byte ceteris_tag = tag(`by') if ceteris_value == 1
+    quietly count if ceteris_tag == 1
+    scalar ceteris_identify = r(N)
+    drop ceteris_tag ceteris_value
 end
 
 * The variable of interest's effect as Ceteris's Result and Robustness read it: a sum of the last model's coefficients,

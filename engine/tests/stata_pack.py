@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import wooldridge
 from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions
-from test_export import MARRIAGE, Fixture, identified_by_few, readings
+from test_export import MARRIAGE, Fixture, identified_by_few, other_bases, readings
 from test_export_stata import (
     ALL_SE,
     IV_SE,
@@ -641,6 +641,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-readings": (readings, 0),
         "edge-panel": (_panel, 0),
         "edge-identified": (identified_by_few, 0),
+        "edge-bases": (other_bases, 0),
         "edge-beyond-percent": (beyond_percent, 0),
         "edge-near-percent": (near_percent, 0),
         "edge-read-number": (_written, 0),
