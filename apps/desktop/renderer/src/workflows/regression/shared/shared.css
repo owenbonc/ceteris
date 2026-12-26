@@ -136,6 +136,10 @@
 .res-compare td > span {
   display: block;
 }
+.res-compare td > .res-few {
+  display: flex;
+  justify-content: flex-end;
+}
 /* Past three runs the table scrolls sideways under its pinned Term column. */
 .res-compare :is(td, th):first-child {
   position: sticky;
