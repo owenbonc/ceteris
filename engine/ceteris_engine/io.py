@@ -838,8 +838,8 @@ def _divided(
     lengths = np.geomspace(gaps[gap], apart[order[-1]], _DIFFERENCES_READ)
     of_every_length = np.searchsorted(apart[order], lengths).clip(max=order.size - 1)
     read = order[np.union1d(of_every_length, np.arange(min(_DIFFERENCES_READ, order.size)))]
-    # Within its error a part may go into a difference two whole numbers of times, or more. Only the parts sure of theirs
-    # learn from it at first; then, among values too few for that to settle it, each number is followed.
+    # Within its error a part may go into a difference one whole number of times or another. At first only the parts sure
+    # of theirs learn from it; then, among values too few for that to settle it, each number is followed.
     passes = (1, _MOST_STEPS_IN_A_GAP) if values.size <= _FEW_VALUES else (1,)
     for followed, j in product(passes, read):
         short, long = apart[j] - blurs[j], apart[j] + blurs[j]
