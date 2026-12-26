@@ -140,7 +140,7 @@ export function workingCopies(userData: string) {
       return { project: read, path: saved, log };
     },
 
-    /** The bytes a .ctrs file carries as they are: recipe.json and log.jsonl. */
+    /** A file's bytes as they are. */
     raw,
 
     /** results.json as a .ctrs file carries it: without what was computed before its estimand's small-sample rule. */
@@ -252,11 +252,10 @@ export function workingCopies(userData: string) {
       await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { ...value, tests: [...kept, ...value.tests] } }));
     },
 
-    /** Drops the results of a run the project doesn't hold, such as the second fit of one model asked for twice at once, and those from before the small-sample rule. */
-    async dropUnusedResults(held: Project): Promise<void> {
-      const { id, runs } = held;
+    /** Drops the results of a run the project doesn't hold, such as the second fit of one model asked for twice at once. */
+    async dropUnusedResults({ id, runs }: Project): Promise<void> {
       const all = Object.entries(parseJson(results, (await readText(file(id, 'results.json'))) ?? '{}', 'results.json'));
-      const used = all.filter(([runId, entry]) => runs.some((run) => run.id === runId) && !predatesRule(held, runId, entry));
+      const used = all.filter(([runId]) => runs.some((run) => run.id === runId));
       if (used.length < all.length) await writeAtomic(file(id, 'results.json'), JSON.stringify(Object.fromEntries(used)));
     },
 

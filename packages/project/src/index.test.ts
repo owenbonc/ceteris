@@ -519,7 +519,7 @@ describe('runs', () => {
     const added = addRun(story.project, { run: run('A', ['educ']), clean, terms, now: at(3) });
     expect(added.project.runs).toEqual([added.run]);
     expect(added.project.threads[0]?.smallSample).toBe(false);
-    expect(added.entries).toEqual(record(story, run('A', ['educ']), 249, clean, terms).entries);
+    expect(added.entries).toEqual(record(story, run('A', ['educ']), 250, clean, terms).entries);
   });
 
   it('turns the estimand small-sample once a run has under 250 observations, and never back (rule 10)', () => {
@@ -529,9 +529,10 @@ describe('runs', () => {
     story.apply(record(story, run('B', ['educ', 'exper']), 249));
     expect(story.project.threads[0]?.smallSample).toBe(true);
     story.apply(record(story, run('C', ['educ', 'tenure']), 526));
+    story.apply(record(story, run('D', ['educ', 'tenure', 'exper']), 249));
     expect(story.project.threads[0]?.smallSample).toBe(true);
     // The log says which run switched it on, so a project whose save failed reopens under it (5.11).
-    expect(story.log.flatMap((e) => (e.type === 'run' ? [e.smallSample] : []))).toEqual([undefined, true, undefined]);
+    expect(story.log.flatMap((e) => (e.type === 'run' ? [e.smallSample] : []))).toEqual([undefined, true, undefined, undefined]);
     expect(smallSampleIn(story.log, 't1')).toBe(true);
     expect(smallSampleIn(story.log, 't2')).toBe(false);
   });

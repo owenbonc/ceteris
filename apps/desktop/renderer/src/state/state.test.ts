@@ -820,6 +820,9 @@ describe('runs', () => {
     expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
     // The first estimate's view is the refit: it carries the HC3 column and the conclusion that follows it.
     expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ state: 'shown', hc3: { se: 0.03 }, conclusion: { borderline: true } });
+    // On already, it refits nothing at the next model of too few rows.
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    expect(engine.of('estimate').map((p) => (p.spec as ModelSpec).regressors.length)).toEqual([1, 1, 2]);
   });
 
   it('starts a new estimand when the variable of interest changes after the first estimate (5.4)', async () => {
@@ -1358,6 +1361,15 @@ describe('log first', () => {
     await closing;
   });
 
+  it('a test whose save fails shows all the same, the failure said (5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.runTest(run.id, { kind: 'reset' })).resolves.toMatchObject({ test: 'reset' });
+    expect(session().project.runs[0]?.tests).toEqual([{ kind: 'reset' }]);
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
+  });
+
   it('a dataset added whose save fails opens all the same, the failure said (5.11)', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
     main.writesFail(new Error('disk full'));
@@ -1708,6 +1720,16 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBe(a);
     expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
+  });
+
+  it('an estimand the project has under the small-sample rule stays under it, though its log doesn’t say which run switched it on (rule 10)', async () => {
+    const threadId = await ready();
+    engine.observations(200);
+    await store.actions.estimate(threadId, spec(['educ']));
+    for (const entry of main.copies.get(session().project.id)?.log ?? []) if (entry.type === 'run') delete entry.smallSample;
+    await crashAndRestore();
+    expect(session().log.some((e) => e.type === 'run' && e.smallSample)).toBe(false);
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
   });
 
   it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {
@@ -3435,6 +3457,8 @@ describe('on main’s own project handlers', () => {
     engine.observations(200);
     await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The engine stopped.');
     underRule((await working())[second.id]);
+    // The model is in the project, so it shows, not the earlier one as it was before the rule.
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
   it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {

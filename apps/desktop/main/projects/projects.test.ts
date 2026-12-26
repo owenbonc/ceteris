@@ -655,23 +655,31 @@ describe('results.json', () => {
     });
 
     it('a file leaves out what was computed before the rule, on a save, a Save As and a close, and keeps the rest', async () => {
-      const { project } = await empty();
+      const made = await empty();
+      // Its other estimand, with run B, never comes under the rule.
+      const [threads, runs] = [made.project.threads.slice(0, 1), made.project.runs.slice(0, 1)];
+      const project = {
+        ...made.project,
+        threads: [...threads, ...threads.map((t) => ({ ...t, id: 't2', smallSample: false, lockedRunId: null, lockLog: [], robustness: {} }))],
+        runs: [...runs, ...runs.map((r) => ({ ...r, id: 'B', threadId: 't2' }))],
+      };
       await record(before);
+      await invoke('project:recordResults', { projectId: 'p1', runId: 'B', results: before });
       const [first, second] = [path.join(dir, 'first.ctrs'), path.join(dir, 'second.ctrs')];
       const held = async (file: string) => JSON.parse(text((await unzipped(file))['results.json'])) as unknown;
       // The same entry in an estimand without the rule is kept as it is.
       await invoke('project:write', { project: { ...project, threads: project.threads.map((t) => ({ ...t, smallSample: false })) } });
       saveTo(first);
       await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-      expect(await held(first)).toEqual({ A: before });
+      expect(await held(first)).toEqual({ A: before, B: before });
       await invoke('project:write', { project });
       await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
-      expect(await held(first)).toEqual({});
+      expect(await held(first)).toEqual({ B: before });
       saveTo(second);
       const copy = await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions });
-      expect(await held(second)).toEqual({});
+      expect(await held(second)).toEqual({ B: before });
       await invoke('project:close', { projectId: copy?.projectId ?? '', file: { analysis: '', versions }, place: null });
-      expect(await held(second)).toEqual({});
+      expect(await held(second)).toEqual({ B: before });
     });
   });
 
@@ -758,6 +766,13 @@ describe('a system error on a project’s files says in plain words what couldn�
     fullUnder(dir);
     expect(await said(invoke('project:open', { path: file, groupId: null, versions }))).toBe('Ceteris couldn’t open returns.ctrs: the disk is full');
     expect(await said(invoke('project:rename', { projectId: 'p1', name: 'Wages' }))).toBe('Ceteris couldn’t write returns.ctrs: the disk is full');
+  });
+
+  it('opening a file that the list can’t take on a full disk', async () => {
+    const file = await listed();
+    await close();
+    fullUnder(path.join(userData, '.projects.json'));
+    expect(await said(invoke('project:open', { path: file, groupId: null, versions }))).toBe('Ceteris couldn’t open returns.ctrs: the disk is full');
   });
 
   it('renaming a project with no file on a full disk', async () => {
@@ -1911,6 +1926,14 @@ describe('the recent list', () => {
     // A group deleted meanwhile stops the import before anything opens.
     await expect(invoke('project:open', { path: file, groupId: 'gone', versions })).rejects.toThrow('no longer exists');
     expect(projects.isOpen()).toBe(false);
+  });
+
+  it('files an imported project in the same write that lists it, so none is listed outside the group picked', async () => {
+    const [thesis, work] = [await invoke('groups:create', { name: 'Thesis' }), await invoke('groups:create', { name: 'Work' })];
+    const file = await closed(thesis.id);
+    secondListWriteFails();
+    await invoke('project:open', { path: file, groupId: work.id, versions });
+    expect(Object.fromEntries((await invoke('groups:list')).map((g) => [g.name, g.projects]))).toEqual({ Thesis: [], Work: ['p1'] });
   });
 
   it('leaves the project closed when its group goes before it is filed', async () => {

@@ -1163,7 +1163,11 @@ export const actions = {
         if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
           const failed: unknown[] = [];
           for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(project, other.id).catch((error: unknown) => failed.push(error));
-          if (failed.length > 0) throw failed[0];
+          if (failed.length > 0) {
+            // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
+            show(threadId, run.id);
+            throw failed[0];
+          }
         }
         show(threadId, run.id);
         return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
@@ -1227,7 +1231,7 @@ export const actions = {
     const view = await theBridge().test(current().project, runId, test);
     // A test the run already holds is read, not written again, and a refused one the user sees as withheld was never run.
     const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
-    if (!stored && !theBridge().refused(view)) await edit((project) => domain.addTest(project, { runId, test }));
+    if (!stored && !theBridge().refused(view)) await queuedHere(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));
     return view;
   },
 

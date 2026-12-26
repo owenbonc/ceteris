@@ -31,7 +31,7 @@ export function Robustness({ threadId }: { threadId: string }) {
   if (!project || !thread || !dataset) return null;
   const locked = project.runs.find((r) => r.id === thread.lockedRunId);
   if (!locked) return <NoLockedModel threadId={thread.id} />;
-  return <RobustnessStep key={locked.id} project={project} thread={thread} dataset={dataset} locked={locked} />;
+  return <RobustnessStep key={`${locked.id}:${String(thread.smallSample)}`} project={project} thread={thread} dataset={dataset} locked={locked} />;
 }
 
 type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run };

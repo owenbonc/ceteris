@@ -159,6 +159,11 @@ export class Bridge {
         this.#live(session);
         held.tests.set(key, { request: test, result });
       }
+      // A refit begun meanwhile has a result of its own, which this test must be run on; its own caller reports its failure.
+      await this.#holding.get(runId)?.catch(() => undefined);
+      this.#live(session);
+      const latest = this.#held.get(runId);
+      if (latest && latest !== held) return this.test(latest.context.project, runId, test);
     }
     return masked(result);
   }

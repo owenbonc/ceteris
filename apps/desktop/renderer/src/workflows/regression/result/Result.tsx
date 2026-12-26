@@ -62,7 +62,7 @@ export function Result({ threadId }: { threadId: string }) {
   const label = modelLabel(session.log, thread.id);
   return (
     <ResultStep
-      key={locked.id}
+      key={`${locked.id}:${String(thread.smallSample)}`}
       project={project}
       thread={thread}
       dataset={dataset}
