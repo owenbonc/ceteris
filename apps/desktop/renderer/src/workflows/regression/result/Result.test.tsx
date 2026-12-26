@@ -176,6 +176,32 @@ describe('Result', () => {
     expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
   });
 
+  test('5.7: a value typed for the effect is read there, and the last one typed whichever is answered last', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    state.helps = (request) =>
+      request.kind === 'quadratic'
+        ? { kind: 'quadratic', form: 'level', at: request.at ?? 12.56, marginal: { estimate: 0.31, se: 0.01, t: 31, p: 0.001, ci: [0.29, 0.33], ownSignificant: true, conclusion: { significant: true, borderline: false } }, turningPoint: { estimate: 12, se: 1.1, ci: [10.1, 14.5] }, sharePast: 0.4 }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'educ2', 'exper'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    const field = () => screen.findByRole('textbox', { name: /^Value of educ to read the effect at/ });
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^Readings/ }));
+    const slow = Promise.withResolvers<undefined>();
+    state.helping = (request) => (request.kind === 'quadratic' && request.at === 20 ? slow.promise : Promise.resolve());
+    const user = userEvent.setup();
+    for (const at of ['20', '30']) {
+      await user.clear(await field());
+      await user.type(await field(), `${at}{Enter}`);
+    }
+    await screen.findAllByText(/at educ = 30/);
+    await act(async () => { slow.resolve(undefined); await Promise.resolve(); });
+    await settle();
+    expect(screen.getAllByText(/at educ = 30/)).not.toHaveLength(0);
+    expect(screen.queryByText(/at educ = 20/)).toBeNull();
+  });
+
   test('5.7: an extra gap read at the averages is one in the reading and in the readings table', async () => {
     Object.assign(state, { gap: { term: 'educ', of: 'tenure', at: 'female' }, averages: { exper: 17.02 } });
     const threadId = await ready(kit);

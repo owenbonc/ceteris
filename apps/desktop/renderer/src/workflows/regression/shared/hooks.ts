@@ -39,7 +39,6 @@ export type ListedTest = TestItem | UnansweredTest;
  */
 export function useRunTests(run: Run | null): [ListedTest[], (request: TestRequest) => Promise<void>] {
   const [listed, setListed] = useState<{ runId: string; tests: ListedTest[] } | null>(null);
-  /** In its place in its run's list; last, when it is new there. */
   const list = (runId: string, test: ListedTest) => {
     setListed((now) => {
       if (now?.runId !== runId) return now;
@@ -51,24 +50,26 @@ export function useRunTests(run: Run | null): [ListedTest[], (request: TestReque
   };
   // One at a time, since one that stops the engine fails every request that waits (section 8).
   const turn = useRef<Promise<unknown>>(Promise.resolve());
+  /** The user's Stop, which ends every test that waits its turn, whichever run's (section 8). */
+  const stopped = useRef<EngineError | null>(null);
   useEffect(() => {
     if (!run) return;
     let live = true;
-    let stopped: EngineError | undefined;
+    stopped.current = null;
     const unanswered = (request: TestRequest, failed: string | null): UnansweredTest => ({
       request,
       failed,
       retry: () => {
-        stopped = undefined;
+        stopped.current = null;
         ask(request);
       },
     });
     const answer = async (request: TestRequest): Promise<ListedTest> => {
       try {
-        if (stopped) throw stopped;
+        if (stopped.current) throw stopped.current;
         return { request, view: await actions.runTest(run.id, request) };
       } catch (error) {
-        if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
+        if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped.current = error;
         return unanswered(request, plainMessage(error));
       }
     };

@@ -3546,6 +3546,20 @@ describe('on main’s own project handlers', () => {
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
+  it('refits only the estimand’s own runs, each estimand being under the rule or not (rule 10)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.newEstimand('Again?', file);
+    const again = session().project.threads.at(-1)?.id ?? '';
+    await store.actions.editEstimand(again, { ...threadOf(session().project, threadId).estimand, text: 'Again?' });
+    await confirm(again);
+    engine.observations(200);
+    const refit: string[] = [];
+    engine.intercept((type, payload) => isRefit(type, payload), () => { refit.push('one'); return Promise.resolve(); });
+    await store.actions.estimate(again, spec(['educ', 'exper']));
+    expect(refit).toHaveLength(1);
+  });
+
   it('the user’s Stop during the refits ends them all, and the model shows, said to be estimated (rule 10, section 8)', async () => {
     const threadId = await ready();
     for (const regressors of [['educ'], ['educ', 'exper']]) await store.actions.estimate(threadId, spec(regressors));

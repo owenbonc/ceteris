@@ -1326,12 +1326,247 @@ describe('Model', () => {
   test('an estimate the log could not take can be asked for again (5.5)', async () => {
     show(await ready());
     await add('exper');
+    const fail = vi.spyOn(store.actions, 'fail');
     const main = fakeMain();
     vi.stubGlobal('ceteris', { ...main, invoke: (channel: Channel, input?: unknown) => (channel === 'project:appendLog' ? Promise.reject(new Error('the disk is full')) : main.invoke(channel, input)) });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await settle();
     expect(written?.runs).toEqual([]);
+    expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('the disk is full') as string }));
     expect(screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  const two = async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'classical' });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' });
+    return threadId;
+  };
+  const over = () => screen.getByTestId('said').textContent;
+
+  test('Retry of a model the user has moved on from leaves the SE type of the run they started from (5.5)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    await add('female');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await act(async () => { gate.reject(await lost('cancelled')); });
+    held = null;
+    await settle();
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await onScreen('Run 3:');
+    await settle();
+    expect(line()).toEqual(['educ', 'exper']);
+    await user.click(await screen.findByRole('button', { name: 'Estimate' }));
+    await settle();
+    // Run 1 (classical) should be reopened; instead a fourth run under HC1 is made.
+    expect(written?.runs.map((r) => r.spec.se)).toEqual(['classical', 'HC1', 'HC1']);
+  });
+
+  test('an answer to a Model that was left keeps the SE type started from since on Model (5.5)', async () => {
+    const threadId = await two();
+    const first = show(threadId);
+    await onScreen('Run 2:');
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await onScreen('Run 1:');
+    await add('female');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    first.unmount();
+    const back = show(threadId);
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await onScreen('Run 3:');
+    await settle();
+    back.unmount();
+    show(threadId);
+    expect(line()).toEqual(['educ', 'tenure']);
+    await user.click(await screen.findByRole('button', { name: 'Estimate' }));
+    await settle();
+    expect(written?.runs.map((r) => r.spec.se)).toEqual(['classical', 'HC1', 'classical']);
+  });
+
+  test('an estimate with no answer on Model leaves another notice over the step (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    show(threadId);
+    await add('exper');
+    act(() => { store.actions.fail(new Error('Ceteris couldn’t save the project: the disk is full.')); });
+    expect(over()).toContain('disk is full');
+    held = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    expect(over()).toContain('disk is full');
+  });
+
+  test('one Stop that ends the shown run’s results and an estimate says so of the results too (section 8)', async () => {
+    const threadId = await two();
+    render(<Said />);
+    const error = await lost('cancelled');
+    const gate = Promise.withResolvers<never>();
+    vi.spyOn(store.actions, 'runView').mockReturnValue(gate.promise);
+    held = { type: 'estimate', until: gate.promise };
+    show(threadId);
+    await add('female');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await act(async () => { gate.reject(error); await Promise.resolve(); });
+    held = null;
+    await settle();
+    expect(screen.getByLabelText('Loading results')).toBeTruthy();
+    expect(over()).toContain('No answer came');
+  });
+
+  test('an estimate with no answer says so though a variable it names was renamed meanwhile (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    show(threadId);
+    await add('educsq');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await act(() => store.actions.changeTerms(hash, (terms) => terms.map((t) => ({ ...t, name: 'educ_sq' }))));
+    await act(async () => { gate.reject(await lost('cancelled')); });
+    held = null;
+    await settle();
+    expect(`${over()}${document.querySelector('.card-note-warn')?.textContent ?? ''}`).toContain('No answer came');
+  });
+
+  test('a refusal said over another step goes with a term added back on Model (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    const step = show(threadId);
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('Cluster by', 'wage');
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); });
+    gate.resolve(undefined);
+    held = null;
+    await settle();
+    expect(over()).toContain(FAILS.message);
+    act(() => { show(threadId); });
+    await onScreen('Run 1:');
+    await add('tenure');
+    expect(over()).toBe('');
+  });
+
+  test('an SE type estimated for a model unlocked since leaves the model locked meanwhile (4.3, 5.5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, second?.id ?? '', []);
+    show(threadId);
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await waitFor(() => { expect(seChip()).toBeTruthy(); });
+    await pickSe('HC0');
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.lock(threadId, one?.id ?? '', []));
+    expect(written?.threads[0]?.lockedRunId).toBe(one?.id);
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await waitFor(() => { expect(written?.runs).toHaveLength(3); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(one?.id);
+  });
+
+  test('a refusal of a model asked for on data changed since is not said on the new data (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]);
+    const first = show(threadId);
+    await add('exper');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    first.unmount();
+    act(() => { store.actions.navigate({ screen: 'dataset', dataset: hash, step: 'clean' }); });
+    await act(() => store.actions.changeClean(hash, () => []));
+    show(threadId);
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await settle();
+    expect(document.querySelector('.card-note-warn')?.textContent ?? '').not.toContain(REFUSED.message);
+  });
+
+  test('the user’s Stop on one run’s kept test asks for none of the next run’s that wait behind it (5.5, section 8)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.runTest(one?.id ?? '', { kind: 'joint', terms: ['exper'] });
+    await store.actions.runTest(second?.id ?? '', { kind: 'joint', terms: ['tenure'] });
+    store.actions.showRun(threadId, one?.id ?? '');
+    const sent: string[] = [];
+    const gate = Promise.withResolvers<never>();
+    vi.spyOn(store.actions, 'runTest').mockImplementation((id) => { sent.push(id === one?.id ? 'Run 1' : 'Run 2'); return gate.promise; });
+    show(threadId);
+    await waitFor(() => { expect(sent).toEqual(['Run 1']); });
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    await onScreen('Run 2:');
+    expect(document.querySelector('.spec-card')?.textContent).toContain('Waiting for the engine');
+    await act(async () => { gate.reject(await lost('cancelled')); });
+    await settle();
+    expect(sent).toEqual(['Run 1']);
+  });
+
+  test('on Check the user reads that the estimate got no answer, and a notice raised on Model beside its Retry stays (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    const step = show(threadId);
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'estimand', threadId, step: 'check' }); });
+    await act(async () => { gate.reject(await lost()); });
+    held = null;
+    await settle();
+    expect(over()).toBe('lwage on educ, exper (HC0 SEs): No answer came.');
+    show(threadId);
+    await screen.findByRole('button', { name: 'Retry' });
+    act(() => { store.actions.fail(new Error('Ceteris couldn’t save the project: the disk is full.')); });
+    expect(over()).toContain('disk is full');
+  });
+
+  test('a clustered SE type started from keeps its column through a Rename (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'tenure' });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' });
+    show(threadId);
+    await onScreen('Run 2:');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
+    await add('female');
+    await estimate();
+    await onScreen('Run 3:');
+    expect(written?.runs[2]?.spec).toMatchObject({ se: 'cluster', clusterBy: 'years' });
+  });
+
+  test('an answer from before the project was closed and opened again leaves the estimate asked for since under way (5.11)', async () => {
+    const threadId = await ready();
+    const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
+    const [old, since] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    held = { type: 'estimate', until: old.promise };
+    const first = store.actions.estimate(threadId, spec(['educ', 'exper'])).catch(() => undefined);
+    await settle();
+    await act(() => store.actions.openProject('wages.ctrs'));
+    show(threadId);
+    held = { type: 'estimate', until: since.promise };
+    const second = store.actions.estimate(threadId, spec(['educ', 'tenure']));
+    await screen.findByRole('button', { name: 'Estimating…' });
+    await act(async () => { old.resolve(undefined); await first; });
+    expect(screen.getByRole('button', { name: 'Estimating…' })).toBeTruthy();
+    held = null;
+    await act(async () => { since.resolve(undefined); await second; });
   });
 
   test('the note on squares names a helper only where the equation has one', async () => {
@@ -1596,6 +1831,8 @@ describe('Model', () => {
     const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure', 'female'], se: 'HC1' });
     const terms = ['exper', 'tenure', 'female'];
     for (const term of terms) await store.actions.runTest(run.id, { kind: 'joint', terms: [term] });
+    // Check's, not listed here.
+    await store.actions.runTest(run.id, { kind: 'reset' });
     const runTest = store.actions.runTest.bind(store.actions);
     const waiting: { term: string; answer: () => Promise<void>; fail: (error: Error) => Promise<void> }[] = [];
     vi.spyOn(store.actions, 'runTest').mockImplementation((id, test) => new Promise((resolve, reject) => {

@@ -143,12 +143,10 @@ function opened(route: Route, session: Session | null): Route {
   const thread = session?.project.threads.find((t) => t.id === route.threadId);
   return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
 }
-/**
- * Why an estimate gave no model is said on Model while that is on screen, never over the step too. A refusal goes as the
- * user leaves Model, since the data may be other by the time they are back; an estimate with no answer keeps its Retry.
- */
+const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' && route.step === 'model' ? route.threadId : null);
+/** Model says why an estimate gave no model, so no notice over the step does too; a refusal goes with Model, as the data may be other on return. */
 function saidOnModel(next: State): void {
-  const on = next.route.screen === 'estimand' && next.route.step === 'model' ? next.route.threadId : null;
+  const on = modelOnScreen(next);
   if (on && next.failure?.attempt === estimating(on) && next.estimates[on]?.error) next.failure = null;
   const refusals = Object.entries(next.estimates).filter(([threadId, of]) => threadId !== on && isRefusal(of?.error));
   if (refusals.length > 0) next.estimates = { ...next.estimates, ...Object.fromEntries(refusals.map(([threadId]) => [threadId, undefined])) };
@@ -209,12 +207,14 @@ const estimating = (threadId: string): string => `estimate ${threadId}`;
 export const askedFor = ({ outcome, regressors, ...se }: ModelSpec): string =>
   `${outcome} on ${regressors.join(', ')} (${se.se === 'cluster' ? `clustered by ${se.clusterBy}` : `${se.se} SEs`})`;
 
-/**
- * Runs an estimate, kept in estimates until it gives its model. Without one it says why there, and over the step for a
- * user who has left Model. A refusal is about the terms asked with, so it is dropped once those have changed (5.5).
- */
+const datasetOf = (threadId: string) => {
+  const project = state.session?.project;
+  return project?.datasets.find((d) => d.meta.hash === project.threads.find((t) => t.id === threadId)?.dataset);
+};
+/** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms and rows asked with, so it is dropped once either has changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>): Promise<T> {
   const opened = sessions;
+  const dataset = datasetOf(threadId);
   const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
     set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
   };
@@ -232,8 +232,10 @@ async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>)
     }
     if (opened !== sessions) throw closedFirst();
     const now = own();
-    if (now?.changed && isRefusal(error)) put(undefined);
-    else if (now) put({ ...now, error }, { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
+    const clean = datasetOf(threadId)?.clean;
+    const changed = now?.changed || (dataset && clean && !domain.namesOnly(dataset, clean));
+    if (changed && isRefusal(error)) put(undefined);
+    else if (now) put({ ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
   }
 }
@@ -1250,9 +1252,10 @@ export const actions = {
       }, { opened });
     })),
 
-  /** The equation has changed: what the last estimate gave no model for goes, and one under way is no longer the equation's (5.5). */
+  /** What the last estimate gave no model for goes with a change to the equation (5.5). */
   equationChanged(threadId: string): void {
     const now = state.estimates[threadId];
+    if (state.failure?.attempt === estimating(threadId)) set({ failure: null });
     if (now) set({ estimates: { ...state.estimates, [threadId]: now.error ? undefined : { ...now, changed: true } } });
   },
 
@@ -1340,10 +1343,11 @@ export const actions = {
   },
 
   /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
-  async unlock(threadId: string): Promise<void> {
+  /** only: leaves any other lock on, one made since the unlock was decided. */
+  async unlock(threadId: string, only?: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
     if (lockedRunId) show(threadId, lockedRunId);
-    await persist((project) => domain.unlock(project, { threadId, now: now() }));
+    await persist((project) => (only && domain.threadOf(project, threadId).lockedRunId !== only ? { project, entries: [] } : domain.unlock(project, { threadId, now: now() })));
   },
 
   /**

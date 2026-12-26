@@ -131,14 +131,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
   // The SE type of the run the equation was started from; null: that of the run on screen.
   const [startedSe, setStartedSe] = useDraft<SeChoice | null>(key, 'se', null);
-  const latestStartedSe = useRef(startedSe);
-  latestStartedSe.current = startedSe;
+  // startedSe as the last model was asked for, which its Retry goes by.
+  const [askedSe, setAskedSe] = useDraft<SeChoice | null>(key, 'askedSe', null);
   const se: SeChoice =
     startedSe?.se === 'cluster' ? { se: 'cluster', clusterBy: columnName(startedSe.clusterBy, dataset.clean) } : (startedSe ?? (runNow ? choiceOf(runNow) : { se: 'HC1' }));
-  if (!current(line) && !sameValue(line, fresh)) {
-    setLine(fresh);
-    setStartedSe(null);
-  }
+  if (!current(line) && !sameValue(line, fresh)) setLine(fresh);
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
@@ -176,7 +173,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
-  /** Whether every name in the model asked for is still a variable's, of the same question. */
   const stillNamed = (spec: ModelSpec) =>
     spec.outcome === outcome && spec.regressors.includes(focus) && spec.regressors.every((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms));
   const estimated = runs.length > 0 && run !== null;
@@ -291,24 +287,25 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
    * lock (5.5), and the new run stays on screen.
    */
-  const estimate = async (regressors: string[], choice: SeChoice, changes = false): Promise<boolean> => {
+  const estimate = async (regressors: string[], choice: SeChoice, changes = false, started = startedSe): Promise<boolean> => {
     if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
+    setAskedSe(started);
     try {
       const spec = specOf(regressors, choice);
       const result = await actions.estimate(thread.id, spec, run?.id);
       const moved = locked && changedSince(project, dataset, locked, spec);
       if (moved && (moved.data || (changes && moved.equation))) {
         // The estimate stands and shows even when the unlock can't be saved.
-        await actions.unlock(thread.id).catch(actions.fail);
+        await actions.unlock(thread.id, locked.id).catch(actions.fail);
         actions.showRun(thread.id, result.run.id);
       }
       setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
-      // The run on screen has this SE type now, unless the user has started from another run since.
-      if (startedSe && latestStartedSe.current === startedSe) setStartedSe(null);
+      // The run on screen has this SE type now; one the user has started from since stays.
+      setStartedSe((now) => (now === started ? null : now));
       if (first) setEntering(true);
       return true;
     } catch (error) {
@@ -426,14 +423,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           details={detailsHandlers}
         />
         {terms.length === 1 && <Hint id="model-drag">Drag a variable in</Hint>}
-        {asked?.error && stillNamed(asked.spec) && (
+        {asked?.error && (
           <EstimateNotice
             error={asked.error}
             spec={asked.spec}
             terms={terms}
             focus={focus}
             onRemove={remove}
-            onRetry={() => void estimate(asked.spec.regressors, choiceOf(asked.spec), true)}
+            onRetry={stillNamed(asked.spec) ? () => void estimate(asked.spec.regressors, choiceOf(asked.spec), true, askedSe) : undefined}
           />
         )}
       </div>
@@ -821,7 +818,7 @@ const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (
 
 /**
  * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms can each be left out
- * here (MLR.3); a term one row determines names its three fixes (5.5). One that got no answer can be asked for again.
+ * here (MLR.3); a term one row determines names its three fixes (5.5). onRetry: none once a name it had is gone.
  */
 function EstimateNotice({
   error,
@@ -836,7 +833,7 @@ function EstimateNotice({
   terms: string[];
   focus: string;
   onRemove: (term: string) => void;
-  onRetry: () => void;
+  onRetry?: () => void;
 }) {
   const { failure } = error;
   if (!isRefusal(error))
@@ -844,15 +841,17 @@ function EstimateNotice({
       <CardNote
         tone="warn"
         actions={
-          <Button
-            variant="quiet"
-            onClick={(event) => {
-              focusPart(event.currentTarget);
-              onRetry();
-            }}
-          >
-            Retry
-          </Button>
+          onRetry && (
+            <Button
+              variant="quiet"
+              onClick={(event) => {
+                focusPart(event.currentTarget);
+                onRetry();
+              }}
+            >
+              Retry
+            </Button>
+          )
         }
       >
         <Sentence text={`${askedFor(spec)}: ${failure.message}`} names={[spec.outcome, ...spec.regressors]} />

@@ -376,7 +376,6 @@ export type TestListProps = {
   precision?: Precision;
 };
 
-/** A test with no answer: its question, and that it waits or why it got none, with its own Retry (section 8). */
 function Unanswered({ test: { request, failed, retry } }: { test: UnansweredTest }) {
   const question = questionOf(request);
   const names = isRestrictionTest(request) ? termsOf(request) : [];
