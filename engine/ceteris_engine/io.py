@@ -776,8 +776,8 @@ def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndar
     distinct = np.unique(here).size
     wide = distinct >= _CODES
     if steps_only:
-        # A step near single's own may be single's, under a coarser one.
-        grid = step if step > _SINGLE * np.abs(here).max() else _blurred_step(here) or step
+        # The step found exactly may be single precision's own, under a coarser one.
+        grid = max(step, _blurred_step(here))
         half = grid / 2 if wide or grid * _STEPS <= span else 0.0
     elif step and ((steps and step * _STEPS <= span and abs(step - 1) > 1e-9) or (step == finest and wide)):
         half = max(half, step / 2)
@@ -797,12 +797,13 @@ def _blurred_step(here: np.ndarray) -> float:
     if values.size < _CODES:
         return 0.0
     away = np.abs(values - np.median(here))
-    # Two roundings to single, as stored and as rescaled, are a share of the number, which a level added since hides.
-    size = np.abs(values)
-    for error in (_SINGLE / 2 * size, _SINGLE * (away + away.mean()) + _DOUBLE * size):
-        if step := _divided(values, error):
-            return step
-    return 0.0
+    # Two roundings to single, as stored and as rescaled, are a share of the number. A level added since hides that
+    # number, and one up to about 16 times the spread is allowed for.
+    size, level = np.abs(values), away + away.mean()
+    errors = (_SINGLE / 2 * size, *(k * _SINGLE * level + _DOUBLE * size for k in (1, 4)))
+    steps = [_divided(values, error) for error in errors]
+    # The least error that shows the step, since one too small shows a finer one.
+    return next(step for step in steps if 2 * step >= max(steps))
 
 
 def _divided(values: np.ndarray, error: np.ndarray) -> float:

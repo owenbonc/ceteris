@@ -455,6 +455,26 @@ def test_a_copy_among_cents_in_single_precision_with_a_gap_between_them_is_refus
             assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
 
 
+@pytest.mark.parametrize(("middle", "spread"), [(20, 4), (500, 50), (6000, 600)])
+def test_a_copy_among_cents_in_single_precision_is_refused_once_centred_or_raised(middle, spread):
+    for seed in range(10):
+        rng = np.random.default_rng([47, seed])
+        x = rng.normal(middle, spread, 150)
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32).astype(float)
+        frame = cents.assign(y=rng.normal(size=150), w=rng.normal(size=150))
+        centred, raised = frame.x - frame.x.mean(), frame.x + 10 * spread
+        for there in (frame.assign(x=centred), frame.assign(x=raised), frame.assign(x=raised, z=frame.z + 10 * spread)):
+            assert ENDOGENOUS in (verdict(there) or ""), seed
+
+
+def test_a_copy_of_ten_different_prices_in_single_precision_is_refused():
+    for seed in range(10):
+        rng = np.random.default_rng([48, seed])
+        x = np.tile(rng.permutation(np.arange(100, 6000, 600)) / 100 + rng.uniform(0, 5, 10), 12)
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32)
+        assert ENDOGENOUS in (verdict(cents.assign(y=rng.normal(size=120), w=rng.normal(size=120))) or ""), seed
+
+
 def test_a_copy_of_a_few_prices_that_span_many_steps_is_refused_at_any_level():
     for seed in range(5):
         rng = np.random.default_rng([44, seed])
