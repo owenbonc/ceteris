@@ -42,6 +42,15 @@ describe('Bad controls: one row per variable', () => {
     ]);
   });
 
+  test.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a control named %s is a row of its own, and a loaded square of it rides with it', (name) => {
+    const named = { ...frame, columns: [...columns, { name, kind: 'numeric' as const }], loaded: {} };
+    expect(controlRows([name, 'exper'], named).map((row) => row.terms)).toEqual([[name], ['exper']]);
+    expect(pairReason(name, 'exper', [], {})).toBe('');
+    const square = Object.fromEntries<ColumnRecipe>([[name, { kind: 'power', inputs: ['exper'], params: { power: 2 } }]]);
+    expect(controlRows(['exper', name], { ...named, loaded: square }).map((row) => row.terms)).toEqual([['exper', name]]);
+    expect(pairReason('exper', name, [], square)).toBe('a variable and its square');
+  });
+
   test("a term the frame can't name stays a row of its own, with no ref", () => {
     // The log of a variable the data don't have: the answers are about the log itself.
     expect(controlRows(['lwage'], { ...frame, loaded: { lwage: { kind: 'log', inputs: ['pay'], params: {} } } })).toEqual([{ key: 'lwage', ref: null, about: { column: 'lwage' }, terms: ['lwage'] }]);
