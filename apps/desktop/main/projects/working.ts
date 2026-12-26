@@ -95,7 +95,7 @@ export function workingCopies(userData: string) {
     },
 
     /**
-     * Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. The
+     * Unpacks a .ctrs file's contents, keeping the log's and the asks' bytes as they were so they only ever grow; saved: its path. The
      * link goes last, so an unpack stopped midway over an old copy never leaves that copy linked to the file.
      */
     async unpack({ project: opened, log, results: kept, asks, data }: Contents, saved: string | null) {
