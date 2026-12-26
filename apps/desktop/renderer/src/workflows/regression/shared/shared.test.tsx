@@ -435,8 +435,8 @@ describe('TestList', () => {
     const rows = (li: HTMLElement | undefined) => rowsOf(li as HTMLElement);
     // A p cell carries its own label, which shows only where the card is too narrow for the table's headings.
     expect(rows(items[1])).toEqual([
-      ['SEs', 'Statistic', 'p'],
-      ['HC1', 'LM(3) = 4.20', 'p 0.015'],
+      ['Test', 'Statistic', 'p'],
+      ['Breusch-Pagan', 'LM(3) = 4.20', 'p 0.015'],
     ]);
     expect(rows(items[0])).toEqual([
       ['SEs', 'Statistic', 'p'],
@@ -471,6 +471,17 @@ describe('TestList', () => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
+  });
+
+  test('a test that doesn’t depend on the SE type is named for itself, never for the model’s SEs (5.7)', () => {
+    render(<TestList tests={all.slice(0, 5)} seLabel="clustered" binary={new Set()} />);
+    expect(screen.getAllByRole('listitem').map((li) => rowsOf(li).map((row) => row[0]))).toEqual([
+      ['SEs', 'clustered', 'classical'],
+      ['Test', 'Breusch-Pagan'],
+      ['Test', 'White (special form)'],
+      ['Test', 'Jarque-Bera'],
+      ['SEs', 'clustered'],
+    ]);
   });
 
   test('each SE type’s row has its own degrees of freedom', () => {
@@ -523,7 +534,7 @@ describe('TestBuilder', () => {
 describe('Helpers', () => {
   const ci = { se: 0.5, ci: [1, 3] as [number, number] };
   // A combination of coefficients carries its own t, p and conclusion.
-  const told = { ...ci, t: 4, p: 0.0001, conclusion: { significant: true, borderline: false } };
+  const told = { ...ci, t: 4, p: 0.0001, ownSignificant: true, conclusion: { significant: true, borderline: false } };
   const logs = (term: string): HelperItem => ({
     request: { kind: 'logs', term },
     view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...told }, exact: { estimate: 2.716, ...ci } },
@@ -750,7 +761,7 @@ describe('Helpers', () => {
   });
 
   test('P2.1: a product of two 0/1 variables of interest has one row, the extra gap in the outcome’s own units', () => {
-    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, t: -4.2, p: 0.0001, ci: [-0.442, -0.159], conclusion: { significant: true, borderline: false } } } }], {
+    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, t: -4.2, p: 0.0001, ci: [-0.442, -0.159], ownSignificant: true, conclusion: { significant: true, borderline: false } } } }], {
       binary: new Set(['female', 'married', 'female_married']),
     });
     expect(rowsOf(document.body).slice(1)).toEqual([['Gap between married = 1 and married = 0, at female = 1 against female = 0', '−0.301', '0.072', '−0.442', '−0.159']]);

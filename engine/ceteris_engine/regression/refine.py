@@ -25,6 +25,7 @@ from .estimate import (
     mde_form,
     sample,
     two_sided,
+    verdicts,
     wald,
 )
 from .wald import Ols, combined, no_se, solved, typed
@@ -254,12 +255,10 @@ def _combination(f: Fit, weights: dict[str, float]) -> Measure:
 
 
 def _effect(f: Fit, weights: dict[str, float]) -> dict:
-    """The combination with its own t and p and, where the data can give every SE it rests on, its conclusion (rule
-    10)."""
+    """The combination with its own t, p and ownSignificant and, where the data can give every SE it rests on, its
+    conclusion (rule 10), as a coefficient has them (estimate)."""
     result = _with_ci(f, _combination(f, weights))
-    if "p" in result and "p" in result.get("hc3", result):
-        result["conclusion"] = conclusion(result["p"], result.get("hc3"), f.model.se).verdict()
-    return result
+    return result | verdicts(result, f.model.se)
 
 
 def _exact_percent(f: Fit, weights: dict[str, float]) -> Measure:
