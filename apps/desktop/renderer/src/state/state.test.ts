@@ -1279,7 +1279,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         } else if (kind < 0.78 && locked) {
           said.push('unlock');
           await store.actions.unlock(threadId);
-          [shown, waiting] = [locked, null];
+          shown = locked;
           locked = null;
         } else if (kind < 0.82 && known.length > 0) {
           [shown, waiting] = [choose(known), null];
@@ -1345,6 +1345,46 @@ describe('the run on screen, which Model and Check share', () => {
     expect(shown(threadId)).toBe(a.id);
     store.actions.showRun(threadId, b.id);
     expect(shown(threadId)).toBe(b.id);
+  });
+
+  it('is the locked run after an unlock off Model, where a model that answered meanwhile still comes on screen (5.5)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'result' });
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    await store.actions.unlock(threadId);
+    expect(shown(threadId)).toBe(a.id);
+    onModel(threadId);
+    expect(shown(threadId)).toBe(b.id);
+  });
+
+  it('a model that answered off Model is forgotten when the project closes', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'check' });
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, a.id, []);
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    onModel(threadId);
+    expect(shown(threadId)).toBe(a.id);
+  });
+
+  it('a lock made in one estimand opens nothing over Check of another (5.6)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    await store.actions.newEstimand('Another question', file);
+    const other = session().project.threads[1]?.id ?? '';
+    await store.actions.editEstimand(other, { ...threadOf(session().project, threadId).estimand, text: 'Another question' });
+    await confirm(other);
+    onModel(other);
+    await store.actions.estimate(other, spec(['educ']));
+    store.actions.navigate({ screen: 'estimand', threadId: other, step: 'check' });
+    await store.actions.lock(threadId, a.id, []);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId: other, step: 'check' });
   });
 
   it('an unlock with another run on screen puts the locked run back, so the next lock locks it', async () => {
@@ -1662,6 +1702,28 @@ describe('log first', () => {
     expect(await estimating).toBe('The project was closed before this finished, so nothing was changed.');
     expect(main.copies.get(id)?.project.runs).toEqual([]);
     expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
+  });
+
+  it('an estimate that reopens a model, its project closed before the engine answered, says so and leaves nothing for the project’s next opening (5.11)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, spec(['educ']))).run;
+    const b = (await store.actions.estimate(threadId, spec(['educ', 'exper']))).run;
+    await store.actions.saveProject(false);
+    const { path } = session();
+    // Opened afresh, the app has asked the engine nothing yet.
+    await crash();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const asked = vi.fn(() => promise);
+    engine.intercept((type) => type === 'builtFromFocus', asked);
+    const reopening = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
+    await store.actions.closeProject();
+    resolve(undefined);
+    expect(await reopening).toBe('The project was closed before this finished, so nothing was changed.');
+    await store.actions.openProject(path);
+    onModel(threadId);
+    expect(store.shownRun(threadId)?.id).toBe(b.id);
+    expect(b.id).not.toBe(a.id);
   });
 
   it('an estimate the engine gives no answer, its project closed meanwhile, says it was closed (5.11)', async () => {

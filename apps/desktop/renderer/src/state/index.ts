@@ -217,7 +217,6 @@ export const useReadyRun = (threadId: string) =>
 /** The lock in force, which another on the same run made later is not. */
 export const lockOf = (thread: Thread): Lock | null => domain.lastLock(thread, thread.lockedRunId) ?? null;
 
-/** Keeps the run on screen there, whatever the project's locks and runs become. */
 function pin(threadId: string, runId: string): void {
   set({ shown: { ...state.shown, [threadId]: runId } });
 }
@@ -1262,6 +1261,7 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
+        stillOpen(opened);
         if (lock) await queuedHere(() => land({ project: current().project, entries: [] }), { opened });
         answered(threadId, existing.id);
         return { run: existing, view, warnings, reopened: true };
@@ -1290,7 +1290,6 @@ export const actions = {
             if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
           }
           if (failed.length > 0) {
-            // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
             answered(threadId, run.id);
             const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
             // Its own attempt: a change to the equation leaves it true.
@@ -1378,7 +1377,7 @@ export const actions = {
   setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
 
   /**
-   * Lock and see result, which opens Result unless the user has moved on from the run on Check since (5.6). openCards:
+   * Lock and see result, which opens Result if the user is on Check with that run then (5.6). openCards:
    * the cards still open, which the lock dialog listed; reason: the answer to Why switch (4.3).
    */
   lock: (threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> =>
@@ -1398,7 +1397,7 @@ export const actions = {
   /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
-    if (lockedRunId) show(threadId, lockedRunId);
+    if (lockedRunId) pin(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

@@ -211,3 +211,19 @@ describe('an estimate that answers once the user has left Model', () => {
     expect(store.shownRun(at.threadId)?.id).toBe(made);
   });
 });
+
+test('a run is numbered within its own estimand, as in History', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.newEstimand('Another question', hash);
+  const other = state.written?.threads[1];
+  if (!state.written || !other) throw new Error('not written');
+  await actions.editEstimand(other.id, { ...threadOf(state.written, threadId).estimand, text: 'Another question' });
+  await actions.estimate(threadId, MAIN);
+  const { id } = (await actions.estimate(other.id, EARLIER)).run;
+  const { RunName } = await import('./RunName');
+  const run = state.written.runs.find((r) => r.id === id);
+  if (!run) throw new Error('no run');
+  show(kit, `${other.id}/check`, <RunName project={state.written} run={run} />);
+  expect(document.querySelector('.res-run')?.textContent).toBe('Run 1: educ, exper');
+});

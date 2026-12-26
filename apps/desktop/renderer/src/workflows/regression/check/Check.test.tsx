@@ -1506,10 +1506,12 @@ describe('Check', () => {
     return { threadId, first, answers };
   }
   const named = () => document.querySelector('.check-list .res-run')?.textContent;
-  const routeNow = () => renderHook(() => store.useRoute()).result.current;
+  /** Mounted once: a hook mounted inside waitFor changes the page, which asks waitFor again without end. */
+  const route = () => renderHook(() => store.useRoute()).result;
 
   test('5.6, rule 5: a model estimated while the lock dialog is open leaves it open on the run it names, and that is the run locked', async () => {
     const { threadId, first, answers } = await asked();
+    const at = route();
     const user = userEvent.setup();
     expect(named()).toBe('Run 1: educ, exper, tenure');
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
@@ -1518,6 +1520,7 @@ describe('Check', () => {
     const second = await answers();
     expect(second).not.toBe(first);
     expect(screen.getByRole('alertdialog')).toBe(dialog);
+    expect(dialog.textContent).toContain('Run 1: educ, exper, tenure');
     expect(named()).toBe('Run 1: educ, exper, tenure');
     expect(screen.getByText('Run 2 is ready. Showing Run 1.')).toBeTruthy();
     await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
@@ -1526,8 +1529,54 @@ describe('Check', () => {
     });
     expect(appended.flatMap((e) => (e.type === 'look' ? [e.runId] : []))).toEqual([first]);
     await waitFor(() => {
-      expect(routeNow()).toEqual({ screen: 'estimand', threadId, step: 'result' });
+      expect(at.current).toEqual({ screen: 'estimand', threadId, step: 'result' });
     });
+  });
+
+  test('5.6: the first model, asked for on Model and answered on Check, is just the one shown', async () => {
+    const threadId = await ready();
+    await store.actions.unlock(threadId);
+    open(threadId, 'check');
+    show(threadId);
+    await act(() => store.actions.estimate(threadId, model([focus, 'exper', 'tenure'])));
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    expect(screen.queryByText(/is ready/)).toBeNull();
+  });
+
+  test.each(['card', 'lock dialog'])('5.6, rule 10: an open %s stays open when the new model switches the small-sample rule on, and the readings follow it', async (what) => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    expect(bar()).toContain('0.021 of lw');
+    if (what === 'card') await user.click(row('MLR.5 Homoskedasticity'));
+    else await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const opened = await screen.findByRole(what === 'card' ? 'dialog' : 'alertdialog');
+    n = 100;
+    await answers();
+    expect(screen.queryByRole(what === 'card' ? 'dialog' : 'alertdialog')).toBe(opened);
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    await waitFor(() => {
+      expect(bar()).toContain('0.031 of lw');
+    });
+  });
+
+  test('4.3: a Why switch reason typed for one run is not offered for the next one shown', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    await store.actions.unlock(threadId);
+    const [two, three] = [(await store.actions.estimate(threadId, model(['educ', 'exper']))).run.id, (await store.actions.estimate(threadId, model(['educ']))).run.id];
+    show(threadId);
+    const user = userEvent.setup();
+    const why = async (runId: string) => {
+      act(() => { store.actions.showRun(threadId, runId); });
+      await settled();
+      await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+      return within(await screen.findByRole('alertdialog')).getByRole('textbox', { name: /Why switch/ });
+    };
+    await user.type(await why(two), 'exper belongs');
+    await user.click(screen.getByRole('button', { name: 'Back to the assumptions' }));
+    expect(await why(three)).toHaveProperty('value', '');
+    await user.click(screen.getByRole('button', { name: 'Back to the assumptions' }));
+    expect(await why(two)).toHaveProperty('value', 'exper belongs');
   });
 
   test('5.6: an open card stays open on its run when another model is ready, and Show moves Check to that one', async () => {
@@ -1535,6 +1584,7 @@ describe('Check', () => {
     const user = userEvent.setup();
     await user.click(row('MLR.5 Homoskedasticity'));
     await screen.findByRole('dialog');
+    mde = { value: 0.0999, se: 0.0074, unit: 'level' };
     const second = await answers();
     expect(peekTitle()).toContain('MLR.5');
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
@@ -1543,6 +1593,7 @@ describe('Check', () => {
     expect(screen.queryByText(/is ready/)).toBeNull();
     expect(document.activeElement).toBe(document.querySelector('.check-list'));
     await settled();
+    expect(bar()).toContain('0.100 of lw');
     await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(dialog.textContent).toContain('Run 2: + female');
@@ -1562,7 +1613,8 @@ describe('Check', () => {
     await user.click(await screen.findByRole('button', { name: 'Lock anyway' }));
     if (how === 'left Check') act(() => { open(threadId, 'model'); });
     else await user.click(await screen.findByRole('button', { name: 'Show Run 2' }));
-    const route = routeNow();
+    const at = route();
+    const was = at.current;
     await act(async () => {
       gate.resolve(undefined);
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -1571,7 +1623,7 @@ describe('Check', () => {
       expect(written?.threads[0]?.lockedRunId).toBe(first);
     });
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    expect(routeNow()).toEqual(route);
+    expect(at.current).toEqual(was);
     expect(store.shownRun(threadId)?.id).toBe(second);
   });
 
@@ -1605,6 +1657,20 @@ describe('Check', () => {
     writing = null;
     release(undefined);
     await act(() => estimated);
+  });
+
+  test('when the run gets no answer under the small-sample rule, its readings from before the rule go', async () => {
+    const threadId = await ready();
+    open(threadId, 'check');
+    show(threadId);
+    await settled();
+    expect(bar()).toContain('0.021');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    n = 200;
+    await act(() => store.actions.estimate(threadId, model(['educ'])));
+    await waitFor(() => {
+      expect(bar()).not.toContain('0.021');
+    });
   });
 
   test("5.6: MLR.1 keeps Wooldridge's name, with the quiet subtitle on its row and its card", async () => {

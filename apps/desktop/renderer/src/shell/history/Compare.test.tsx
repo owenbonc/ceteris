@@ -168,6 +168,22 @@ test('Test the difference stays on the runs picked: when one gets no answer it a
   expect(within(builder).getByRole('button', { name: /^Test Run/ }).textContent).toBe('Test Run 3\'s extra terms');
 });
 
+test('Test the difference asks for the second run again when it is the one with no answer (5.10)', async () => {
+  const { actions } = kit.store;
+  const { compare } = await reopened();
+  const [, two, three] = state.written?.runs ?? [];
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Test the difference' }));
+  const error = await failure('stopped');
+  const read = actions.runView;
+  vi.spyOn(actions, 'runView').mockImplementation((id) => (id === two?.id ? Promise.reject(error) : read(id)));
+  await act(() => actions.lock(state.written?.threads[0]?.id ?? '', three?.id ?? '', []));
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 3']); });
+  expect(screen.getByText('Pick two of the runs shown.')).toBeTruthy();
+  expect(screen.getByRole('combobox', { name: 'The first run to test' }).textContent).toBe('Run 1');
+});
+
 test('picking in one place of Test the difference the run in the other swaps them', async () => {
   const { compare } = await reopened();
   compare();

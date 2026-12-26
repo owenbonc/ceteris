@@ -27,7 +27,6 @@ export function LockDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** The name of the run this lock would lock, under the title. */
   run: ReactNode;
   cards: OpenCard[];
   /** The variable of interest's name, which a first look's title names. */
@@ -38,12 +37,12 @@ export function LockDialog({
   label: ModelLabel | null;
   /** The run whose result was shown last in this estimand, and when (as `clock` gives it); null before the first look. */
   seen: { run: string; at: string } | null;
-  /** That run's number, such as "Run 4". */
+  /** The number of the run this lock would lock, such as "Run 4". */
   current: string;
   onLock: (reason?: string) => Promise<boolean>;
 }) {
   const back = useRef<HTMLButtonElement>(null);
-  const [reason, setReason, clearReason] = useDraft(usePlaceKey(), 'why-switch', '');
+  const [reason, setReason, clearReason] = useDraft(usePlaceKey(), `why-switch ${current}`, '');
   const field = useId();
   const n = cards.length;
   const title = n > 0 ? `Lock with ${String(n)} ${n === 1 ? 'assumption' : 'assumptions'} open?` : firstLook ? `Lock this model and see the result on ${focus}?` : 'Lock this model?';

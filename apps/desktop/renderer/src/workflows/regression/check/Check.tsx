@@ -59,7 +59,7 @@ export function Check({ threadId }: { threadId: string }) {
     );
   return (
     <CheckStep
-      key={`${run.id}:${String(thread.smallSample)}`}
+      key={run.id}
       project={session.project}
       log={session.log}
       thread={thread}
@@ -182,6 +182,7 @@ function CheckStep({
       .then(async (next) => {
         if (!live) return;
         setView(next);
+        setViewFailed(null);
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
             const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
@@ -192,6 +193,7 @@ function CheckStep({
       .catch((error: unknown) => {
         // Once the user has left, the next step has nothing to do with this failure.
         if (!live) return;
+        setView(null);
         setViewFailed({ state: 'failed', message: plainMessage(error) });
         actions.fail(error);
       });
@@ -214,8 +216,9 @@ function CheckStep({
     return () => {
       live = false;
     };
-    // A run's spec and snapshots never change; the step remounts for another run or the small-sample rule.
-  }, []);
+    // A run's spec and snapshots never change, and the step remounts for another run. The small-sample rule changes the
+    // readings, which replace the ones here as they come, so an open card or lock dialog stays (5.6).
+  }, [thread.smallSample]);
 
   const verdicts = verdictsOf(tests);
   const ses = view && sesOf(view);
