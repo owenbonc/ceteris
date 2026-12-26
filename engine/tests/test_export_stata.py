@@ -2427,9 +2427,22 @@ def test_dummies_of_dates_as_text_mark_the_dates_however_they_are_written_or_the
     stops(one_run(tmp_path / "times", frame, spec, terms=terms), UNSURE)
 
 
+def no_hausman_tests(f: Fixture) -> None:
+    """The do-file gives every run's numbers but the Hausman tests, which it says aren't here."""
+    script = export_stata(f.project)
+    only_stata_17(script)
+    stata = Stata(f.folder).run(script)
+    assert list(stata.runs) == list(range(1, len(f.project["runs"]) + 1))
+    for number, run in enumerate(f.project["runs"], 1):
+        expected, printed = f.expected[run["id"]], stata.runs[number]
+        same_effects(printed, run, expected["result"], expected.get("effects", [f.coefficient(run["id"])]))
+        assert sum("Stata can't be sure which rows of" in entry.get("says", "") for entry in printed) == 1
+        assert not any("Textbook" in entry.get("says", "") or "test" in entry for entry in printed)
+
+
 @pytest.mark.parametrize("role", ["unit", "clusterBy", "time"])
-def test_dates_as_text_that_rows_are_grouped_by_stop_the_do_file_unless_all_are_written_one_way(tmp_path, role):
-    """A unit, a cluster and the periods of a Hausman test."""
+def test_dates_as_text_that_rows_are_grouped_by_are_all_written_one_way(tmp_path, role):
+    """A unit's or a cluster's stop the do-file otherwise, and the periods of a Hausman test leave out only that."""
     frame = pd.DataFrame({"nr": np.arange(240) // 6, "year": np.arange(240) % 6, "group": np.arange(240) // 12})
     frame["wage"], frame["age"] = np.random.default_rng(3).normal(size=(2, 240))
     column = {"unit": "nr", "clusterBy": "group", "time": "year"}[role]
@@ -2459,7 +2472,12 @@ def test_dates_as_text_that_rows_are_grouped_by_stop_the_do_file_unless_all_are_
     for name, texts in one_way.items():
         check(one_run(tmp_path / name, frame.assign(**{column: texts}), spec, tests=tests))
     for name, texts in two_ways.items():
-        stops(one_run(tmp_path / name, frame.assign(**{column: texts}), spec, tests=tests), UNSURE)
+        f = one_run(tmp_path / name, frame.assign(**{column: texts}), spec, tests=tests)
+        if role == "time":
+            f.run(f.project["threads"][0]["id"], "age", spec | {"clusterBy": "nr"}, tests=tests)
+            no_hausman_tests(f)
+        else:
+            stops(f, UNSURE)
 
 
 def test_a_date_no_calendar_has_makes_its_column_text_as_in_the_app(tmp_path):
@@ -2600,7 +2618,7 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     model = f"lwage {' '.join(EXAMPLE_144)}"
     assert body(script, 3)[:18] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
-        "ceteris_grouped nr year",
+        "ceteris_grouped nr",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "ceteris_sized lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
@@ -3303,12 +3321,15 @@ def test_a_regressor_xtreg_leaves_out_stops_the_file(tmp_path):
             Stata(f.folder).run(spoiled)
 
 
-def test_a_unit_stata_cant_be_sure_of_stops_a_panel_model_and_a_time_column_its_hausman_test(tmp_path):
+def test_a_unit_stata_cant_be_sure_of_stops_a_panel_model_and_a_time_column_leaves_out_its_hausman_tests(tmp_path):
     frame = small_panel(6)
     for name in ("nr", "year"):
         odd = [f"{'+' * (i == 0)}{10**18 + value}" for i, value in enumerate(frame[name])]
         f = hausman_run(tmp_path / name, frame.assign(**{name: odd}), ["x", "z"])
-        stops(f, UNSURE)
+        if name == "nr":
+            stops(f, UNSURE)
+        else:
+            no_hausman_tests(f)
 
 
 def test_a_units_long_numbers_stay_apart_in_every_model_on_the_same_data(tmp_path):

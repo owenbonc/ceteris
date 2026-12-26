@@ -186,12 +186,15 @@ class Stata:
 
     def line(self, line: str, local: dict[str, str]) -> None:
         if line.startswith("capture "):
-            before = self.frame.copy()
+            before, command = self.frame.copy(), line.removeprefix("capture ").removeprefix("noisily ")
             try:
-                self.line(line.removeprefix("capture ").removeprefix("noisily "), local)
+                self.line(command, local)
                 self.rc = 0
             except StataError as error:
-                self.frames[self.current], self.rc = before, error.code
+                self.rc = error.code
+                # A program that stops leaves the data as it had made them by then.
+                if command.split()[0] not in self.programs:
+                    self.frames[self.current] = before
             return
         if line.startswith("quietly "):
             before, self.quiet = self.quiet, True

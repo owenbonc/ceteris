@@ -241,11 +241,11 @@ program ceteris_grouped
                 generate ceteris_shape = ustrregexra(`column', "[0-9]", "0")
                 egen long ceteris_written = group(ceteris_shape)
                 quietly count if (ceteris_written > 1 | ustrregexm(`column', "[0-9][T ].*[+-]")) & `column' != ""
+                drop ceteris_shape ceteris_written
                 if r(N) > 0 {
                     display as error "`column' may hold one date written in two ways, so the do-file stops here."
                     exit 459
                 }
-                drop ceteris_shape ceteris_written
             }
         }
     }
@@ -945,6 +945,15 @@ end
 * same for every unit in a period, or whose unit averages the model already holds.
 program ceteris_hausman
     syntax varlist, cluster(varname) [time(varname)]
+    if "`time'" != "" {
+        capture ceteris_known `time'
+        local unsure = _rc
+        capture ceteris_grouped `time'
+        if `unsure' + _rc > 0 {
+            display "The Hausman tests aren't here: Stata can't be sure which rows of `time' are one period in Ceteris."
+            exit
+        }
+    }
     gettoken outcome regressors : varlist
     generate byte ceteris_sample = e(sample)
     quietly levelsof ceteris_unit if ceteris_sample == 1, local(units)
@@ -1891,8 +1900,7 @@ def _run(
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
     lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
-    times = [test.get("time") for test in run["tests"]]
-    if grouped := [names[x] for x in dict.fromkeys([unit, group, *times]) if x]:
+    if grouped := [names[x] for x in dict.fromkeys([unit, group]) if x]:
         lines.append(f"ceteris_grouped {' '.join(grouped)}")
     above = panel and clustered and group != unit
     if maybe_text:
@@ -2178,7 +2186,6 @@ def _endogeneity(spec: dict[str, Any], names: dict[str, str]) -> list[str]:
 
 def _hausman(model: str, cluster: str, time: str | None) -> list[str]:
     return [
-        *([_known([time])] if time else []),
         f"ceteris_hausman {model}, cluster({cluster}){f' time({time})' if time else ''}",
         "quietly estimates restore ceteris_model",
     ]
