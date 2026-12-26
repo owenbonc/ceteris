@@ -287,7 +287,7 @@ describe('a request’s data', () => {
     story.set('t2', 8, { text: long(501), unit: ` ${long(81)}` });
     const twins = [`${long(80)}a`, `${long(80)}b`];
     const summary = summarise(story.project, SUBJECTS.columns, { codes: [...twins, 'x'].map((value) => ({ column: 'occ', value, share: 5 })) });
-    summary.columns = summary.columns.map((c) => (c.column === 'occ' ? { ...c, name: long(81), labels: [...twins, 'clerk'] } : c)) as never;
+    summary.columns = summary.columns.map((c) => (c.column === 'occ' ? { ...c, name: long(81), labels: [...twins, 'clerk'] } : c));
     const request = askJobs.columns.request.parse(buildAsk(story.project, { subject: SUBJECTS.columns, summary }));
     expect(request.dataset.source).toBe(long(300));
     expect(request.columns.at(-1)).toMatchObject({ name: long(80), description: long(300), labels: [long(80), 'clerk'] });
@@ -385,7 +385,7 @@ describe('a request’s design', () => {
     const story = locked('fe');
     story.apply(renameColumn(story.project, { dataset: hash('a'), column: 'exper', to: 'experience', blockId: 'b1', pipelineHash: hash('d'), now: at(9) }));
     const summary = summarise(story.project, SUBJECTS.badControls);
-    summary.columns = summary.columns.map((c) => (c.column === 'exper' ? { ...c, name: 'experience' } : c)) as never;
+    summary.columns = summary.columns.map((c) => (c.column === 'exper' ? { ...c, name: 'experience' } : c));
     const request = askJobs.badControls.request.parse(buildAsk(story.project, { subject: SUBJECTS.badControls, summary }));
     expect(named(request, request.controls[0])).toEqual({ id: 't1', terms: ['experience', { kind: 'square', of: ['experience'] }] });
   });
@@ -409,13 +409,13 @@ describe('a request’s design', () => {
       { id: 't3', terms: [{ kind: 'dummy', where: [{ of: 'year', is: null }] }] },
     ]);
     const summary = summarise(project, SUBJECTS.badControls);
-    expect(() => buildAsk(project, { subject: { ...SUBJECTS.badControls, controls: [{ key: 'wage', terms: ['wage'] }] } as AskSubject, summary })).toThrow(/wage/);
+    expect(() => buildAsk(project, { subject: { ...SUBJECTS.badControls, controls: [{ key: 'wage', terms: ['wage'] }] }, summary })).toThrow(/wage/);
   });
 
   it('is refused where the project has no such estimand, run or variable', () => {
     const summary = summarise(project, SUBJECTS.omitted);
-    for (const change of [{ threadId: 't9' }, { runId: 'run9' }]) expect(() => buildAsk(project, { subject: { ...SUBJECTS.omitted, ...change } as AskSubject, summary })).toThrow();
-    expect(() => summaryRequest(project, { ...SUBJECTS.terms, draft: { outcome: 'lwage', regressors: ['nothing'], estimator: 'ols', se: { se: 'HC1' } } } as AskSubject)).toThrow(/nothing/);
+    for (const change of [{ threadId: 't9' }, { runId: 'run9' }]) expect(() => buildAsk(project, { subject: { ...SUBJECTS.omitted, ...change }, summary })).toThrow();
+    expect(() => summaryRequest(project, { ...SUBJECTS.terms, draft: { outcome: 'lwage', regressors: ['nothing'], estimator: 'ols', se: { se: 'HC1' } } })).toThrow(/nothing/);
   });
 });
 
@@ -444,6 +444,17 @@ describe('a card’s own words', () => {
     expect(named(request, request.se)).toEqual({ type: 'cluster', by: 'region' });
     const story = new Story().dataset(workers).estimand('t1', 2).run('t1', 'run1', ['educ'], 3);
     expect(ask(story.project, SUBJECTS_OLS).se).toEqual({ type: 'HC1' });
+  });
+
+  it('never name a dummy of a category held by fewer than 10 rows, nor a term built from one (rule 1)', () => {
+    const rare: TermRecipe = { id: 'r7', name: 'educ_west', kind: 'interaction', inputs: ['educ', 'west'], params: {} };
+    const story = locked('ols', { ...workers, terms: [...terms, rare] });
+    const questions = [{ key: 'caused:regions', question: 'Is south, west caused by lwage?' }, { key: 'caused:educ_west', question: 'Is educ_west, or educ_south, caused by lwage?' }];
+    const request = ask(story.project, { job: 'review', threadId: 't1', runId: 'run1', cards: [{ card: 'mlr4-bad', name: 'Bad controls', questions }] });
+    expect(request.cards[0]?.questions.map((q) => q.question)).toEqual([
+      'Is south, a variable built from region caused by lwage?',
+      'Is a variable built from educ and region, or educ_south, caused by lwage?',
+    ]);
   });
 
   it('never name a column by what may be a data value (rule 1)', () => {

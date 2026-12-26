@@ -14,7 +14,6 @@ import {
   type ColumnKind,
   type ColumnRecipe,
   type Dataset,
-  type Estimand,
   type Panel,
   type Project,
   type TermRecipe,
@@ -232,19 +231,24 @@ const sentCodes = (summary: AgentSummary) =>
         ({ column, value }) => [column, cellText(value)],
       ).slice(0, ASK_LIMITS.codes);
 
+/** Whether a term is of a category the request doesn't name. */
+const isNameless = (term: AskTerm): boolean =>
+  typeof term !== 'string' && (term.kind === 'dummy' ? term.where.some(({ of, is }) => is === null || isNameless(of)) : term.of.some(isNameless));
+
 /**
- * The app's words with each variable they name as the request has it. A name that may be data goes by its column's place
- * (rule 1), and so does the name of a term built from it, which holds it.
+ * The app's words with each variable they name as the request has it: a column whose name may be data by its place, and a
+ * built term whose name may hold such a name, or a category the request doesn't name, by its columns (rule 1).
  */
-function worded(frame: Dataset, summary: AgentSummary): (words: string) => string {
+function worded(frame: Dataset, summary: AgentSummary, { term }: Carrier): (words: string) => string {
   const now = new Map(summary.columns.map(({ column, name }) => [columnName(column, frame.clean), name]));
   const names = new Map([...summary.columns.map(({ column, name }): [string, string] => [column, name]), ...now]);
-  for (const recipe of frame.terms)
-    for (const term of termNames(recipe)) {
-      const from = [...new Set(columnsIn(frame, refIn(frame, term)))].map((column) => columnName(column, frame.clean));
-      const changed = from.some((column) => (now.get(column) ?? column) !== column);
-      names.set(term, changed ? `a variable built from ${from.map((column) => now.get(column) ?? 'a column').join(' and ')}` : term);
-    }
+  for (const built of frame.terms.flatMap(termNames)) {
+    const ref = refIn(frame, built);
+    const sent = term(ref);
+    const from = [...new Set(columnsIn(frame, ref))].map((column) => columnName(column, frame.clean));
+    const asIs = sent !== null && !isNameless(sent) && from.every((column) => now.get(column) === column);
+    names.set(built, asIs ? built : `a variable built from ${from.map((column) => now.get(column) ?? 'a column').join(' and ')}`);
+  }
   const any = [...names.keys()].sort((a, b) => b.length - a.length).map((name) => name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${any.join('|')})(?![\\p{L}\\p{N}])`, 'gu');
   return (words) => words.replace(pattern, (name) => names.get(name) ?? name);
@@ -276,7 +280,7 @@ function needed<T>(value: T | null | undefined): T {
   return value;
 }
 
-function estimatorOf({ frame, model: { estimator } }: { frame: Dataset; model: { estimator: Exclude<ModelDraft['estimator'], null> } }, { term, terms }: Carrier) {
+function estimatorOf(estimator: Exclude<ModelDraft['estimator'], null>, frame: Dataset, { term, terms }: Carrier) {
   if (typeof estimator === 'string') return { kind: estimator };
   const instruments = terms(estimator.instruments, ASK_LIMITS.instruments);
   needed(instruments[0]);
@@ -324,11 +328,11 @@ export function buildAsk(project: Project, { subject, summary }: { subject: AskS
   const { model } = designOf(project, subject);
   const equation = terms(model.regressors, ASK_LIMITS.terms);
   // Only a panel leaves its user an estimator to choose (P2.2).
-  const kind = model.estimator ?? (panel ? null : 'ols');
-  if (subject.job === 'terms') return { job: 'terms', ...about, model: { estimator: kind && estimatorOf({ frame, model: { estimator: kind } }, carried), terms: equation } };
-  const design = { ...about, model: { estimator: estimatorOf({ frame, model: { estimator: needed(kind) } }, carried), terms: equation } };
+  const estimator = model.estimator ?? (panel ? null : 'ols');
+  if (subject.job === 'terms') return { job: 'terms', ...about, model: { estimator: estimator && estimatorOf(estimator, frame, carried), terms: equation } };
+  const design = { ...about, model: { estimator: estimatorOf(needed(estimator), frame, carried), terms: equation } };
 
-  const inWords = worded(frame, summary);
+  const inWords = worded(frame, summary, carried);
   const asked = (questions: AskedQuestion[]) => questions.slice(0, ASK_LIMITS.questions).map(({ question }, i) => ({ id: `q${String(i + 1)}`, question: cut(inWords(question), ASK_LIMITS.description) }));
   switch (subject.job) {
     case 'omitted':
