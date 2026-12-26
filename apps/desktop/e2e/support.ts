@@ -116,3 +116,18 @@ export async function openSample({ ceteris, page }: Launched, name: SampleName):
   }, label);
   await expect(page.getByRole('region', { name: `Rows of ${label} as loaded` })).toBeVisible({ timeout: 60_000 });
 }
+
+/** The words of the text a selector finds that wrap inside themselves, a letter or more on one line and the rest on another. */
+export const brokenWords = (page: Page, selector: string) =>
+  page.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(selector)})].flatMap((root) => {
+    const broken = [];
+    for (const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); walk.nextNode(); ) {
+      for (const { 0: word, index } of walk.currentNode.data.matchAll(/\\S+/g)) {
+        const range = document.createRange();
+        range.setStart(walk.currentNode, index);
+        range.setEnd(walk.currentNode, index + word.length);
+        if (new Set([...range.getClientRects()].map((line) => Math.round(line.top))).size > 1) broken.push(word);
+      }
+    }
+    return broken;
+  })`);
