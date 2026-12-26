@@ -1289,14 +1289,14 @@ def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path
     f = Fixture(tmp_path)
     data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
     thread = f.thread(data, {"column": "educ"}, small_sample=True)
-    f.run(thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "HC3"})
+    f.run(thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": "HC3"})
     rng = np.random.default_rng(3)
     x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
     x = np.append(x, 6e4)
     far = pd.DataFrame({"x": x, "level": np.exp(1e-4 * x + np.append(errors, 0))})
     log = {"id": "l", "name": "y", "kind": "log", "inputs": ["level"], "params": {"dropNonPositive": False}}
     data = f.dataset("far.csv", "csv", far.to_csv(index=False).encode())
-    model = {"outcome": "y", "regressors": ["x"], "se": "HC1"}
+    model = {"outcome": "y", "regressors": ["x"], "estimator": {"kind": "ols"}, "se": "HC1"}
     f.run(f.thread(data, {"column": "x"}, small_sample=True), "x", model, terms=[log])
     check(f)
     own, missing = printed(f).split("\nRun ")[1:]
