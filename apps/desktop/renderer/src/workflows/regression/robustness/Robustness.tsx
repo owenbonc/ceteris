@@ -4,7 +4,7 @@
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { sameSpec, sameValue } from '@ceteris/project';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
@@ -41,7 +41,8 @@ type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run }
 type Answer = { view?: RunView | undefined; judged: Judged | null; failed?: true };
 const shown = (answer: Answer | undefined) => answer?.view?.visibility === 'revealed' && !answer.failed;
 type Row = { run: Run; label: string; judged: Judged | null; view: RunView | undefined };
-type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
+/** waiting: for the rows there and those being added, since what stops the engine fails every request beside it (section 8). */
+type Influence = { state: 'waiting' | 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
 /** The rows still being filled in, by locked run, and the work that ends with the last of them. */
 const filling = new Map<string, { rows: Alternative[]; work: Promise<void> }>();
@@ -51,14 +52,40 @@ const refused = new Map<string, Refusal[]>();
 type Refusal = { spec: ModelSpec; reason: string; run?: Run };
 /** The last run from History still being added, by locked run, so a remount waits on it: the store adds them in turn. */
 const picking = new Map<string, Promise<void>>();
-/** Counts the projects closed, so rows still being filled in then go no further. */
+/** Counts the projects closed, so what was asked for before then goes no further. */
 let closes = 0;
+/** The user's Stops, oldest first. What was asked for after n of them is ended by stops[n] (section 8). */
+const stops: EngineError[] = [];
+let lastTurn: Promise<unknown> = Promise.resolve();
 onProjectClosed(() => {
   closes++;
+  lastTurn = Promise.resolve();
   filling.clear();
   refused.clear();
   picking.clear();
 });
+
+/** Asks for what the user asked for after asked Stops, unless a Stop has come since. */
+async function unlessStopped<T>(asked: number, job: () => Promise<T>): Promise<T> {
+  if (stops[asked]) throw stops[asked];
+  try {
+    return await job();
+  } catch (error) {
+    if (error instanceof EngineError && error.failure.kind === 'cancelled') stops[asked] ??= error;
+    throw error;
+  }
+}
+
+/** unlessStopped once every earlier turn is done: the influential points and the rows being added, one at a time (5.8). */
+function inTurn<T>(asked: number, job: () => Promise<T>): Promise<T> {
+  const opened = closes;
+  const turn = lastTurn.then(() => {
+    if (opened !== closes) throw new Error('The project was closed.');
+    return unlessStopped(asked, job);
+  });
+  lastTurn = turn.catch(() => undefined);
+  return turn;
+}
 
 /** Keeps the refusal in place of an earlier one of the same row. */
 function refuse(lockedId: string, refusal: Refusal): void {
@@ -70,7 +97,7 @@ function refuse(lockedId: string, refusal: Refusal): void {
  * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. Asked for
  * more while rows are being filled in (a remount, a card answered), it adds those not among them after them.
  */
-function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
+function fill(threadId: string, lockedId: string, rows: Alternative[], asked: number): Promise<void> {
   const opened = closes;
   const under = filling.get(lockedId);
   if (under) {
@@ -82,8 +109,10 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
     for (let row = left[0]; row; row = left[0]) {
       const { spec, standard } = row;
       try {
-        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
-        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        await inTurn(asked, async () => {
+          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        });
       } catch (error) {
         if (opened === closes) {
           const reason = plainMessage(error);
@@ -106,8 +135,7 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
 function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
   const opened = closes;
   refused.set(lockedId, (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== run.id));
-  const work = actions
-    .promote(threadId, lockedId, run.id)
+  const work = inTurn(stops.length, () => actions.promote(threadId, lockedId, run.id))
     .catch((error: unknown) => {
       if (opened === closes) refuse(lockedId, { spec: run.spec, run, reason: plainMessage(error) });
     })
@@ -121,11 +149,15 @@ function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [pending, setPending] = useState(0);
-  const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
-  const [tries, setTries] = useState(0);
+  const [influence, setInfluence] = useState<Influence>({ state: 'waiting' });
   const [retries, setRetries] = useState(0);
   const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  // The Stops before what the step is asked for now: a Stop ends all of it, until the user asks for something again.
+  const asked = useRef(stops.length);
+  const askAgain = () => {
+    asked.current = stops.length;
+  };
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   // The locked model's own rows: those added under another locked model stay with it (5.8).
   const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
@@ -145,17 +177,16 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
     const ask = async () => {
-      let stopped: EngineError | undefined;
       // One at a time, since a run that stops the engine fails every request that waits (section 8).
       for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
         let view: RunView | undefined;
         let answer: Answer;
         try {
-          if (stopped) throw stopped;
-          view = await actions.runView(run.id);
-          answer = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+          answer = await unlessStopped(asked.current, async () => {
+            view = await actions.runView(run.id);
+            return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+          });
         } catch (error) {
-          if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
           answer = { view, judged: unread(run, plainMessage(error)), failed: true };
         }
         // An answer is kept though a row was added since, so the rows show as they are filled in.
@@ -164,22 +195,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     };
     void ask();
   }, [looked, asks]);
-
-  // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
-  useEffect(() => {
-    let live = true;
-    engine.request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec }).then(
-      (diagnosed) => {
-        if (live) setInfluence({ state: 'found', rows: diagnosed.influential.rows });
-      },
-      (error: unknown) => {
-        if (live) setInfluence({ state: 'failed', message: plainMessage(error) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [locked.id, tries]);
 
   const rowOf = (run: Run, label: string): Row => ({ run, label, judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
   const names = namesOf(project);
@@ -193,14 +208,29 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const { debatable, grouping } = inputs;
   const unmatched = unmatchedGrouping(thread.cards);
 
+  // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
+  const quiet = ready && pending === 0;
+  useEffect(() => {
+    if (!quiet || influence.state !== 'waiting') return;
+    setInfluence({ state: 'finding' });
+    inTurn(asked.current, () => engine.request('diagnose', { key: { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash }, spec: locked.spec })).then(
+      (diagnosed) => {
+        setInfluence({ state: 'found', rows: diagnosed.influential.rows });
+      },
+      (error: unknown) => {
+        setInfluence({ state: 'failed', message: plainMessage(error) });
+      },
+    );
+  }, [quiet, influence.state]);
+
   // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
   // fitted beside another (5.8).
   useEffect(() => {
-    if (!coef || !ready || influence.state === 'finding') return;
+    if (!coef || !ready || influence.state === 'waiting' || influence.state === 'finding') return;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const todo = automaticRows({ ...inputs, influential }, taken);
-    if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
+    if (todo.length > 0) void adding(fill(thread.id, locked.id, todo, asked.current));
   }, [locked.id, coef !== null, ready, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
   const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameSpec(r.spec, refusal.spec)));
@@ -242,6 +272,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
+                  askAgain();
                   void adding(pick(thread.id, locked.id, run));
                 }}
               >
@@ -284,8 +315,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                   <Button
                     variant="quiet"
                     onClick={() => {
-                      setInfluence({ state: 'finding' });
-                      setTries((n) => n + 1);
+                      askAgain();
+                      setInfluence({ state: 'waiting' });
                     }}
                   >
                     Retry
@@ -305,6 +336,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     aria-label="Retry the rows that got no answer"
                     onClick={(event) => {
                       focusPart(event.currentTarget);
+                      askAgain();
                       setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([, { failed }]) => !failed)));
                       setAsks((n) => n + 1);
                     }}
@@ -323,6 +355,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     disabled={pending > 0}
                     onClick={(event) => {
                       focusPart(event.currentTarget);
+                      askAgain();
                       if (run) {
                         void adding(pick(thread.id, locked.id, run));
                         return;
