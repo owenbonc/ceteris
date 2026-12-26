@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { MAIN, fakeBridge, ready, setUp, show, type Kit } from '../../workflows/regression/result/fake.test-util';
+import { MAIN, fakeBridge, ready, setUp, show, state, type Kit } from '../../workflows/regression/result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
@@ -31,4 +31,87 @@ test('Escape closes Test the difference in one press while a tooltip shows, and 
   await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe('Close'); });
   await user.keyboard('{Escape}');
   expect(builder()).toBeNull();
+});
+
+/** Three runs in a project opened again, so the engine has yet to give any of them. */
+async function reopened() {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  for (const regressors of [['educ'], ['educ', 'exper'], MAIN.regressors]) await actions.estimate(threadId, { ...MAIN, regressors });
+  await actions.closeProject();
+  if (!state.written) throw new Error('not written');
+  state.opens = { project: state.written, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  await actions.openProject('/projects/wages.ctrs');
+  state.asked = [];
+  const { Compare } = await import('./Compare');
+  const runIds = state.written.runs.map((r) => r.id);
+  return { compare: () => show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={runIds} onClose={() => undefined} />) };
+}
+const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
+  const { EngineError } = await import('@ceteris/engine-bridge');
+  return new EngineError({ kind, message: 'No answer came.' });
+};
+const columns = () => within(screen.getByRole('table')).getAllByRole('columnheader').map((h) => h.textContent);
+const estimates = () => state.asked.filter((a) => a.type === 'estimate').map((a) => (a.payload.spec as { regressors: string[] }).regressors.length);
+
+test('a run the engine gives no answer for costs its own column alone: its reason is under the table, and Retry brings it back (5.10)', async () => {
+  const { compare } = await reopened();
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (spec.regressors.length === 2) throw error; return false; };
+  const fail = vi.spyOn(kit.store.actions, 'fail');
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 3']); });
+  expect(screen.getByText('Run 2: No answer came.')).toBeTruthy();
+  expect(fail).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+  await user.click(screen.getByRole('combobox', { name: 'The first run to test' }));
+  expect((await screen.findAllByRole('option')).map((o) => o.textContent)).toEqual(['Run 1', 'Run 3']);
+  await user.keyboard('{Escape}{Escape}');
+
+  state.refuses = () => false;
+  await user.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  expect(screen.queryByText(/No answer came/)).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole('table').closest('section'));
+});
+
+test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {
+  const { compare } = await reopened();
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (spec.regressors.length !== 2) throw error; return false; };
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2']); });
+  expect(screen.queryByRole('button', { name: 'Test the difference' })).toBeNull();
+});
+
+test('a run that stops the engine takes no other compared run with it (5.10, section 8)', async () => {
+  const { compare } = await reopened();
+  const { runView } = kit.store.actions;
+  const error = await failure('stopped');
+  const waiting = new Set<(reason: Error) => void>();
+  let asked = 0;
+  vi.spyOn(kit.store.actions, 'runView').mockImplementation((id) => new Promise((resolve, reject) => {
+    const ends = ++asked === 1;
+    waiting.add(reject);
+    setTimeout(() => {
+      if (!waiting.delete(reject)) return;
+      if (!ends) { resolve(runView(id)); return; }
+      for (const end of [reject, ...waiting]) end(error);
+      waiting.clear();
+    }, 0);
+  }));
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2', 'Run 3']); });
+  expect(screen.getByText('Run 1: No answer came.')).toBeTruthy();
+});
+
+test('after the user’s Stop no other compared run is asked for until Retry (5.10, section 8)', async () => {
+  const { compare } = await reopened();
+  const error = await failure('cancelled');
+  state.refuses = (spec) => { if (spec.regressors.length === 2) throw error; return false; };
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1']); });
+  expect(screen.getByText('Run 2 and Run 3: No answer came.')).toBeTruthy();
+  expect(estimates()).toEqual([1, 2]);
 });

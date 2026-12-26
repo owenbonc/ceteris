@@ -2,25 +2,31 @@
 // run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Run, RunView, TestView } from '@ceteris/contracts';
+import { EngineError } from '@ceteris/engine-bridge';
 import { useEffect, useId, useRef, useState } from 'react';
-import { actions, useSession } from '../../state';
+import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, Skeleton } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
+import { focusPart } from '../../ui/focus';
 import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
 import { difference, focusName } from './runs';
 
 export function Compare({ threadId, runIds, onClose }: { threadId: string; runIds: string[]; onClose: () => void }) {
   const session = useSession();
   const [views, setViews] = useState<Map<string, RunView>>(new Map());
+  /** Why each run without a view got no answer. */
+  const [failed, setFailed] = useState<Map<string, string>>(new Map());
+  const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
+  const reasonsId = useId();
   const project = session?.project;
   const thread = project?.threads.find((t) => t.id === threadId);
   const all = project?.runs.filter((r) => r.threadId === threadId) ?? [];
@@ -29,15 +35,28 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
 
   useEffect(() => {
     let live = true;
-    Promise.all(runs.map(async (run) => [run.id, await actions.runView(run.id)] as const)).then((read) => {
-      if (live) setViews(new Map(read));
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
+    const ask = async () => {
+      const [answered, unanswered] = [new Map<string, RunView>(), new Map<string, string>()];
+      let stopped: EngineError | undefined;
+      // One at a time, since a run that stops the engine fails every request that waits (section 8).
+      for (const run of runs) {
+        try {
+          if (stopped) throw stopped;
+          answered.set(run.id, await actions.runView(run.id));
+        } catch (error) {
+          if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
+          unanswered.set(run.id, plainMessage(error));
+        }
+        if (!live) return;
+      }
+      setViews(answered);
+      setFailed(unanswered);
+    };
+    void ask();
     return () => {
       live = false;
     };
-  }, [looks]);
+  }, [looks, asks]);
 
   if (!project || !thread) return null;
   const number = (run: Run) => all.indexOf(run) + 1;
@@ -45,7 +64,14 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     const view = views.get(run.id);
     return view ? [{ run, view }] : [];
   });
-  const ready = shown.length === runs.length;
+  const ready = runs.every((run) => views.has(run.id) || failed.has(run.id));
+  const { reasons } = noSeReasons(
+    reasonsId,
+    runs.flatMap((run) => {
+      const why = failed.get(run.id);
+      return why === undefined ? [] : [{ name: `Run ${String(number(run))}`, ses: [{ unavailable: why }] }];
+    }),
+  );
   const title = (run: Run) => (
     <>
       Run {number(run)}
@@ -72,17 +98,19 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       }
       actions={
         <>
-          {ready && (
+          {ready && shown.length > 1 && (
+            <IconButton
+              icon="sigma"
+              label="Test the difference"
+              aria-haspopup="dialog"
+              aria-expanded={testing}
+              onClick={() => {
+                setTesting(!testing);
+              }}
+            />
+          )}
+          {ready && shown.length > 0 && (
             <>
-              <IconButton
-                icon="sigma"
-                label="Test the difference"
-                aria-haspopup="dialog"
-                aria-expanded={testing}
-                onClick={() => {
-                  setTesting(!testing);
-                }}
-              />
               <IconButton
                 icon="copy"
                 label="Copy table"
@@ -112,9 +140,27 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
           ))}
         </div>
       )}
+      <div aria-live="polite">
+        {ready && reasons && (
+          <div className="cmp-failed">
+            {reasons}
+            <Button
+              variant="quiet"
+              aria-label="Retry the runs that got no answer"
+              onClick={(event) => {
+                focusPart(event.currentTarget);
+                setFailed(new Map());
+                setAsks((n) => n + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+      </div>
       {testing && (
         <Difference
-          runs={runs}
+          runs={shown.map((s) => s.run)}
           views={views}
           number={number}
           onClose={() => {
