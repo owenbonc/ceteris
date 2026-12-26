@@ -12,6 +12,8 @@ const run: Run = {
   spec: { outcome: 'y', regressors: ['d1', 'x'], estimator: { kind: 'ols' }, se: 'HC1' },
   pipelineHash: 'b'.repeat(64),
   recipeHash: 'c'.repeat(64),
+  panel: null,
+  columnRecipes: {},
   tests: [],
 };
 const why = { unavailable: 'The outcome doesn’t vary where d1 is 1.' };

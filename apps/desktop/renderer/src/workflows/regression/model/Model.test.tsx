@@ -271,6 +271,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
             ...(focus === 'female' && { exact: { estimate: 77.77 + at, se: 0.1, ci: [77.5, 78.1] } }),
           })),
         };
+      if ((payload.helper as { term: string }).term === 'lexper') return { kind: 'logs', form: 'level-log', effect: { estimate: 0.0055, se: 0.001, ci: [0.0035, 0.0075] } };
       return {
         kind: 'quadratic',
         form: 'level',
@@ -692,6 +693,28 @@ describe('Model', () => {
       expect(page()).toContain('0.432');
     });
     expect(screen.queryByText(/Why educ’s estimate isn’t in the table yet/)).toBeNull();
+  });
+
+  test('5.1: a run’s readings keep the recipes its columns had when it was asked for, whatever they are named since', async () => {
+    columns = [
+      ...WAGE1,
+      { name: 'lexper', kind: 'log', recipe: { kind: 'log', inputs: ['exper'], params: {} } },
+      { name: 'tensq', kind: 'numeric', recipe: { kind: 'power', inputs: ['tenure'], params: { power: 2 } } },
+    ];
+    const threadId = await ready();
+    const read = async () => {
+      fireEvent.click(await screen.findByRole('button', { name: /^Readings · 3/ }));
+      expect(await screen.findByText(/^1% more exper: change in the outcome/)).toBeTruthy();
+      expect(screen.getByText(/^Turning point of tenure/)).toBeTruthy();
+    };
+    const shown = show(threadId);
+    for (const name of ['lexper', 'tenure', 'tensq']) await add(name);
+    await estimate();
+    await read();
+    for (const name of ['lexper', 'tensq']) await act(() => store.actions.setColumnRecipe(hash, name, null));
+    shown.unmount();
+    show(threadId);
+    await read();
   });
 
   test('a column once typed log of the variable of interest is pinned and never offered to a test, and gets no log reading as a level', async () => {
@@ -1605,6 +1628,15 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(runs()).toHaveLength(1);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await waitFor(() => { expect(runs()?.[1]).toEqual(['fe', 'cluster', 'nr', 'union,exper']); });
+  });
+
+  test('on the panel the line that says what a new estimate changes calls OLS pooled', async () => {
+    show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    await add('exper');
+    await choose('Pooled OLS');
+    expect(await screen.findByText(/Equation changed since Run 1 \(\+ exper; estimator: pooled OLS\)/)).toBeTruthy();
   });
 
   test('a panel declared after a run starts every estimator’s SEs clustered by its unit, pooled OLS’s too (P2-6)', async () => {

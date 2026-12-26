@@ -119,7 +119,7 @@ class Fixture:
         self.project["threads"].append(thread | {"estimand": {"text": text, "focus": focus}})
         return thread["id"]
 
-    def run(self, thread: str, focus: str, spec: dict, *, clean=(), terms=(), tests=(), note=None) -> dict:
+    def run(self, thread: str, focus: str, spec: dict, *, clean=(), terms=(), tests=(), note=None, panel=None) -> dict:
         dataset = next(t for t in self.project["threads"] if t["id"] == thread)
         small_sample = dataset["smallSample"]
         meta = next(d["meta"] for d in self.project["datasets"] if d["meta"]["hash"] == dataset["dataset"])
@@ -140,6 +140,8 @@ class Fixture:
             "spec": spec,
             "pipelineHash": built["pipelineHash"],
             "recipeHash": built["recipeHash"],
+            "panel": panel,
+            "columnRecipes": {c["name"]: c["recipe"] for c in meta["columns"] if "recipe" in c},
             "tests": list(tests),
             **({"note": note} if note else {}),
         }
@@ -1197,6 +1199,60 @@ def test_a_panel_runs_extra_gap_and_a_percentage_too_large_for_a_number_rerun(tm
     assert ["gap" in rerun[run["id"]]["result"] for run in f.project["runs"]] == [True, False, True, False, False, True]
 
 
+def named_again(folder: Path) -> Fixture:
+    """WAGE1's log wage on experience and its square, both renamed in Clean, then experience named as built from its own
+    square, so that no reading can open it: the run keeps the recipes its columns had."""
+    f = Fixture(folder)
+    data = f.sample("wage1")
+    names = {"exper": "years", "expersq": "years2"}
+    clean = [
+        {"id": old, "enabled": True, "kind": "rename", "params": {"from": old, "to": new}} for old, new in names.items()
+    ]
+    spec = {"outcome": "lwage", "regressors": ["years", "years2", "educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    f.run(f.thread(data, {"column": "exper"}, small_sample=False), "years", spec, clean=clean)
+    column = next(c for c in f.project["datasets"][0]["meta"]["columns"] if c["name"] == "exper")
+    column["recipe"] = {"kind": "interaction", "inputs": ["expersq", "educ"], "params": {}}
+    return f
+
+
+def test_a_run_reruns_by_the_recipes_its_columns_had_once_one_is_named_again(tmp_path):
+    f = named_again(tmp_path)
+    check(f)
+    run = f.project["runs"][0]["id"]
+    assert len(f.rerun()[1][run]["effects"]) == 1
+
+
+def titled(folder: Path) -> Fixture:
+    """The same models asked for under no panel, then on one with a period and on one without."""
+    f = Fixture(folder)
+    thread = f.thread(f.sample("wagepan"), {"column": "union"}, small_sample=False)
+    ols = panel_spec("ols", ["union", "married"], "cluster")
+    two_stage = {"kind": "2sls", "endogenous": "union", "instruments": ["educ"]}
+    for panel in (None, {"unit": "nr", "time": "year"}, {"unit": "nr", "time": None}):
+        f.run(thread, "union", ols, panel=panel)
+        f.run(thread, "union", ols | {"estimator": two_stage}, panel=panel)
+    f.run(thread, "union", panel_spec("fe", ["union", "married"], "cluster"), panel={"unit": "nr", "time": "year"})
+    return f
+
+
+TITLES = [
+    "OLS, cluster SEs by nr",
+    "2SLS with instruments for union: educ, cluster SEs by nr",
+    "pooled OLS on the panel nr over year, cluster SEs by nr",
+    "2SLS with instruments for union: educ on the panel nr over year, cluster SEs by nr",
+    "pooled OLS on the panel nr, cluster SEs by nr",
+    "2SLS with instruments for union: educ on the panel nr, cluster SEs by nr",
+    "fixed effects by nr, cluster SEs by nr",
+]
+
+
+def test_a_runs_title_names_its_estimator_and_the_panel_it_was_asked_for_under(tmp_path):
+    f = titled(tmp_path)
+    check(f)
+    titles = re.findall(r"^Run \d: lwage on union, married, (.*)", printed(f), re.M)
+    assert titles == TITLES
+
+
 def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it(tmp_path, wooldridge_data):
     """Beside a square, at 0 and at 1 of a 0/1 variable, at the averages of several terms, and alone (5.7)."""
     f = Fixture(tmp_path)
@@ -1485,7 +1541,7 @@ def test_a_version_mismatch_warns_and_still_runs(tmp_path):
         [sys.executable, "-I", "analysis.py"], cwd=tmp_path, check=True, capture_output=True, text=True
     )
     assert f"Ceteris used pandas 0.0.0 and this is pandas {pd.__version__}" in done.stderr
-    assert "Run 1: lwage on educ, HC1 SEs" in done.stdout
+    assert "Run 1: lwage on educ, OLS, HC1 SEs" in done.stdout
 
 
 def test_a_control_or_format_character_in_project_text_reaches_the_script_as_a_space():

@@ -1,4 +1,4 @@
-// Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
+// Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' own (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
 import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
 
@@ -77,7 +77,7 @@ function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loa
 }
 
 /**
- * loaded: the loaded columns' recipes now, by frame name (columnRecipes); a loaded column reads exactly as the same
+ * loaded: the loaded columns' recipes, by frame name (columnRecipes); a loaded column reads exactly as the same
  * recipe built in Model, and one built in a form the builder doesn't make ("other") gets no helper. gap: the variable of
  * interest as the engine found it to be an extra gap (RunView.gap), read as one and never in percent (5.7).
  */

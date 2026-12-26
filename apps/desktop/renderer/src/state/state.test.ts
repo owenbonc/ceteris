@@ -719,7 +719,7 @@ describe('built variables', () => {
 });
 
 describe('a column’s type', () => {
-  it('is saved on the dataset with no log entry, and the logs helper then reads the column as a log (5.1, 5.5)', async () => {
+  it('is saved on the dataset with no log entry, and read as a log by the next run, never by one asked for before (5.1, 5.5, 5.10)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const entries = session().log.length;
@@ -727,8 +727,10 @@ describe('a column’s type', () => {
     expect(session().project.datasets[0]?.meta.columns[0]).toEqual({ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} } });
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
     expect(session().log).toHaveLength(entries);
-    expect(await store.actions.runHelper(run.id, { kind: 'logs', term: 'exper' })).toMatchObject({ state: 'shown', form: 'log-level' });
-    expect(engine.of('helper')).toMatchObject([{ helper: { kind: 'logs', term: 'exper' }, recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } }]);
+    const next = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    expect(next).toMatchObject({ reopened: false, run: { columnRecipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } } } });
+    for (const { id } of [run, next.run]) await store.actions.runHelper(id, { kind: 'logs', term: 'exper' });
+    expect(engine.of('helper').map((asked) => asked.recipes)).toEqual([{}, next.run.columnRecipes]);
   });
 
   it('names what a column is built from with no log entry and no run touched, and remembers it once cleared (5.1)', async () => {
@@ -770,7 +772,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const threadId = await ready();
     const dataset = session().project.datasets[0]?.meta.hash ?? '';
     await store.actions.setPanel(dataset, { unit: 'exper', time: null });
-    const draft = (): ModelDraft => ({ outcome: 'lwage', regressors: ['educ'], ...startingModel(session().project, session().log, datasetOf(session().project, dataset), store.shownRun(threadId)) });
+    const draft = (): ModelDraft => ({ outcome: 'lwage', regressors: ['educ'], ...startingModel(session().project, datasetOf(session().project, dataset), store.shownRun(threadId)) });
     await expect(store.actions.estimate(threadId, draft())).rejects.toMatchObject({ refusal: { refused: 'no-estimator' }, message: 'Choose an estimator for this model first.' });
     expect(engine.of('estimate')).toEqual([]);
     expect(session().project.runs).toEqual([]);
@@ -819,7 +821,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     await store.actions.setPanel(file, panel);
-    const start = () => startingModel(session().project, session().log, datasetOf(session().project, file), store.shownRun(threadId));
+    const start = () => startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId));
     expect(start().estimator).toBeNull();
     const again = await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: 'ols' });
     expect(again).toMatchObject({ run: { id: run.id }, reopened: true });
@@ -829,6 +831,64 @@ describe('a dataset’s panel (P2.2)', () => {
     const entries = session().log.length;
     await store.actions.estimate(threadId, draftOf(spec(['educ'])));
     expect(session().log).toHaveLength(entries);
+  });
+
+  it('records the panel each model was asked for under, whatever is declared when its answer comes (P2.2)', async () => {
+    const threadId = await ready();
+    const start = () => startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId));
+    /** Asks for OLS on the regressor and declares the panel before the engine answers. */
+    const declaredMeanwhile = async (regressor: string, next: Panel | null) => {
+      const answer = Promise.withResolvers<undefined>();
+      let asked = false;
+      engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise);
+      const estimate = store.actions.estimate(threadId, { ...draftOf(spec([regressor])), estimator: 'ols' });
+      await vi.waitFor(() => { expect(asked).toBe(true); });
+      await store.actions.setPanel(file, next);
+      answer.resolve(undefined);
+      return (await estimate).run.panel;
+    };
+    expect(await declaredMeanwhile('educ', panel)).toBeNull();
+    expect(start().estimator).toBeNull();
+    expect(await declaredMeanwhile('exper', null)).toEqual(panel);
+    expect(session().log.flatMap((e) => (e.type === 'run' ? [e.panel] : []))).toEqual([null, panel]);
+    expect(session().project.runs.map((r) => r.panel)).toEqual([null, panel]);
+  });
+
+  it('records the recipes the columns had when the model was asked for, whatever they are named when its answer comes (5.1)', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise);
+    const estimate = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.setColumnRecipe(file, 'educ', { kind: 'power', inputs: ['exper'], params: { power: 2 } });
+    answer.resolve(undefined);
+    expect((await estimate).run.columnRecipes).toEqual({});
+  });
+
+  it('records the choice when the same model is asked for on the panel while its first answer, asked for before, is still coming (P2.2)', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = 0;
+    engine.intercept((type) => type === 'estimate' && ++asked > 0, () => answer.promise);
+    const model = { ...draftOf(spec(['educ'])), estimator: 'ols' as const };
+    const before = store.actions.estimate(threadId, model);
+    await vi.waitFor(() => { expect(asked).toBe(1); });
+    await store.actions.setPanel(file, panel);
+    const after = store.actions.estimate(threadId, model);
+    await vi.waitFor(() => { expect(asked).toBe(2); });
+    answer.resolve(undefined);
+    expect([(await before).run.panel, (await after).run.panel]).toEqual([null, panel]);
+    expect(session().project.runs.map((r) => r.panel)).toEqual([panel]);
+  });
+
+  it('gives a robustness row the recipes of the locked model it stands beside, whatever the columns are named now (5.8)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.setColumnRecipe(file, 'educ', { kind: 'power', inputs: ['exper'], params: { power: 2 } });
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true);
+    expect(row?.columnRecipes).toEqual({});
   });
 
   it('shows a run chosen again after the panel was declared, though the save fails, and says so (P2.2, 5.11)', async () => {
@@ -1968,6 +2028,20 @@ describe('log first', () => {
     await crashAndRestore();
     expect(session().log.some((e) => e.type === 'run' && e.smallSample)).toBe(false);
     expect(threadOf(session().project, threadId).smallSample).toBe(true);
+  });
+
+  it('a run chosen again on a panel, whose own write failed, restores after a crash as asked for there (P2.2)', async () => {
+    const threadId = await ready();
+    const model = draftOf(spec(['educ']));
+    await store.actions.estimate(threadId, model);
+    const panel = { unit: 'exper', time: null };
+    await store.actions.setPanel(file, panel);
+    main.writesFail(new Error('disk full'));
+    await store.actions.estimate(threadId, model);
+    main.writesFail(null);
+    expect(main.copies.get(session().project.id)?.project.runs[0]?.panel).toBeNull();
+    await crashAndRestore();
+    expect(session().project.runs[0]?.panel).toEqual(panel);
   });
 
   it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {

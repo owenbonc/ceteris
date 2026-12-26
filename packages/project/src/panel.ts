@@ -1,6 +1,5 @@
 // A dataset declared as a panel (P2.2): its columns as named now, and the model a draft on it makes.
-import type { Dataset, Estimator, LogEntry, ModelSpec, Panel, Project, Run, SeType } from '@ceteris/contracts';
-import { panelAt } from './history';
+import type { Dataset, Estimator, ModelSpec, Panel, Project, Run, SeType } from '@ceteris/contracts';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, loadedColumn, specNow } from './variables';
 
@@ -92,9 +91,9 @@ export function setPanel(project: Project, { dataset, panel, now }: { dataset: s
   return { project: updateDataset(project, dataset, (d) => ({ ...d, panel })), entries: [{ type: 'panelChange', at: now, dataset, panel }] };
 }
 
-const ESTIMATORS: Record<Estimator['kind'], string> = { ols: 'pooled OLS', fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
-/** An estimator's name beside a run under the other one: OLS is pooled only as against a panel's estimators (P2.3). */
-export const estimatorName = (kind: Estimator['kind'], other: Estimator['kind']) => (kind === 'ols' && other === '2sls' ? 'OLS' : ESTIMATORS[kind]);
+const ESTIMATORS: Record<Exclude<Estimator['kind'], 'ols'>, string> = { fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
+/** An estimator's name: OLS is pooled only on a panel, the one its run was asked for under or its draft stands on (P2.2). */
+export const estimatorName = (kind: Estimator['kind'], onPanel: boolean) => (kind === 'ols' ? (onPanel ? 'pooled OLS' : 'OLS') : ESTIMATORS[kind]);
 export const unitOf = ({ estimator }: ModelSpec) => ('unit' in estimator ? estimator.unit : null);
 const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : estimator.kind);
 const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
@@ -115,15 +114,10 @@ export function unitChanged(project: Project, dataset: Dataset, run: Run): boole
 }
 
 const byOwnUnit = (spec: ModelSpec) => spec.se === 'cluster' && spec.clusterBy === unitOf(spec);
+const byPanel = ({ spec, panel }: Pick<Run, 'spec' | 'panel'>) => spec.se === 'cluster' && spec.clusterBy === panel?.unit;
 
 /** What a run's clustered SEs group its rows by, as a word: the panel's units, or clusters of another column (P2.2). */
-export function groupedBy(project: Project, run: Run): 'units' | 'clusters' {
-  const { spec } = run;
-  if (spec.se !== 'cluster') return 'clusters';
-  const hash = project.threads.find((t) => t.id === run.threadId)?.dataset;
-  const dataset = project.datasets.find((d) => d.meta.hash === hash);
-  return byOwnUnit(spec) || (dataset?.panel && loadedColumn(project, dataset, run, spec.clusterBy) === dataset.panel.unit) ? 'units' : 'clusters';
-}
+export const groupedBy = (run: Pick<Run, 'spec' | 'panel'>): 'units' | 'clusters' => (byOwnUnit(run.spec) || byPanel(run) ? 'units' : 'clusters');
 
 /** A fixed or random effects model under run's unit, its SEs too where both cluster by their own; another as it is. */
 export function underUnit(spec: ModelSpec, run: ModelSpec): ModelSpec {
@@ -135,19 +129,18 @@ export function underUnit(spec: ModelSpec, run: ModelSpec): ModelSpec {
 
 /**
  * What the estimand's next model starts from beside its equation, run being the one on screen, which it grows from
- * (P2.2). estimator: null on a panel until the user has chosen one there, which an OLS or 2SLS run made before the panel
- * was declared doesn't say. Another estimator chosen later starts from seStart again.
+ * (P2.2). estimator: null on a panel until the user has chosen one there, which an OLS or 2SLS run asked for under none
+ * doesn't say. Another estimator chosen later starts from seStart again.
  */
-export function startingModel(project: Project, log: LogEntry[], dataset: Dataset, run: Run | null): Pick<ModelDraft, 'estimator' | 'se'> {
+export function startingModel(project: Project, dataset: Dataset, run: Run | null): Pick<ModelDraft, 'estimator' | 'se'> {
   const start = seStart(dataset);
   if (!run) return { estimator: dataset.panel ? null : 'ols', se: start };
   const now = specNow(project, dataset, run);
   const pooled = unitOf(now) === null;
   if (!dataset.panel) return pooled ? { estimator: choiceOf(now), se: seChoice(now) } : { estimator: 'ols', se: start };
-  const declared = panelAt(log, dataset.meta.hash, run.id);
-  if (pooled && !declared) return { estimator: null, se: start };
+  if (pooled && !run.panel) return { estimator: null, se: start };
   // SEs clustered by the unit follow the declaration; those clustered by another column stay the user's.
-  const byUnit = pooled ? run.spec.se === 'cluster' && loadedColumn(project, dataset, run, run.spec.clusterBy) === declared?.unit : byOwnUnit(run.spec);
+  const byUnit = pooled ? byPanel(run) : byOwnUnit(run.spec);
   return { estimator: choiceOf(now), se: byUnit ? start : seChoice(now) };
 }
 
@@ -155,8 +148,8 @@ export function startingModel(project: Project, log: LogEntry[], dataset: Datase
  * Whether a pooled model's SEs were clustered by the panel's unit and another is declared now. Its next estimate clusters
  * by the new one, so its data changed as a fixed effects model's did, which unitChanged says (P2.2).
  */
-export function followsUnit(project: Project, log: LogEntry[], dataset: Dataset, run: Run): boolean {
+export function followsUnit(project: Project, dataset: Dataset, run: Run): boolean {
   const now = specNow(project, dataset, run);
-  const start = startingModel(project, log, dataset, run);
+  const start = startingModel(project, dataset, run);
   return unitOf(now) === null && now.se === 'cluster' && start.estimator !== null && !sameValue(start.se, seChoice(now));
 }

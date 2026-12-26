@@ -399,6 +399,9 @@ describe('ResultsTable, several runs', () => {
   test('an OLS run beside a 2SLS one: a row says which is which', () => {
     table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], titles: ['Run 1', 'Run 2'] });
     expect(cells(/^Estimator/)).toEqual(['OLS', '2SLS']);
+    cleanup();
+    table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), estimator: '2sls' }], focus: ['educ', 'educ'], pooled: [true, false], titles: ['Run 1', 'Run 2'] });
+    expect(cells(/^Estimator/)).toEqual(['Pooled OLS', '2SLS']);
   });
 
   test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {

@@ -50,18 +50,18 @@ export class Story {
   }
   run(threadId: string, runId: string, regressors: string[], minute: number, n = 526, se: Exclude<ModelSpec['se'], 'cluster'> = 'HC1'): this {
     const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se };
-    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] };
     return this.apply(recordRun(this.project, { run, clean: [], terms: [], n, now: at(minute) }));
   }
   /** A run the app makes for a standard robustness row of the locked model, as the store's estimateAlternative does. */
   standardRun(threadId: string, runId: string, regressors: string[], minute: number, se: Exclude<ModelSpec['se'], 'cluster'>, excludeRows?: number[]): this {
     const parentId = this.project.threads.find((t) => t.id === threadId)?.lockedRunId ?? undefined;
     const spec: ModelSpec = { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se, ...(excludeRows && { excludeRows }) };
-    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [], ...(parentId && { parentId }) };
+    const run: Run = { id: runId, threadId, createdAt: at(minute), spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [], ...(parentId && { parentId }) };
     return this.apply(addRun(this.project, { run, clean: [], terms: [], now: at(minute), standard: true }));
   }
   claim(runId: string, minute: number, n = 526): this {
-    return this.apply(claimRun(this.project, { runId, n, now: at(minute) }));
+    return this.apply(claimRun(this.project, { runId, n, panel: null, now: at(minute) }));
   }
   /** Lock and see result, as the store does it: the lock entry, then the bridge's look for a run not yet looked at. */
   lock(threadId: string, runId: string, minute: number): this {

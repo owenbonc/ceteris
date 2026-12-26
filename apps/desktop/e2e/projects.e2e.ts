@@ -36,7 +36,7 @@ function story() {
     now: at(1),
   });
   const created = newEstimand(added.project, { threadId: 't1', text: 'Does schooling raise wages?', dataset: hash, now: at(2) });
-  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 4, now: at(3) });
   return { project: recorded.project, entries: [...added.entries, ...created.entries, ...recorded.entries] };
 }

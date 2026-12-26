@@ -51,7 +51,7 @@ describe('the rows the app fills in (5.8)', () => {
       params: { base: ['west'], dummies: [{ id: 'd1', name: 'north', values: ['north'] }, { id: 'd2', name: 'south', values: ['south'] }] },
     };
     const renamed: TermRecipe = { ...dummies, params: { base: ['west'], dummies: [{ id: 'd1', name: 'n', values: ['north'] }, { id: 'd2', name: 's', values: ['south'] }] } };
-    const locked: Run = { id: 'A', threadId: 't1', createdAt: '', spec: { ...main, regressors: ['educ', 'north', 'south'] }, pipelineHash: 'p', recipeHash: 'r', tests: [] };
+    const locked: Run = { id: 'A', threadId: 't1', createdAt: '', spec: { ...main, regressors: ['educ', 'north', 'south'] }, pipelineHash: 'p', recipeHash: 'r', panel: null, columnRecipes: {}, tests: [] };
     const read = rowInputs(
       { pipelines: { p: [] }, recipes: { r: [dummies] } } as unknown as Project,
       { cards: [{ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ term: 'r1' }] } }] } as unknown as Thread,

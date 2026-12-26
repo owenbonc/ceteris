@@ -3,7 +3,7 @@
 // cards, sample changes, columns released and every model estimated. Nothing prints twice: the reported model's table
 // and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
 // looked at shows none of its hidden numbers (rule 5).
-import type { Dataset, LogEntry, ModelSpec, Thread } from '@ceteris/contracts';
+import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, frameOf, groupedBy, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
@@ -14,7 +14,7 @@ import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel, unmatchedGrouping } from '../../workflows/regression/check';
 import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
-import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorLabel, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -96,12 +96,6 @@ function Question({ data, estimand }: { data: ReportData; estimand: EstimandData
   );
 }
 
-/** An estimator's name in this estimand's report: OLS is pooled only where a panel's estimators are open to it (P2.3). */
-function estimatorIn(data: ReportData, { thread, runs }: EstimandData): (spec: ModelSpec) => string {
-  const panel = data.project.datasets.some((d) => d.meta.hash === thread.dataset && d.panel) || runs.some((r) => unitOf(r.run.spec) !== null);
-  return ({ estimator: { kind } }) => estimatorLabel(kind, panel ? kind : '2sls');
-}
-
 function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData }) {
   const { thread, runs } = estimand;
   const label = modelLabel(data.log, thread.id);
@@ -123,7 +117,7 @@ function Reported({ data, estimand }: { data: ReportData; estimand: EstimandData
         </b>{' '}
         <InfoLink entry="label" />
       </p>
-      <p className="small">{[equationLine(locked.run.spec), estimatorIn(data, estimand)(locked.run.spec), runSe(locked)].join(' · ')}</p>
+      <p className="small">{[equationLine(locked.run.spec), estimatorOf(locked.run), runSe(locked)].join(' · ')}</p>
       <p className="small">
         Locked at {dateAndTime(lockEntry.at)}.
         {label.kind === 'chosen-after' &&
@@ -162,7 +156,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} groups={[groupedBy(data.project, locked.run)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} groups={[groupedBy(locked.run)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
       {reads.some(({ where }) => where !== '') && (
         <div className="rep-table">
@@ -177,7 +171,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
       {locked.tests.length > 0 && (
         <>
           <h4>Tests on this model</h4>
-          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} groups={groupedBy(data.project, locked.run)} precision={precision} />
+          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} groups={groupedBy(locked.run)} precision={precision} />
         </>
       )}
     </section>
@@ -455,8 +449,7 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
-  const estimatorOf = estimatorIn(data, estimand);
-  const named = runs.some((r) => estimatorOf(r.run.spec) !== 'OLS');
+  const named = runs.some((r) => estimatorOf(r.run) !== 'OLS');
   const names = namesOf(data.project);
   return (
     <section className="rep-sec rep-models" data-copy>
@@ -484,7 +477,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                 <Sentence text={runName(data.project, row.run)} names={names} />
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
-              {named && <Td>{estimatorOf(row.run.spec)}</Td>}
+              {named && <Td>{estimatorOf(row.run)}</Td>}
               <Td>{runSe(row)}</Td>
               <Td className="rep-names">
                 <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
@@ -513,8 +506,8 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               </h4>
               {row.view && <CopyTableButton />}
             </div>
-            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} groups={[groupedBy(data.project, row.run)]} precision={precision} />}
-            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} groups={groupedBy(data.project, row.run)} precision={precision} />}
+            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} groups={[groupedBy(row.run)]} precision={precision} />}
+            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} groups={groupedBy(row.run)} precision={precision} />}
             {row.failed !== undefined && (
               <p className="small muted">
                 {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}

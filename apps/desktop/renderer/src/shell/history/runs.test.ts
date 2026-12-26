@@ -9,6 +9,8 @@ const run = (id: string, regressors: string[], extra: Partial<ModelSpec> = {}): 
   spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...extra } as ModelSpec,
   pipelineHash: 'b'.repeat(64),
   recipeHash: 'c'.repeat(64),
+  panel: null,
+  columnRecipes: {},
   tests: [],
 });
 
@@ -39,7 +41,13 @@ describe('Test the difference (5.5)', () => {
     const terms = ['educ', 'exper'];
     const under = (kind: 'fe' | 're', unit = 'nr') => run(kind, terms, { estimator: { kind, unit }, se: 'cluster', clusterBy: unit });
     expect(difference(run('a', terms), under('fe'))).toEqual({
+      why: 'The runs use different estimators (OLS and fixed effects), so no F test compares them.',
+    });
+    expect(difference({ ...run('a', terms), panel: { unit: 'nr', time: null } }, under('fe'))).toEqual({
       why: 'The runs use different estimators (pooled OLS and fixed effects), so no F test compares them.',
+    });
+    expect(difference(under('fe'), { ...run('b', terms), panel: { unit: 'nr', time: null } })).toEqual({
+      why: 'The runs use different estimators (fixed effects and pooled OLS), so no F test compares them.',
     });
     expect(difference(under('re'), under('fe'))).toEqual({
       why: 'The runs use different estimators (random effects and fixed effects), so no F test compares them.',

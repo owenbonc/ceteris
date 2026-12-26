@@ -52,6 +52,8 @@ export type ResultsTableProps = {
   units?: (string | null)[];
   /** What each run's clustered SEs group its rows by, which the warning that they are few names (P2.2). */
   groups: RowGroups[];
+  /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
+  pooled?: boolean[];
   /** Column headings for several runs, such as "Run 2" with its looked-at mark. */
   titles?: ReactNode[];
   /** One run: the classical SEs for comparison. */
@@ -403,7 +405,7 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
   );
 }
 
-function Compared({ runs, focus, groups, titles, precision }: ResultsTableProps) {
+function Compared({ runs, focus, groups, pooled = [], titles, precision }: ResultsTableProps) {
   const few = [...new Set(groups.filter((_, i) => runs[i] && fewClusters(runs[i]) !== null))];
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focuses = [...new Set(focus.filter((name) => name !== null))];
@@ -461,7 +463,7 @@ function Compared({ runs, focus, groups, titles, precision }: ResultsTableProps)
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run) => estimatorLabel(run.estimator, runs.some((r) => r.panel) ? run.estimator : '2sls'))}
+            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
             {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
