@@ -2914,7 +2914,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   });
 
   test('Use an instrument opens on the model Check shows, though another was asked for on Model before and is ready (5.6)', async () => {
-    columns = [...['lwage', 'educ', 'exper', 'tenure', 'nr'].map((name) => ({ name, kind: 'numeric' }))];
+    columns = ['lwage', 'educ', 'exper', 'tenure', 'nr'].map((name) => ({ name, kind: 'numeric' }));
     const threadId = await ready();
     await store.actions.setPanel(hash, { unit: 'nr', time: null });
     const pooled = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' } as ModelSpec;
