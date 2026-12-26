@@ -243,6 +243,15 @@ def identified_by_few(folder: Path) -> Fixture:
     sides |= {"early": (0, 35), "late": (25, 57)}
     for name, (start, stop) in sides.items():
         frame[name] = ((firm >= start) & (firm < stop)) * 1
+    # Three groups a base of three firms is left out of, whose weights below cancel only as they are written.
+    for name, start, stop in (("north", 0, 18), ("south", 18, 38), ("east", 38, 57)):
+        frame[name] = ((firm >= start) & (firm < stop)) * 1
+    # No model uses these rows, which would give each firm another cluster and each dummy a change, or a third value.
+    unused = frame[frame.index % 6 == 0].assign(y=np.nan, region=lambda d: 100 + d.firm, town="none")
+    dummies = [name for name in frame if set(frame[name].unique()) == {0, 1}]
+    unused[dummies] = 1 - unused[dummies]
+    odd = frame[:1].assign(y=np.nan, **dict.fromkeys(dummies, 2))
+    frame = pd.concat([frame, unused, odd])
     f = Fixture(folder)
     data = f.dataset("few.csv", "csv", frame.to_csv(index=False).encode())
     product = {"id": "p", "name": "nine_even", "kind": "interaction", "inputs": ["nine", "even"], "params": {}}
@@ -263,6 +272,9 @@ def identified_by_few(folder: Path) -> Fixture:
     ]
     apart.append({"combination": [{"term": "w10", "weight": 1}], "value": 0})
     tests.append({"kind": "restrictions", "restrictions": apart})
+    # One term three times, with weights that come to nothing.
+    thrice = [{"term": "nine", "weight": weight} for weight in (0.1, 0.2, -0.3)]
+    tests.append({"kind": "linear", "combination": [*thrice, {"term": "w10", "weight": 1}], "value": 0})
     still = [joint("first"), joint("second"), joint("first", "second"), joint("third", "nine")]
     for estimator in ("ols", "fe", "re", "2sls"):
         panel = estimator in {"fe", "re"}
@@ -284,6 +296,8 @@ def identified_by_few(folder: Path) -> Fixture:
             f.run(thread, "s", crossed, terms=[product], tests=asked)
             if estimator == "fe":
                 continue
+            cancel = [linear(north=0.1, south=0.2, east=-0.3), linear(north=0.1, south=0.2, east=0.3)]
+            f.run(thread, "s", own | {"regressors": ["s", "north", "south", "east"]}, tests=cancel)
             split = ["left_part", "right_part", "left", "right"]
             f.run(thread, "s", own | {"regressors": ["s", *split]}, tests=[joint(*split), joint(*split, "s")])
             f.run(thread, "s", own | {"regressors": ["s", "early", "late"]}, tests=[joint("early", "late")])

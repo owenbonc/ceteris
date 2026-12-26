@@ -265,7 +265,6 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
             if lines[i - 1].endswith("///"):
                 command, indent = lines[i - 1].removesuffix("///") + command, ""
             checks: list[Check] = []
-            # The HC3 table is the last one.
             column = "hc3" if hc3 and not tables else None
             if _TABLE.match(command):
                 checks = tables.pop(0)
@@ -288,7 +287,7 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
                 if got := [part for part in shown if part]:
                     wanted = _next(others, "display")
                     checks = [(label, own, want) for (label, _, want), own in zip(wanted, got, strict=True)]
-            elif command.startswith("ceteris_few_identify "):
+            elif command.startswith("if r(drop) != 1 ceteris_few_identify "):
                 checks = _next(others, "ceteris_few_identify")
             elif command.startswith("ceteris_effect"):
                 reading = _effect(effects, lines[i - 1].strip())

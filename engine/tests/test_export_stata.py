@@ -6,6 +6,7 @@ import re
 import zipfile
 from datetime import date
 from io import BytesIO
+from itertools import pairwise
 from pathlib import Path
 
 import numpy as np
@@ -1439,7 +1440,6 @@ def test_an_excel_column_read_as_numbers_loads_as_text_whatever_type_it_was_give
     f.run(f.thread(data, {"column": "paid"}, small_sample=False), "paid", AGE | {"regressors": ["paid"]}, clean=clean)
     assert "ceteris_paid" not in check(f)[0]
     path = next(tmp_path.rglob("e.xlsx"))
-    # special replaces a number's cell.
     rows[3][2] = 1
     path.write_bytes(special({"C4": ("e", "#N/A")}, xlsx(rows)))
     stops(f, UNSURE)
@@ -1485,7 +1485,7 @@ def test_a_csv_with_a_title_or_two_rows_of_names_loads_from_its_first_data_row(
 def test_names_on_two_rows_after_a_byte_order_mark_load(tmp_path):
     f = Fixture(tmp_path)
     rows = synthetic()[["wage", "age"]].to_csv(index=False, header=False)
-    data = f.dataset("t.csv", "csv", ("\ufeffwage,\n,age\n" + rows).encode(), first_row=3)
+    data = f.dataset("t.csv", "csv", ('\ufeff"wage",\n,"age"\n' + rows).encode(), first_row=3)
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
     check(f)
 
@@ -1613,10 +1613,12 @@ def beyond_percent(folder: Path, *, small: bool = False) -> Fixture:
     # A rate that moves log pay by hundreds of log points, up or down, or is only known to that.
     frame["up"] = np.log(frame.pay) / 800 + rng.normal(size=400) / 1e4
     frame["down"] = -frame.up
+    # Only the end of its interval is too large for a percentage, and one whose percentage is all but its log points.
+    frame["edge"], frame["tiny"] = frame.up * 1.1368, frame.rate * 1e18
     log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
     f = Fixture(folder)
     data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
-    for name in ("rate", "up", "down"):
+    for name in ("rate", "up", "down", "edge", "tiny"):
         spec = {"outcome": "lpay", "regressors": [name], "estimator": {"kind": "ols"}, "se": "HC1"}
         f.run(f.thread(data, {"column": name}, small_sample=small), name, spec, terms=[log])
     return f
@@ -1631,6 +1633,8 @@ def test_a_product_that_isnt_an_extra_gap_keeps_its_percentage(tmp_path):
     )
     frame["c"], frame["unit"] = rng.integers(0, 3, 300), np.arange(300) // 6
     frame["f"] = frame.unit % 2
+    # No model uses this row, with a value that is neither 0 nor 1.
+    frame = pd.concat([frame, frame[:1].assign(pay=np.nan, a=2, b=2)])
     log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
     made = [
         {"id": name, "name": name, "kind": "interaction", "inputs": list(name), "params": {}}
@@ -2829,6 +2833,16 @@ def test_a_test_stata_drops_a_restriction_from_is_said_to_be_none_of_ceteris(tmp
     assert after and all("Stata dropped a restriction" in said for said in after)
     assert len(after) == {"first stage": 2, "endogeneity": 3, "hausman": 1}[which]
     assert not any("hausman" in e or "Textbook" in e.get("says", "") or len(e.get("display", [])) == 3 for e in printed)
+
+
+def test_no_warning_follows_a_test_stata_drops_a_restriction_from(tmp_path):
+    f = identified_by_few(tmp_path)
+    stata = Stata(f.folder)
+    stata.drops = True
+    script = export_stata(f.project)
+    printed = [entry for run in stata.run(script).runs.values() for entry in run]
+    after = [then.get("says", "") for e, then in pairwise(printed) if "dropped" in e.get("error", "")]
+    assert after and not any("reject too often" in said for said in after)
 
 
 @pytest.mark.parametrize("own", [1e-30, 1e30])

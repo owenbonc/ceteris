@@ -1013,7 +1013,7 @@ def show(name, focus, unit, record, level=None):
             print(f"hausman, textbook: {said}")
         few = test.get("identifyingUnits")
         if few is not None and few < 10:
-            # Never 1: no test is given on what one cluster alone identifies.
+            # At least 2, since what one cluster alone identifies has no test.
             tested = "this term" if len(test["terms"]) == 1 else "these terms"
             print(f"Only {few} clusters identify {tested}, so this clustered test tends to reject too often.")
 ''')

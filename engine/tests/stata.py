@@ -210,7 +210,7 @@ class Stata:
             local[found[1]] = self.extended(self.expand(found[2], local))
             return
         line = self.expand(line, local)
-        if conditional := re.match(r"if (.*?) (display .*)", line):
+        if conditional := re.match(r"if (.*?) ((?:display|ceteris_few_identify) .*)", line):
             if self.truth(conditional[1]):
                 self.line(conditional[2], local)
             return

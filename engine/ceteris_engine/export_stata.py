@@ -9,6 +9,7 @@ inside comments, so any other way in could run as code.
 import math
 import re
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from itertools import groupby
 from string import Template
 from typing import Any
@@ -522,14 +523,11 @@ program ceteris_rests
     }
 end
 
-* A clustered test tends to reject too often when under 10 clusters identify the 0/1 terms it weighs. This comes right
-* after a test, whose sums ceteris_rests read last. tested is what to call its terms and by the clusters' column. unit
-* is the units' column under fixed effects, which leave a term only what changes within a unit.
+* Warns when under 10 clusters identify the 0/1 terms of the test above it, whose sums ceteris_rests read last: such a
+* test tends to reject too often. Its arguments are what to call the terms, the clusters' column and, under fixed
+* effects, which leave a term only what changes within a unit, the units' column.
 program ceteris_few_identify
     args tested by unit
-    if r(drop) == 1 {
-        exit
-    }
     local so "so this clustered test tends to reject too often."
     local names : rownames ceteris_ways
     local sums = rowsof(ceteris_tested)
@@ -592,21 +590,21 @@ program ceteris_few_identify
         }
         drop ceteris_base
     }
-    * Never 1: no test is given on what one cluster alone identifies.
+    * At least 2, since what one cluster alone identifies has no test.
     if ceteris_identify < 10 {
         display "Only " ceteris_identify " clusters identify `tested', `so'"
     }
 end
 
-* Makes ceteris_identify the clusters that identify this 0/1 column, when they are fewer: those on its scarcer side, or
-* given the units', those with a unit it changes in.
+* Lowers ceteris_identify to the number of clusters that identify this 0/1 column, when that is smaller. They are the
+* clusters on its scarcer side or, given the units' column, those with a unit it changes in.
 program ceteris_identified
     args column by unit
     quietly generate double ceteris_value = `column' if e(sample)
     if "`unit'" != "" {
         quietly egen double ceteris_low = min(ceteris_value), by(`unit')
         quietly egen double ceteris_high = max(ceteris_value), by(`unit')
-        quietly replace ceteris_value = cond(ceteris_low < ceteris_high, 1, .)
+        quietly replace ceteris_value = cond(ceteris_low < ceteris_high, 1, .) if e(sample)
         drop ceteris_low ceteris_high
     }
     forvalues side = 0/1 {
@@ -708,8 +706,9 @@ program ceteris_detectable
     }
 end
 
-* Whether the product of these two columns is an extra gap, which has no percentage: ceteris_is_gap is 1 when each is 0
-* or 1 and in the model. Fixed effects hold one that never changes within a unit, and unheld names those to look at.
+* Makes ceteris_is_gap 1 when the product of these two columns is an extra gap, which has no percentage: when each is 0
+* or 1 and the model holds it. unheld names those that aren't regressors. Fixed effects hold one of them when it never
+* changes within a unit.
 program ceteris_extra
     syntax varlist [, unheld(varlist)]
     scalar ceteris_is_gap = 1
@@ -1281,9 +1280,9 @@ def _path(meta: dict[str, Any]) -> str:
 
 
 def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
-    """What the runs show of how the file's columns loaded, by their loaded names, whatever type each was given since:
-    those a step marks text missing in or reads as numbers, which may have loaded as text, since a number type is also
-    offered for what Clean leaves as numbers; and those used as numbers, which only a column of numbers can be."""
+    """Columns by their loaded names, whatever type each was given since: those that may have loaded as text, since a
+    step marks text missing in them or reads them as numbers, and those that loaded as numbers, since a run uses them
+    so."""
     hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
     marked, numbers = set(), set()
     for run in project["runs"]:
@@ -1318,7 +1317,7 @@ def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
     match data.format:
         case "xlsx" | "xls":
             kinds = {data.names[x]: kind for x, kind in data.kinds.items()}
-            first = f"A{meta['reading']['firstRow']}"
+            first = f"A{_number(meta['reading']['firstRow'])}"
             return lines + _load_excel(data.frame, first, _shape(meta), kinds, {data.names[x] for x in numbers})
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
@@ -1383,7 +1382,7 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
 
 def _below_titles(meta: dict[str, Any], options: str) -> list[str]:
     """Loads a CSV file whose data don't start on its second row. Stata's manual doesn't say whether it counts blank
-    lines, so the rows are counted from the end."""
+    lines, so those above the data are passed by counting its rows from the end."""
     count, rows = len(meta["columns"]), _number(meta["rows"])
     written = {change["column"]: change["was"] for change in meta["reading"]["renamed"]}
     found = [written.get(column["name"], column["name"]).replace('"', "").strip() for column in meta["columns"]]
@@ -1418,7 +1417,6 @@ def _below_titles(meta: dict[str, Any], options: str) -> list[str]:
 
 
 def _checked_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
-    """What follows once a CSV file's data rows alone are loaded."""
     return [
         _shape(meta),
         "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
@@ -1433,7 +1431,7 @@ def _checked_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
 
 
 def _load_excel(frame: str, first: str, shape: str, kinds: dict[str, str], used: set[str]) -> list[str]:
-    """first: the data's first cell; used: the columns some run uses as numbers."""
+    """used: the columns some run uses as numbers."""
     names = list(kinds)
     numbers = [name for name in names if kinds[name] in _NUMBER_KINDS]
     others = [name for name in names if name not in numbers]
@@ -2018,10 +2016,10 @@ def _effect(
         at_averages += exact
     if not by:
         return lines, at_averages, detectable
-    lines.append(f"quietly levelsof {names[by]} if e(sample), local(ceteris_values)")
+    lines += [f"quietly count if e(sample) & !inlist({names[by]}, 0, 1)", "scalar ceteris_others = r(N)"]
     (product,) = weights
     reading = [
-        'if "`ceteris_values\'" == "0 1" {',
+        "if ceteris_others == 0 {",
         f'    display "At {names[by]} = 0:"',
         *(f"    {line}" for line in [weighed((product, "0")), *exact]),
         f'    display "At {names[by]} = 1:"',
@@ -2238,7 +2236,8 @@ def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str
         if kind in _PANEL_ESTIMATORS:
             by = "ceteris_unit" if spec["clusterBy"] == unit else "ceteris_cluster"
         few = f'ceteris_few_identify "{tested}" {by}{" ceteris_unit" if kind == "fe" else ""}'
-        return _if_enough_clusters([*lines, few], sums, spec)
+        # After lincom, which leaves no r(drop), it is missing and so isn't 1.
+        return _if_enough_clusters([*lines, f"if r(drop) != 1 {few}"], sums, spec)
 
     if test["kind"] == "linear":
         note, *lines = _linear(test, names)
@@ -2265,7 +2264,14 @@ def _coefficient(term: str, names: dict[str, str]) -> str:
 
 
 def _pairs(combination: list[dict[str, Any]], names: dict[str, str]) -> list[tuple[str, float]]:
-    return [(_coefficient(part["term"], names), part["weight"]) for part in combination]
+    weights: dict[str, list[float]] = {}
+    for part in combination:
+        weights.setdefault(_coefficient(part["term"], names), []).append(part["weight"])
+    # A term given twice counts once, with its weights summed as they are written: in Stata 0.1 + 0.2 - 0.3 isn't 0.
+    return [
+        (term, own[0] if len(own) == 1 else float(sum(Fraction(_number(weight)) for weight in own)))
+        for term, own in weights.items()
+    ]
 
 
 def _sum(combination: list[dict[str, Any]], names: dict[str, str]) -> str:
