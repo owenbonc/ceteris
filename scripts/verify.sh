@@ -64,19 +64,24 @@ scan_secrets() {
   return 1
 }
 
-# The exact-arithmetic tests of test_fit.py, the other regression tests and the rest take about as long as each other, so the three run side by side here and as a job each in CI.
+# Four parts that take about as long as each other run side by side here and as a job each in CI: the exact-arithmetic tests
+# of test_fit.py, the slowest other regression tests, the rest of those, and every test outside tests/regression.
 engine_checks() (
   cd engine && uv sync --frozen || exit 1
   # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the parts starve each other.
   export OPENBLAS_NUM_THREADS=1
   pids=''
+  regression=tests/regression
+  fit=$regression/test_fit.py
+  wald="$regression/test_wald.py $regression/test_units.py $regression/test_influence.py"
   # A script's background command ignores Ctrl-C, so these parts would run on to their end.
   trap 'kill $pids; exit 130' INT
   for part in "$@"; do
     case "$part" in
-      engine) set -- --ignore=tests/regression ;;
-      engine:regression) set -- tests/regression --ignore=tests/regression/test_fit.py ;;
-      engine:fit) set -- tests/regression/test_fit.py ;;
+      engine) set -- --ignore=$regression ;;
+      engine:regression) set -- $regression $(printf -- '--ignore=%s ' $fit $wald) ;;
+      engine:wald) set -- $wald ;;
+      engine:fit) set -- $fit ;;
     esac
     uv run --frozen pytest -q "$@" >"$tmp/$part" 2>&1 &
     pids="$pids $!"
@@ -92,13 +97,13 @@ engine_checks() (
 export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 ))}"
 
 # In order: the build fetches Pyodide, which the bridge's tests load, and makes the app the end-to-end suite packages.
-all='typecheck lint engine engine:regression engine:fit build test e2e secrets'
-engine=$(printf '%s\n' ${*:-$all} | grep -xE 'engine(:regression|:fit)?')
+all='typecheck lint engine engine:regression engine:wald engine:fit build test e2e secrets'
+engine=$(printf '%s\n' ${*:-$all} | grep -xE 'engine(:regression|:wald|:fit)?')
 for part in ${*:-$all}; do
   case "$part" in
     typecheck | lint | build | test) step "$part" pnpm "$part" ;;
     # Every engine part asked for runs beside the first.
-    engine | engine:regression | engine:fit)
+    engine | engine:regression | engine:wald | engine:fit)
       [ -n "$engine" ] && step "$part" engine_checks $engine
       engine=''
       ;;
