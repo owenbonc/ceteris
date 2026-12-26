@@ -35,6 +35,7 @@ export {
   estimatorName,
   draftOf,
   followsUnit,
+  groupedBy,
   panelNow,
   panelOf,
   seStart,

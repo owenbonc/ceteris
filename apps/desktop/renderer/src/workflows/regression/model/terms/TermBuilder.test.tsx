@@ -389,7 +389,7 @@ describe('the term builder offers what exists (5.5)', () => {
 describe('the period dummies of a panel (P2.2)', () => {
   const inFile = (name: string, value: number) => ({ name, kind: 'binary' as const, recipe: { kind: 'dummies' as const, inputs: ['year'], params: { values: [value] } } });
   /** WAGEPAN's years, 1980 to 1983, with the file's own dummies for those given. */
-  async function openPanel(file: ReturnType<typeof inFile>[] = [], { asFocus = false, made = [] as TermRecipe[] } = {}) {
+  async function openPanel(file: ReturnType<typeof inFile>[] = [], { asFocus = false, made = [] as TermRecipe[], years = [1982, 1980, 1981, 1983] } = {}) {
     const dataset: Dataset = { ...wage1, meta: { ...wage1.meta, columns: [{ name: 'nr', kind: 'numeric' }, { name: 'year', kind: 'numeric' }, ...file] }, terms: made, panel: { unit: 'nr', time: 'year' } };
     store.seed({ ...store.project(), datasets: [dataset] });
     store.answer((type: string, payload: Record<string, unknown>) =>
@@ -400,7 +400,7 @@ describe('the period dummies of a panel (P2.2)', () => {
               name,
               count: 2180,
               missing: 0,
-              frequencies: name === 'year' ? [1982, 1980, 1981, 1983].map((value) => ({ value, count: 545 })) : [{ value: 1, count: 545 }],
+              frequencies: name === 'year' ? years.map((value) => ({ value, count: 545 })) : [{ value: 1, count: 545 }],
             })),
             correlations: { columns: [], matrix: [] },
             scatter: [],
@@ -456,10 +456,19 @@ describe('the period dummies of a panel (P2.2)', () => {
   test('a file missing some has only those made, beside its own', async () => {
     const { user, dummies } = await openPanel([inFile('d81', 1981), inFile('d82', 1982)]);
     expect(rows(dummies).slice(1).map((r) => r[1])).toEqual(['d81in the file', 'd82in the file', 'year_1983']);
+    expect(dummies.textContent).toContain('3 dummies · set year');
     await user.click(within(dummies).getByRole('button', { name: 'Add to tray' }));
     await waitFor(() => {
       expect(terms()).toMatchObject([{ kind: 'dummies', params: { base: [1980], dummies: [{ name: 'year_1983', values: [1983] }] } }]);
     });
+  });
+
+  test('names the set as the tray will: year while the file has one dummy of several, the dummy itself when it is alone', async () => {
+    const several = await openPanel([inFile('d81', 1981)]);
+    expect(several.dummies.textContent).toContain('3 dummies · set year');
+    cleanup();
+    const alone = await openPanel([inFile('d81', 1981)], { years: [1980, 1981] });
+    expect(alone.dummies.textContent).toContain('1 dummy · set d81 · all in the file');
   });
 
   test('a period that has its dummy already is the variable of interest under that dummy, and nothing is made', async () => {

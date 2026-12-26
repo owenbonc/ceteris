@@ -40,7 +40,7 @@ export type DetailsHandlers = {
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-function TrayChip({ item, among, target, onAdd, details }: { item: TrayItem; among: string[]; target: string; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
+function TrayChip({ item, among, target, refused, onAdd, details }: { item: TrayItem; among: string[]; target: string; refused: boolean; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `tray:${item.key}`,
     data: { item },
@@ -49,8 +49,8 @@ function TrayChip({ item, among, target, onAdd, details }: { item: TrayItem; amo
     <button
       ref={setNodeRef}
       type="button"
-      className={cx('chip chip-button var', isDragging && 'var-lifted')}
-      aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}. Enter adds it to ${target}`}
+      className={cx('chip chip-button var', refused && 'term-refused', isDragging && 'var-lifted')}
+      aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}${refused ? ', refused as an instrument' : ''}. Enter adds it to ${target}`}
       title={item.name}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
       onPointerDown={(e) => {
@@ -73,6 +73,7 @@ function TrayChip({ item, among, target, onAdd, details }: { item: TrayItem; amo
       <Icon name="grip" small />
       <Cut className="nm" name={item.name} among={among} />
       {item.terms.length > 1 && <span className="muted tn">{item.terms.length}</span>}
+      {refused && <Icon name="alert" small />}
     </button>
   );
 }
@@ -83,6 +84,7 @@ function SectionRow({
   items,
   among,
   target,
+  refused,
   children,
   onAdd,
   details,
@@ -92,6 +94,7 @@ function SectionRow({
   items: TrayItem[];
   among: string[];
   target: string;
+  refused: string[];
   children?: React.ReactNode;
   onAdd: (item: TrayItem) => void;
   details: DetailsHandlers;
@@ -114,7 +117,7 @@ function SectionRow({
       {open && (
         <div className="tray-items">
           {items.map((item) => (
-            <TrayChip key={item.key} item={item} among={among} target={target} onAdd={onAdd} details={details} />
+            <TrayChip key={item.key} item={item} among={among} target={target} refused={item.terms.some((t) => refused.includes(t))} onAdd={onAdd} details={details} />
           ))}
           {children}
         </div>
@@ -123,10 +126,11 @@ function SectionRow({
   );
 }
 
-/** target: where Enter adds a variable, as its controls name it: the equation or the instruments. search: the search field. */
+/** target: where Enter adds a variable, as its controls name it: the equation or the instruments. refused: the terms just refused as instruments. search: the search field. */
 export function Tray({
   items,
   target,
+  refused,
   search,
   onAdd,
   onBuild,
@@ -134,6 +138,7 @@ export function Tray({
 }: {
   items: TrayItem[];
   target: string;
+  refused: string[];
   search: RefObject<HTMLInputElement | null>;
   onAdd: (item: TrayItem) => void;
   onBuild: () => void;
@@ -166,7 +171,7 @@ export function Tray({
     <div ref={setNodeRef} className={cx('tray', isOver && 'tray-over')} role="group" aria-label="Variables not in the equation">
       <div className="tray-secs">
         {sections.map((s) => (
-          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} target={target} onAdd={onAdd} details={details}>
+          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} target={target} refused={refused} onAdd={onAdd} details={details}>
             {s.section === 'built' && (
               <>
                 <IconButton icon="plus" size="sm" label="Build a new variable" className="tray-plus" onClick={onBuild} />

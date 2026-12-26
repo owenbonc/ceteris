@@ -116,6 +116,15 @@ export function unitChanged(project: Project, dataset: Dataset, run: Run): boole
 
 const byOwnUnit = (spec: ModelSpec) => spec.se === 'cluster' && spec.clusterBy === unitOf(spec);
 
+/** What a run's clustered SEs group its rows by, as a word: the panel's units, or clusters of another column (P2.2). */
+export function groupedBy(project: Project, run: Run): 'units' | 'clusters' {
+  const { spec } = run;
+  if (spec.se !== 'cluster') return 'clusters';
+  const hash = project.threads.find((t) => t.id === run.threadId)?.dataset;
+  const dataset = project.datasets.find((d) => d.meta.hash === hash);
+  return byOwnUnit(spec) || (dataset?.panel && loadedColumn(project, dataset, run, spec.clusterBy) === dataset.panel.unit) ? 'units' : 'clusters';
+}
+
 /** A fixed or random effects model under run's unit, its SEs too where both cluster by their own; another as it is. */
 export function underUnit(spec: ModelSpec, run: ModelSpec): ModelSpec {
   const unit = unitOf(run);
