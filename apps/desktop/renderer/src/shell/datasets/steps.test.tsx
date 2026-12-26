@@ -52,6 +52,7 @@ vi.mock('../../state', () => ({
 const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
 const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
+const { showRepeats } = await import('./RowsAre');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
 
@@ -1243,18 +1244,32 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(text).toContain('1 row has no person. Fixed and random effects leave it out.');
     await user.click(screen.getByRole('button', { name: 'See them in Clean' }));
     expect(store.actions.reach).toHaveBeenLastCalledWith({ screen: 'dataset', dataset: hash, step: 'clean' });
-    cleanup();
-    render(
-      <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
-        <Clean dataset={hash} />
-      </PlaceContext.Provider>,
-    );
-    const finding = await screen.findByRole('button', { name: /^12 rows repeat/ });
+    const opened = () => {
+      cleanup();
+      render(
+        <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
+          <Clean dataset={hash} />
+        </PlaceContext.Provider>,
+      );
+      return screen.findByRole('button', { name: /^12 rows repeat/ });
+    };
+    const finding = await opened();
+    // The keyboard lands on it, this once.
+    expect(document.activeElement).toBe(finding);
     expect(finding.textContent).toContain('12 rows repeat an nr and year · one row expected for each');
     expect(finding.getAttribute('aria-current')).toBe('true');
     expect(finding.closest('li')?.querySelectorAll('button')).toHaveLength(1);
     // Rows from as far down as row 3,739 leave the row numbers room for that one.
     expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('72px');
+    await opened();
+    expect(document.activeElement).toBe(document.body);
+    // It leaves the keyboard where the user has since put it.
+    showRepeats(hash);
+    const arriving = opened();
+    const add = screen.getByRole('button', { name: 'Add a block' });
+    add.focus();
+    await arriving;
+    expect(document.activeElement).toBe(add);
   });
 
   test('Summary says which columns never change within the unit, never of the unit itself', async () => {

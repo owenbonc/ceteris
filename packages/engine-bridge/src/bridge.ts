@@ -211,7 +211,7 @@ export class Bridge {
     await log({ type: 'look', at: this.#now(), runId, threadId: run.threadId });
     this.#live(session);
     this.#revealed.set(runId, run);
-    return runView(run, this.#visibility(context), result, hidden);
+    return runView(run, this.#visibility(context), result, hidden, context.recipes);
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {
@@ -297,7 +297,7 @@ export class Bridge {
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
-    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session));
+    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session), context.recipes);
   }
 }
 
