@@ -12,7 +12,7 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
-import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
+import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel, unmatchedGrouping } from '../../workflows/regression/check';
 import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
 import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorLabel, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
@@ -273,6 +273,8 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const cannotExist = inputs?.panel && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
   const refused = inputs ? stillRefused(inputs, refusedRows(data.log, thread.id, locked.run.id), rows.map((row) => row.run.spec)) : [];
   const summary = main && judgedRows.length === rows.length ? robustnessSummary(main, judgedRows) : null;
+  // On a panel the unit is the grouping, and no card asks for a column.
+  const unmatched = standsOn ? null : unmatchedGrouping(thread.cards, locked.run.spec.estimator.kind);
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (effect: Read['effect'] | undefined) => {
@@ -389,6 +391,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
           <Sentence text={line} names={names} />
         </p>
       ))}
+      {unmatched && <p className="small">{unmatched}</p>}
       {refused.map(({ spec, reason }, i) => (
         <p key={i} className="small">
           Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: <Sentence text={reason} names={names} />

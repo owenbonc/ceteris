@@ -19,6 +19,7 @@ import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { NoSeMark, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type ShownCoef } from '../shared';
+import { unmatchedGrouping } from '../check';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
 import './robustness.css';
@@ -214,6 +215,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const { debatable, grouping } = inputs;
   const standsOn = panelOf(frame, locked.spec);
   const cannotExist = answer && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
+  // On a panel the unit is the grouping, and no card asks for a column.
+  const unmatched = standsOn ? null : unmatchedGrouping(thread.cards, locked.spec.estimator.kind);
 
   // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
   // fitted beside another (5.8).
@@ -344,6 +347,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </p>
             ))}
             <div className="rob-refusals" aria-live="polite">
+              {unmatched && <p className="rob-refused small muted">{unmatched}</p>}
               {ready && Object.values(answers).some(({ failed }) => failed) && (
                 <p className="rob-refused small muted">
                   Some rows got no answer.{' '}

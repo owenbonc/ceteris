@@ -1,7 +1,9 @@
-// What Check's cards store, read for the steps after it, so none of them reads the answers' shape itself.
-import { variableRef, type CardState, type Dataset, type Estimator, type Run, type VariableRef } from '@ceteris/contracts';
-import { refOf, sameRef } from '@ceteris/project';
+// What Check's cards store, read for the steps after it, so none of them reads the answers' shape itself. An answer
+// about a variable holds the variable's ref, never the name it had, so it stays with it through a Rename (5.6).
+import { variableRef, type CardState, type CleanBlock, type Dataset, type Estimator, type Run, type VariableRef } from '@ceteris/contracts';
+import { columnName, refOf, sameRef } from '@ceteris/project';
 import { z } from 'zod';
+import { isolated } from '../../../ui/name';
 
 const answersOf = (cards: CardState[], id: string): CardState['answers'] => cards.find((c) => c.card === id)?.answers ?? {};
 
@@ -55,8 +57,66 @@ export const INSTRUMENT_QUESTIONS = {
 /** Those marked in the card the model's estimator asks: fixed and random effects have their own (P2.2). 2SLS asks none, so what was answered under OLS stands. */
 export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, estimator === 'fe' || estimator === 're' ? 'fe4-bad' : 'mlr4-bad'));
 
-/** The grouping column the random sampling card of the model's estimator names (5.6), or null when it names none. */
-export function groupingColumn(cards: CardState[], estimator: Estimator['kind']): string | null {
-  const { groups } = answersOf(cards, estimator === '2sls' ? 'iv2' : 'mlr2');
-  return typeof groups === 'string' && groups !== '' ? groups : null;
+const columnAnswer = z.strictObject({ column: z.string().min(1) });
+/** The column an answer names, as loaded, or null when it names none. */
+export const columnIn = (answer: unknown): string | null => columnAnswer.safeParse(answer).data?.column ?? null;
+
+/** The random sampling card of the model's estimator. */
+const samplingCard = (estimator: Estimator['kind']) => (estimator === '2sls' ? 'iv2' : 'mlr2');
+
+/** The grouping column that card names (5.6), under its name after this pipeline's Renames, or null when it names none. */
+export function groupingColumn(cards: CardState[], estimator: Estimator['kind'], clean: CleanBlock[]): string | null {
+  const column = columnIn(answersOf(cards, samplingCard(estimator)).groups);
+  return column === null ? null : columnName(column, clean);
+}
+
+const about = z.looseObject({ variable: variableRef });
+const nameAlone = z.strictObject({ name: z.string() });
+/** The entries of a per-variable answer. A record by name gives each name alone, so it is still asked about once another is answered. */
+const entriesOf = (stored: unknown): unknown[] =>
+  Array.isArray(stored) ? stored : typeof stored === 'object' && stored !== null ? Object.keys(stored).map((name) => ({ name })) : [];
+const isAbout = (entry: unknown, variable: VariableRef) => sameRef(about.safeParse(entry).data?.variable ?? null, variable);
+
+/** What was answered about the variable under one of a card's answers, such as how it was recorded. */
+export const answersAbout = (stored: unknown, variable: VariableRef): Record<string, unknown> => about.safeParse(entriesOf(stored).find((entry) => isAbout(entry, variable))).data ?? {};
+/** stored with these answers about the variable added, or in place of those it had. */
+export const withAnswers = (stored: unknown, variable: VariableRef, answers: Record<string, string>): unknown[] => [
+  ...entriesOf(stored).filter((entry) => !isAbout(entry, variable)),
+  { ...answersAbout(stored, variable), ...answers, variable },
+];
+
+const columnNames = (stored: unknown) => (typeof stored === 'string' && stored !== '' ? [stored] : []);
+const variableNames = (stored: unknown) => entriesOf(stored).flatMap((entry) => nameAlone.safeParse(entry).data?.name ?? []);
+/** Each card's answer that names variables, with the bare names in it, which a Rename may since have given to other columns (5.6). */
+const NAMING: Record<string, { key: string; what: string; names: (stored: unknown) => string[] }> = {
+  mlr2: { key: 'groups', what: 'the grouping column', names: columnNames },
+  'mlr4-proxy': { key: 'proxy', what: 'the proxy column', names: columnNames },
+  'mlr4-measurement': { key: 'recorded', what: 'how variables were recorded', names: variableNames },
+  'mlr4-bad': { key: 'controls', what: 'the questions about controls', names: variableNames },
+  iv2: { key: 'groups', what: 'the grouping column in 2SLS.2', names: columnNames },
+  'fe4-measurement': { key: 'recorded', what: 'how variables were recorded in FE.4 or RE.4', names: variableNames },
+  'fe4-bad': { key: 'controls', what: 'the questions about controls in FE.4 or RE.4', names: variableNames },
+};
+
+/** The card's answers that can't be matched to a variable, in words, or null when all can. */
+export function unmatchedIn(cards: CardState[], id: string): string | null {
+  const naming = NAMING[id];
+  const names = naming?.names(answersOf(cards, id)[naming.key]) ?? [];
+  return naming && names.length > 0 ? `${naming.what} (${names.map((name) => isolated(name, [name])).join(', ')})` : null;
+}
+export const unmatchedAnswers = (cards: CardState[]): string[] => Object.keys(NAMING).flatMap((id) => unmatchedIn(cards, id) ?? []);
+
+/** A card's answers once it is marked as reasoned through: without those that can't be matched, which its user has seen. */
+export function settled(id: string, answers: CardState['answers']): CardState['answers'] {
+  const naming = NAMING[id];
+  const stored = naming && answers[naming.key];
+  if (!naming || naming.names(stored).length === 0) return answers;
+  return { ...answers, [naming.key]: typeof stored === 'string' ? null : entriesOf(stored).filter((entry) => !nameAlone.safeParse(entry).success) };
+}
+
+/** Why Robustness has no row for the grouping column that was named, or null when it can be matched or none was. */
+export function unmatchedGrouping(cards: CardState[], estimator: Estimator['kind']): string | null {
+  const card = samplingCard(estimator);
+  const [name] = columnNames(answersOf(cards, card).groups);
+  return name === undefined ? null : `The grouping column was saved only as the name ${isolated(name, [name])}, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in ${card === 'iv2' ? '2SLS.2' : 'MLR.2'} on Check.`;
 }

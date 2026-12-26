@@ -1149,7 +1149,7 @@ describe('Report', () => {
       const main = await run(threadId, ['educ', 'exper']);
       const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
       await store.actions.lock(threadId, main, []);
-      await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } }));
+      await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
       await store.actions.refuseRow(threadId, main, { ...ols, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
       await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
       await store.actions.refuseRow(threadId, main, { ...ols, se: 'HC2' }, 'You stopped it.');
@@ -1171,7 +1171,7 @@ describe('Report', () => {
       await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
       const { run: iv } = await store.actions.estimate(threadId, twoStage(['married']));
       await store.actions.lock(threadId, iv.id, []);
-      await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'منطقة' } }));
+      await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
       await store.actions.refuseRow(threadId, iv.id, { ...iv.spec, se: 'cluster', clusterBy: 'منطقة' }, 'منطقة has 2 clusters.');
       await report(threadId);
       expect(lines()).toEqual(['Couldn’t add SE: clustered by منطقة: منطقة has 2 clusters.']);
@@ -1215,6 +1215,20 @@ describe('Report', () => {
     await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
     await report(threadId);
     expect(screen.getByText(/^Expected/).textContent).toBe('Expected positive, found zero');
+  });
+
+  test.each([
+    ['mlr2', 'MLR.2', draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' })],
+    ['iv2', '2SLS.2', twoStage(['married'])],
+  ])('a grouping column %s saved under a bare name: the report and its file say Robustness adds no row for it, and send to %s (5.6)', async (card, name, draft) => {
+    const threadId = await ready();
+    await store.actions.setCard(threadId, () => ({ card, status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.lock(threadId, (await store.actions.estimate(threadId, draft)).run.id, []);
+    await report(threadId);
+    const said = `The grouping column was saved only as the name south, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in ${name} on Check.`;
+    expect(await screen.findByText(said)).toBeTruthy();
+    await exportAs('report', session(), threadId);
+    expect(saved.at(-1)?.content).toContain(said);
   });
 
   test('a refused row isn’t named once it is in the table with its terms in another order, or is HC3, shown beside every SE under the small-sample rule (5.8, rule 10)', async () => {

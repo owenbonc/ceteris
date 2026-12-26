@@ -48,7 +48,7 @@ export function rowInputs(project: Project, thread: Thread, dataset: Dataset, lo
   return {
     main: locked.spec,
     hc3Shown: coef?.hc3 !== undefined,
-    grouping: groupingColumn(thread.cards, kind),
+    grouping: groupingColumn(thread.cards, kind, clean),
     debatable: debatableControls(thread.cards, kind).map((ref) => controlTerms(ref, clean, recipes)),
     focusTerms: builtFrom(focus, recipes, built),
     builtFrom: (term) => builtFrom(term, recipes, built),
