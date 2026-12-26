@@ -248,6 +248,8 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       return { built: [], releasable: [] };
     case 'runTest': {
       const test = payload.test as TestRequest;
+      if (test.kind === 'hausman')
+        return { test: 'hausman', statistic: 9.96, df: [2, 544], p: 0.00002, reading: 'The fixed and random effects estimates differ.', terms: ['exper', 'tenure'], textbook: { statistic: 28.12, df: 2, p: 0.000003 }, conclusion: { significant: true, borderline: false } };
       return {
         test: test.kind,
         statistic: 3.456,
