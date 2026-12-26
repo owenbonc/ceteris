@@ -1,6 +1,7 @@
 """What an ask may carry about the data (P3.2): each number against pandas, and each withheld item absent."""
 
 import json
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -74,7 +75,8 @@ def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
         present = frame[name].dropna()
         gone = len(frame) - len(present)
         share = "none" if gone == 0 else "fewer than 10 rows" if gone < 10 else round(gone / len(frame) * 100)
-        column = {"column": name, "name": name, "missing": share, "distinct": len(set(present))}
+        column = {"column": name, "name": name, "missing": share if len(present) else "all"}
+        column["distinct"] = len(set(present))
         if kind in ("categorical", "text", "binary"):
             sizes = present.groupby(present).size()
             column["labels"] = sorted(sizes[sizes > 9].index, key=lambda label: (-sizes[label], label))[:50]
@@ -134,13 +136,31 @@ def test_meaning_carries_names_and_labels_and_no_number_from_the_data():
     }
 
 
-@pytest.mark.parametrize(("copies", "found"), [(9, None), (10, {"rows": 10, "tellsApart": False})])
+@pytest.mark.parametrize(("copies", "found"), [(9, None), (10, {"rows": 10, "identifier": True})])
 def test_duplicate_rows_are_told_from_10_on(copies, found):
     frame = survey(copies)
     assert summary(load(frame), KINDS)["duplicates"] == found
     if found:
         assert found["rows"] == frame.duplicated().sum()
-        assert found["tellsApart"] == any(frame[name].nunique(dropna=False) == len(frame) for name in frame)
+
+
+@pytest.mark.parametrize(
+    ("columns", "identifier"),
+    [
+        ({"id": [*range(30)], "sex": ["f", "m"] * 15}, True),
+        # Every record differs from the rest, but no one column tells them apart.
+        ({"firm": [i // 5 for i in range(30)], "year": [*range(5)] * 6}, False),
+        # A missing value names no row, so an id with one is no identifier.
+        ({"id": [None, *range(29)], "sex": ["f", "m"] * 15}, False),
+    ],
+)
+def test_the_data_has_an_identifier_when_a_column_tells_the_rows_left_without_duplicates_apart(columns, identifier):
+    records = pd.DataFrame(columns)
+    entered_twice = pd.concat([records, records.head(12)], ignore_index=True)
+    left = entered_twice.drop_duplicates()
+    assert identifier == any(left[name].dropna().nunique() == len(left) for name in left)
+    found = summary(load(entered_twice), dict.fromkeys(columns, "text"))["duplicates"]
+    assert found == {"rows": entered_twice.duplicated().sum(), "identifier": identifier}
 
 
 def test_a_file_with_no_header_row_sends_none_of_its_first_row_as_names():
@@ -265,22 +285,40 @@ def test_missing_values_go_as_none_as_fewer_than_10_rows_or_as_a_whole_percent()
     assert missing(0, 300) == "none"
     assert missing(1, 300) == missing(9, 300) == "fewer than 10 rows"
     assert missing(10, 300) == 3
-    # Rounded like any other share: "none" and distinct already tell 0 and 100 from no row and every row.
+    # Rounded like any other share: "none" and "all" already tell 0 and 100 from no row and every row.
     assert missing(10, 3000) == 0
     assert missing(2990, 3000) == 100
 
 
+def test_a_column_fewer_than_10_rows_hold_a_value_of_has_no_count_and_no_statistics():
+    few = {"column": "x", "name": "x", "missing": "all but fewer than 10 rows"}
+    assert one([None] * 291 + [*range(9)], "numeric") == few
+    assert one([None] * 299 + [1], "numeric") == few
+    assert one([None] * 291 + ["a"] * 9, "text") == few | {"labels": []}
+    # Even when the missing rows are few or none too: the count would still describe fewer than 10 rows.
+    assert one([None] * 3 + [*range(9)], "numeric") == one([*range(9)], "numeric") == few
+    assert one([None] * 290 + [*range(10)], "numeric") == {
+        "column": "x",
+        "name": "x",
+        "missing": 97,
+        "distinct": 10,
+        "mean": 4.5,
+        "sd": 3.03,
+    }
+
+
 def test_a_column_with_nothing_in_it_and_a_frame_with_no_rows_have_no_statistics():
-    assert one([None] * 30, "numeric") == {"column": "x", "name": "x", "missing": 100, "distinct": 0}
+    assert one([None] * 30, "numeric") == {"column": "x", "name": "x", "missing": "all", "distinct": 0}
+    assert one([None] * 5, "text") == {"column": "x", "name": "x", "labels": [], "missing": "all", "distinct": 0}
     nobody = block("filter", {"column": "id", "op": "<", "value": 0})
     result = summary(load(survey(copies=10)), {"region": "categorical", "income": "numeric"}, clean=[nobody])
     assert result["columns"] == [
-        {"column": "region", "name": "region", "labels": [], "missing": "none", "distinct": 0},
-        {"column": "income", "name": "income", "missing": "none", "distinct": 0},
+        {"column": "region", "name": "region", "labels": [], "missing": "all", "distinct": 0},
+        {"column": "income", "name": "income", "missing": "all", "distinct": 0},
     ]
     # The findings are the loaded data's, whatever Clean leaves.
     assert result["codes"] == [{"column": "income", "value": -99, "share": 5}]
-    assert result["duplicates"] == {"rows": 10, "tellsApart": False}
+    assert result["duplicates"] == {"rows": 10, "identifier": True}
 
 
 def test_a_mean_needs_a_number_column_with_3_values_and_10_rows():
@@ -314,8 +352,21 @@ def test_labels_are_the_50_most_common_and_a_number_stays_a_number():
     values = [n for n in range(61) for _ in range(9 + n)]
     assert one(values, "categorical")["labels"] == [*range(60, 10, -1)]
     assert one([0.5] * 10 + [1] * 12 + [2] * 9, "binary")["labels"] == [1, 0.5]
+    # 10 rows each, so never more labels than a tenth of the rows.
+    tenths = one([n for n in range(7) for _ in range(10)] + [*range(100, 109)], "categorical")["labels"]
+    assert tenths == [*range(7)]
     # In the order of their names when equally common, never the rows'.
     assert one(["b", "c", "a"] * 10, "text")["labels"] == ["a", "b", "c"]
+
+
+def test_a_number_and_the_same_text_are_one_category():
+    # Stata's value labels can name one code "1" and leave another as the number 1.
+    file = BytesIO()
+    pd.DataFrame({"x": [1] * 6 + [2] * 6 + [3] * 9}).to_stata(file, write_index=False, value_labels={"x": {2: "1"}})
+    dataset = ask("loadDataset", {"name": "survey.dta", "format": "dta"}, file.getvalue())["hash"]
+    assert summary(dataset, {"x": "categorical"})["columns"] == [
+        {"column": "x", "name": "x", "labels": ["1"], "missing": "none", "distinct": 2}
+    ]
 
 
 def test_labels_count_the_cleaned_rows_and_codes_the_loaded_ones():

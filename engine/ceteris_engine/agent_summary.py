@@ -94,15 +94,16 @@ def _labels(values: pd.Series) -> list[Any]:
 
 
 def _numbers(values: pd.Series, kind: str) -> dict[str, Any]:
-    distinct, missing = values.nunique(), int(values.isna().sum())
+    present, missing = int(values.count()), int(values.isna().sum())
+    if present == 0:
+        return {"missing": "all", "distinct": 0}
+    # Said even where none is missing: a count of so few rows' values would describe them.
+    if present < _MIN_ROWS:
+        return {"missing": "all but fewer than 10 rows"}
     share = "none" if missing == 0 else "fewer than 10 rows" if missing < _MIN_ROWS else _percent(missing, len(values))
+    distinct = values.nunique()
     about: dict[str, Any] = {"missing": share, "distinct": distinct}
-    if (
-        kind in ("numeric", "log")
-        and pd.api.types.is_numeric_dtype(values)
-        and distinct >= _MIN_VALUES_FOR_MEAN
-        and values.count() >= _MIN_ROWS
-    ):
+    if kind in ("numeric", "log") and pd.api.types.is_numeric_dtype(values) and distinct >= _MIN_VALUES_FOR_MEAN:
         mean, sd = float(values.mean()), float(values.std())
         # An infinity among the values leaves neither.
         if math.isfinite(mean) and math.isfinite(sd):
@@ -119,9 +120,15 @@ def _findings(loaded: pd.DataFrame, asked: set[str]) -> dict[str, Any]:
             for code in report["codes"]
             if code["count"] >= _MIN_ROWS and code["column"] in asked
         ],
-        # Duplicate rows match in every column, so none can hold a different value on every row.
-        "duplicates": {"rows": repeated, "tellsApart": False} if repeated >= _MIN_ROWS else None,
+        "duplicates": {"rows": repeated, "identifier": _has_identifier(loaded)} if repeated >= _MIN_ROWS else None,
     }
+
+
+def _has_identifier(loaded: pd.DataFrame) -> bool:
+    """Whether some column holds a different value on every row once each set of duplicates is counted once. One with
+    a missing value doesn't: it can't tell that row from another."""
+    records = loaded.drop_duplicates()
+    return any(records[name].notna().all() and records[name].is_unique for name in records.columns)
 
 
 def _percent(count: int, rows: int) -> int:

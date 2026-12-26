@@ -880,14 +880,14 @@ describe('the engine in Pyodide', () => {
       duplicates: null,
     });
 
-    // The last row 11 times, a code in 12 rows and a region in 9.
-    const row = (i: number) => `${String(5000 + 7 * i)},${i < 9 ? 'Lundy' : 'south'},${String(i < 12 ? -99 : 40 + i)}\n`;
-    const survey = new TextEncoder().encode(`3.1,area,hours\n${Array.from({ length: 60 }, (_, i) => row(Math.min(i, 49))).join('')}`);
+    // The last row 11 times, a code in 12 rows, a region in 9, a bonus in 3 and a note in none.
+    const row = (i: number) => `${String(5000 + 7 * i)},${i < 9 ? 'Lundy' : 'south'},${String(i < 12 ? -99 : 40 + i)},${i < 3 ? String(i) : ''},\n`;
+    const survey = new TextEncoder().encode(`3.1,area,hours,bonus,note\n${Array.from({ length: 60 }, (_, i) => row(Math.min(i, 49))).join('')}`);
     const loaded = await engineClient.request('loadDataset', { name: 'survey.csv', format: 'csv', bytes: survey });
     const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: loaded.hash, clean: [], terms: [] });
     const found = await engineClient.request('agentSummary', {
       key: { dataset: loaded.hash, pipeline: pipelineHash, recipes: recipeHash },
-      columns: [{ column: '3.1', kind: 'numeric' }, { column: 'area', kind: 'categorical' }, { column: 'hours', kind: 'numeric' }],
+      columns: [{ column: '3.1', kind: 'numeric' }, { column: 'area', kind: 'categorical' }, { column: 'hours', kind: 'numeric' }, { column: 'bonus', kind: 'numeric' }, { column: 'note', kind: 'text' }],
       level: 'summaries',
     });
     expect(result.parse(found)).toEqual({
@@ -896,9 +896,11 @@ describe('the engine in Pyodide', () => {
         { column: '3.1', name: 'column 1', missing: 'none', distinct: 50, mean: 5200, sd: 113 },
         { column: 'area', name: 'area', labels: ['south'], missing: 'none', distinct: 2 },
         { column: 'hours', name: 'hours', missing: 'none', distinct: 39, mean: 39.7, sd: 70.8 },
+        { column: 'bonus', name: 'bonus', missing: 'all but fewer than 10 rows' },
+        { column: 'note', name: 'note', labels: [], missing: 'all', distinct: 0 },
       ],
       codes: [{ column: 'hours', value: -99, share: 20 }],
-      duplicates: { rows: 10, tellsApart: false },
+      duplicates: { rows: 10, identifier: true },
     });
   });
 
