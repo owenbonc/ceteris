@@ -130,7 +130,7 @@ describe('the robustness summary (criterion 14)', () => {
   });
 
   test('a row whose reading the engine refuses can’t be tested, and without the main result’s there is no count (5.8)', () => {
-    const refused: Judged = { se: 'HC1', reads: [], refused: 'The mean of x is 0.' };
+    const refused: Judged = { se: 'HC1', reads: [], why: 'The mean of x is 0.' };
     const main = coef(0.079, 0.0001, true);
     expect(robustnessSummary(main, [refused, main])).toEqual({ lead: 'Holds in 1 of 2 alternatives:', rest: 'same sign, significant at 5%; 1 can’t be tested', holds: [[null], [true]] });
     expect(robustnessSummary(refused, [main])).toEqual({ lead: 'The main result can’t be tested,', rest: 'so there is no count of the alternatives it holds in' });

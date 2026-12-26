@@ -12,12 +12,14 @@ type Placed = Read & { place?: string };
 
 export type Judged = {
   se: ModelSpec['se'];
-  /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it. */
+  /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it or gave no answer. */
   reads: Placed[];
-  refused?: string;
+  why?: string;
   /** The same per 1 percent, where the variable of interest alone is logged. */
   perPercent?: Placed[];
 };
+
+export const unread = (run: Run, why: string): Judged => ({ se: run.spec.se, reads: [], why });
 
 /**
  * HC3's column where the main result's or a row's verdict rests on it, not on the p of its own column, or why the data
@@ -28,13 +30,12 @@ export function judgingHc3(effect: Read['effect'], se: ModelSpec['se'], mainSe: 
   return 'conclusion' in effect || 'unavailable' in effect.hc3 ? effect.hc3 : undefined;
 }
 
-/** The main result's effects that a row's is held against: the one read at the same value, else each of them. */
 export function against(main: Placed[], row: Placed): Placed[] {
   const same = main.filter((read) => (read.place ?? read.where) === (row.place ?? row.where));
   return same.length > 0 ? same : main;
 }
 
-/** The models in one unit, per 1 percent once one is read so, and what each line says of where it is read, nothing where every one is its coefficient. */
+/** The models in one unit: one read per 1 percent beside one that isn't would set two units side by side. */
 export function asTable<J extends Judged | null>(models: J[]): { models: J[]; whereOf: (read: Read) => string } {
   const placed = models.some((model) => model?.reads.some(({ where }) => where !== ''));
   const percent = models.some((model) => model?.perPercent?.some(({ where }) => where !== ''));
