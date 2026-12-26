@@ -940,6 +940,7 @@ describe('Robustness', () => {
     expect(rowNames()).toHaveLength(6);
     for (const name of [/^Main result/, /^SE: classical/, /^SE: HC0/, /^SE: HC3/, /^Without 2/]) expect(cell(name, 'Estimate')).toBe('0.091');
     expect([cell(/^SE: HC2/, 'Estimate'), cell(/^SE: HC2/, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
+    expect(cell(/^SE: HC2/, 'n')).toBe(what === 'fit' ? '' : '526');
     expect(screen.getByText('SE: HC2: No answer came.')).toBeTruthy();
     expect(screen.getByText('Holds in 4 of 5 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
     expect(fail).not.toHaveBeenCalled();
@@ -994,13 +995,65 @@ describe('Robustness', () => {
     return asked;
   }
 
+  test('each row shows as it is answered, however long the next one takes (5.8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const { runView } = kit.store.actions;
+    const slow = Promise.withResolvers<undefined>();
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC3') await slow.promise;
+      return runView(id);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(cell(/^SE: HC2/, 'Estimate')).toBe('0.432'); });
+    expect(cell(/^Main result/, 'Estimate')).toBe('0.432');
+    expect(cell(/^SE: HC3/, 'Estimate')).toBe('');
+    expect(screen.queryByText(/^Holds in/)).toBeNull();
+    slow.resolve(undefined);
+    await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
+  });
+
+  test.each(['failure', 'answer'])('of two overlapping loads of a row, the answer stands though the %s comes last (5.8)', async (last) => {
+    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
+    const threadId = await lockedWith([educsq]);
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const { runHelper } = kit.store.actions;
+    const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    const loads = [first, second];
+    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation(async (id, helper) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC2') await loads.shift()?.promise;
+      return runHelper(id, helper);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(loads).toHaveLength(1); });
+    // A row added meanwhile starts the second load.
+    await addEarlier();
+    await waitFor(() => { expect(loads).toHaveLength(0); });
+    const estimate = (text: string) => waitFor(() => { expect(cell(/^SE: HC2/, 'Estimate')).toBe(text); });
+    const error = await failure('internal');
+    if (last === 'failure') {
+      second.resolve(undefined);
+      await estimate('0.091');
+      first.reject(error);
+    } else {
+      first.reject(error);
+      await estimate('can’t be given');
+      second.resolve(undefined);
+    }
+    await rowsIn(6);
+    await estimate('0.091');
+  });
+
   test('a row that stops the engine takes no other row with it (5.8, section 8)', async () => {
     const { threadId } = await locked();
     await filled(threadId, 5);
     await reopen(kit.store.actions.closeProject());
     ending('HC0', await failure('stopped'));
     showRobustness(threadId);
-    await waitFor(() => { expect(screen.getByText('SE: HC0: No answer came.')).toBeTruthy(); });
+    await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
+    expect(screen.getByText('SE: HC0: No answer came.')).toBeTruthy();
     for (const name of [/^Main result/, /^SE: classical/, /^SE: HC2/, /^SE: HC3/]) expect(cell(name, 'Estimate')).toBe('0.432');
     expect(cell(/^Without 2/, 'Estimate')).toBe('0.222');
   });

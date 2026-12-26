@@ -144,22 +144,22 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
     const ask = async () => {
-      const found: Record<string, Answer> = {};
       let stopped: EngineError | undefined;
       // One at a time, since a run that stops the engine fails every request that waits (section 8).
       for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
         let view: RunView | undefined;
+        let answer: Answer;
         try {
           if (stopped) throw stopped;
           view = await actions.runView(run.id);
-          found[run.id] = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+          answer = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
         } catch (error) {
           if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
-          found[run.id] = { view, judged: unread(run, plainMessage(error)), failed: true };
+          answer = { view, judged: unread(run, plainMessage(error)), failed: true };
         }
+        // An answer is kept though a row was added since, so the rows show as they are filled in.
+        setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
       }
-      // An answer is kept though a row was added since, so the rows show as they are filled in.
-      setAnswers((current) => ({ ...current, ...Object.fromEntries(Object.entries(found).filter(([id]) => !shown(current[id]))) }));
     };
     void ask();
   }, [looked, asks]);
@@ -191,14 +191,15 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const inputs = rowInputs(project, thread, dataset, locked, focus, coef);
   const { debatable, grouping } = inputs;
 
-  // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
+  // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
+  // fitted beside another (5.8).
   useEffect(() => {
-    if (!coef || influence.state === 'finding') return;
+    if (!coef || !ready || influence.state === 'finding') return;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const todo = automaticRows({ ...inputs, influential }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
-  }, [locked.id, coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
+  }, [locked.id, coef !== null, ready, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
   const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameSpec(r.spec, refusal.spec)));
   const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && (r.run !== undefined || stillAsked(inputs, r.spec))).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
@@ -293,7 +294,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </Notice>
             )}
             <div className="rob-refusals" aria-live="polite">
-              {Object.values(answers).some(({ failed }) => failed) && (
+              {ready && Object.values(answers).some(({ failed }) => failed) && (
                 <p className="rob-refused small muted">
                   Some rows got no answer.{' '}
                   <Button
@@ -396,7 +397,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   const { reasons, whyOf } = noSeReasons(
     useId(),
     table.flatMap((row) => [
-      ...(row.judged?.refused ? [{ name: row.label, ses: [{ unavailable: row.judged.refused }] }] : []),
+      ...(row.judged?.why ? [{ name: row.label, ses: [{ unavailable: row.judged.why }] }] : []),
       ...(row.judged?.reads ?? []).map((read) => ({ name: nameOf(row, read), ses: [seIn(read.effect), read.effect.hc3 && seIn(read.effect.hc3)] })),
     ]),
     names,
@@ -416,7 +417,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
     const own = effect && !('unavailable' in effect) ? effect : null;
     const small = effect?.hc3 && !('unavailable' in effect.hc3) ? effect.hc3 : null;
     const where = read ? whereOf(read) : '';
-    const why = judged?.refused === undefined ? undefined : { unavailable: judged.refused };
+    const why = judged?.why === undefined ? undefined : { unavailable: judged.why };
     return (
       <tr key={`${row.run.id}:${String(at)}`} className={isMain ? 'rob-main' : undefined}>
         <th scope="row" aria-label={where ? `${label}, ${isolated(where, names)}` : label}>
@@ -532,7 +533,6 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   );
 }
 
-/** For the eye alone: its numbers are in the line's cells. */
 function Interval({ estimate, ci, mains, domain }: { estimate: number; ci: [number, number]; mains: number[]; domain: [number, number] }) {
   const [lo, hi] = domain;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;

@@ -1124,9 +1124,11 @@ describe('Report', () => {
     expect(line(/^Run 2: SE: HC0/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
     expect(robustness().getByText('Run 2: SE: HC0: No answer came.')).toBeTruthy();
     expect(robustness().getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
-    const models = every().queryByText('Couldn’t give this model’s numbers: No answer came.');
-    if (what === 'runView') expect(models).toBeTruthy();
-    else expect(models).toBeNull();
+    expect(line(/^Run 2: SE: HC0/)[6]).toBe(what === 'runView' ? '' : '524');
+    expect(every().queryAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(what === 'runView' ? ['Couldn’t give this model’s numbers: No answer came.'] : []);
+    // With no table there is none to copy.
+    const box = every().getByRole('heading', { name: 'Run 2: SE: HC0' }).closest('.rep-run') as HTMLElement;
+    expect(within(box).queryAllByRole('button', { name: 'Copy table' })).toHaveLength(what === 'runView' ? 0 : 1);
     await exportAs('report', session(), threadId);
     expect(saved[0]?.content).toContain('No answer came.');
   });
@@ -1134,7 +1136,67 @@ describe('Report', () => {
   test('a test on a row the engine gives no answer for costs that test alone: the row keeps its numbers (5.10)', async () => {
     await report(await failing('internal', 'runTest', 'row'));
     expect(line(/^Run 2: SE: HC0/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
-    expect(every().getByText('Couldn’t give every test on this model: No answer came.')).toBeTruthy();
+    expect(every().getAllByText(/^Couldn’t give/).map((p) => p.textContent)).toEqual(['Couldn’t give every test on this model: No answer came.']);
+  });
+
+  test('a test that stops the engine leaves the tests before it, which were asked for one at a time (5.10, section 8)', async () => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const threadId = await ready();
+    const id = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, id, []);
+    const row = await run(threadId, ['educ', 'exper'], id, 'HC0');
+    await store.actions.promote(threadId, id, row);
+    for (const kind of ['reset', 'white'] as const) await store.actions.runTest(row, { kind });
+    const real = store.actions.runTest.bind(store.actions);
+    const asked: string[] = [];
+    let stopped = false;
+    vi.spyOn(store.actions, 'runTest').mockImplementation(async (of, test) => {
+      asked.push(test.kind);
+      stopped ||= test.kind === 'white';
+      await settle();
+      if (stopped) throw new EngineError({ kind: 'stopped', message: 'No answer came.' });
+      return real(of, test);
+    });
+    await report(threadId);
+    await waitFor(() => { expect(asked.slice(0, 2)).toEqual(['reset', 'white']); });
+    expect(every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
+  });
+
+  test('the combined report asks for its estimands’ runs one at a time (section 8)', async () => {
+    const threadId = await ready();
+    const asked = project().threads[0]?.estimand;
+    if (!asked) throw new Error('No estimand.');
+    await store.actions.lock(threadId, await run(threadId, ['educ']), []);
+    await store.actions.newEstimand('Again?', hash);
+    const again = project().threads.at(-1)?.id ?? '';
+    await store.actions.editEstimand(again, { ...asked, text: 'Again?' });
+    await store.actions.lock(again, await run(again, ['educ', 'exper']), []);
+    const open = session();
+    const real = store.actions.runView.bind(store.actions);
+    let waiting = 0;
+    const most: number[] = [];
+    vi.spyOn(store.actions, 'runView').mockImplementation(async (id) => {
+      most.push(++waiting);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      waiting--;
+      return real(id);
+    });
+    await exportAs('projectReport', open, threadId);
+    // Each estimand's own run, before the chance line's look at both.
+    expect(most.slice(0, 2)).toEqual([1, 1]);
+  });
+
+  test('an error that isn’t the engine’s is no run’s reason: it stops the report, and the notice says it (5.10)', async () => {
+    const threadId = await ready();
+    const main = await run(threadId, ['educ']);
+    await store.actions.lock(threadId, main, []);
+    const real = store.actions.runView.bind(store.actions);
+    vi.spyOn(store.actions, 'runView').mockImplementation((id) => (id === main ? real(id) : Promise.reject(new Error('disk full'))));
+    await run(threadId, ['educ', 'exper']);
+    const Failure = () => <p role="alert">{store.useFailure()}</p>;
+    render(wrap(threadId, <><views.Report threadId={threadId} /><Failure /></>));
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('disk full'); });
+    expect(screen.queryByRole('heading', { name: 'Every model estimated' })).toBeNull();
   });
 
   test.each([

@@ -34,7 +34,7 @@ async function runData(run: Run, number: number, reported: boolean): Promise<Run
   }
 }
 
-// Every run is asked for one at a time, since one that stops the engine fails every request that waits (section 8).
+// An estimand's runs are asked for one at a time, since one that stops the engine fails every request that waits (section 8).
 async function estimandData(project: Project, thread: Thread): Promise<EstimandData> {
   const runs: RunData[] = [];
   for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(run, runs.length + 1, run.id === thread.lockedRunId));

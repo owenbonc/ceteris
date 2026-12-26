@@ -197,7 +197,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const labelled = named.flatMap(({ row, label }, i): Line[] => {
     const reads = models[i]?.reads ?? [];
     const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.refused, holds: holds?.[0] }];
+    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.why, holds: holds?.[0] }];
     return reads.map((read, at) => ({ row, label: whereOf(read) ? `${label}, ${whereOf(read)}` : label, effect: read.effect, refused: undefined, holds: holds?.[at] }));
   });
   const hc3Of = ({ row, effect }: Line) => effect && judgingHc3(effect, row.run.spec.se, locked.run.spec.se);
@@ -404,7 +404,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               <h4>
                 Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
               </h4>
-              <CopyTableButton />
+              {row.view && <CopyTableButton />}
             </div>
             {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />}
             {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} precision={precision} />}

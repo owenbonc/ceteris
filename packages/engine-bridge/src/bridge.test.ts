@@ -1286,6 +1286,18 @@ describe('a helper the engine refuses', () => {
     await expect(bridge.helper(project, 'B', square)).resolves.toStrictEqual(withheld);
   });
 
+  it('answered once another project is open gives nothing', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    const release = engine.gate('helper');
+    const asked = bridge.helper(project, 'A', square);
+    await vi.waitFor(() => { expect(engine.calls).toContain('helper'); });
+    bridge.open(project, []);
+    release();
+    await expect(asked).rejects.toThrow('The project was closed before this finished');
+  });
+
   it('asked for twice at once goes to the engine once, and one that failed is asked for again', async () => {
     let failing = true;
     const { bridge, engine } = setup({ refuse: () => (failing ? { kind: 'internal', message: 'The engine failed.' } : null) });
