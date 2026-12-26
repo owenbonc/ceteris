@@ -81,7 +81,7 @@ const MROZ: Model[] = [
 ];
 
 // A focus read at its own mean, since its square is in the model, which has no percentage.
-const SQUARED: Model[] = [{ spec: SMALLER }];
+const SQUARED: Model[] = [{ spec: SMALLER }, { spec: { ...SMALLER, ...cluster('nr') } }];
 const ESTIMANDS = [['p', 'union', 'wagepan', WAGEPAN], ['m', 'educ', 'mroz', MROZ], ['x', 'exper', 'wagepan', SQUARED]] as const;
 
 /** What the report prints each kind of test under, and what the do-file runs or says for it. */
@@ -228,7 +228,7 @@ test('every number and test the report prints under each kind of Phase 2 model i
   // Every model of MROZ has a percentage, whose outcome the app reads as a log, and exper's effect is read at its mean.
   expect(ids.filter((id) => rerun[id]?.effects.some(({ exact }) => exact))).toEqual(['m1', 'm2', 'm3', 'm4']);
   expect(printed.filter(({ percents = [] }) => percents.length > 0).map(({ run }) => run)).toEqual(['m1']);
-  expect(rerun.x1?.effects.map(({ at = {} }) => Object.keys(at))).toEqual([['exper']]);
+  for (const id of ['x1', 'x2']) expect(rerun[id]?.effects.map(({ at = {} }) => Object.keys(at)), id).toEqual([['exper']]);
   // The Hausman tests of the four fixed and random effects models whose Check never opened are there because the report asks for them itself.
   expect(printed.flatMap(({ run, tests }) => (tests.some((question) => PRINTED.hausman.asked.test(question)) ? [run] : [])).sort()).toEqual(['p1', 'p4', 'p5', 'p6', 'p7']);
 });

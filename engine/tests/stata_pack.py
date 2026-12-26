@@ -172,7 +172,8 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
         for asked, test in zip(run["tests"], expected["tests"], strict=True):
             kind, there = test["test"], test if column is None else {**test, **test.get(column, {})}
             if kind == "hausman":
-                others.append(_hausman(test, "time" not in asked))
+                # A time column of mixed dates: the do-file leaves the tests out, and the app has them.
+                others.append(_hausman({} if asked.get("time") == "mixed" else test, "time" not in asked))
             elif kind in {"breuschPagan", "white"}:
                 others += [] if column else [_chi2("estat", kind, test, "chi2", "p")]
             elif kind == "overid":
@@ -460,14 +461,18 @@ def _textbook_iv(folder: Path, name: str, controls: list[str], sets: list[list[s
 
 
 def _panel(folder: Path) -> Fixture:
-    """Units known by text, some rows with none, and rows and values missing."""
+    """Units known by text, some rows with none, and rows and values missing. Its last run's Hausman tests rest on dates
+    written in two ways."""
     frame = small_panel(4).sample(frac=0.85, random_state=4).sort_index().round(4)
     frame["nr"] = [f"worker {n}" for n in frame.nr]
     frame.loc[frame.index[::19], "nr"] = ""
     frame.loc[frame.index[::13], "z"] = np.nan
     kinds = (("fe", ["x", "z"]), ("re", ["x", "z", "fixed"]))
     specs = [panel_spec(kind, own, se, "y") for kind, own in kinds for se in ("classical", "cluster")]
-    return _of(folder, "panel.csv", "csv", _csv(frame), specs, [{"kind": "hausman"}])
+    frame["mixed"] = [f"{year}{'-/'[i % 2]}01{'-/'[i % 2]}01" for i, year in enumerate(frame.year)]
+    f = _of(folder, "panel.csv", "csv", _csv(frame), specs, [{"kind": "hausman"}])
+    f.run(f.project["threads"][0]["id"], "x", specs[0], tests=[{"kind": "hausman", "time": "mixed"}])
+    return f
 
 
 def _written(folder: Path) -> Fixture:
