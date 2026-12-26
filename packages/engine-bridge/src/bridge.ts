@@ -80,7 +80,8 @@ type Held = {
   context: RunContext;
   result: EstimateResult;
   tests: Map<string, { request: TestRequest; result: TestResult }>;
-  helpers: Map<string, HelperResult>;
+  /** Each asked for once, answered or not yet; one that failed goes, so it can be asked for again. */
+  helpers: Map<string, Promise<HelperResult>>;
 };
 
 export class Bridge {
@@ -181,18 +182,18 @@ export class Bridge {
     const terms = helperTerms(helper, context.run.spec.regressors);
     const recipes = context.recipesNow;
     const key = JSON.stringify([helper, recipes]);
-    let result = held.helpers.get(key);
-    if (!result) {
-      try {
-        result = await this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
-      } catch (error) {
-        // As with a test: why a hidden helper was refused can state its numbers (rule 5).
-        if (isRefusal(error) && withholds(terms, this.#visibility(context), hidden)) return { state: 'withheld', kind: helper.kind, terms };
-        throw error;
-      }
-      this.#live(session);
-      held.helpers.set(key, result);
+    const asked = held.helpers.get(key) ?? this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
+    held.helpers.set(key, asked);
+    let result: HelperResult;
+    try {
+      result = await asked;
+    } catch (error) {
+      if (held.helpers.get(key) === asked) held.helpers.delete(key);
+      // As with a test: why a hidden helper was refused can state its numbers (rule 5).
+      if (isRefusal(error) && withholds(terms, this.#visibility(context), hidden)) return { state: 'withheld', kind: helper.kind, terms };
+      throw error;
     }
+    this.#live(session);
     return helperView(terms, this.#visibility(context), result, hidden);
   }
 

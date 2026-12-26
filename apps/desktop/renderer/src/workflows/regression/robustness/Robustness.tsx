@@ -2,6 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { EngineError } from '@ceteris/engine-bridge';
 import { sameSpec, sameValue } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
@@ -17,7 +18,7 @@ import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeMark, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, type Judged, type Precision, type Read, type RobustnessSummary, type ShownCoef } from '../shared';
+import { NoSeMark, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type ShownCoef } from '../shared';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, rowInputs, stillAsked, type Alternative } from './alternatives';
 import './robustness.css';
@@ -35,8 +36,9 @@ export function Robustness({ threadId }: { threadId: string }) {
 }
 
 type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run };
-/** What the bridge and the engine answered of a run; judged: null until its look. */
-type Answer = { view: RunView; judged: Judged | null };
+/** What the bridge and the engine answered of a run; judged: null until its look; failed: no answer came, and judged says why. */
+type Answer = { view?: RunView | undefined; judged: Judged | null; failed?: true };
+const shown = (answer: Answer | undefined) => answer?.view?.visibility === 'revealed' && !answer.failed;
 type Row = { run: Run; label: string; judged: Judged | null; view: RunView | undefined };
 type Influence = { state: 'finding' } | { state: 'found'; rows: number[] } | { state: 'failed'; message: string };
 
@@ -121,6 +123,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [influence, setInfluence] = useState<Influence>({ state: 'finding' });
   const [tries, setTries] = useState(0);
   const [retries, setRetries] = useState(0);
+  const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   // The locked model's own rows: those added under another locked model stay with it (5.8).
@@ -140,25 +143,26 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    let live = true;
-    // An answer is kept though a row was added since, so the rows show as they are filled in.
-    const answer = async (run: Run): Promise<Answer> => {
-      const view = await actions.runView(run.id);
-      return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+    const ask = async () => {
+      let stopped: EngineError | undefined;
+      // One at a time, since a run that stops the engine fails every request that waits (section 8).
+      for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
+        let view: RunView | undefined;
+        let answer: Answer;
+        try {
+          if (stopped) throw stopped;
+          view = await actions.runView(run.id);
+          answer = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+        } catch (error) {
+          if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
+          answer = { view, judged: unread(run, plainMessage(error)), failed: true };
+        }
+        // An answer is kept though a row was added since, so the rows show as they are filled in.
+        setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
+      }
     };
-    Promise.all([locked, ...rowRuns].map(answer)).then((read) => {
-      setAnswers((current) => {
-        const next = { ...current };
-        for (const found of read) if (current[found.view.runId]?.view.visibility !== 'revealed') next[found.view.runId] = found;
-        return next;
-      });
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
-    return () => {
-      live = false;
-    };
-  }, [looked]);
+    void ask();
+  }, [looked, asks]);
 
   // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
   useEffect(() => {
@@ -187,14 +191,15 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const inputs = rowInputs(project, thread, dataset, locked, focus, coef);
   const { debatable, grouping } = inputs;
 
-  // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
+  // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
+  // fitted beside another (5.8).
   useEffect(() => {
-    if (!coef || influence.state === 'finding') return;
+    if (!coef || !ready || influence.state === 'finding') return;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const todo = automaticRows({ ...inputs, influential }, taken);
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
-  }, [locked.id, coef !== null, influence.state, grouping, JSON.stringify(debatable), retries]);
+  }, [locked.id, coef !== null, ready, influence.state, grouping, JSON.stringify(debatable), retries]);
   // A row refused here may have been added since, from History.
   const added = (refusal: Refusal) => rowRuns.some((r) => (refusal.run ? r.id === refusal.run.id : sameSpec(r.spec, refusal.spec)));
   const refusals = (refused.get(locked.id) ?? []).filter((r) => !added(r) && (r.run !== undefined || stillAsked(inputs, r.spec))).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
@@ -289,6 +294,22 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </Notice>
             )}
             <div className="rob-refusals" aria-live="polite">
+              {ready && Object.values(answers).some(({ failed }) => failed) && (
+                <p className="rob-refused small muted">
+                  Some rows got no answer.{' '}
+                  <Button
+                    variant="quiet"
+                    aria-label="Retry the rows that got no answer"
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
+                      setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([, { failed }]) => !failed)));
+                      setAsks((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </p>
+              )}
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">
                   Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
@@ -369,11 +390,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   );
 }
 
-/**
- * The main result first, then each row, a line for each effect its reading gives: what differs and where it is read, its
- * SE type, then the estimate, SE, p and interval under that type, and HC3's SE and p in their own columns wherever rule
- * 10 puts them. Why the data can't give an SE, or the engine a reading, is under it.
- */
 function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
   const f = formats(precision);
   const { models, whereOf } = asTable([mainRow, ...rowsUnder].map((row) => row.judged));
@@ -383,7 +399,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   const { reasons, whyOf } = noSeReasons(
     useId(),
     table.flatMap((row) => [
-      ...(row.judged?.refused ? [{ name: row.label, ses: [{ unavailable: row.judged.refused }] }] : []),
+      ...(row.judged?.why ? [{ name: row.label, ses: [{ unavailable: row.judged.why }] }] : []),
       ...(row.judged?.reads ?? []).map((read) => ({ name: nameOf(row, read), ses: [seIn(read.effect), read.effect.hc3 && seIn(read.effect.hc3)] })),
     ]),
     names,
@@ -403,7 +419,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
     const own = effect && !('unavailable' in effect) ? effect : null;
     const small = effect?.hc3 && !('unavailable' in effect.hc3) ? effect.hc3 : null;
     const where = read ? whereOf(read) : '';
-    const why = judged?.refused === undefined ? undefined : { unavailable: judged.refused };
+    const why = judged?.why === undefined ? undefined : { unavailable: judged.why };
     return (
       <tr key={`${row.run.id}:${String(at)}`} className={isMain ? 'rob-main' : undefined}>
         <th scope="row" aria-label={where ? `${label}, ${isolated(where, names)}` : label}>
@@ -519,7 +535,6 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   );
 }
 
-/** Each line's interval against the main estimates it is held against, dashed, on one scale; the numbers are in the line's cells. */
 function Interval({ estimate, ci, mains, domain }: { estimate: number; ci: [number, number]; mains: number[]; domain: [number, number] }) {
   const [lo, hi] = domain;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;
