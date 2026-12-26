@@ -776,8 +776,10 @@ def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndar
     distinct = np.unique(here).size
     wide = distinct >= _CODES
     if steps_only:
-        # The step found exactly may be single precision's own, under a coarser one.
-        grid = max(step, _blurred_step(here))
+        # Up to single precision's own step, at the number's size or 16 times the spread, a coarser one may be hidden.
+        away = np.abs(here - middle)
+        own = _SINGLE * max(np.abs(here).max(), 8 * (away.max() + away.mean()))
+        grid = step if step > own else max(step, _blurred_step(here))
         half = grid / 2 if wide or grid * _STEPS <= span else 0.0
     elif step and ((steps and step * _STEPS <= span and abs(step - 1) > 1e-9) or (step == finest and wide)):
         half = max(half, step / 2)
