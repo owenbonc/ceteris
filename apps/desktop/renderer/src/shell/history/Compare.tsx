@@ -149,7 +149,6 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
               aria-label="Retry the runs that got no answer"
               onClick={(event) => {
                 focusPart(event.currentTarget);
-                setFailed(new Map());
                 setAsks((n) => n + 1);
               }}
             >

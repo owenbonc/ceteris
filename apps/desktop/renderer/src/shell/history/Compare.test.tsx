@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MAIN, fakeBridge, ready, setUp, show, state, type Kit } from '../../workflows/regression/result/fake.test-util';
@@ -61,7 +61,7 @@ test('a run the engine gives no answer for costs its own column alone: its reaso
   const fail = vi.spyOn(kit.store.actions, 'fail');
   compare();
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 3']); });
-  expect(screen.getByText('Run 2: No answer came.')).toBeTruthy();
+  expect(screen.getByText('Run 2: No answer came.').closest('[aria-live]')).toBeTruthy();
   expect(fail).not.toHaveBeenCalled();
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Test the difference' }));
@@ -70,7 +70,8 @@ test('a run the engine gives no answer for costs its own column alone: its reaso
   await user.keyboard('{Escape}{Escape}');
 
   state.refuses = () => false;
-  await user.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  expect(columns()).toEqual(['Term', 'Run 1', 'Run 3']);
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
   expect(screen.queryByText(/No answer came/)).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('table').closest('section'));
@@ -114,4 +115,21 @@ test('after the user’s Stop no other compared run is asked for until Retry (5.
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1']); });
   expect(screen.getByText('Run 2 and Run 3: No answer came.')).toBeTruthy();
   expect(estimates()).toEqual([1, 2]);
+});
+
+test('with no run answered there is no table to copy or expand, and a comparison closed meanwhile asks for no more (5.10)', async () => {
+  const { compare } = await reopened();
+  const error = await failure('internal');
+  state.refuses = () => { throw error; };
+  const step = compare();
+  expect(await screen.findByText('Run 1, Run 2 and Run 3: No answer came.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Copy table|Expand/ })).toBeNull();
+  step.unmount();
+
+  const first = Promise.withResolvers<never>();
+  const asked = vi.spyOn(kit.store.actions, 'runView').mockReturnValue(first.promise);
+  compare().unmount();
+  first.reject(error);
+  await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+  expect(asked).toHaveBeenCalledOnce();
 });
