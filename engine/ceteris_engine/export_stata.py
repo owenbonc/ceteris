@@ -420,7 +420,7 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
         lines += [
             "* The separator is the one that gives the first column its name.",
             'local found ""',
-            'foreach separator in "\\t" ";" "," {',
+            'foreach separator in "\\t" ";" "|" "," {',
             f"    import delimited using {_FILE}, rowrange(1:1) {options}",
             "    * Stata may keep a byte-order mark, and then the quotation marks after it.",
             '    replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
