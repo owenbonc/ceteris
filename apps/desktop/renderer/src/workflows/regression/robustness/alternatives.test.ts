@@ -68,9 +68,9 @@ describe('the rows the app fills in (5.8)', () => {
     const other: ModelSpec = { ...main, se: 'HC2' };
     const panel = (unit: string) => ({ unit, fixedTerms: { neverChange: ['tenure', 'tenursq'], collinear: [] }, repeats: 0 });
     const named = (more: object, added: ModelSpec[] = []) => stillRefused({ ...inputs, ...more }, [fixed, byUnit, other].map((spec) => ({ spec })), added).map(({ spec }) => spec);
-    expect(named({ panel: panel('nr') })).toEqual([fixed, byUnit, other]);
-    expect(named({ panel: panel('nr') }, [{ ...fixed, regressors: ['exper', 'educ', 'educsq'] }])).toEqual([byUnit, other]);
-    expect(named({ panel: panel('firm') })).toEqual([other]);
+    expect(named({ panel: panel('nr'), grouping: 'nr' })).toEqual([fixed, byUnit, other]);
+    expect(named({ panel: panel('nr'), grouping: 'nr' }, [{ ...fixed, regressors: ['exper', 'educ', 'educsq'] }])).toEqual([byUnit, other]);
+    expect(named({ panel: panel('firm'), grouping: 'firm' })).toEqual([other]);
     expect(named({})).toEqual([other]);
   });
 });
@@ -86,7 +86,7 @@ describe('the standard rows of a 2SLS model (P2.3, P2-21)', () => {
     ]);
     const clustered: ModelSpec = { ...iv, se: 'cluster', clusterBy: 'school' };
     expect(of(clustered, { grouping: 'school' })).toEqual([{ ...iv, se: 'classical' }, iv, { ...clustered, estimator: { kind: 'ols' } }]);
-    expect(of(iv, { panel: { unit: 'nr', fixedTerms: { neverChange: [], collinear: [] }, repeats: 0 } })).toEqual([{ ...iv, se: 'classical' }, { ...iv, se: 'cluster', clusterBy: 'nr' }, main]);
+    expect(of(iv, { grouping: 'nr' })).toEqual([{ ...iv, se: 'classical' }, { ...iv, se: 'cluster', clusterBy: 'nr' }, main]);
   });
 
   test('never without the endogenous regressor, though a debatable control goes as under OLS', () => {
@@ -117,10 +117,20 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
     expect(automaticRows(on(pooled), [pooled]).every((row) => row.standard)).toBe(true);
   });
 
-  test('pooled OLS under other SEs also has them clustered by the unit, which answers the grouping question', () => {
-    const rows = specs({ ...equation, estimator: { kind: 'ols' }, se: 'HC1' }, { grouping: 'industry' });
-    expect(rows).toContainEqual(pooled);
-    expect(rows.filter((spec) => spec.se === 'cluster' && spec.clusterBy === 'industry')).toEqual([]);
+  test('the declared unit answers the grouping question under its name in the locked model’s frame, whatever a card says (P2.2, P2.3)', () => {
+    const grouping = (estimator: ModelSpec['estimator'], panel: Dataset['panel']) =>
+      rowInputs(
+        { pipelines: { p: [{ id: 'b', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }] }, recipes: { r: [] } } as unknown as Project,
+        { cards: ['mlr2', 'iv2'].map((card) => ({ card, status: 'reasoned', answers: { groups: { column: 'industry' } } })) } as unknown as Thread,
+        { meta: { columns: [] }, clean: [], terms: [], recipeHistory: [], panel } as unknown as Dataset,
+        { id: 'A', threadId: 't1', createdAt: '', spec: { ...equation, estimator, se: 'HC1' }, pipelineHash: 'p', recipeHash: 'r', tests: [] },
+        'union', null,
+      ).grouping;
+    const estimators: ModelSpec['estimator'][] = [{ kind: 'ols' }, { kind: '2sls', endogenous: 'union', instruments: ['educ'] }];
+    for (const estimator of estimators) {
+      expect(grouping(estimator, { unit: 'nr', time: 'year' })).toBe('person');
+      expect(grouping(estimator, null)).toBe('industry');
+    }
   });
 
   test('fixed effects: its classical SEs, random effects and pooled OLS clustered by unit, and no row without influential points', () => {
