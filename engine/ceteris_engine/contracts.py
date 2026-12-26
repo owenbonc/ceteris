@@ -30,7 +30,8 @@ type BuiltColumn = dict[str, Any]  # {name, inputs}: a recipe a loaded column ha
 # {built, releasable}: the frame's other columns built from the focus row by row after the releases, and those only
 # the releasable rule hides (5.1)
 type BuiltFromFocusResult = dict[str, Any]
-# {firstRow, textAbove, renamed, textNumbers, keptText, suggested}: what reading the file decided (5.1), by loaded names
+# {csv, firstRow, textAbove, renamed, textNumbers, keptText, suggested}: what reading the file decided (5.1), by loaded
+# names. csv: {separator, encoding}, None for any other format
 type Reading = dict[str, Any]
 type BlockEffect = dict[str, Any]  # {block, dropped, changed, kept}
 type HealthReport = dict[str, Any]

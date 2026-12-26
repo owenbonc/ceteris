@@ -163,7 +163,7 @@ describe('the engine in Pyodide', () => {
     const copy = 'id,wage,educ,region,note,ratio\n1,12.5,12,north,None,0.25\n2,9.75,10,south,,1.5\n3,20,16,north,x,\n4,7.25,8,west,None,\n5,15,14,south,y,2\n6,11,,west,z,0.5\n';
     const loaded = await engineClient.request('loadDataset', { name: 'synthetic.xls', format: 'xls', firstRow: null, bytes: xls });
     const fromCsv = await engineClient.request('loadDataset', { name: 'synthetic.csv', format: 'csv', firstRow: null, bytes: new TextEncoder().encode(copy) });
-    expect(loaded).toEqual({ ...fromCsv, name: 'synthetic.xls', format: 'xls', hash: createHash('sha256').update(xls).digest('hex') });
+    expect(loaded).toEqual({ ...fromCsv, reading: { ...fromCsv.reading, csv: null }, name: 'synthetic.xls', format: 'xls', hash: createHash('sha256').update(xls).digest('hex') });
     const health = async (dataset: string) => {
       const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset, firstRow: 2, clean: [], terms: [] });
       return engineClient.request('healthCheck', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, panel: null });
