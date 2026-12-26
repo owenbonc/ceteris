@@ -43,6 +43,9 @@ export function sameRef(a: VariableRef | null, b: VariableRef | null): boolean {
 /** The names a recipe's columns take in the frame: its dummies' for a dummies recipe, else its own. */
 export const termNames = (recipe: TermRecipe): string[] => (recipe.kind === 'dummies' ? recipe.params.dummies.map((d) => d.name) : [recipe.name]);
 
+/** What a record keyed by column names holds for one: a column can be called constructor, which every object has too. */
+export const heldFor = <T>(record: Record<string, T>, name: string): T | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
+
 function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
   const named = (input: string) => columnName(input, clean);
   switch (recipe.kind) {
@@ -125,7 +128,7 @@ function withRecipe({ recipe: _recipe, ...column }: ColumnMeta, recipe: ColumnRe
 /** The dataset as the run read it: its Clean pipeline, term recipes and columns' recipes then. */
 export const frameOf = (project: Project, dataset: Dataset, run: Pick<Run, 'pipelineHash' | 'recipeHash' | 'columnRecipes'>): Dataset => ({
   ...dataset,
-  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, Object.hasOwn(run.columnRecipes, c.name) ? run.columnRecipes[c.name] : undefined)) },
+  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, heldFor(run.columnRecipes, c.name))) },
   clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
   terms: project.recipes[run.recipeHash] ?? dataset.terms,
 });

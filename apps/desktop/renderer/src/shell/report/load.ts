@@ -27,8 +27,8 @@ export type PanelData = Panel & { shape: string };
 export type ReportData = { project: Project; log: LogEntry[]; version: string; estimands: EstimandData[]; reported: ReportedResult[]; panels: Partial<Record<string, PanelData>> };
 
 /** The Hausman test of a fixed or random effects model whose Check never ran it (P2.2), or the engine's reason it has none. */
-async function hausmanOf(project: Project, dataset: Dataset, run: Run): Promise<TestItem[]> {
-  const request = reportsHausman(project, dataset, run);
+async function printedHausman(run: Run): Promise<TestItem[]> {
+  const request = reportsHausman(run);
   if (!request) return [];
   try {
     return [{ request, view: await actions.readTest(run.id, request) }];
@@ -44,13 +44,13 @@ function reasonOf(error: unknown): string {
   return error.message;
 }
 
-async function runData(project: Project, dataset: Dataset, run: Run, number: number, reported: boolean): Promise<RunData> {
+async function runData(run: Run, number: number, reported: boolean): Promise<RunData> {
   const tests: TestItem[] = [];
   let view: RunView | undefined;
   try {
     view = await actions.runView(run.id);
     for (const request of run.tests) tests.push({ request, view: await actions.runTest(run.id, request) });
-    tests.push(...(await hausmanOf(project, dataset, run)));
+    tests.push(...(await printedHausman(run)));
     return { run, number, view, tests };
   } catch (error) {
     if (reported) throw error;
@@ -91,7 +91,7 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
 async function estimandData(project: Project, thread: Thread): Promise<EstimandData> {
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const runs: RunData[] = [];
-  if (dataset) for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(project, dataset, run, runs.length + 1, run.id === thread.lockedRunId));
+  if (dataset) for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(run, runs.length + 1, run.id === thread.lockedRunId));
   const main = runs.find(({ run }) => run.id === thread.lockedRunId);
   const focus = main && focusName(project, thread, main.run);
   if (!main || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, judged: new Map(), panel: {} };

@@ -1817,6 +1817,78 @@ describe('Model on a declared panel (P2.2)', () => {
     expect((await screen.findAllByRole('menuitemradio')).map((o) => o.getAttribute('aria-checked'))).toEqual(['false', 'false', 'false']);
   });
 
+  test('a run asked for under no panel has its SE type off on one declared since, and says why, until an estimator is chosen', async () => {
+    columns = PANEL;
+    focus = 'union';
+    show(await ready());
+    await estimate();
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    expect(seChip().getAttribute('aria-disabled')).toBe('true');
+    expect(seChip().getAttribute('aria-description')).toBe('Off: this run was asked for under no panel. Estimate it with an estimator first.');
+    expect(seChip().getAttribute('aria-label')).toBe('Standard error type: HC1');
+    await userEvent.setup().click(seChip());
+    expect(screen.queryByRole('menu')).toBeNull();
+    await add('exper');
+    await choose('Fixed effects');
+    expect(seChip().getAttribute('aria-disabled')).toBe('true');
+    expect(runs()).toEqual([['ols', 'HC1', null, 'union']]);
+    await estimate();
+    await waitFor(() => { expect(runs()?.[1]).toEqual(['fe', 'cluster', 'nr', 'union,exper']); });
+    await waitFor(() => { expect(seChip().getAttribute('aria-disabled')).toBe('false'); });
+    expect(seChip().getAttribute('aria-description')).toBeNull();
+    await pickSe('Classical');
+    await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'classical', null, 'union,exper']); });
+  });
+
+  test('starting from a standard row keeps its SEs and the pooled OLS its locked model chose on the panel', async () => {
+    const threadId = await panel();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
+    const { run } = await store.actions.estimate(threadId, draftOf(spec));
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'classical' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    await userEvent.setup().click(chip());
+    expect((await screen.findAllByRole('menuitemradio')).map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    await userEvent.setup().keyboard('{Escape}');
+    await estimate();
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: classical'); });
+  });
+
+  test('starting from a row the app filled in after a declaration chooses no pooled OLS for a locked model asked for under none', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'HC1' };
+    const a = (await store.actions.estimate(threadId, draftOf(spec))).run.id;
+    await store.actions.lock(threadId, a, []);
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    for (const asked of [{ ...spec, se: 'HC0' as const }, { ...spec, estimator: { kind: 'fe' as const, unit: 'nr' }, se: 'cluster' as const, clusterBy: 'nr' }]) {
+      const row = await store.actions.estimateAlternative(threadId, a, asked, true);
+      await store.actions.promote(threadId, a, row?.id ?? '', true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    const ticked = async () => {
+      await user.click(chip());
+      const options = await screen.findAllByRole('menuitemradio');
+      const on = options.map((o) => o.getAttribute('aria-checked'));
+      await user.keyboard('{Escape}');
+      return on;
+    };
+    await waitFor(chip);
+    await choose('Random effects');
+    await waitFor(() => { expect(runs()?.at(-1)?.[0]).toBe('re'); });
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(await ticked()).toEqual(['false', 'false', 'false']);
+    expect(estimateButton()).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(await ticked()).toEqual(['false', 'true', 'false']);
+    expect(estimateButton()).toBeTruthy();
+  });
+
   test('the Standard errors note says nothing of HC1 or HC3 on a panel estimator, which has neither', async () => {
     explanations = 'detailed';
     show(await panel());
@@ -2541,6 +2613,42 @@ describe('instruments (P2.3)', () => {
     await waitFor(() => { expect(seChip().textContent).toBe('SE: HC1'); });
     await userEvent.click(seChip());
     expect((await screen.findAllByRole('menuitemradio')).map((item) => item.textContent.replace(/(Robust|Assumes).*/, ''))).toEqual(['HC1', 'Classical']);
+  });
+
+  test('a 2SLS run asked for under no panel reads as unchanged on one declared since, its lock on, and goes on to Check (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }, se: 'HC1' }));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.setPanel(hash, { unit: 'female', time: null });
+    show(threadId);
+    await screen.findAllByRole('table');
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+    expect(written?.threads[0]?.lockedRunId).toBe(run.id);
+    expect(seChip().getAttribute('aria-description')).toBe('Off: this run was asked for under no panel. Choose Pooled OLS, then name its instruments again.');
+    await add('wage');
+    expect(await screen.findByText(/Equation changed since Run 1 \(\+ wage\)/)).toBeTruthy();
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId ?? null).toBeNull(); });
+  });
+
+  test('an instrument added before a panel was declared, and a start from the OLS row, still read as changed (P2.2)', async () => {
+    const threadId = await ready();
+    const asked: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }, se: 'HC1' };
+    const { run } = await store.actions.estimate(threadId, draftOf(asked));
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }, { column: 'wage' }] } });
+    await store.actions.setPanel(hash, { unit: 'female', time: null });
+    const first = show(threadId);
+    expect(await screen.findByText(/Equation changed since Run 1/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
+    first.unmount();
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }] } });
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    show(threadId);
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    await userEvent.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(await screen.findByText(/Equation changed since Run 1/)).toBeTruthy();
   });
 
   test('on a panel they need pooled OLS, turn fixed and random effects off, and Pooled OLS in the menu stops them (P2-20)', async () => {

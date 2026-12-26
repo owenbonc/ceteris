@@ -1,10 +1,11 @@
 // Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' own (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
 import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
+import { heldFor } from '@ceteris/project';
 
 /** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
-  recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
+  recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? heldFor(loaded, name);
 
 /** What a frame name is the log of, or null. */
 function insideLog(name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
