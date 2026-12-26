@@ -15,7 +15,7 @@ export function difference(a: Run, b: Run): Difference {
   if (nests(b.spec, a.spec)) return { bigger: a, smaller: b };
   if (a.spec.outcome !== b.spec.outcome) return { why: `The runs explain different outcomes (${a.spec.outcome} and ${b.spec.outcome}), so no F test compares them.` };
   const [one, other] = [a.spec.estimator.kind, b.spec.estimator.kind];
-  if (one !== other) return { why: `The runs use different estimators (${estimatorName(one, other)} and ${estimatorName(other, one)}), so no F test compares them.` };
+  if (one !== other) return { why: `The runs use different estimators (${estimatorName(one, a.panel !== null)} and ${estimatorName(other, b.panel !== null)}), so no F test compares them.` };
   const [unit, otherUnit] = [unitOf(a.spec), unitOf(b.spec)];
   if (unit !== null && otherUnit !== null && unit !== otherUnit) return { why: `The runs have different units (${unit} and ${otherUnit}), so no F test compares them.` };
   if (one === '2sls' && !sameEstimator(a.spec, b.spec)) return { why: `The runs use different instruments (${instruments(a)}; ${instruments(b)}), so no F test compares them.` };

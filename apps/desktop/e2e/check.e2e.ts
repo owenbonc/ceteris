@@ -32,6 +32,8 @@ const run = (id: string, regressors: string[], minute: number): Run => ({
   spec: { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' },
   pipelineHash: empty,
   recipeHash: empty,
+  panel: null,
+  columnRecipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} } },
   tests: [],
 });
 // The switched project's run A: every WAGE1 regressor but nonwhite, which run B adds, for 21 rows of VIF.

@@ -5,7 +5,7 @@ import { Story, at, hash } from './fixtures.test-util';
 
 describe('the tests the report prints under each run (P2.2)', () => {
   const run = (story: Story, id: string, estimator: Estimator) =>
-    story.apply(addRun(story.project, { run: { id, threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator, se: 'classical' }, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] }, clean: [], terms: [], now: at(4) }));
+    story.apply(addRun(story.project, { run: { id, threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['educ'], estimator, se: 'classical' }, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] }, clean: [], terms: [], now: at(4) }));
   const test = (story: Story, runId: string, asked: TestRequest) => {
     story.project = addTest(story.project, { runId, test: asked });
   };

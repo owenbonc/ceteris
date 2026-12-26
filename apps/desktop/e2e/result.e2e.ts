@@ -3,7 +3,7 @@
 // opened as a double-click on its file would; the app's engine refits both runs. Then read Result, add a hypothesis
 // test, see the standard robustness rows fill in, add a run from History through the real menu, and unlock.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -107,6 +107,8 @@ async function seed(): Promise<string> {
       spec,
       pipelineHash: built.pipelineHash,
       recipeHash: built.recipeHash,
+      panel: null,
+      columnRecipes: recipesOf(columns),
       tests: [],
     };
     const recorded = recordRun(project, { run, clean: [], terms: [marital], n, now: at(4 + i) });

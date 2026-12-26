@@ -322,7 +322,11 @@ export const thread = z.strictObject({
 });
 export type Thread = z.infer<typeof thread>;
 
-/** A run as the UI holds it: its results live in the bridge and the project file, never in UI state (rule 5). */
+/**
+ * A run as the UI holds it: its results live in the bridge and the project file, never in UI state (rule 5). panel: the
+ * declaration it was asked for under, in its spec's names, or null (P2.2). columnRecipes: the recipes the loaded columns
+ * had then, in loaded-file names (5.1).
+ */
 export const run = z.strictObject({
   id: name,
   threadId: name,
@@ -331,6 +335,8 @@ export const run = z.strictObject({
   spec: modelSpec,
   pipelineHash: sha256,
   recipeHash: sha256,
+  panel: panel.nullable(),
+  columnRecipes: z.record(name, columnRecipe),
   tests: z.array(testRequest),
   lookedAt: isoTime.optional(),
   note: z.string().optional(),

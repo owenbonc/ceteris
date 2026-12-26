@@ -38,6 +38,8 @@ import {
   refusedRows,
   reach,
   readingFixed,
+  frameOf,
+  recipesOf,
   recordRun,
   renameInputs,
   renameProject,
@@ -70,15 +72,114 @@ const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run =
   spec: spec(regressors),
   pipelineHash: hash('b'),
   recipeHash: hash('c'),
+  panel: null,
+  columnRecipes: {},
   tests: [],
   ...change,
 });
-const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) =>
-  recordRun(story.project, { run: r, clean, terms, n, now: r.createdAt });
+/** As the store records it: asked for under the first dataset's panel now, with its columns' recipes. */
+const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) => {
+  const [data] = story.project.datasets;
+  const asked = data ? { ...r, panel: panelNow({ panel: data.panel, clean }), columnRecipes: recipesOf(data.meta.columns) } : r;
+  return recordRun(story.project, { run: asked, clean, terms, n, now: r.createdAt });
+};
 
 const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
 const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
   ({ id, enabled: true, kind: 'dropMissing', params: { columns: [id] }, ...change }) as CleanBlock;
+
+describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
+  const log = (of: string): ColumnRecipe => ({ kind: 'log', inputs: [of], params: {} });
+  const square = (of: string): ColumnRecipe => ({ kind: 'power', inputs: [of], params: { power: 2 } });
+  const name = (story: Story, column: string, recipe: ColumnRecipe | null) => { story.project = setColumnRecipe(story.project, { dataset: hash('a'), column, recipe }); };
+  const data = (story: Story) => story.project.datasets[0] as Dataset;
+  const regressors = ['educ', 'exper'];
+  /** Run A on educ and exper, exper being the square of tenure, and the state it leaves. */
+  const asked = () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    name(story, 'exper', square('tenure'));
+    story.apply(record(story, run('A', regressors)));
+    return story;
+  };
+  const since = (story: Story, id = 'A') => {
+    const made = story.project.runs.find((r) => r.id === id) as Run;
+    const again = findRunNow(story.project, data(story), 't1', made.spec);
+    return { data: changedSince(story.project, data(story), made, made.spec).data, reopens: again?.id };
+  };
+
+  it('stay the run’s whatever they are named since, a log column a log and any other not', () => {
+    const story = asked();
+    name(story, 'exper', log('married'));
+    name(story, 'educ', log('wage'));
+    const kinds = (dataset: Dataset) => dataset.meta.columns.flatMap((c) => (regressors.includes(c.name) ? [[c.name, c.kind, c.recipe]] : []));
+    expect(kinds(data(story))).toEqual([['educ', 'log', log('wage')], ['exper', 'log', log('married')]]);
+    const then = frameOf(story.project, data(story), story.project.runs[0] as Run);
+    expect(kinds(then)).toEqual([['educ', 'numeric', undefined], ['exper', 'numeric', square('tenure')]]);
+    name(story, 'exper', null);
+    story.apply(record(story, run('B', regressors)));
+    name(story, 'educ', null);
+    expect(kinds(frameOf(story.project, data(story), story.project.runs[1] as Run))).toEqual([['educ', 'log', log('wage')], ['exper', 'numeric', undefined]]);
+  });
+
+  it.each<[string, (story: Story) => void]>([
+    ['a term’s, changed', (story) => { name(story, 'exper', square('married')); }],
+    ['a term’s, cleared', (story) => { name(story, 'exper', null); }],
+    ['the outcome’s', (story) => { name(story, 'lwage', log('wage')); }],
+    ['one a term’s recipe is built from', (story) => { name(story, 'tenure', square('married')); }],
+    ['a term’s, as a product', (story) => { name(story, 'educ', { kind: 'interaction', inputs: ['tenure', 'married'], params: {} }); }],
+    ['a term’s, as a multiple', (story) => { name(story, 'educ', { kind: 'rescale', inputs: ['tenure'], params: { factor: 12 } }); }],
+    ['one built back from the term', (story) => { name(story, 'tenure', square('exper')); }],
+  ])('are a data change since the run when named again: %s; naming it back reopens the run', (_, change) => {
+    const story = asked();
+    const before = data(story).meta.columns;
+    expect(since(story)).toEqual({ data: false, reopens: 'A' });
+    change(story);
+    expect(since(story)).toEqual({ data: true, reopens: undefined });
+    story.project = { ...story.project, datasets: [{ ...data(story), meta: { ...data(story).meta, columns: before } }] };
+    expect(since(story)).toEqual({ data: false, reopens: 'A' });
+  });
+
+  it('are none when the model doesn’t read the column, or its form changes no reading', () => {
+    const story = asked();
+    name(story, 'female', square('married'));
+    name(story, 'educ', { kind: 'other', inputs: ['married'], params: {} });
+    expect(since(story)).toEqual({ data: false, reopens: 'A' });
+  });
+
+  it('are read through a built term and a Rename, and through an instrument', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    const clean = [rename('r1', 'exper', 'years')];
+    const terms: TermRecipe[] = [{ id: 'sq', name: 'years2', kind: 'power', inputs: ['years'], params: { power: 2 } }];
+    story.project = { ...story.project, datasets: [{ ...data(story), clean, terms }] };
+    const iv = spec(['educ'], { estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] } });
+    story.apply(record(story, run('A', ['educ', 'years2']), 526, clean, terms));
+    story.apply(record(story, run('B', [], { spec: iv }), 526, clean, terms));
+    name(story, 'exper', log('married'));
+    expect([since(story, 'A').data, since(story, 'B').data]).toEqual([true, false]);
+    name(story, 'tenure', log('married'));
+    expect(since(story, 'B').data).toBe(true);
+  });
+
+  it('make the next estimate a new run named by the change, and never the same model as the one before (rule 10)', () => {
+    const story = asked();
+    name(story, 'exper', square('married'));
+    name(story, 'lwage', log('wage'));
+    story.apply(record(story, run('B', regressors, { parentId: 'A' })));
+    const [a, b] = story.project.runs as [Run, Run];
+    expect(runName(story.project, b)).toBe('Recipe changed: lwage, exper');
+    expect([sameModel(story.project, a, b), sameModel(story.project, a, a)]).toEqual([false, true]);
+    expect([findRun(story.project, a)?.id, findRun(story.project, b)?.id]).toEqual(['A', 'B']);
+    // Of a column the model doesn't read, it is the same run (5.10).
+    expect(findRun(story.project, { ...a, columnRecipes: { ...a.columnRecipes, female: square('married') } })?.id).toBe('A');
+  });
+
+  it('are none for a column named as an object’s own method is', () => {
+    const story = asked();
+    const columns = [...data(story).meta.columns, { name: 'constructor', kind: 'text' as const }];
+    const dataset = { ...data(story), meta: { ...data(story).meta, columns } };
+    expect(frameOf(story.project, dataset, story.project.runs[0] as Run).meta.columns.at(-1)).toEqual({ name: 'constructor', kind: 'text' });
+  });
+});
 
 describe('datasets', () => {
   it('logs a dataset once, with its overlaps, and reaches its Data step', () => {
@@ -498,7 +599,7 @@ describe('runs', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const change = record(story, run('A', ['educ', 'exper'], { parentId: 'Z' }), 526, clean, terms);
     expect(change.entries).toEqual([
-      { type: 'run', at: at(3), runId: 'A', threadId: 't1', spec: spec(['educ', 'exper']), pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'Z' },
+      { type: 'run', at: at(3), runId: 'A', threadId: 't1', spec: spec(['educ', 'exper']), pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, parentId: 'Z' },
     ]);
     expect(change.project.pipelines).toEqual({ [hash('b')]: clean });
     expect(change.project.recipes).toEqual({ [hash('c')]: terms });
@@ -510,7 +611,7 @@ describe('runs', () => {
     story.apply(record(story, run('A', ['educ', 'exper'])));
     const again = record(story, run('B', ['exper', 'educ'], { createdAt: at(9) }));
     expect(again).toEqual({ project: story.project, entries: [], run: story.project.runs[0] });
-    const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+    const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {} };
     expect(findRun(story.project, { ...key, recipeHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
     expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { outcome: 'wage' }) })).toBeUndefined();
     expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { se: 'HC3' }) })).toBeUndefined();
@@ -837,10 +938,21 @@ describe('locking', () => {
     const made = run('S', ['educ'], { spec: spec(['educ'], { se: 'HC0' }), parentId: 'A', createdAt: at(6) });
     story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), standard: true }));
     expect(story.log.at(-1)).toMatchObject({ type: 'run', runId: 'S', standard: true });
-    story.apply(claimRun(story.project, { runId: 'S', n: 200, now: at(7) }));
-    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'A', smallSample: true });
+    story.apply(claimRun(story.project, { runId: 'S', n: 200, panel: null, now: at(7) }));
+    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, parentId: 'A', smallSample: true });
     expect(story.project.runs.filter((r) => r.id === 'S')).toHaveLength(1);
     expect(story.project.threads[0]?.smallSample).toBe(true);
+  });
+
+  it('claims a run under the panel by the names the run’s own Clean gives its columns', () => {
+    const story = locked();
+    const made = run('S', ['educ'], { parentId: 'A', pipelineHash: hash('f'), createdAt: at(6) });
+    story.apply(addRun(story.project, { run: made, clean: [rename('r1', 'married', 'wed')], terms: [], now: at(6) }));
+    const claimed = claimRun(story.project, { runId: 'S', n: 200, panel: { unit: 'married', time: 'exper' }, now: at(7) });
+    expect(claimed.project.threads[0]?.smallSample).toBe(true);
+    expect(claimed.project.runs.find((r) => r.id === 'S')).toEqual(claimed.run);
+    expect(claimed.run.panel).toEqual({ unit: 'wed', time: 'exper' });
+    expect(claimed.entries).toMatchObject([{ type: 'run', panel: { unit: 'wed', time: 'exper' } }]);
   });
 
   it('records the first look only', () => {
@@ -854,7 +966,7 @@ describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
   const under = (kind: (typeof kinds)[number], unit = 'married'): ModelSpec =>
     ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: kind === 'ols' ? { kind } : { kind, unit }, se: 'cluster', clusterBy: unit });
   const classical = (kind: 'fe' | 're'): ModelSpec => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind, unit: 'married' }, se: 'classical' });
-  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {} };
   /** A, B, C: pooled OLS, fixed and random effects on one equation, all clustered by the same unit. */
   const three = () => {
     const story = new Story().dataset({ ...wage1, panel: { unit: 'married', time: null } }).estimand('t1', 2);
@@ -920,7 +1032,7 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
     story.apply(record(story, run('A', [], { spec: spec(['educ', 'exper']) })));
     return story.apply(record(story, run('B', [], { spec: iv(['tenure', 'female']), parentId: 'A' })));
   };
-  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+  const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {} };
 
   it('makes a run of its own for each set of instruments, whatever their order', () => {
     const { project } = two();
@@ -977,15 +1089,15 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
   });
 
   it('starts the next model with the same instruments, and takes classical, HC1 or clustered SEs', () => {
-    const { project, log } = two();
+    const { project } = two();
     const data = project.datasets[0] as Dataset;
     const b = project.runs[1] as Run;
     const { estimator } = b.spec;
-    expect(startingModel(project, log, data, b)).toEqual({ estimator, se: { se: 'HC1' } });
+    expect(startingModel(project, data, b)).toEqual({ estimator, se: { se: 'HC1' } });
     expect(specToEstimate(data, draftOf(b.spec), 0)).toEqual({ spec: b.spec });
     expect(specToEstimate(data, { ...draftOf(b.spec), se: { se: 'HC3' } }, 0)).toEqual({ refused: 'iv-se-type' });
     const panel = { ...data, panel: { unit: 'married', time: null } };
-    expect(startingModel({ ...project, datasets: [panel] }, log, panel, b).estimator).toBeNull();
+    expect(startingModel({ ...project, datasets: [panel] }, panel, b).estimator).toBeNull();
     // Rows that repeat a period stop only the panel estimators.
     expect(specToEstimate(panel, { ...draftOf(b.spec), se: seStart(panel) }, 9)).toEqual({ spec: { ...b.spec, se: 'cluster', clusterBy: 'married' } });
   });
@@ -1083,7 +1195,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const [data] = story.project.datasets as [Dataset];
     for (const made of story.project.runs) {
       const since = (change: Partial<ModelDraft> = {}) => {
-        const draft = specToEstimate(data, { outcome: 'lwage', regressors: ['educ'], ...startingModel(story.project, story.log, data, made), ...change }, 0);
+        const draft = specToEstimate(data, { outcome: 'lwage', regressors: ['educ'], ...startingModel(story.project, data, made), ...change }, 0);
         if (!('spec' in draft)) throw new Error(draft.refused);
         expect(findRunNow(story.project, data, 't1', draft.spec)).toBeUndefined();
         return changedSince(story.project, data, made, draft.spec);
@@ -1100,7 +1212,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const byUnit = { se: 'cluster', clusterBy: 'married' } as const;
     const draft = { outcome: 'lwage', regressors: ['educ', 'exper'], se: byUnit };
     const data = (story: Story) => story.project.datasets[0] as Dataset;
-    const start = (story: Story, id?: string) => startingModel(story.project, story.log, data(story), story.project.runs.find((r) => r.id === id) ?? null);
+    const start = (story: Story, id?: string) => startingModel(story.project, data(story), story.project.runs.find((r) => r.id === id) ?? null);
     const made = (kind: 'ols' | 'fe' | 're', change: Partial<ModelSpec> = byUnit) => ({ outcome: 'lwage', regressors: ['educ'], estimator: kind === 'ols' ? { kind } : { kind, unit: 'married' }, ...change }) as ModelSpec;
 
     it('is OLS with HC1 on a cross-section, then the SE type of the run it grows from', () => {
@@ -1134,18 +1246,18 @@ describe('a dataset’s panel (P2.2)', () => {
       story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('above', [], { spec: made('fe', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('iv', [], { spec: made('ols', { se: 'cluster', clusterBy: 'married', estimator: { kind: '2sls', endogenous: 'educ', instruments: ['exper'] } }) })));
-      const words = () => Object.fromEntries(story.project.runs.map((r) => [r.id, groupedBy(story.project, r)]));
+      const words = () => Object.fromEntries(story.project.runs.map((r) => [r.id, groupedBy(r)]));
       expect(words()).toEqual({ ols: 'units', fe: 'units', re: 'units', plain: 'clusters', own: 'clusters', above: 'clusters', iv: 'units' });
       declare(story, { unit: 'female', time: null }, 6);
-      // A pooled model's old unit is only a column now; a panel model keeps its own.
-      expect(words()).toMatchObject({ ols: 'clusters', fe: 'units', iv: 'clusters' });
+      // Each run's groups are named by the panel it was asked for under.
+      expect(words()).toMatchObject({ ols: 'units', fe: 'units', iv: 'units', own: 'clusters' });
       // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
       expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
       expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'above')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'tenure' } });
       // So a pooled run by the unit says its data changed, as a fixed effects run does, and one by another column doesn't.
-      const moved = (id: string) => followsUnit(story.project, story.log, data(story), story.project.runs.find((r) => r.id === id) as Run);
+      const moved = (id: string) => followsUnit(story.project, data(story), story.project.runs.find((r) => r.id === id) as Run);
       expect((['ols', 'iv', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, true, false, false, false]);
       // With the panel removed every model is OLS again, and a panel model's SEs don't carry over.
       declare(story, null, 7);
@@ -1267,7 +1379,7 @@ describe('a run whose project writes all failed (5.11)', () => {
     expect(lost(story.run('t1', 'D', ['exper', 'educ'], 6, 526, 'HC3'))).toEqual(['B']);
     expect(lost(story.run('t2', 'E', ['exper', 'educ'], 7))).toEqual(['B']);
     // Estimated again on the data as it is now, which a later Clean change left other than it was.
-    story.apply(recordRun(story.project, { run: { id: 'F', threadId: 't1', createdAt: at(8), spec: { outcome: 'lwage', regressors: ['exper', 'educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: hash('9'), recipeHash: hash('c'), tests: [] }, clean: [], terms: [], n: 526, now: at(8) }));
+    story.apply(recordRun(story.project, { run: { id: 'F', threadId: 't1', createdAt: at(8), spec: { outcome: 'lwage', regressors: ['exper', 'educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: hash('9'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] }, clean: [], terms: [], n: 526, now: at(8) }));
     expect(lost(story)).toEqual([]);
   });
 

@@ -56,7 +56,7 @@ function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
   }
 }
 
-/** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
+/** The loaded columns' recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
 export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
   Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
 
@@ -113,9 +113,19 @@ export async function hiddenFrom(
   }
 }
 
-/** The dataset as the run's snapshots built it: its Clean pipeline and term recipes then. */
-export const frameOf = (project: Project, dataset: Dataset, run: Run): Dataset => ({
+/** The columns' recipes as a run keeps them (5.1), by loaded-file name. */
+export const recipesOf = (columns: readonly ColumnMeta[]): Run['columnRecipes'] => Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[c.name, c.recipe]] : [])));
+
+function withRecipe({ recipe: _recipe, ...column }: ColumnMeta, recipe: ColumnRecipe | undefined): ColumnMeta {
+  if (recipe?.kind === 'log') return { ...column, kind: 'log', recipe };
+  const kind = column.kind === 'log' ? 'numeric' : column.kind;
+  return recipe ? { ...column, kind, recipe } : { ...column, kind };
+}
+
+/** The dataset as the run read it: its Clean pipeline, term recipes and columns' recipes then. */
+export const frameOf = (project: Project, dataset: Dataset, run: Pick<Run, 'pipelineHash' | 'recipeHash' | 'columnRecipes'>): Dataset => ({
   ...dataset,
+  meta: { ...dataset.meta, columns: dataset.meta.columns.map((c) => withRecipe(c, Object.hasOwn(run.columnRecipes, c.name) ? run.columnRecipes[c.name] : undefined)) },
   clean: project.pipelines[run.pipelineHash] ?? dataset.clean,
   terms: project.recipes[run.recipeHash] ?? dataset.terms,
 });

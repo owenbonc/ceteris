@@ -784,6 +784,16 @@ describe('Check', () => {
     expect(within(mlr3).getByRole('row', { name: 'exper, tenure 0.499' })).toBeTruthy();
   });
 
+  test('MLR.3: a pair’s reason reads the recipes the columns had when the run was asked for, whatever they are named since (5.1)', async () => {
+    pairs = [{ terms: ['wage', 'lwage'], correlation: 0.9512 }];
+    const threadId = await ready();
+    await store.actions.setColumnRecipe(hash, 'lwage', null);
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(row('MLR.3 No perfect'));
+    expect(within(await screen.findByRole('dialog')).getByRole('row', { name: 'wage, lwage 0.951 a variable and its log' })).toBeTruthy();
+  });
+
   test('criterion 8: the lock dialog lists the open cards, Lock anyway calls lock once with them, and Why switch comes only after a look on another model', async () => {
     const threadId = await ready();
     const lock = vi.spyOn(store.actions, 'lock');
