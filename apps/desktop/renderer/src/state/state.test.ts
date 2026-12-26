@@ -1,7 +1,7 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
-import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, locks, modelLabel, startingModel, threadLog, threadOf, type ModelDraft } from '@ceteris/project';
+import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, locks, modelLabel, startingModel, threadLog, threadOf, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1542,6 +1542,28 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(lockOf(threadId)).toBeNull();
   });
 
+  it('a model made before the panel, chosen on it in the locked one’s place, records the choice and the unlock in one append, or neither (P2.2, rule 2)', async () => {
+    const threadId = await ready();
+    const { run: before } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const { run: locked } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, locked.id, []);
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    const choose = () => store.actions.estimate(threadId, draftOf(spec(['educ'])), { changes: true });
+    const from = main.sent('project:appendLog').length;
+    const refuse = main.hold('project:appendLog', () => true);
+    const refused = choose().then(() => 'chosen', plain);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').length).toBeGreaterThan(from); });
+    refuse(new Error('the disk is full'));
+    expect(await refused).toContain('the disk is full');
+    const chosenOn = () => session().project.runs.find((r) => r.id === before.id)?.panel;
+    expect([lockOf(threadId), store.shownRun(threadId)?.id, chosenOn()]).toEqual([locked.id, locked.id, null]);
+
+    const next = main.sent('project:appendLog').length;
+    await choose();
+    expect(main.sent('project:appendLog').slice(next).map((s) => types(s.entries as LogEntry[]))).toEqual([['run', 'unlock']]);
+    expect([lockOf(threadId), store.shownRun(threadId)?.id, chosenOn()]).toEqual([null, before.id, { unit: 'exper', time: null }]);
+  });
+
   it('an app-made row the user estimates themselves isn’t shown when the log refuses it (rule 2)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
@@ -1563,9 +1585,34 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  it('part only as 5.5 says over seeded orders of estimates, steps to Check while one runs, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
+  const PANEL = { unit: 'exper', time: null };
+  const CLUSTERED = { se: 'cluster', clusterBy: PANEL.unit } as const;
+  const IV = { kind: '2sls' as const, endogenous: 'educ', instruments: ['exper'] };
+  /** Each world's equations, by the terms or estimator that tell them apart, the SE types it gives them and their fit's numbers. */
+  const WORLDS: Record<string, { panel: Panel | null; models: Record<string, { of: Pick<ModelDraft, 'regressors' | 'estimator'>; ses: SeChoice[]; fit: string[] }> }> = {
+    'no panel': {
+      panel: null,
+      models: {
+        educ: { of: { regressors: ['educ'], estimator: 'ols' }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+        'educ, exper': { of: { regressors: ['educ', 'exper'], estimator: 'ols' }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+      },
+    },
+    'a panel': {
+      panel: PANEL,
+      models: {
+        pooled: { of: { regressors: ['educ'], estimator: 'ols' }, ses: [CLUSTERED, { se: 'HC1' }], fit: ['r2', 'adjR2'] },
+        fe: { of: { regressors: ['educ'], estimator: 'fe' }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        re: { of: { regressors: ['educ'], estimator: 're' }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        '2sls': { of: { regressors: ['educ'], estimator: IV }, ses: [CLUSTERED, { se: 'HC1' }], fit: [] },
+      },
+    },
+  };
+
+  it.each(Object.keys(WORLDS))('part only as 5.5 says, on %s, over seeded orders of estimates, a panel changed or steps to Check while one runs, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async (name) => {
     type Known = { id: string; terms: string; se: string; data: number };
-    const ends = { fault: 0, died: 0, moved: 0, waited: 0 };
+    const world = WORLDS[name];
+    if (!world) throw new Error('no world');
+    const ends = { fault: 0, died: 0, moved: 0, waited: 0, redeclared: 0 };
     for (let seed = 1; seed <= 60; seed++) {
       engine = fakeEngine();
       main = fakeMain();
@@ -1575,6 +1622,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
       const next = random(seed);
       const choose = <T>(items: T[]): T => items[Math.floor(next() * items.length)] as T;
       const threadId = await ready();
+      if (world.panel) await store.actions.setPanel(file, world.panel);
       // What the lock, the screen and the looks have to be, kept beside the store: known, the models in the order made.
       const known: Known[] = [];
       const looked = new Set<string>();
@@ -1596,17 +1644,28 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         const kind = next();
         if (away && (kind < 0.55 || next() < 0.3)) back();
         if (kind < 0.55) {
-          const terms = choose([['educ'], ['educ', 'exper']]);
-          const se = choose(['HC1', 'HC3'] as const);
+          const terms = choose(Object.keys(world.models));
+          const model = world.models[terms];
+          if (!model) throw new Error('no model');
+          const choice = choose(model.ses);
+          const { se } = choice;
           const changes = next() < 0.5;
-          const end = choose(['answer', 'answer', 'refused', 'stopped', 'cancelled', 'died'] as const);
+          const end = choose(['answer', 'answer', 'refused', 'stopped', 'cancelled', 'died', ...(world.panel ? (['redeclared'] as const) : [])] as const);
           if (next() < 0.3) engine.observations(200);
           let refits = 0;
           const hung = Promise.withResolvers<null>();
           const before = session().project.runs.length;
           const small = threadOf(session().project, threadId).smallSample;
           if (end === 'refused') engine.intercept((type) => type === 'estimate', noAnswer());
-          else if (end !== 'answer') {
+          else if (end === 'redeclared') {
+            // Its time column alone, so every model stays the one it was.
+            let once = false;
+            engine.intercept((type) => type === 'estimate' && !once && (once = true), () => {
+              ends.redeclared += 1;
+              const { panel: declared } = datasetOf(session().project, file);
+              return store.actions.setPanel(file, { ...PANEL, time: declared?.time ? null : 'educ' });
+            });
+          } else if (end !== 'answer') {
             // Whatever is asked after the model itself: the refits, and the view of the model once they are done.
             engine.intercept((type) => type === 'estimate' && session().project.runs.length > before, () => {
               refits += 1;
@@ -1615,8 +1674,8 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
               return new Promise<void>(() => undefined);
             });
           }
-          said.push(`${end} ${terms.join('+')} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
-          const estimating = store.actions.estimate(threadId, { ...draftOf(spec(terms)), se: { se } }, { changes }).then(() => true, () => false);
+          said.push(`${end} ${terms} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
+          const estimating = store.actions.estimate(threadId, { outcome: 'lwage', ...model.of, se: choice }, { changes }).then(() => true, () => false);
           if (next() < 0.4) {
             away = true;
             said.push('to Check');
@@ -1624,9 +1683,9 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
           }
           const settled = await Promise.race([estimating, hung.promise]);
           answers();
-          const kept = known.find((k) => k.terms === terms.join() && k.se === se && k.data === data);
+          const kept = known.find((k) => k.terms === terms && k.se === se && k.data === data);
           const made = session().project.runs.length > before ? session().project.runs.at(-1) : undefined;
-          const now: Known | undefined = made ? { id: made.id, terms: terms.join(), se, data } : settled ? kept : undefined;
+          const now: Known | undefined = made ? { id: made.id, terms, se, data } : settled ? kept : undefined;
           if (made && now) known.push(now);
           if (now) {
             if (locked && (locked.data !== data || (changes && (locked.terms !== now.terms || locked.se !== se)))) {
@@ -1678,12 +1737,14 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         expect(locks(session().log, threadId).lockedRunId, at).toBe(lock);
         // Not after every step: a view fits again what a refit left, so a fault's state is also met by the next step.
         if (next() < 0.5) {
-          for (const { id, terms, data: on } of known) {
+          for (const { id, terms, se, data: on } of known) {
             const view = await store.actions.runView(id);
-            const seen = known.some((k) => looked.has(k.id) && k.terms === terms && k.data === on);
+            // Clustering decides the rows a model uses, so it shows no estimate of one that doesn't (rule 10).
+            const seen = known.some((k) => looked.has(k.id) && k.terms === terms && (k.se === 'cluster') === (se === 'cluster') && k.data === on);
             const focus = view.coefs.find((c) => c.term === 'educ') ?? {};
-            const open = Object.keys({ ...focus, ...view.fit }).filter((key) => ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'].includes(key));
-            expect(open.sort(), at).toEqual((looked.has(id) ? ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'] : seen ? ['estimate', 'r2', 'adjR2'] : []).sort());
+            const open = Object.entries({ ...focus, ...view.fit }).flatMap(([key, value]) => (value === undefined ? [] : [key])).filter((key) => ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f', 'panel'].includes(key));
+            const fit = world.models[terms]?.fit ?? [];
+            expect(open.sort(), at).toEqual((looked.has(id) ? ['estimate', 't', 'p', 'ci', 'conclusion', ...fit, 'f'] : seen ? ['estimate', ...fit] : []).sort());
           }
         }
       }
@@ -1693,6 +1754,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(ends.died).toBeGreaterThan(3);
     expect(ends.moved).toBeGreaterThan(20);
     expect(ends.waited).toBeGreaterThan(20);
+    if (world.panel) expect(ends.redeclared).toBeGreaterThan(20);
   }, 60_000);
 });
 
