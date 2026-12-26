@@ -9,7 +9,9 @@ import pandas as pd
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
 from .io import cell, dates_of, iso_dates
-from .regression.wald import FAR, scaled
+from .regression.wald import scaled
+
+EPS = np.finfo(float).eps
 
 
 def summarize(
@@ -19,19 +21,51 @@ def summarize(
     table of the correlate columns, and the points of each scatter pair."""
     for name in correlate:
         numbers(frame, name)
-    values = frame[correlate].astype(float).to_numpy()
-    matrix = pd.DataFrame(values).corr().to_numpy(copy=True)
-    # Any number far from 1, not only a column's largest: the rows a pair shares can leave that one out. In Pyodide a
-    # missing value's power is arbitrary.
-    for i in np.flatnonzero((np.abs(np.frexp(np.nan_to_num(values))[1]) > FAR).any(axis=0)):
-        for j in range(len(correlate)):
-            both = values[~np.isnan(values[:, [i, j]]).any(axis=1)][:, [i, j]]
-            matrix[i, j] = matrix[j, i] = pd.DataFrame(scaled(both)[0]).corr().iloc[0, 1]
+    matrix = correlations(frame[correlate].astype(float).to_numpy())
     return {
         "columns": [_summary(frame, ref["name"], ref["kind"]) for ref in columns],
         "correlations": {"columns": correlate, "matrix": [[_stat(r) for r in row] for row in matrix]},
         "scatter": [_points(frame, x, y) for x, y in scatter],
     }
+
+
+def correlations(columns: np.ndarray) -> np.ndarray:
+    """The correlation of each pair of columns over the rows that have both, NaN where one never varies or holds an
+    infinity; 0 where it is no larger than rounding could have made it (5.3)."""
+    # Each column in one stretch of memory: five times faster on pairs of 100,000 rows.
+    columns = np.asfortranarray(columns)
+    known = ~np.isnan(columns.T)
+    whole = known.all(axis=1)
+    matrix = np.empty((len(known),) * 2)
+    matrix[np.ix_(whole, whole)] = _of_whole_rows(columns[:, whole])
+    for i in np.flatnonzero(~whole):
+        for j in range(len(known)):
+            if whole[j] or j <= i:
+                both = known[i] & known[j]
+                pair = np.array([columns[both, i], columns[both, j]]).T
+                matrix[i, j] = matrix[j, i] = _of_whole_rows(pair)[0, 1]
+    return matrix
+
+
+def _of_whole_rows(columns: np.ndarray) -> np.ndarray:
+    if not columns.size:
+        return np.full((columns.shape[1],) * 2, np.nan)
+    near = scaled(columns)[0]
+    with np.errstate(invalid="ignore", divide="ignore"):
+        centered = near - near.mean(axis=0)
+        # The first mean's rounding is most of what a level far above a column's spread leaves in a product.
+        centered -= centered.mean(axis=0)
+        sizes = np.where(near.min(axis=0) < near.max(axis=0), np.linalg.norm(centered, axis=0), np.nan)
+        return of_centered(centered, sizes, np.linalg.norm(near, axis=0))
+
+
+def of_centered(centered: np.ndarray, sizes: np.ndarray, before: np.ndarray) -> np.ndarray:
+    """correlations of columns whose means are out already, from their norms now and before anything was taken out."""
+    matrix = centered.T @ centered / np.outer(sizes, sizes)
+    rounding = 8 * EPS * before / sizes
+    least = np.minimum(np.add.outer(rounding, rounding), 1e-5 / math.sqrt(len(centered)))
+    matrix[np.abs(matrix) <= least] = 0
+    return np.clip(matrix, -1, 1)
 
 
 def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
@@ -66,6 +100,7 @@ def _summary(frame: pd.DataFrame, name: str, kind: str) -> dict[str, Any]:
         "median": _stat(median),
         "q3": _stat(q3),
         "max": _stat(x.max()),
+        "whole": bool((x.dropna() % 1 == 0).all()),
         "histogram": {
             "edges": [float(edge) for edge in edges],
             "counts": [int(n) for n in bars],

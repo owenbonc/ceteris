@@ -60,7 +60,7 @@ def worst_csv(seed: int) -> tuple[bytes, int | None, bytes]:
         table.insert(0, ["Table 01"] + [""] * (width - 1))
     if draw.random() < 0.2:
         table.insert(draw.randrange(len(table)), [""] * width)
-    separator, end = draw.choice(",;\t"), draw.choice(["\n", "\r\n", "\r"])
+    separator, end = draw.choice(",;\t|"), draw.choice(["\n", "\r\n", "\r"])
     quoting = draw.choice([csv.QUOTE_MINIMAL, csv.QUOTE_MINIMAL, csv.QUOTE_ALL])
     encoding = draw.choice(["utf-8", "utf-8", "utf-8-sig", "utf-16", "cp1252"])
 
@@ -185,6 +185,7 @@ BLANK_LINES = {
     "a,b\n1,2\n\r 5,6\n": [[1, 2], [5, 6]],
     "a,b\r1,2\r  \r 5,6\r": [[1, 2], [5, 6]],
     "a;b\r1;2\r\r\t5;6\r": [[1, 2], [5, 6]],
+    "a|b\r1|2\r\r 5|6\r": [[1, 2], [5, 6]],
     "a,b\r\r 1,2\r5,6\r": [[1, 2], [5, 6]],
     'a,b\r"x\r\r y, z",2\r\r 5,6\r': [["x\r\r y, z", 2], [" 5", 6]],
     'a,b\r5" x,1\r\r 6",2\r': [['5" x', 1], [' 6"', 2]],
@@ -209,3 +210,78 @@ def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatev
     )
     read = [json.loads(line) for line in child.stdout.splitlines()]
     assert read == [rows for rows in BLANK_LINES.values() for _ in range(2)], child.stderr[:500]
+
+
+# Tables written with each separator, the other three standing in names and values with quotes around them and without.
+# A generated file can make pandas take memory without end, so a process apart reads them and ends itself past 1.5 GB.
+TABLES = r"""
+import json, os, random, resource, sys, threading, time
+
+from ceteris_engine import EngineError, io
+
+PARTS = ["a", "wage", "Ann", "12", "3.5", "x y", "EUR", "\u00e9"]
+
+
+def watch():
+    while True:
+        if resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024) > 1.5e9:
+            os._exit(9)
+        time.sleep(0.02)
+
+
+def cell(draw, separator, share):
+    others = [other for other in ",;\t|" if other != separator]
+    text = draw.choice(PARTS)
+    for _ in range(draw.choice([1, 1, 2]) if draw.random() < share else 0):
+        text += draw.choice(["", "", " "]) + draw.choice(others) + draw.choice(PARTS)
+    if draw.random() < 0.08:
+        text += draw.choice([separator, "\n", '"', separator + '"', '"' + draw.choice(others)]) + "z"
+    return text
+
+
+def written(draw, value, separator, quoted):
+    if draw.random() < quoted or any(mark in value for mark in (separator, '"', "\n")):
+        return '"' + value.replace('"', '""') + '"'
+    return value
+
+
+threading.Thread(target=watch, daemon=True).start()
+counts = {"exact": 0, "refused": 0}
+for seed in range(int(sys.argv[1])):
+    draw = random.Random(seed)
+    separator, width, rows = draw.choice(",;\t|"), draw.randint(1, 5), draw.randint(1, 6)
+    share, quoted = draw.choice([0.1, 0.4, 1]), draw.choice([0, 0, 0.3, 1])
+    names = []
+    while len(names) < width:
+        # A name of one column that holds another separator, over values that do, is that separator's table.
+        name = cell(draw, separator, share) if width > 1 else "note"
+        names += [name] if name not in names else []
+    table = [names, *([cell(draw, separator, share) for _ in names] for _ in range(rows))]
+    lines = [separator.join(written(draw, value, separator, quoted) for value in row) for row in table]
+    if draw.random() < 0.2 and width > 1:
+        lines = [lines[0], *(line + separator for line in lines[1:])]
+    if draw.random() < 0.2:
+        lines.insert(0, separator * (width - 1))
+    text = draw.choice(["\n", "\r\n"]).join([*lines, ""])
+    data = text.encode(draw.choice(["utf-8", "utf-8-sig", "utf-16", "cp1252"]))
+    try:
+        read = io.read_file(data, "csv")
+    except EngineError:
+        counts["refused"] += 1
+        continue
+    again = io.read_file(data, "csv", first_row=read.reading["firstRow"])
+    found = [list(read.frame), *read.frame.to_numpy().tolist()]
+    exact = [[str(value).removesuffix(".0") for value in row] for row in found] == table
+    if not exact or not again.frame.equals(read.frame) or again.reading != read.reading:
+        sys.exit(f"{seed}: {text!r} written as {table} is read as {found}")
+    counts["exact"] += 1
+print(json.dumps(counts))
+"""
+
+
+def test_a_table_is_read_exactly_or_refused_whatever_separates_it_and_whatever_its_cells_hold():
+    child = subprocess.run([sys.executable, "-c", TABLES, "2000"], capture_output=True, text=True, timeout=300)
+    assert child.returncode == 0, (child.stderr or f"ended by itself with {child.returncode}")[-2000:]
+    counts = json.loads(child.stdout)
+    assert counts["exact"] > 1000
+    assert counts["refused"] > 100
