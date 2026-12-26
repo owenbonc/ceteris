@@ -10,9 +10,11 @@ const queue = path.join(import.meta.dirname, 'e2e-queue.py');
  * Starts the queue around a shell command on its own lock.
  * @param {string} lock
  * @param {string} command
+ * @param {string[]} launcher
  */
-function start(lock, command) {
-  const child = spawn(queue, ['sh', '-c', command], { env: { ...process.env, CETERIS_E2E_LOCK: lock } });
+function start(lock, command, launcher = [queue]) {
+  const [file = queue, ...args] = launcher;
+  const child = spawn(file, [...args, 'sh', '-c', command], { env: { ...process.env, CETERIS_E2E_LOCK: lock } });
   let out = '';
   child.stdout.on('data', (chunk) => (out += chunk));
   /** @type {Promise<{ code: number | null, signal: NodeJS.Signals | null, out: string }>} */
@@ -83,6 +85,41 @@ it('SIGTERM on the holder reaches its command, and the queue exits as the comman
   await expect.poll(holder.out).toBe('ready\n');
   holder.child.kill('SIGTERM');
   expect(await holder.exited).toMatchObject({ code: 7 });
+}, 20_000);
+
+// Runs the queue with the named signal sent to it right before or right after its command starts, before it can do anything else.
+const signalledAtStart = `
+import os, runpy, signal, subprocess, sys
+queue, name, when = sys.argv[1:4]
+sys.argv = [queue, *sys.argv[4:]]
+start = subprocess.Popen
+def signalled(*args, **kwargs):
+    if when == 'before': os.kill(os.getpid(), signal.Signals[name])
+    child = start(*args, **kwargs)
+    if when == 'after': os.kill(os.getpid(), signal.Signals[name])
+    return child
+subprocess.Popen = signalled
+runpy.run_path(queue, run_name='__main__')
+`;
+
+it.each([
+  ['SIGHUP', 'before', 129],
+  ['SIGHUP', 'after', 129],
+  ['SIGINT', 'before', 130],
+  ['SIGINT', 'after', 130],
+  ['SIGTERM', 'before', 143],
+  ['SIGTERM', 'after', 143],
+])('%s right %s the command starts ends the command, and the lock is free', async (name, when, code) => {
+  const { lock } = scratch();
+  const holder = start(lock, 'exec sleep 5', ['python3', '-c', signalledAtStart, queue, name, when]);
+  expect(await holder.exited).toEqual({ code, signal: null, out: '' });
+  expect(await start(lock, 'echo ran').exited).toEqual({ code: 0, signal: null, out: 'ran\n' });
+}, 20_000);
+
+it('a hangup ignored where the queue was started, as under nohup, stays ignored by its command', async () => {
+  const { lock } = scratch();
+  const run = start(lock, 'kill -HUP $PPID; kill -HUP $$; echo survived', ['sh', '-c', 'trap "" HUP; exec "$@"', 'sh', queue]);
+  expect(await run.exited).toEqual({ code: 0, signal: null, out: 'survived\n' });
 }, 20_000);
 
 it('the queue exits with its command’s status', async () => {
