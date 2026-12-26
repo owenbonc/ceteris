@@ -307,6 +307,27 @@ describe('ending the asks', () => {
   });
 });
 
+describe('AI autofill needs a key', () => {
+  test('after Forget key a stale copy of the settings can’t turn it back on', async () => {
+    const { handlers, send, state, provider } = app({ settings: { sidebarWidth: 300 } });
+    const stale = await call(handlers, 'settings:get', undefined);
+    expect(stale.autofill).toBe(true);
+    // Saved at the same moment, too: whichever goes first, it ends off.
+    await Promise.all([call(handlers, 'settings:set', stale), call(handlers, 'key:forget', undefined), call(handlers, 'settings:set', stale)]);
+    expect(state.settings).toEqual({ ...stale, autofill: false });
+    expect(await call(handlers, 'settings:get', undefined)).toEqual({ ...stale, autofill: false });
+    expect(await send(input('a1'))).toEqual({ how: 'notSent', why: 'noKey' });
+    expect(provider.answer).not.toHaveBeenCalled();
+  });
+
+  test('stored as on with no key, it reads as off, and with one it is as stored', async () => {
+    expect((await call(app({ key: null }).handlers, 'settings:get', undefined)).autofill).toBe(false);
+    const { handlers } = app({ settings: { autofill: false } });
+    await call(handlers, 'settings:set', { ...DEFAULT_SETTINGS, autofill: true });
+    expect((await call(handlers, 'settings:get', undefined)).autofill).toBe(true);
+  });
+});
+
 describe('the key', () => {
   const NEW = 'sk-ant-fake-new-0123-ab_9';
 

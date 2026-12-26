@@ -68,8 +68,8 @@ export function sender({ store, provider, settings, projects, instructions }: Se
     const { projectId, id, automatic, request, dataset, threadId, card } = input;
     const { signal } = stopping;
     const [{ ai }, { autofill, model }, key, asks] = await Promise.all([projects.project(projectId), settings.get(), store.read(), projects.asks.read(projectId)]);
-    if (!autofill || !ai) return notSent('off');
     if (key === null || key === refusedKey) return notSent('noKey');
+    if (!autofill || !ai) return notSent('off');
     if (asks.some((other) => other.id === id)) throw new Error('That ask has already gone.');
     const at = now();
     if (automatic && asks.filter((other) => other.automatic && day(other.at) === day(at)).length >= AUTOMATIC_A_DAY) return notSent('dailyLimit');

@@ -112,6 +112,7 @@ export function anthropicProvider(fetch?: ClientOptions['fetch']): Provider {
         );
         return read(request.job, message);
       } catch (error) {
+        // Only its kind goes further: a message can quote what was sent, the key's header included.
         return { how: 'failed', reason: failure(error) };
       }
     },

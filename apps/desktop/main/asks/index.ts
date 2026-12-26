@@ -1,10 +1,11 @@
 // The asks of Claude in main (P3.10): the only code that holds the key and the only requests to Anthropic (rule 9).
-import type { AskJob } from '@ceteris/contracts';
+import type { AskJob, Settings } from '@ceteris/contracts';
 import { instructionsFor } from '@ceteris/project';
 import { safeStorage } from 'electron';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import type { ProjectFiles } from '../projects';
+import { serial } from '../projects/files';
 import type { settingsFile } from '../settings';
 import { anthropicProvider } from './anthropic';
 import { keychainStore, memoryStore, type KeyStore } from './key';
@@ -15,7 +16,7 @@ import { sender } from './sender';
 export type AskChannel = Extract<keyof Handlers, `ask:${string}` | `key:${string}`>;
 /** The project's own handlers that end its asks: serve takes these in place of the ones they wrap. */
 type EndingChannel = 'project:close' | 'project:save' | 'project:write';
-export type AskHandlers = Pick<Handlers, AskChannel | EndingChannel>;
+export type AskHandlers = Pick<Handlers, AskChannel | EndingChannel | 'settings:get' | 'settings:set'>;
 
 /**
  * userData: where the encrypted key's file lives, beside the settings; projects: the open project, for its switch, and its
@@ -41,21 +42,29 @@ const parts = ({ userData, recordings }: AskContext): AskParts => ({
 });
 
 export function askHandlers(context: AskContext, { store, provider, instructions } = parts(context)): AskHandlers {
-  const { settings, projects } = context;
+  const { userData, settings, projects } = context;
   const asks = sender({ store, provider, settings, projects, instructions });
+  /** AI autofill is on only while a key is saved, whatever a stale copy of the settings says. */
+  const withKey = async (value: Settings): Promise<Settings> => ({ ...value, autofill: value.autofill && (await store.read()) !== null });
+  // A save of the settings and a change of the key never overlap, or autofill could be stored as on just after Forget key.
+  const inTurn = <T>(job: () => Promise<T>) => serial(`${userData}:key`, job);
   return {
+    'settings:get': async () => withKey(await settings.get()),
+    'settings:set': (value) => inTurn(async () => settings.set(await withKey(value))),
     async 'key:save'({ key }) {
       if (!store.available()) return { result: 'noKeychain' };
       if (!KEY.test(key)) return { result: 'notRecognised' };
       const checked = await provider.check(key);
       if (checked !== 'accepted') return { result: checked };
-      await store.save(key);
+      await inTurn(() => store.save(key));
       asks.keyAccepted();
       return { result: 'saved', lastFour: lastFour(key) };
     },
     async 'key:forget'() {
-      await store.forget();
-      await settings.set({ ...(await settings.get()), autofill: false });
+      await inTurn(async () => {
+        await store.forget();
+        await settings.set({ ...(await settings.get()), autofill: false });
+      });
       await asks.stopAll();
     },
     async 'key:status'() {

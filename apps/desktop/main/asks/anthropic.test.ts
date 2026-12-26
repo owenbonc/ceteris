@@ -160,6 +160,20 @@ describe('the key check', () => {
   });
 });
 
+test('a key no header can hold is never quoted by what goes wrong', async () => {
+  const written: string[] = [];
+  for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, level).mockImplementation((...args) => void written.push(args.map(String).join(' ')));
+  const bad = 'sk-ant-fake\n0123-WXYZ';
+  // What makes this a trap: the constructor's own message holds the value.
+  expect(() => new Headers({ authorization: `Bearer ${bad}` })).toThrow('0123-WXYZ');
+  const { fetch, seen } = network('terms');
+  const provider = anthropicProvider(fetch);
+  expect(await provider.check(bad)).toBe('unreachable');
+  expect(await provider.answer({ ...ask('terms'), key: bad })).toEqual({ how: 'failed', reason: 'fault' });
+  expect(seen).toEqual([]);
+  expect(written).toEqual([]);
+});
+
 describe('the recorded answers', () => {
   test('answer the key check and an ask of each job, with no request to the network', async () => {
     const fetch = vi.spyOn(globalThis, 'fetch');

@@ -193,8 +193,6 @@ void app.whenReady().then(async () => {
       menuListening(window);
       requests.listening();
     },
-    'settings:get': () => settings.get(),
-    'settings:set': (value) => settings.set(value),
     'dataset:pick': () => (window ? pickDataset(window) : null),
     'menu:exports': (open) => {
       setExports(open);
