@@ -1,4 +1,4 @@
-import type { ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, TestRequest } from '@ceteris/contracts';
+import type { Ask, AskLine, ChannelInput, ChannelOutput, LogEntry, Project, ProjectGroup, TestRequest } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { unzipSync, zipSync } from 'fflate';
@@ -469,6 +469,162 @@ describe('saving a project', () => {
     await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
     await renamedElsewhere(second, 'Newer');
     expect((await invoke('project:open', { path: second, groupId: null, versions })).project.name).toBe('Newer');
+  });
+});
+
+/** An ask's two lines, on a request that holds the synthetic data's names and no number from it but its row count. */
+function askLines(id = 'ask1'): [sent: Extract<AskLine, { type: 'sent' }>, ended: Extract<AskLine, { type: 'ended' }>] {
+  const columns = [{ id: 'c1', name: 'wage', type: 'numeric' as const, missing: 'none' as const, distinct: 3 }];
+  return [
+    { type: 'sent', id, at: at(4), job: 'columns', automatic: true, model: 'claude-sonnet-5-6', dataset: hash, sent: { job: 'columns', dataset: { rows: 3 }, columns, codes: [], duplicates: null } },
+    { type: 'ended', id, ended: { at: at(5), how: 'stopped' } },
+  ];
+}
+/** A sent line as the ask it is read as, before anything says how it ended. */
+function underWay(line: ReturnType<typeof askLines>[0]): Ask {
+  const sent: Ask & { type?: 'sent' } = { ...line };
+  delete sent.type;
+  return sent;
+}
+const asAsk = ([sent, ended]: ReturnType<typeof askLines>): Ask => ({ ...underWay(sent), ended: ended.ended });
+
+describe('asks.jsonl (P3.9)', () => {
+  const asksFile = (id = 'p1') => path.join(userData, 'working', id, 'asks.jsonl');
+  const save = async (file: string, as = false, projectId = 'p1') => {
+    saveTo(file);
+    return invoke('project:save', { projectId, as, analysis: noScripts, versions });
+  };
+  const close = (projectId = 'p1') => invoke('project:close', { projectId, file: { analysis: noScripts, versions }, place: null });
+
+  it('reads each ask back in the order it went, with how it ended, and one that never ended as it was sent', async () => {
+    await started();
+    expect(await projects.asks.read('p1')).toEqual([]);
+    const [sent, ended] = askLines('ask1');
+    const [second] = askLines('ask2');
+    await projects.asks.append('p1', [sent]);
+    await projects.asks.append('p1', [second, ended]);
+    expect(await projects.asks.read('p1')).toEqual([asAsk([sent, ended]), underWay(second)]);
+    expect(lines(await readFile(asksFile()))).toEqual([sent, second, ended]);
+    await expect(projects.asks.append('p2', [sent])).rejects.toThrow('That project isn’t open.');
+    await expect(projects.asks.read('p2')).rejects.toThrow('That project isn’t open.');
+  });
+
+  it.each(['write', 'sync'] as const)('takes back what an append whose %s failed had written, so the file is as it was', async (step) => {
+    await started();
+    await projects.asks.append('p1', askLines('ask1'));
+    const before = await readFile(asksFile());
+    vi.mocked(open).mockImplementationOnce(async (...asked) => {
+      const handle = await fs.open(...asked);
+      const written = handle.writeFile.bind(handle);
+      if (step === 'write') handle.writeFile = async (text) => { await written((text as string).slice(0, -20)); throw new Error('no space left'); };
+      else handle.sync = () => Promise.reject(new Error('no space left'));
+      return handle;
+    });
+    await expect(projects.asks.append('p1', askLines('ask2'))).rejects.toThrow('no space left');
+    expect(await readFile(asksFile())).toEqual(before);
+  });
+
+  it('leaves a line a crash cut short out of what is read and out of the next append, and a restore cuts it', async () => {
+    await started();
+    const [sent, ended] = askLines();
+    await projects.asks.append('p1', [sent]);
+    await appendFile(asksFile(), '{"type":"ended","id":"as');
+    expect(await projects.asks.read('p1')).toEqual([underWay(sent)]);
+    await projects.asks.append('p1', [ended]);
+    expect(lines(await readFile(asksFile()))).toEqual([sent, ended]);
+
+    await appendFile(asksFile(), '{"type":"sent"');
+    main = handlers();
+    await invoke('project:restore', { projectId: 'p1' });
+    expect(lines(await readFile(asksFile()))).toEqual([sent, ended]);
+  });
+
+  it('goes into the project file, which the README says, and comes back when it is opened', async () => {
+    await started();
+    await projects.asks.append('p1', askLines());
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    await close();
+    const files = await unzipped(file);
+    expect(lines(files['asks.jsonl'])).toEqual(askLines());
+    expect(text(files['README.txt'])).toContain('asks.jsonl     Every ask made of Claude');
+    expect(await copies()).toEqual([]);
+
+    main = handlers();
+    await invoke('project:open', { path: file, groupId: null, versions });
+    expect(await projects.asks.read('p1')).toEqual([asAsk(askLines())]);
+  });
+
+  it('is nowhere for a project that never asked, its README included, even where an earlier copy left one behind', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    await close();
+    const files = await unzipped(file);
+    expect(files).not.toHaveProperty(['asks.jsonl']);
+    expect(text(files['README.txt'])).not.toContain('asks.jsonl');
+
+    // What a removal stopped midway leaves: no recipe.json, so no copy, yet its files are there.
+    await mkdir(path.dirname(asksFile()), { recursive: true });
+    await writeFile(asksFile(), `${JSON.stringify(askLines()[0])}\n`);
+    await invoke('project:open', { path: file, groupId: null, versions });
+    expect(await projects.asks.read('p1')).toEqual([]);
+    await expect(stat(asksFile())).rejects.toThrow('ENOENT');
+  });
+
+  it('is copied by Save As, the first file keeping what it had', async () => {
+    await started();
+    await projects.asks.append('p1', askLines('ask1'));
+    const first = path.join(dir, 'first.ctrs');
+    await save(first);
+    const second = path.join(dir, 'second.ctrs');
+    const saved = await save(second, true);
+    const id = saved?.projectId ?? '';
+    await projects.asks.append(id, askLines('ask2'));
+    await save(second, false, id);
+    expect(lines((await unzipped(first))['asks.jsonl'])).toEqual(askLines('ask1'));
+    expect(lines((await unzipped(second))['asks.jsonl'])).toEqual([...askLines('ask1'), ...askLines('ask2')]);
+  });
+
+  it('is unsaved work: a crashed copy that asked since its file was written is kept apart, asks and all, when another file of the project opens', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    await close();
+    const elsewhere = path.join(dir, 'elsewhere.ctrs');
+    await cp(file, elsewhere);
+    await invoke('project:open', { path: file, groupId: null, versions });
+    await projects.asks.append('p1', askLines());
+
+    main = handlers();
+    expect((await invoke('project:open', { path: elsewhere, groupId: null, versions })).warnings).toEqual([KEPT]);
+    expect(await projects.asks.read('p1')).toEqual([]);
+    const [keptId] = (await copies()).filter((id) => id !== 'p1');
+    expect(lines(await readFile(asksFile(keptId)))).toEqual(askLines());
+  });
+
+  it('is in the replication package, which its README says', async () => {
+    await started();
+    await projects.asks.append('p1', askLines());
+    const file = path.join(dir, 'returns replication.zip');
+    saveTo(file);
+    await invoke('project:exportPackage', { projectId: 'p1', report: '', analysis: noScripts, versions });
+    const files = await unzipped(file);
+    expect(lines(files['asks.jsonl'])).toEqual(askLines());
+    expect(text(files['README.txt'])).toContain('asks.jsonl     Every ask made of Claude');
+  });
+
+  it('is checked on open as the log is: a line this build doesn’t write refuses the file, and the copy', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    const bad = `${JSON.stringify({ ...askLines()[0], key: 'x' })}\n`;
+    await writeFile(asksFile(), bad);
+    main = handlers();
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1', refused: EARLIER }]);
+    const changed = path.join(dir, 'changed.ctrs');
+    await writeFile(changed, zipSync({ ...(await unzipped(file)), 'asks.jsonl': new TextEncoder().encode(bad) }));
+    await expect(invoke('project:open', { path: changed, groupId: null, versions })).rejects.toThrow(EARLIER);
   });
 });
 

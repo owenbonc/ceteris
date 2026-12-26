@@ -1,6 +1,6 @@
 // Disk primitives the project files share: atomic replacement, one queue per file set, and parsing what comes off disk.
 import { createHash } from 'node:crypto';
-import { open, readFile, rename, rm } from 'node:fs/promises';
+import { open, readFile, rename, rm, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import type { z } from 'zod';
 
@@ -61,6 +61,39 @@ export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): 
     throw new Error(EARLIER_BUILD);
   }
   return parsed.data;
+}
+
+/** A line file up to its last line's end: what follows is part of a line a crash or a failed append left, never acknowledged. */
+export const wholeLines = (text: string) => text.slice(0, text.lastIndexOf('\n') + 1);
+
+export function parseLines<T>(schema: z.ZodType<T>, text: string, name: string): T[] {
+  return text
+    .split('\n')
+    .filter((line) => line !== '')
+    .map((line, index) => parseJson(schema, line, `Line ${String(index + 1)} of ${name}`));
+}
+
+/** Appends a JSON line each, then fsyncs before resolving. A failed append takes back what it wrote, so they land together or not at all. */
+export async function appendLines(file: string, values: unknown[]): Promise<void> {
+  // Part of a line stays when a failed append couldn't be taken back, and would run into this one's first.
+  const text = (await readText(file)) ?? '';
+  const whole = wholeLines(text);
+  if (whole !== text) await truncate(file, Buffer.byteLength(whole));
+  const handle = await open(file, 'a');
+  try {
+    const { size } = await handle.stat();
+    try {
+      await handle.writeFile(values.map((value) => `${JSON.stringify(value)}\n`).join(''));
+      await handle.sync();
+    } catch (error) {
+      // By its path: Windows can't cut a file opened to append.
+      await truncate(file, size).catch(() => undefined);
+      throw error;
+    }
+  } finally {
+    // What is on disk stands however the close goes.
+    await handle.close().catch(() => undefined);
+  }
 }
 
 /** A save dialog's path with the extension added when the user left it off, as Linux's dialog never adds one. */

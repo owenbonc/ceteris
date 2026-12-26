@@ -59,7 +59,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
     return projectId;
   };
 
-  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, the two scripts and the versions. */
+  /** What a .ctrs file and the replication package share: the log, the asks, every dataset as loaded, the two scripts and the versions. */
   async function shared(projectId: string, analysis: Analysis, versions: EngineVersions): Promise<Record<string, Uint8Array | string>> {
     const project = await working.project(projectId);
     const files: Record<string, Uint8Array | string> = {
@@ -68,6 +68,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
       'analysis.do': analysis.stata,
       'versions.json': `${JSON.stringify({ app: version, ...versions }, null, 2)}\n`,
     };
+    const asked = await working.raw(projectId, 'asks.jsonl');
+    if (asked.length > 0) files['asks.jsonl'] = asked;
     for (const { meta } of project.datasets) {
       const { hash, name, bytes } = await working.readData(projectId, meta.hash);
       files[`data/${hash}/${name}`] = bytes;
@@ -79,7 +81,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
     const files = await shared(projectId, analysis, versions);
     files['recipe.json'] = await working.raw(projectId, 'recipe.json');
     files['results.json'] = await working.raw(projectId, 'results.json');
-    files['README.txt'] = readme(analysis);
+    files['README.txt'] = readme(analysis, 'asks.jsonl' in files);
     await writeAtomic(target, await pack(files));
   }
 
@@ -187,7 +189,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
     };
     return inCopy(id, async () => {
       if (current === id) return open(await working.read(id), []);
-      const contents = { project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, data: unpacked.data };
+      const contents = { project: unpacked.project, log: unpacked.raw.log, results: unpacked.raw.results, asks: unpacked.raw.asks, data: unpacked.data };
       let apart: string | null = null;
       let same = false;
       if (await working.exists(id)) {
@@ -394,7 +396,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
         if (target === null) return null;
         const files = await shared(projectId, analysis, versions);
         files['report.html'] = report;
-        files['README.txt'] = replicationReadme(version, analysis);
+        files['README.txt'] = replicationReadme(version, analysis, 'asks.jsonl' in files);
         await writeAtomic(target, await pack(files));
         return target;
       }),
