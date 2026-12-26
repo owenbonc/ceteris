@@ -25,7 +25,7 @@ const withUnknownKeys = (value: unknown) =>
   [...inside(value)].flatMap((one) => (typeof one.value === 'object' && one.value !== null && !Array.isArray(one.value) ? [{ path: one.path, value: put(value, one.path, { ...one.value, estimate: 0.0827 }) }] : []));
 /** Asserts a schema takes value and refuses it with an unknown key at any object in it. */
 function strictThroughout(schema: z.ZodType, value: unknown) {
-  expect(schema.parse(value)).toEqual(value);
+  expect(schema.safeParse(value)).toEqual({ success: true, data: value });
   const taken = withUnknownKeys(value).filter((one) => schema.safeParse(one.value).success);
   expect(taken.map((one) => one.path)).toEqual([]);
 }
@@ -444,7 +444,7 @@ describe.each(askJob.options)('an ask for %s', (job) => {
 
   it('is recorded under its own job, with an answer to it', () => {
     const record = { id: 'a1', at, job, automatic: false, model: 'claude-sonnet-5-6', ...place, sent: requested[job] };
-    for (const ended of [...endings, answered(job)]) expect(ask.parse({ ...record, ended })).toEqual({ ...record, ended });
+    for (const ended of [...endings, answered(job)]) expect(ask.safeParse({ ...record, ended })).toEqual({ success: true, data: { ...record, ended } });
     for (const other of askJob.options.filter((one) => one !== job)) {
       expect(takes(ask, { ...record, ended: answered(other) }), other).toBe(false);
       expect(takes(ask, { ...record, job: other }), other).toBe(false);
@@ -484,7 +484,7 @@ describe('the key (rule 9)', () => {
   const { 'key:save': save, 'key:status': status } = channels;
 
   it('is taken trimmed, and refused when a header couldn’t hold it or it is too short to be one', () => {
-    expect(save.input.parse({ key: ` ${key}\n` })).toEqual({ key });
+    expect(save.input.safeParse({ key: ` ${key}\n` })).toEqual({ success: true, data: { key } });
     for (const [given, allowed] of [['k'.repeat(19), false], ['k'.repeat(20), true], ['k'.repeat(300), true], ['k'.repeat(301), false], ['  ', false]] as const) expect(takes(save.input, { key: given })).toBe(allowed);
     for (const inner of ['\n', '\r\n', ' ', '\t', '\0', '\u00a0', '“', 'é', '\u007f']) expect(takes(save.input, { key: `sk-ant-test-${inner}0123456789-abcd` }), JSON.stringify(inner)).toBe(false);
     expect(takes(save.input, { key, note: 'x' })).toBe(false);

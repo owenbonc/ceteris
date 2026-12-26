@@ -77,7 +77,7 @@ export type AskTerm =
   | { kind: 'dummy'; where: { of: AskTerm; is: string | null }[] }
   | { kind: 'dummies'; of: AskTerm[] };
 const askTerm: z.ZodType<AskTerm> = z.lazy(() =>
-  z.union([columnId, z.discriminatedUnion('kind', [...forms(askTerm), z.strictObject({ kind: z.literal('dummies'), of: z.array(askTerm).min(1).max(ASK_LIMITS.inputs) })])]),
+  z.union([columnId, z.discriminatedUnion('kind', [...forms(askTerm), z.strictObject({ kind: z.literal('dummies'), of: z.array(askTerm).min(1) })])]),
 );
 // A term twice could spell out rows, category by category; the builder drops a repeat.
 const askTerms = z.array(askTerm).max(ASK_LIMITS.terms).refine(noRepeats, NO_REPEATS);
