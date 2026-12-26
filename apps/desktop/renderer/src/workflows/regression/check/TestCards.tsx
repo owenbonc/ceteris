@@ -10,7 +10,7 @@ import { formatCount, formatP, formatStat, formatValue } from '../../../ui/forma
 import { InfoLink } from '../../../ui/help';
 import { Name } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeMark, TEST_NAMES, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision } from '../shared';
+import { FewClusters, NoSeMark, TEST_NAMES, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision, type RowGroups } from '../shared';
 import { cardOf, DIAGNOSED, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type AnyCardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
@@ -277,7 +277,7 @@ export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, v
   );
 }
 
-export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
+export function Mlr5({ evidence: { view, tests, diagnose }, groups, precision }: { evidence: Evidence; groups: RowGroups; precision: Precision }) {
   const id = useId();
   if (!view) return <WithoutView kinds={['breuschPagan', 'white']} tests={tests} rest={precision === 'display' ? withoutPlot(diagnose) : []} />;
   if (!tests.breuschPagan || !tests.white) return <Waiting />;
@@ -301,6 +301,7 @@ export function Mlr5({ evidence: { view, tests, diagnose }, precision }: { evide
             <TestTable kinds={['breuschPagan', 'white']} tests={tests} view={view} precision={precision} />
             <p className="small">
               No test picks the SE type <InfoLink entry="se" />
+              <FewClusters run={view} groups={groups} />
             </p>
           </div>
           <section className="check-sec shrink">
