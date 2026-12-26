@@ -265,7 +265,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const chipBack = useRef<typeof seChip | null>(null);
   const refusal = useRef<HTMLDivElement>(null);
   const resultsCard = useRef<HTMLElement>(null);
-  // Set by Estimate, which goes as its model lands: focus, dropped to the page meanwhile, goes to the results (section 10).
+  // Set as a run lands: Estimate goes with it, and focus, dropped to the page meanwhile, goes to the results (section 10).
   const toResults = useRef(false);
   const estimateButton = useRef<HTMLButtonElement>(null);
   // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or to the chip
@@ -528,10 +528,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setDraftSe(null);
       setChosen(panel && withoutInstruments(to.estimator));
       setToRow(false);
+      setCompared(null);
       if (first) setEntering(true);
       toResults.current = true;
-      const at = runs.findIndex((r) => r.id === result.run.id);
-      announce([`Estimated Run ${String((at < 0 ? runs.length : at) + 1)}.`, ...result.warnings].join(' '));
+      // History says a reopened run itself.
+      announce([...(result.reopened ? [] : [`Estimated Run ${String(runs.length + 1)}.`]), ...result.warnings].join(' '));
       return true;
     } catch (error) {
       top.current = null;
@@ -598,10 +599,17 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   useEffect(() => {
     if (!shown) return;
-    const back = chipBack.current?.current ?? (toResults.current ? resultsCard.current : null);
+    const chip = chipBack.current?.current;
+    const results = toResults.current ? resultsCard.current : null;
     chipBack.current = null;
     toResults.current = false;
-    if (document.activeElement === document.body) back?.focus({ preventScroll: true });
+    if (document.activeElement !== document.body) return;
+    if (chip) chip.focus();
+    else if (results) {
+      results.focus({ preventScroll: true });
+      // Only its title has to be in view: scrolled to whole, the card would push the equation out.
+      results.querySelector('.card-head')?.scrollIntoView({ block: 'nearest' });
+    }
   }, [shown]);
 
   // The line shows while what was refused is still what the next estimate would ask for.
@@ -716,7 +724,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const estimateAction = (
     <>
       {willBe && <span className="small muted">{willBe}</span>}
-      <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
+      {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>

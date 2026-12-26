@@ -112,7 +112,8 @@ test('Estimate takes focus to the results, which show four rows and their whole 
   await expect(page.locator('.model-said')).toHaveText('Estimated Run 1.');
   for (const size of ['wide', 'short', 'narrow'] as const) {
     await at(size, '2-model');
-    expect.soft(await hidden('.res-foot', 'Height'), `${size}: the footer`).toBeLessThanOrEqual(0);
+    const spill = await page.evaluate<number>(`document.querySelector('.res-foot').getBoundingClientRect().bottom - document.querySelector('.res-card').getBoundingClientRect().bottom`);
+    expect.soft(Math.max(spill, await hidden('.res-foot', 'Height')), `${size}: the footer`).toBeLessThanOrEqual(0);
     const rows = await page.evaluate<number>(`(() => {
       const box = document.querySelector('.res-scroll').getBoundingClientRect();
       return [...document.querySelectorAll('.res-scroll tr:not(:first-child), .res-scroll tbody tr')].filter((row, i, all) => all.indexOf(row) === i && row.getBoundingClientRect().bottom <= box.bottom + 1).length;
@@ -184,7 +185,7 @@ test('no table of the report scrolls sideways at 1,024 px, and at 200% zoom only
   await expect.poll(inside).toBe('Report');
   await expect(page.locator('.rep-models-table')).toBeVisible({ timeout: 60_000 });
   await at('narrow', '6-report');
-  expect.soft(await hidden('.rep-table', 'Width')).toBeLessThanOrEqual(0);
+  expect.soft(await hidden('.rep-table, .rep-scroll .res-scroll', 'Width')).toBeLessThanOrEqual(0);
   expect.soft(await sideways()).toEqual([]);
   await at('zoomed', '6-report');
   expect.soft(await sideways()).toEqual([]);

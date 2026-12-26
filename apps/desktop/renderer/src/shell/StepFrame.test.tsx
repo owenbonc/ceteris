@@ -103,3 +103,16 @@ test('a step takes the focus its press dropped, under its name, and leaves focus
   expect(document.activeElement).toBe(elsewhere);
   elsewhere.remove();
 });
+
+test('the next step takes focus when its button goes with the step before', () => {
+  store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads: [thread('Why?')] }, log: [], path: null, warnings: [] };
+  const at = (step: 'check' | 'result') => (
+    <TipProvider>
+      <StepFrame route={{ screen: 'estimand', threadId: 't1', step }} />
+    </TipProvider>
+  );
+  const { rerender } = render(at('check'));
+  (document.activeElement as HTMLElement).blur();
+  rerender(at('result'));
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Result' }));
+});

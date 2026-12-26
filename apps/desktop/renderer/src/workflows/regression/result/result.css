@@ -104,9 +104,6 @@
 .result:has(> .stage) > .model-results > :first-child {
   height: auto;
 }
-.result:has(> .stage) .model-side {
-  contain: none;
-}
 .result:has(> .stage) .result-table .res-scroll {
   flex: none;
 }

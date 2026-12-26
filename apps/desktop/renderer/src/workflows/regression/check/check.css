@@ -751,7 +751,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-/* The answer, then why, on one line where both fit. */
 .iv-answer {
   display: flex;
   flex-wrap: wrap;

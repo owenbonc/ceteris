@@ -195,7 +195,7 @@ export function Exclusion({ evidence, model, each, se, precision }: { evidence: 
     <>
       <Overidentification evidence={evidence} model={model} se={se} precision={precision} />
       <InstrumentDiagram instruments={instruments.map((i) => i.name)} endogenous={endogenous.name} outcome={evidence.outcome} />
-      {/* The expanded view opens over the panel, whose questions would keep the answers they had before one was given there. */}
+      {/* The expanded view opens over the panel, whose Why? would keep the words it had before one was written there. */}
       {precision === 'display' && (
         <div className="iv-asks">
           {each.map((saved) => (

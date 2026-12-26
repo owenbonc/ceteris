@@ -417,8 +417,6 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  /* As tall as the results beside it, never the taller of the two: its cards scroll inside it. */
-  contain: size;
 }
 /* A long name wraps in the narrow tests column rather than widening it past the step, on Model and Result. */
 .spec-card {
@@ -473,7 +471,6 @@
   }
   .model-side {
     width: auto;
-    contain: none;
   }
   .model-side .hist-card {
     flex: none;
@@ -486,11 +483,10 @@
 }
 .model-results[data-stacked] > :first-child {
   flex: none;
-  height: var(--beside);
+  min-height: var(--beside);
 }
 .model-results[data-stacked] > .model-side {
   width: auto;
-  contain: none;
 }
 /* Under the table, by either rule, History has no height to fill, so it shows a few runs and scrolls (5.5). */
 .model-results[data-stacked] .hist-card {
@@ -505,12 +501,13 @@
   .model-results:has(.stage):not([data-stacked]) {
     align-items: flex-start;
   }
+  /* As tall as the results beside it, never the taller of the two: its cards scroll inside it. */
+  :not(:has(> .stage)) > .model-results:not([data-stacked], :has(.stage)) > .model-side {
+    contain: size;
+  }
 }
 .model-results:has(.stage) > :first-child {
   height: auto;
-}
-.model-results:has(.stage) > .model-side {
-  contain: none;
 }
 .model-results:has(.stage) .res-scroll {
   flex: none;

@@ -10,7 +10,6 @@
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
-  /* Centred on the words beside it where it sits in a line of text. */
   vertical-align: -3px;
 }
 .icon-sm {
@@ -816,7 +815,7 @@ dl.rule dd {
 .tbl :is(th, td):first-child {
   padding-left: 0;
 }
-.tbl tr:last-child > :is(td, th[scope='row']) {
+.tbl tr:last-child > :where(td, th[scope='row']) {
   border-bottom: 0;
 }
 /* A name cut to its place: the part that tells it from the others stays, and the letters around it go. */
