@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 // The exported file's two drawings (5.10): at Full precision a wide table's cells each carry their own heading.
+import { render, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { Table, Td, Th } from '../../ui/table';
 import { reportFile } from './file';
+import { stackedTables } from './stack';
 
 vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
 afterEach(() => { document.body.innerHTML = ''; });
@@ -56,4 +58,13 @@ test.each([
   );
   document.body.innerHTML = reportFile('Report', '1.0.0', () => table);
   expect(document.querySelector('.display .five')?.classList.contains('stacked')).toBe(stacked);
+});
+
+test('the expanded report stacks its wide tables, and one a control in it draws later', async () => {
+  const { container, rerender } = render(<div ref={stackedTables}>{short}</div>);
+  const classes = () => [...container.querySelectorAll('table')].map((table) => table.className);
+  expect(classes()).toEqual(['tbl short']);
+  rerender(<div ref={stackedTables}>{short}{wide}</div>);
+  await waitFor(() => { expect(classes()).toEqual(['tbl short', 'stacked']); });
+  expect(container.querySelector<HTMLElement>('.stacked tbody td.num:not(:empty)')?.dataset.label).toBe('p');
 });

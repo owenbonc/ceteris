@@ -516,6 +516,22 @@ type Sized = { clientWidth: number; scrollWidth: number; clientHeight: number; s
 const beyond = (selector: string, side: 'Width' | 'Height') =>
   page.locator(selector).evaluateAll((all: Sized[], s) => Math.max(...all.map((el) => el[`scroll${s}`] - el[`client${s}`])), side);
 
+test('at 200% zoom the start screen never scrolls sideways with a long-named dataset attached: the name is cut, with Start and Remove in view', async () => {
+  const name = 'national_longitudinal_survey_of_young_men_extract_1976_to_1983_final_version_12.csv';
+  const chosen = path.join(dir, name);
+  await writeFile(chosen, 'wage,educ\n3.1,11\n');
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, chosen);
+  await size(1280, 800);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await expect(page.getByTitle(name, { exact: true })).toBeVisible();
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
+  await expect.poll(() => page.evaluate('innerWidth')).toBe(640);
+  expect.soft(await beyond('main', 'Width')).toBeLessThanOrEqual(0);
+  for (const label of ['Start', `Remove ${name}`]) await expect.soft(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+});
+
 test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {
   await zoomed();
   for (const name of ['Result', 'Model', 'Check']) {
