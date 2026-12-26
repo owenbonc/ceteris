@@ -507,7 +507,7 @@ describe('Robustness', () => {
     view.unmount();
     // An emptied grouping answer names no column.
     const fail = vi.spyOn(kit.store.actions, 'fail');
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: '' } });
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: null } });
     const emptied = await filled(threadId, 5);
     await waitFor(() => {
       expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
@@ -518,7 +518,7 @@ describe('Robustness', () => {
     expect(fail).not.toHaveBeenCalled();
     emptied.unmount();
 
-    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } });
     await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'tenure' }] } });
     await filled(threadId, 7);
     expect(rowText(/^SE: clustered by female/)).toContain('0.432');
@@ -850,11 +850,44 @@ describe('Robustness', () => {
     expect(asked).toHaveBeenCalledTimes(6);
   });
 
+  test('after a Rename the cluster-robust row clusters by the grouping column under its new name, and never by the column that has its old one (5.6)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } });
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'region' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'female' } },
+    ]);
+    const { run } = await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['educ', 'exper'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 6);
+    expect(rowText(/^SE: clustered by region/)).toContain('Holds');
+    expect(state.written?.runs.flatMap((r) => (r.spec.se === 'cluster' ? [r.spec.clusterBy] : []))).toEqual(['region']);
+
+    // Renamed again since the lock: the row stays with the locked model's data, which calls it region.
+    await act(() => kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'female', to: 'area' } }]));
+    await settle();
+    expect(state.written?.runs.flatMap((r) => (r.spec.se === 'cluster' ? [r.spec.clusterBy] : []))).toEqual(['region']);
+    expect(refusals()).toEqual([]);
+  });
+
+  test('a grouping column saved under a bare name adds no row, and the step says so until it is chosen again (5.6)', async () => {
+    const { threadId } = await locked();
+    await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
+    await filled(threadId, 5);
+    const said = () => screen.queryByText(/^The grouping column was saved only as the name female, .* Robustness adds no row for it\./);
+    expect(said()).toBeTruthy();
+    expect(state.written?.runs.some((r) => r.spec.se === 'cluster')).toBe(false);
+    await act(() => kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
+    await rowsIn(6);
+    expect(said()).toBeNull();
+    expect(rowText(/^SE: clustered by female/)).toContain('0.432');
+  });
+
   test('a row that couldn’t be added loses its line once the choice that asked for it is gone, and only then (5.8)', async () => {
     state.refuses = (spec) => spec.se === 'cluster' || spec.se === 'HC2' || spec.excludeRows !== undefined || !spec.regressors.includes('exper');
     const { threadId } = await locked();
     const cards = async (groups: string | null, debatable: { column: string }[]) => {
-      await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups } });
+      await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: groups && { column: groups } } });
       await kit.store.actions.setCard(threadId, { card: 'mlr4-bad', status: 'reasoned', answers: { debatable } });
     };
     await cards('female', [{ column: 'exper' }]);

@@ -40,6 +40,7 @@ import {
 import { EngineError, createBridge, wentUnanswered, type Bridge, type Waiting } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
+import { unmatchedAnswers } from '../workflows/regression/check/answers';
 
 /**
  * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
@@ -590,6 +591,13 @@ const lostWarning = (lost: number, rows: number) => {
   return `The last changes before Ceteris failed to save this project weren’t kept: ${them} ${lost === 1 ? 'is' : 'are'} in its log but not in the project. ${again.join(' ')}`;
 };
 
+const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
+  const answers = unmatchedAnswers(cards);
+  return answers.length === 0
+    ? []
+    : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check, then mark each card as reasoned through.`];
+};
+
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
@@ -604,7 +612,11 @@ function enter(saved: OpenedProject, route?: Route): void {
   // What the log decided is written before a file is made from the working copy.
   unwritten = !domain.sameValue(project, saved.project);
   const lost = [...domain.lostRuns(project, saved.log)];
-  const warnings = lost.length === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost.length, lost.filter((id) => domain.appMade(saved.log, id)).length)];
+  const warnings = [
+    ...saved.warnings,
+    ...(lost.length === 0 ? [] : [lostWarning(lost.length, lost.filter((id) => domain.appMade(saved.log, id)).length)]),
+    ...project.threads.flatMap(unmatchedWarning),
+  ];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
   set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });

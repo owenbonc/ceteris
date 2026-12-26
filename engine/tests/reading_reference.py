@@ -3,7 +3,7 @@ engine to, value for value. It can't show a fault in a step it imports from the 
 
 import re
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO
 from typing import Any
 
@@ -31,7 +31,6 @@ from ceteris_engine.io import (
 )
 
 PADDED = re.compile(r"\s*[+-]?0[0-9]")
-PADDED_CELL = re.compile(rb'[,;"\s][+-]?0[0-9]')
 
 
 def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
@@ -95,8 +94,8 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         # As Clean leaves it once the text that stands for missing is marked so.
         marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
         plain = marked.dropna().str.fullmatch(PLAIN).all()
-        # Plain numbers alone that still loaded as text are whole ones past what a number column holds.
-        if why := why_text(marked) or ("longWhole" if plain and not marked.hasnans else None):
+        # A whole number past what a number column holds keeps a CSV's column text beside a fraction too.
+        if why := why_text(marked) or ("longWhole" if fmt == "csv" and plain and not marked.hasnans else None):
             reading["keptText"].append({"column": name, "why": why})
         # Read as number takes no exponent.
         elif not plain and not marked.str.contains("e", case=False, na=False).any():
@@ -169,17 +168,15 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                     raise
                 message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
                 raise pd.errors.ParserError(message) from error
-            numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            suspects = [name for name in numeric if frame[name].hasnans and frame[name].abs().max() > EXACT]
-            # Most files have no leading zero, which their bytes tell at a fraction of the cost of reading them again,
-            # in pieces since a cell of text takes several times the memory of a number.
-            if encoding == "utf-16" or PADDED_CELL.search(data):
-                for piece in cells(dtype=str, usecols=numeric, chunksize=50_000) if numeric else ():
-                    suspects += [name for name in numeric if name not in suspects and padded(piece[name])]
-            text = cells(dtype=str, usecols=suspects) if suspects else frame
-            for name in suspects:
+            text = cells(dtype=str)
+            for name in names:
+                # A column of text can change how pandas reads the one after it, so each is read with no other typed.
+                frame[name] = cells(dtype={other: str for other in names if other != name})[name]
                 if why_text(text[name]):
                     frame[name] = text[name]
+                elif pd.api.types.is_float_dtype(frame[name]) and text[name].str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                    # pandas rounds a whole number of 2^63 or more with a space after it.
+                    frame[name] = [int(value) for value in text[name]]
         return frame, reading
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -192,14 +189,18 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
 
 
 def why_text(values: pd.Series) -> str | None:
-    """Why a column of text that reads as numbers stays text (5.1): a number has no leading zero, and a column with gaps
-    holds doubles, which merge long whole numbers."""
+    """Why a column of text that reads as numbers stays text (5.1): a value has a leading zero, or one of its whole
+    numbers is past 2^53 beside a gap, or past the longest a number column holds."""
+    present = [value.strip() for value in values.dropna()]
     if padded(values):
         return "leadingZero"
-    text = values.dropna().str.strip().str.lstrip("+-")
-    # Of whole numbers of one length, the later in the alphabet is the larger.
-    long = (text.str.len() > 16) | ((text.str.len() == 16) & (text > str(EXACT)))
-    return "longWhole" if values.hasnans and long.any() and text.str.fullmatch("[0-9]+").all() else None
+    if not present or not all(re.fullmatch("[+-]?[0-9]+", value) for value in present):
+        return None
+    whole = [int(value) for value in present]
+    if values.hasnans:
+        return "longWhole" if max(map(abs, whole)) > EXACT else None
+    top = 2**63 if min(whole) < 0 else 2**64
+    return None if min(whole) >= -(2**63) and max(whole) < top else "longWhole"
 
 
 def padded(values: pd.Series) -> bool:
@@ -227,8 +228,7 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
         elif kinds <= {str, int, float} and text.str.fullmatch(PLAIN).all():
             if not why_text(values.map(str, na_action="ignore")):
                 present = numbers_in(present, values.hasnans)
-                if present.dtype != object:
-                    reading["textNumbers"].append(name)
+                reading["textNumbers"].append(name)
         else:
             present = present.infer_objects()
         frame[name] = present.reindex(values.index)
@@ -236,9 +236,13 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
 
 
 def excel_cell(value: Any) -> Any:
-    """A whole number without its decimal point, and a day as the date and time pandas holds."""
+    """A whole number without its decimal point, a day as the date and time pandas holds, a length of time as text."""
     if isinstance(value, float) and value.is_integer():
         return int(value)
     if isinstance(value, date) and not isinstance(value, datetime):
         return datetime(value.year, value.month, value.day)
+    if isinstance(value, timedelta):
+        minutes, seconds = divmod(abs(value.total_seconds()), 60)
+        sign = "-" if value.total_seconds() < 0 else ""
+        return f"{sign}{int(minutes // 60):02}:{int(minutes % 60):02}:{int(seconds):02}"
     return value

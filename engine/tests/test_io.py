@@ -4,9 +4,10 @@ import json
 import re
 import tracemalloc
 import zipfile
-from datetime import date, timedelta
+from datetime import date, time, timedelta
 from io import BytesIO
 from pathlib import Path
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -23,8 +24,8 @@ def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
 
 
 def xlsx(rows: list[list]) -> bytes:
-    """A minimal one-sheet workbook: numbers as values, dates as day numbers styled as dates, text as inline strings,
-    None as an empty cell."""
+    """A minimal one-sheet workbook: numbers as values, dates, times (h:mm) and lengths of time ([h]:mm) as days styled
+    as such, text as inline strings, None as an empty cell."""
 
     def ref(row: int, col: int) -> str:
         letters, col = "", col + 1
@@ -42,6 +43,10 @@ def xlsx(rows: list[list]) -> bytes:
             return f'<c r="{ref(row, col)}" t="b"><v>{int(value)}</v></c>'
         if isinstance(value, date):
             return f'<c r="{ref(row, col)}" s="1"><v>{(value - date(1899, 12, 30)).days}</v></c>'
+        if isinstance(value, time):
+            return f'<c r="{ref(row, col)}" s="2"><v>{(value.hour * 60 + value.minute) / 1440}</v></c>'
+        if isinstance(value, timedelta):
+            return f'<c r="{ref(row, col)}" s="3"><v>{value / timedelta(days=1)}</v></c>'
         return f'<c r="{ref(row, col)}"><v>{value}</v></c>'
 
     main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -70,8 +75,9 @@ def xlsx(rows: list[list]) -> bytes:
         "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{rels}"><Relationship Id="rId1" '
         f'Type="{doc}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{doc}/styles" '
         'Target="styles.xml"/></Relationships>',
-        "xl/styles.xml": f'<styleSheet xmlns="{main}"><cellXfs count="2"><xf numFmtId="0"/>'
-        '<xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>',
+        "xl/styles.xml": f'<styleSheet xmlns="{main}"><cellXfs count="4"><xf numFmtId="0"/>'
+        '<xf numFmtId="14" applyNumberFormat="1"/><xf numFmtId="20" applyNumberFormat="1"/>'
+        '<xf numFmtId="46" applyNumberFormat="1"/></cellXfs></styleSheet>',
         "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{main}"><sheetData>{data}</sheetData></worksheet>',
     }
     buffer = BytesIO()
@@ -113,6 +119,34 @@ def test_column_kinds_are_inferred_from_the_values():
         "day": "date",
         "wage": "numeric",
     }
+
+
+def test_a_column_s_kind_and_recipe_come_from_every_row_not_the_first_ones():
+    late = np.r_[np.zeros(2_000), np.arange(1, 1_001)]
+    frame = pd.DataFrame({"late": late, "nearly": late >= 999, "flag": late > 0, "code": np.minimum(late, 60)})
+    frame = frame.astype(float).assign(nearly=lambda d: d.nearly * 2, is_ten=lambda d: (d.code == 10).astype(float))
+    meta = {column["name"]: column for column in io.column_meta(Table(frame, {}, {}))}
+    assert [meta[name]["kind"] for name in frame] == ["numeric", "numeric", "binary", "numeric", "binary"]
+    # A code of more than 50 values is no category, so none of its values makes a dummy.
+    assert "recipe" not in meta["is_ten"]
+    few = frame.assign(code=np.minimum(late, 40))
+    meta = {column["name"]: column for column in io.column_meta(Table(few, {}, {}))}
+    assert meta["is_ten"]["recipe"] == {"kind": "dummies", "inputs": ["code"], "params": {"values": [10.0]}}
+
+
+def test_a_dummy_is_named_for_a_code_of_up_to_50_values_on_every_row_and_never_for_a_date():
+    def recipe(source: list) -> dict | None:
+        frame = pd.DataFrame({"code": source, "hit": [float(value == source[0]) for value in source]})
+        return io.column_meta(Table(frame, {}, {}))[1].get("recipe")
+
+    assert recipe([float(i % 50) for i in range(2_000)])["inputs"] == ["code"]
+    # The first 1,000 rows hold 50 values and those below one more.
+    assert recipe([*(float(i % 50) for i in range(1_000)), *[60.0] * 1_000]) is None
+    assert recipe([pd.Timestamp(2020, 1, 1 + i % 5) for i in range(100)]) is None
+
+
+def test_a_column_with_no_values_is_no_binary_one():
+    assert kinds(read("a,b\n1,\n2,\n"))["b"] == "numeric"
 
 
 def test_true_and_false_read_as_a_binary_zero_one_column():
@@ -443,6 +477,142 @@ def test_whole_numbers_no_number_column_holds_stay_text_and_are_said_to(cells):
         assert table.reading["textNumbers"] == table.reading["suggested"] == []
 
 
+@pytest.mark.parametrize("long", ["18446744073709551616", "9" * 30, "-9223372036854775809"])
+def test_beside_a_whole_number_no_number_column_holds_every_value_stays_as_the_file_writes_it(long):
+    for table in both([["id"], ["007"], [long], ["12"]]):
+        assert table.frame["id"].tolist() == ["007", long, "12"]
+        assert table.reading["keptText"] == [{"column": "id", "why": "leadingZero"}]
+    for table in both([["id", "n"], ["+5", "1"], [long, "2"], ["-0", "3"]]):
+        assert table.frame["id"].tolist() == ["+5", long, "-0"]
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+        assert "id" not in table.reading["textNumbers"]
+    spaced = read(f"id,n\n 7,1\n{long},2\n")
+    assert spaced.frame["id"].tolist() == [" 7", long]
+    assert (spaced.reading["keptText"], spaced.reading["suggested"]) == ([{"column": "id", "why": "longWhole"}], [])
+
+
+@pytest.mark.parametrize("least", ["-9223372036854775808", '"-9223372036854775808"', '"-92"23372036854775808'])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_the_least_whole_number_a_column_holds_never_becomes_missing_beside_an_empty_cell(least, encoding):
+    table = io.read_file(f"id,n\n{least},1\n,2\n5,\n".encode(encoding), "csv")
+    assert table.frame["id"].isna().tolist() == [False, True, False]
+    assert table.frame["id"].str.replace('"', "").str.strip().tolist()[::2] == ["-9223372036854775808", "5"]
+    assert table.frame["n"].tolist()[:2] == [1, 2]
+    alone = io.read_file(f"id\n{least}\n5\n".encode(encoding), "csv").frame["id"]
+    assert alone.notna().all()
+
+
+@pytest.mark.parametrize("id_", ["7e400ab", "-12E4567z", "1" * 400 + "x"])
+@pytest.mark.parametrize(
+    ("cells", "values"),
+    [
+        (["", "3", "4"], [None, 3, 4]),
+        (["-5", "", "4"], [-5, None, 4]),
+        (["-5", "3", "4"], [-5, 3, 4]),
+        (["", "07", "4"], [None, "07", "4"]),
+        (["", "9007199254740993", "4"], [None, "9007199254740993", "4"]),
+    ],
+)
+def test_text_that_starts_as_a_number_past_every_double_never_changes_the_column_after_it(id_, cells, values):
+    for last in ("", ",x"):
+        header = "id,wage" + (",y" if last else "")
+        rows = "".join(f"{i},{cell}{last}\n" for i, cell in zip([id_, "ab12", "cd34"], cells, strict=True))
+        table = read(f"{header}\n{rows}")
+        assert table.frame["id"].tolist() == [id_, "ab12", "cd34"]
+        pd.testing.assert_series_equal(table.frame["wage"], pd.Series(values, name="wage"), check_exact=True)
+    # The last column, which most rows don't reach, is read again in pieces with none that does.
+    table = read(f"zip,id,wage\n07,{id_},5\n08,a,6\n" + "09,b\n" * 100_000)
+    assert table.frame["zip"].tolist()[:3] == ["07", "08", "09"]
+    assert table.frame["wage"].tolist()[:2] == [5, 6]
+    assert table.frame["wage"].isna().sum() == 100_000
+
+
+def test_a_cell_of_thousands_of_digits_is_text_kept_whole():
+    for table in both([["id"], ["1" * 5_000], ["5"]]):
+        assert table.frame["id"].tolist() == ["1" * 5_000, "5"]
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+    signed = io.read_file(xlsx([["id"], ["+18446744073709551615"], ["5"]]), "xlsx").frame
+    assert signed["id"].tolist() == [2**64 - 1, 5]
+
+
+def test_a_number_past_2_to_the_64_that_keeps_a_csv_s_column_text_is_said_to_beside_a_fraction_too():
+    table = read("a,b\n18446744073709551616,1\n1.5,2\n")
+    assert table.frame["a"].tolist() == ["18446744073709551616", "1.5"]
+    assert table.reading["keptText"] == [{"column": "a", "why": "longWhole"}]
+
+
+def test_a_stata_text_column_of_short_whole_numbers_is_not_said_to_hold_long_ones():
+    file = BytesIO()
+    pd.DataFrame({"code": ["1", "2"]}).to_stata(file, write_index=False, version=118)
+    table = io.read_file(file.getvalue(), "dta")
+    assert table.frame["code"].tolist() == ["1", "2"]
+    assert table.reading["keptText"] == []
+
+
+def test_a_space_after_a_long_whole_number_never_rounds_it():
+    ids = ["18446744073709551616", "18446744073709551617"]
+    table = read(f"id,n\n{ids[0]} ,1\n{ids[1]} ,2\n")
+    assert table.frame["id"].tolist() == [f"{i} " for i in ids]
+    assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+    assert read("id,n\n18446744073709551615 ,1\n+5,2\n").frame["id"].tolist() == [2**64 - 1, 5]
+    assert read("id,n\n9223372036854775809 ,1\n0.5,2\n").frame["id"].tolist() == [2.0**63, 0.5]
+
+
+def test_the_least_whole_number_past_the_last_name_is_refused_as_any_other_value_is():
+    for value in ("5", "-9223372036854775808"):
+        with pytest.raises(EngineError, match="hold more values than its first line has names"):
+            read(f"a\n1,{value}\n2\n")
+
+
+def test_the_least_whole_number_with_a_leading_zero_beside_an_empty_cell_stays_text():
+    table = read("id,n\n-09223372036854775808,1\n,2\n")
+    assert table.frame["id"][0] == "-09223372036854775808"
+    assert table.reading["keptText"] == [{"column": "id", "why": "leadingZero"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("a,b,c\n1,07\n3,4\n", ["07", "4"]),
+        ("a,b,\n1,07\n3,4\n", ["07", "4"]),
+        ("a,b,c\n1,9007199254740993\n2,\n3,5\n", ["9007199254740993", None, "5"]),
+        # The last column has a value, but not in the first 50,000 rows, which are read again on their own.
+        ("a,b,c\n" + "1,07\n" * 50_000 + "1,2,3\n", ["07"] * 50_000 + ["2"]),
+    ],
+)
+def test_a_last_column_no_row_reaches_is_empty_and_the_file_loads(text, kept):
+    frame = read(text).frame
+    assert frame["b"].astype(object).where(frame["b"].notna(), None).tolist() == kept
+    assert frame.iloc[:2, 2].isna().all()
+
+
+@pytest.mark.parametrize(
+    ("cell", "code"), [("07.", "07."), ('"0"7', "07"), ('"0"1.5', "01.5"), ('"-0"7', "-07"), ('""07', "07")]
+)
+def test_a_quote_inside_a_number_never_hides_its_leading_zero(cell, code):
+    assert read(f"x\n{cell}\n1\n").frame["x"].tolist() == [code, "1"]
+
+
+def test_a_workbook_s_times_and_lengths_of_time_are_text_with_the_hours_first():
+    lengths = [timedelta(hours=26, minutes=30), timedelta(minutes=5), timedelta(0), None, timedelta(days=500)]
+    said = ["26:30:00", "00:05:00", "00:00:00", None, "12000:00:00"]
+    table = io.read_file(xlsx([["worked"], *([cell] for cell in lengths)]), "xlsx")
+    assert table.frame["worked"].isna().tolist() == [cell is None for cell in said]
+    assert table.frame["worked"].dropna().tolist() == [cell for cell in said if cell]
+    assert table.reading["keptText"] == table.reading["suggested"] == table.reading["textAbove"] == []
+    mixed = [timedelta(hours=26), time(8, 30), 5, "late", timedelta(hours=-1), timedelta(milliseconds=500)]
+    frame = io.read_file(xlsx([["at"], *([cell] for cell in mixed)]), "xlsx").frame
+    assert frame["at"].tolist() == ["26:00:00", "08:30:00", "5", "late", "-01:00:00", "00:00:00.500000"]
+    assert io.read_file(xlsx([[timedelta(hours=26)], [1]]), "xlsx").frame.columns.tolist() == ["26:00:00"]
+
+
+@pytest.mark.parametrize("cell", [" " * 400 + "x", "5" + " " * 1500 + "x", "1" + " 200" * 1500 + " " * 1500 + "x"])
+def test_a_long_cell_that_is_no_number_is_told_from_one_at_once(cell):
+    started = perf_counter()
+    assert read(f"x\n{cell}\n1\n").reading["suggested"] == []
+    assert perf_counter() - started < 1
+
+
 @pytest.mark.parametrize("beside", ["NA", "$5"])
 def test_leading_zeros_beside_other_text_are_said_to_keep_it_text_and_never_offered_read_as_number(beside):
     for table in both([["zip"], ["007"], [beside]]):
@@ -570,6 +740,12 @@ READINGS = [
     (xlsx([["a", "b"], ["9" * 30, "NA"], [5, "007"]]), "xlsx", None),
     (xlsx([["a", None, "a"], [1e20, "n/a", "1,5"], [3, 5, None]]), "xlsx", 2),
     (XLS.read_bytes(), "xls", 2),
+    (b"id,n\n007,1\n18446744073709551616,2\n+5, 7\n", "csv", None),
+    (b"id,n\n-9223372036854775808,1\n,2\n5,3\n", "csv", None),
+    (b"id,n\n18446744073709551615 ,1\n5,2\n", "csv", None),
+    (b"a,b,c\n1,07\n3,4\n", "csv", None),
+    (b'x\n"0"7\n1\n', "csv", None),
+    (xlsx([["a", "b"], [timedelta(hours=26), "+5"], [timedelta(0), "9" * 30]]), "xlsx", None),
 ]
 
 

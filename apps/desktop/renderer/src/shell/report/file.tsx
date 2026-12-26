@@ -10,6 +10,34 @@ import css from './export.css?raw';
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/**
+ * Every digit makes a row of more than three numbers wider than the page, so such a table's rows are laid out as grids
+ * whose cells wrap, each under its own heading (export.css). The roles are written out: a grid drops a table's own.
+ */
+function stackWide(table: HTMLTableElement): void {
+  const [head, ...rows] = table.rows;
+  if (!head) return;
+  const headings = [...head.cells].flatMap((cell) => {
+    const [heading, num] = [cell.textContent, cell.classList.contains('num')];
+    return cell.colSpan === 1 ? [{ heading, num, whole: heading }] : ['lower', 'upper'].map((end) => ({ heading: `${heading}, ${end}`, num, whole: heading }));
+  });
+  if (headings.filter(({ num }) => num).length <= 3) return;
+  table.classList.add('stacked');
+  table.setAttribute('role', 'table');
+  for (const part of table.querySelectorAll('thead, tbody')) part.setAttribute('role', 'rowgroup');
+  for (const row of table.rows) row.setAttribute('role', 'row');
+  for (const cell of head.cells) cell.setAttribute('role', 'columnheader');
+  for (const row of rows) {
+    let at = 0;
+    for (const cell of row.cells) {
+      const under = headings[at];
+      at += cell.colSpan;
+      cell.setAttribute('role', cell.tagName === 'TH' ? 'rowheader' : 'cell');
+      if (cell.tagName === 'TD') cell.dataset.label = (cell.colSpan === 1 ? under?.heading : under?.whole) ?? '';
+    }
+  }
+}
+
 function drawn(draw: (precision: Precision) => ReactElement, precision: Precision): string {
   const host = document.createElement('div');
   const root = createRoot(host, { identifierPrefix: `${precision}-` });
@@ -17,6 +45,7 @@ function drawn(draw: (precision: Precision) => ReactElement, precision: Precisio
     root.render(<TipProvider>{draw(precision)}</TipProvider>);
   });
   for (const control of host.querySelectorAll('button, [hidden]')) control.remove();
+  if (precision === 'exact') for (const table of host.querySelectorAll('table')) stackWide(table);
   const html = host.innerHTML;
   root.unmount();
   return html;
