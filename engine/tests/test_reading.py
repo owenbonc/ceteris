@@ -2,7 +2,10 @@
 
 import csv
 import io
+import json
 import random
+import subprocess
+import sys
 from datetime import date
 
 import numpy as np
@@ -41,7 +44,9 @@ def column(draw: random.Random, rows: int) -> list[str]:
     return values
 
 
-def worst_csv(seed: int) -> tuple[bytes, int | None]:
+def worst_csv(seed: int) -> tuple[bytes, int | None, bytes]:
+    """A file, its first data row, and the file for the plain rules: pandas refuses some whose lines end in a lone
+    carriage return, so there they end in a line feed."""
     draw = random.Random(seed)
     rows, width = draw.choice([1, 2, 5, 40]), draw.randint(1, 7)
     columns = [column(draw, rows) for _ in range(width)]
@@ -54,10 +59,14 @@ def worst_csv(seed: int) -> tuple[bytes, int | None]:
         table.insert(draw.randrange(len(table)), [""] * width)
     separator, end = draw.choice(",;\t"), draw.choice(["\n", "\r\n", "\r"])
     quoting = draw.choice([csv.QUOTE_MINIMAL, csv.QUOTE_MINIMAL, csv.QUOTE_ALL])
-    text = io.StringIO(newline="")
-    csv.writer(text, delimiter=separator, lineterminator=end, quoting=quoting).writerows(table)
     encoding = draw.choice(["utf-8", "utf-8", "utf-8-sig", "utf-16", "cp1252"])
-    return text.getvalue().encode(encoding, "replace"), first_row
+
+    def written(end: str) -> bytes:
+        text = io.StringIO(newline="")
+        csv.writer(text, delimiter=separator, lineterminator=end, quoting=quoting).writerows(table)
+        return text.getvalue().encode(encoding, "replace")
+
+    return written(end), first_row, written("\n" if end == "\r" else end)
 
 
 def worst_workbook(seed: int) -> tuple[bytes, int | None]:
@@ -92,8 +101,9 @@ def reading(reader, data: bytes, fmt: str, first_row: int | None):
         return error.args
 
 
-def assert_read_alike(data: bytes, fmt: str, first_row: int | None = None) -> None:
-    quick, plain = (reading(reader, data, fmt, first_row) for reader in (engine_io, reading_reference))
+def assert_read_alike(data: bytes, fmt: str, first_row: int | None = None, plain_data: bytes | None = None) -> None:
+    quick = reading(engine_io, data, fmt, first_row)
+    plain = reading(reading_reference, plain_data or data, fmt, first_row)
     if not isinstance(plain, Table):
         assert not isinstance(quick, Table)
         assert quick == plain
@@ -125,8 +135,8 @@ def test_every_fixture_is_read_by_the_plain_rules(data, fmt, first_row):
 
 @pytest.mark.parametrize("seed", range(300))
 def test_a_csv_of_every_rule_s_worst_cells_is_read_by_the_plain_rules(seed):
-    data, first_row = worst_csv(seed)
-    assert_read_alike(data, "csv", first_row)
+    data, first_row, plain_data = worst_csv(seed)
+    assert_read_alike(data, "csv", first_row, plain_data)
 
 
 @pytest.mark.parametrize("seed", range(150))
@@ -140,3 +150,33 @@ def test_a_dta_file_is_read_by_the_plain_rules():
         {"code": ["007", "1", ""], "pay": ["1,5", "NA", "2"], "n": [1.0, None, 2.0], "s": ["x", "", "y"]}
     )
     assert_read_alike(dta(frame, {"n": "A number"}), "dta")
+
+
+# pandas' own parser takes memory without end on some of these, so a process apart reads them and ends itself if one
+# takes 3 seconds.
+BLANK_LINES = {
+    "a,b\r1,2\r\r 5,6\r": [[1, 2], [5, 6]],
+    "a,b\n1,2\n\r 5,6\n": [[1, 2], [5, 6]],
+    "a,b\r1,2\r  \r 5,6\r": [[1, 2], [5, 6]],
+    "a;b\r1;2\r\r\t5;6\r": [[1, 2], [5, 6]],
+    "a,b\r\r 1,2\r5,6\r": [[1, 2], [5, 6]],
+    'a,b\r"x\r\r y, z",2\r\r 5,6\r': [["x\r\r y, z", 2], [" 5", 6]],
+    'a,b\r"say ""x\r"" y",2\r\r 5"\r': [['say "x\r" y', 2], [' 5"', None]],
+}
+READ_EACH = """
+import faulthandler, json, sys
+from ceteris_engine import io
+for text in json.loads(sys.argv[1]):
+    for encoding in ("utf-8", "utf-16"):
+        faulthandler.dump_traceback_later(3, exit=True)
+        frame = io.read_file(text.encode(encoding), "csv").frame
+        print(json.dumps([[None if cell != cell else cell for cell in row] for row in frame.to_numpy().tolist()]))
+"""
+
+
+def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatever_ends_the_lines():
+    child = subprocess.run(
+        [sys.executable, "-c", READ_EACH, json.dumps(list(BLANK_LINES))], capture_output=True, text=True
+    )
+    read = [json.loads(line) for line in child.stdout.splitlines()]
+    assert read == [rows for rows in BLANK_LINES.values() for _ in range(2)], child.stderr[:500]

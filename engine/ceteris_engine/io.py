@@ -6,7 +6,7 @@ import math
 import re
 import warnings
 from datetime import date, datetime
-from io import BytesIO, TextIOWrapper
+from io import BytesIO, StringIO, TextIOWrapper
 from pathlib import Path
 from typing import Any
 
@@ -170,6 +170,10 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
             stream, _, _ = opened(data, encoding, separator, first_row)
+            # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
+            # row, or take memory without end.
+            if b"\r" in data:
+                stream = StringIO(without_returns(stream.read(), separator), newline="")
             return pd.read_csv(
                 stream,
                 sep=separator,
@@ -219,6 +223,12 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
     except UnicodeDecodeError:
         # Excel on Windows saves CSV in its own code page, which cp1252 reads.
         return read("cp1252")
+
+
+def without_returns(text: str, separator: str) -> str:
+    """A CSV's text with a line feed for each lone carriage return that ends a line. A quoted cell keeps its own."""
+    quoted = rf'(?:^|(?<=[{separator}\r\n]))"(?:[^"]|"")*+(?:"|\Z)'
+    return re.sub(rf"({quoted})|\r(?!\n)", lambda found: found[1] or "\n", text)
 
 
 def padded_values(data: bytes, separator: str) -> set[float]:
