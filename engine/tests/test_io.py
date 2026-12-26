@@ -894,12 +894,19 @@ def test_a_column_of_two_values_and_its_multiple_read_as_multiples_and_not_as_a_
     }
 
 
-def test_a_column_with_its_square_and_its_reciprocal_is_not_built_from_its_square():
-    x = np.random.default_rng(2).uniform(1, 5, 60)
-    forms = {"square": x**2, "x": x, "inverse": 1 / x, "thousandths": x**2 / 1000}
+def test_a_column_is_never_read_as_made_of_its_own_square():
+    x, k = np.random.default_rng(2).uniform(1, 5, (2, 60))
+    square = {"square": ("power", ["x"], {"power": 2}), "thousandths": ("rescale", ["square"], {"factor": 0.001})}
+    forms = {"x": x, "square": x**2, "inverse": 1 / x, "thousandths": x**2 / 1000}
+    assert recipes(pd.DataFrame(forms)) == square
+    # The column's other unit is still read.
+    units = {"x": ("rescale", ["cents"], {"factor": 0.01}), "cents": ("rescale", ["x"], {"factor": 100.0})}
+    assert recipes(pd.DataFrame({**forms, "cents": 100 * x})) == square | units
+    # x is also the square of its product with k, times v.
+    forms = {"xk": x * k, "x": x, "k": k, "square": (x * k) ** 2, "v": x / (x * k) ** 2}
     assert recipes(pd.DataFrame(forms)) == {
-        "square": ("power", ["x"], {"power": 2}),
-        "thousandths": ("rescale", ["square"], {"factor": 0.001}),
+        "xk": ("interaction", ["x", "k"], {}),
+        "square": ("power", ["xk"], {"power": 2}),
     }
 
 

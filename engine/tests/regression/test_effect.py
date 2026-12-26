@@ -507,6 +507,8 @@ def currencies() -> tuple[pd.DataFrame, dict[str, dict]]:
 
 MADE = [log("lrate", "rate"), log("ldollars", "dollars"), recipe("square", "power", ["dollars"], power=2)]
 MADE += [recipe("euros_z", "interaction", ["euros", "z"]), recipe("dollars_z", "interaction", ["dollars", "z"])]
+MADE += [recipe("compound", "power", ["dollars_z"], power=2), recipe("shifted", "rescale", ["euros"], factor=2)]
+MADE += [log("lshifted", "shifted")]
 
 
 @pytest.mark.parametrize(
@@ -519,9 +521,10 @@ MADE += [recipe("euros_z", "interaction", ["euros", "z"]), recipe("dollars_z", "
         ["dollars", "euros_z"],
         ["ldollars", "euros_z"],
         ["z", "dollars_z"],
+        ["lrate", "lshifted"],
     ],
 )
-def test_an_effect_that_depends_on_which_column_was_made_from_which_is_refused_until_that_is_known(terms):
+def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refused_until_that_is_known(terms):
     frame, loaded = currencies()
     frame, _ = build_terms(frame, MADE)
     spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False, "recipes": MADE}
@@ -539,11 +542,12 @@ def test_an_effect_that_depends_on_which_column_was_made_from_which_is_refused_u
         (["dollars", "rate", "z"], []),
         (["dollars", "square"], [("square", [2], {"dollars": 1})]),
         (["dollars_z", "rate", "z"], []),
+        (["dollars_z", "compound"], [("compound", [2], {"dollars_z": 1})]),
         (["ldollars", "square"], [("square", [2], {"dollars": 2})]),
         (["ldollars", "dollars"], [("dollars", [1], {"dollars": 1})]),
     ],
 )
-def test_an_effect_that_is_the_same_whichever_column_was_made_from_which_is_read(terms, held):
+def test_a_variable_of_interest_made_with_the_others_is_read_at_its_own_mean_and_beside_no_term_of_theirs(terms, held):
     _, loaded = currencies()
     assert mde_form(model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
 

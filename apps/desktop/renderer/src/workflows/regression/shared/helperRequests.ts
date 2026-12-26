@@ -21,7 +21,6 @@ function reach(name: string, kinds: string[], recipes: TermRecipe[], loaded: Rec
     return recipe && kinds.includes(recipe.kind) ? recipe.inputs : [];
   };
   const reached = new Set(inputs(name));
-  // A set's loop also visits what is added on the way.
   for (const source of reached) for (const input of inputs(source)) reached.add(input);
   return reached;
 }

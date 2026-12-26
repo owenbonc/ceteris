@@ -561,16 +561,13 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
 
 def _from_its_power(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
     """Whether recipe builds target, through found's, from a power that is itself built from target."""
-    left = [(name, recipe["kind"] == "power") for name in recipe["inputs"]]
-    reached = set()
+    left, reached = [(name, False) for name in recipe["inputs"]], set()
     while left:
         name, power = step = left.pop()
-        if step in reached:
-            continue
-        reached.add(step)
-        if name == target and power:
+        if step == (target, True):
             return True
-        if name != target and name in found:
+        if name in found and step not in reached:
+            reached.add(step)
             left += [(source, power or found[name]["kind"] == "power") for source in found[name]["inputs"]]
     return False
 
