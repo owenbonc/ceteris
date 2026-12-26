@@ -21,7 +21,7 @@ const assumes = (unit: string): Record<PanelChoice, string> => ({
 });
 
 /**
- * shown: the estimator the chip names. chosen: the one the next estimate uses, ticked in the menu. Each is null while
+ * shown: the name of the estimator the chip shows. chosen: the one the next estimate uses, ticked in the menu. Each is null while
  * the user has yet to choose. neverChanges: the variable of interest, when it never changes within a unit, so fixed
  * effects is off. endogenous: the regressor that has instruments, with which fixed and random effects are off too (P2.3).
  */
@@ -35,7 +35,7 @@ export function EstimatorChip({
   ref,
   onChange,
 }: {
-  shown: Kind | null;
+  shown: string | null;
   chosen: Kind | null;
   unit: string;
   neverChanges: string | null;
@@ -54,8 +54,8 @@ export function EstimatorChip({
         setOpen(next && !busy);
       }}
       trigger={
-        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${estimatorName(shown, true)}. Change it` : 'Choose estimator'}>
-          {shown ? estimatorLabel(shown, true) : 'Choose estimator'}
+        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${shown}. Change it` : 'Choose estimator'}>
+          {shown ? capital(shown) : 'Choose estimator'}
           <Icon name="chevd" small />
         </button>
       }

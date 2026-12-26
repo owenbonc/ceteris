@@ -687,11 +687,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
   const change = runNow ? describeChange(next, runNow, panel !== null) : '';
-  const chipFor = (shown: ReturnType<typeof kindOf>) =>
+  const chipFor = (shown: ReturnType<typeof kindOf>, onPanel: boolean) =>
     panel && (
       <EstimatorChip
         ref={estimatorChip}
-        shown={shown}
+        shown={shown && estimatorName(shown, onPanel)}
         chosen={kindOf(estimator)}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
@@ -813,7 +813,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          {chipFor(kindOf(estimator))}
+          {chipFor(kindOf(estimator), true)}
           {estimator !== null && estimateAction}
         </div>
       )}
@@ -891,7 +891,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           classical={classical}
           controls={
             <>
-              {chipFor(estimator === null && stale ? null : runNow.estimator.kind)}
+              {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
               {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
               <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} busy={busy} onChange={(to) => void changeSe(to)} />
             </>

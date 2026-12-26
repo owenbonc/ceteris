@@ -1646,8 +1646,10 @@ describe('Model on a declared panel (P2.2)', () => {
     show(threadId);
     await estimate();
     await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    expect([chip().textContent, chip().getAttribute('aria-label')]).toEqual(['OLS', 'Estimator: OLS. Change it']);
     await choose('Pooled OLS');
     await waitFor(() => { expect(runs()).toEqual([['ols', 'HC1', null, 'union'], ['ols', 'cluster', 'nr', 'union']]); });
+    await waitFor(() => { expect(chip().textContent).toBe('Pooled OLS'); });
   });
 
   test('under 40 units the line beside the reason for the SEs warns, a test that few of them identify in its own words, and 40 units say nothing (P2-6)', async () => {
