@@ -2189,6 +2189,35 @@ describe('Check', () => {
   });
 });
 
+/** The lock dialog open on the run Check shows while a model of next, too few rows for the rule not to switch on, is estimated. */
+function lockWhileRuleSwitchesOn(threadId: string, next: ModelSpec) {
+  const shownId = store.shownRun(threadId)?.id ?? '';
+  const [fits, tests] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+  fitting = fits.promise;
+  const estimating = store.actions.estimate(threadId, draftOf(next), { parentId: shownId });
+  open(threadId, 'check');
+  show(threadId);
+  const row = (name: string) => [...document.querySelectorAll('.check-item')].find((item) => item.querySelector('.check-name')?.textContent.startsWith(name));
+  const statusIn = (name: string) => row(name)?.querySelector('[role=img]')?.getAttribute('aria-label');
+  const dialog = async () => {
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
+    return screen.findByRole('alertdialog');
+  };
+  /** Lets the model in and holds what is read of the shown run under the rule. */
+  const switchOn = async () => {
+    checking = tests.promise;
+    n = 100;
+    fits.resolve(undefined);
+    await waitFor(() => { expect(written?.threads[0]?.smallSample).toBe(true); });
+  };
+  const finish = async () => {
+    checking = null;
+    tests.resolve(undefined);
+    await act(() => estimating);
+  };
+  return { shownId, statusIn, dialog, switchOn, finish };
+}
+
 describe('a panel model’s cards (P2-7, P2-9)', () => {
   const BOTH = { terms: ['union', 'married'], textbook: { statistic: 28.12, df: 3, p: 0.000003 } };
   /** WAGEPAN's shape, estimated by kind on union (or educ), married and what else is named. */
@@ -2211,6 +2240,27 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     await userEvent.setup().click(screen.getByRole('button', { name }));
     return screen.findByRole('dialog');
   };
+
+  test.each(['fe', 're'] as const)('the small-sample rule switched on by a model asked for before takes the tests of %s from before it, also from an open lock dialog, and locks the run it names (5.6, rule 10)', async (kind) => {
+    hausman = BOTH;
+    const threadId = await panel(kind);
+    const spec = store.shownRun(threadId)?.spec;
+    if (!spec) throw new Error('no run');
+    const { shownId, statusIn, dialog, switchOn, finish } = lockWhileRuleSwitchesOn(threadId, { ...spec, regressors: [...spec.regressors, 'black'] });
+    await waitFor(() => { expect(statusIn('Fixed or random effects')).toBe('Looks fine'); });
+    const lock = vi.spyOn(store.actions, 'lock');
+    const open = await dialog();
+    expect(open.textContent).toContain('Run 2: ');
+    expect(open.textContent).not.toContain('Fixed or random effects');
+    await switchOn();
+    await waitFor(() => { expect(statusIn('Fixed or random effects')).toBe('Not checked'); });
+    expect(screen.getByRole('alertdialog')).toBe(open);
+    expect(open.textContent).toContain('Fixed or random effects');
+    await userEvent.setup().click(within(open).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.slice(0, 3)).toEqual([threadId, shownId, expect.arrayContaining(['hausman'])]);
+    await finish();
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBe(shownId); });
+  });
 
   test('fixed effects shows its own cards in their groups, runs only their tests, and none of the MLR ones', async () => {
     hausman = BOTH;
@@ -2541,6 +2591,27 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   const cells = (card: HTMLElement) => [...card.querySelectorAll('tbody tr')].map((r) => [...(r as HTMLTableRowElement).cells].map((c) => c.textContent));
   const ONLY = (name: string) => `Does ${name} affect lwage only through educ?`;
   const UNRELATED = (name: string) => `Is ${name} unrelated to what the model leaves out, such as ability?`;
+
+  test('the small-sample rule switched on by a model asked for before takes the instruments’ readings from before it, also from an open lock dialog, and locks the run it names (5.6, rule 10)', async () => {
+    const threadId = await iv(['tenure', 'female']);
+    const spec = store.shownRun(threadId)?.spec;
+    if (!spec) throw new Error('no run');
+    const { shownId, statusIn, dialog, switchOn, finish } = lockWhileRuleSwitchesOn(threadId, { ...spec, regressors: ['educ'] });
+    await waitFor(() => { expect(statusIn('OLS or 2SLS')).toBe('Looks fine'); });
+    await waitFor(() => { expect(found('2SLS.3')).toEqual(['Looks fine', expect.stringContaining('49.5')]); });
+    const lock = vi.spyOn(store.actions, 'lock');
+    const open = await dialog();
+    expect(open.textContent).toContain('Run 2: ');
+    expect(open.textContent).not.toContain('OLS or 2SLS');
+    await switchOn();
+    await waitFor(() => { expect(statusIn('OLS or 2SLS')).toBe('Not checked'); });
+    expect(screen.getByRole('alertdialog')).toBe(open);
+    expect(open.textContent).toContain('OLS or 2SLS');
+    await userEvent.setup().click(within(open).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.slice(0, 3)).toEqual([threadId, shownId, expect.arrayContaining(['endogeneity'])]);
+    await finish();
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBe(shownId); });
+  });
 
   test('2SLS.2’s grouping column stays with its column through a Rename, and one saved under a bare name is no choice (5.6)', async () => {
     const threadId = await iv(['tenure']);
