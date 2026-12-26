@@ -1,4 +1,4 @@
-import { askJob } from '@ceteris/contracts';
+import { ASK_COUNTS, askJob } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { instructionsFor } from './index';
 
@@ -11,12 +11,14 @@ describe('instructionsFor', () => {
     expect(instructionsFor(job)).toBe(text);
   });
 
-  // P3.0's table gives a count to these jobs only.
   it.each([
-    ['questions', 'up to five questions'],
-    ['points', 'up to five points'],
-    ['review', 'up to eight concerns'],
-  ] as const)('%s asks for %s', (job, count) => {
-    expect(instructionsFor(job)).toContain(count);
+    ['estimand', ASK_COUNTS.builtFromFocus, 'other columns'],
+    ['questions', ASK_COUNTS.questions, 'questions'],
+    ['terms', ASK_COUNTS.terms, 'controls'],
+    ['omitted', ASK_COUNTS.candidates, 'candidates'],
+    ['points', ASK_COUNTS.points, 'points'],
+    ['review', ASK_COUNTS.concerns, 'concerns'],
+  ] as const)('%s asks for up to %i %s', (job, count, what) => {
+    expect(instructionsFor(job)).toContain(`up to ${String(count)} ${what}`);
   });
 });
