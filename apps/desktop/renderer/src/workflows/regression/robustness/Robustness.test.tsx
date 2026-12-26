@@ -75,6 +75,38 @@ async function filled(threadId: string, rows: number) {
   return view;
 }
 
+/** Closes the project, then opens it again as saved. */
+async function reopen(closing: Promise<void>) {
+  await act(() => closing);
+  cleanup();
+  await settle();
+  const saved = state.written;
+  if (!saved) throw new Error('not written');
+  state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
+}
+
+const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
+  const { EngineError } = await import('@ceteris/engine-bridge');
+  return new EngineError({ kind, message: 'No answer came.' });
+};
+
+/** With rows filled in, reopens the project while the engine fails the row of this name, then lets it answer. */
+async function costsOnlyItself(threadId: string, rows: number, fails: (spec: ModelSpec) => boolean, name: RegExp) {
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (fails(spec)) throw error; return false; };
+  await reopen(kit.store.actions.closeProject());
+  await filled(threadId, rows);
+  expect([cell(name, 'Estimate'), cell(name, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
+  expect(within(table()).getAllByText('can’t be tested')).toHaveLength(1);
+  expect(screen.getByText(/: No answer came\.$/)).toBeTruthy();
+  expect(screen.getByText(new RegExp(`of ${String(rows)} alternatives:$`)).parentElement?.textContent).toContain('; 1 can’t be tested');
+  state.refuses = () => false;
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Retry the rows that got no answer' }));
+  await waitFor(() => { expect(cell(name, 'Estimate')).toMatch(/\d/); });
+  expect(screen.queryByText(/No answer came/)).toBeNull();
+}
+
 const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
 const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
 const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
@@ -913,17 +945,6 @@ describe('Robustness', () => {
     expect(document.activeElement).toBe(table().closest('section'));
   });
 
-  /** Closes the project, then opens it again as saved. */
-  async function reopen(closing: Promise<void>) {
-    await act(() => closing);
-    cleanup();
-    await settle();
-    const saved = state.written;
-    if (!saved) throw new Error('not written');
-    state.opens = { project: saved, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
-    await act(() => kit.store.actions.openProject('/projects/wages.ctrs'));
-  }
-
   test('rows still being filled in when the project closes are dropped, and none reads as refused once it reopens', async () => {
     const { threadId } = await locked();
     const release = Promise.withResolvers<undefined>();
@@ -936,11 +957,6 @@ describe('Robustness', () => {
     await filled(threadId, 5);
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
   });
-
-  const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
-    const { EngineError } = await import('@ceteris/engine-bridge');
-    return new EngineError({ kind, message: 'No answer came.' });
-  };
 
   test.each(['fit', 'reading'])('a row whose %s fails in the engine as the project reopens says why; every other row keeps its numbers and its place in the count, and Retry asks for it again (5.8)', async (what) => {
     state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
@@ -1251,6 +1267,17 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     expect(state.log.length).toBe(logged);
   });
 
+  test.each([['re', 'fe', /^Estimator: fixed effects/], ['fe', 're', /^Estimator: random effects/], ['ols', 're', /^Estimator: random effects/]] as const)(
+    'under %s, the %s row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)',
+    async (kind, failing, name) => {
+      state.unheld = { neverChange: [], collinear: [] };
+      const { threadId } = await lockedOn(kind);
+      const rows = kind === 'ols' ? 8 : 3;
+      await filled(threadId, rows);
+      await costsOnlyItself(threadId, rows, (spec) => spec.estimator.kind === failing, name);
+    },
+  );
+
   test('beside a square each estimator’s row is judged by its own effect at the mean, never by its coefficient or the main result’s effect (P2.2)', async () => {
     state.unheld = { neverChange: [], collinear: [] };
     // Pooled OLS keeps the significance, fixed effects lose it and 0.432, their coefficient, would have kept it.
@@ -1321,11 +1348,16 @@ describe('on a declared panel (P2.2, P2-10)', () => {
 });
 
 describe('a locked 2SLS model (P2.3, P2-21)', () => {
-  test('its other SE type and OLS on the same equation, named OLS', async () => {
+  async function lockedIv() {
     const threadId = await ready(kit);
     const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     state.influential = [];
+    return threadId;
+  }
+
+  test('its other SE type and OLS on the same equation, named OLS', async () => {
+    const threadId = await lockedIv();
     await filled(threadId, 2);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: OLS']);
     // Its Check has no Bad controls card to send anyone to.
@@ -1334,5 +1366,11 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     expect(debatable.getAttribute('aria-disabled')).toBe('true');
     expect(debatable.textContent).toContain('mark one on Check while the model is OLS');
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test('its row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)', async () => {
+    const threadId = await lockedIv();
+    await filled(threadId, 2);
+    await costsOnlyItself(threadId, 2, (spec) => spec.estimator.kind === '2sls' && spec.se === 'classical', /^SE: classical/);
   });
 });
