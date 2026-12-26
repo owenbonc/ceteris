@@ -224,12 +224,20 @@ def test_rows_of_separators_above_the_names_never_change_how_a_file_reads_once_i
     assert again.reading == table.reading
 
 
-def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_names_and_values_hold():
-    data = b",,\nname,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy; Di,9.5,12\n"
+# Rows can have a comma to spare at their end.
+@pytest.mark.parametrize("end", [b"", b","])
+def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_names_and_values_hold(end):
+    rows = (b",,", b"name,pay (EUR; gross),educ", b"Ann; Bob,12.5,16" + end, b"Cy; Di,9.5,12" + end)
+    data = b"\n".join(rows)
     for first_row in (None, 3):
         frame = io.read_file(data, "csv", first_row=first_row).frame
         assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
         assert frame["educ"].tolist() == [16, 12]
+
+
+def test_a_first_data_row_the_user_sets_decides_the_separator_whatever_a_title_holds():
+    frame = io.read_file(b"Survey, 2020\nBonn, Koeln\nwage;educ\n3.5;12\n4;13\n", "csv", first_row=4).frame
+    assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
 
 
 def test_a_cell_too_long_for_the_separator_check_still_loads():

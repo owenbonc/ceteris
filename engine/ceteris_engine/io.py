@@ -163,8 +163,8 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
         found = len(above) + 1
         start = first_row or found
         # A row of separators above the names is empty under some of them only, so the row the project keeps decides,
-        # unless the names and the first data row already split alike.
-        if start != found or not 1 < len(names_row(above)) == len(next(filter(filled, rows), [])):
+        # unless it already splits the names and the first data row.
+        if start != found or min(len(names_row(above)), len(next(filter(filled, rows), []))) < 2:
             separator = separator_of(data, encoding, start)
         _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
