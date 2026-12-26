@@ -72,6 +72,9 @@ export function Model({ threadId }: { threadId: string }) {
   return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
+/** Another SE type is a new estimate, for which the user has chosen no estimator on the panel (P2.2). */
+const SE_OFF = 'Off: this run was asked for under no panel. Estimate it with an estimator first.';
+
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
 
@@ -242,12 +245,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const next: Next = { regressors: terms, estimator, se };
   /**
    * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
-   * the run on screen, the draft is still that run's pooled OLS, with its SEs while the panel's start is all that differs (P2.2).
+   * the run on screen, the draft is still that run's model, with its SEs while the panel's start is all that differs (P2.2).
    */
   const changedFrom = (r: Run, to: Next) => {
     const earlier = to.estimator === null ? runNow : null;
     const draft = { outcome, ...to };
-    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: 'ols', se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
+    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: draftOf(earlier).estimator, se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
     if ('spec' in made) {
       if (!followsUnit(project, dataset, r)) return changedSince(project, dataset, r, made.spec);
       // A pooled model that only follows the panel's unit has the same equation.
@@ -558,9 +561,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    */
   const startFrom = (from: Run) => {
     const shown = appMade(log, from.id) ? from.parentId : from.id;
+    // Pooled OLS is chosen where the model the row was made under chose it: the row's own panel is no such choice (P2.2).
+    const { panel: asked } = runs.find((r) => r.id === shown) ?? from;
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
-    const from_ = startingModel(project, dataset, from);
+    const from_ = startingModel(project, dataset, { ...from, panel: asked });
     const spec = specNow(project, dataset, from);
     setTerms(spec.regressors);
     setRow(rowOf(spec));
@@ -907,7 +912,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             <>
               {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
               {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} busy={busy} onChange={(to) => void changeSe(to)} />
+              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={start.estimator === null ? SE_OFF : null} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
           }
           footer={
