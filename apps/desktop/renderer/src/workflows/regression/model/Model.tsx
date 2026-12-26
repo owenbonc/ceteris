@@ -430,7 +430,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   latest.current = { modelWith, judge, land };
   const addInstruments = (item: TrayItem) => {
     const to = rowWith(item);
-    if (!to || judging.some((i) => i.key === item.key)) return;
+    const mine = (i: { key: string; endogenous: string }) => i.key === item.key && i.endogenous === to?.endogenous;
+    if (!to || judging.some(mine)) return;
     const drop = ++drops.current;
     setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
     announce(`Checking ${item.name}.`);
@@ -441,7 +442,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         why = await latest.current.judge(item, model);
         if (!here.current) return;
       } while (!sameValue(model, latest.current.modelWith(item)));
-      setJudging((items) => items.filter((i) => i.key !== item.key));
+      setJudging((items) => items.filter((i) => !mine(i)));
       latest.current.land(item, to.endogenous, drop, why);
     });
   };

@@ -2230,6 +2230,52 @@ describe('instruments (P2.3)', () => {
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
   });
 
+  test.each([
+    ['let in', 'tenure', ['tenure']],
+    ['refused', 'wage', []],
+  ])('one %s that is dropped among another regressor’s instruments while still judged for the first is judged there too', async (_, name, lands) => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    const release = holding();
+    await drop(name);
+    chip('educ').focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+    await use('exper');
+    await drop(name);
+    const other = screen.getByRole('group', { name: 'Instruments for exper' });
+    expect([...other.querySelectorAll('.iv-judging')].map((c) => c.textContent)).toEqual([name]);
+    await drop(name);
+    expect(other.querySelectorAll('.iv-judging')).toHaveLength(1);
+    await release();
+    await waitFor(() => { expect(document.querySelector('.iv-judging')).toBeNull(); });
+    expect(within(other).queryAllByRole('button', { name: /takes it out/ }).map((b) => b.textContent)).toEqual(lands);
+    expect(screen.queryAllByRole('group', { name: BAD_INSTRUMENT.message })).toHaveLength(lands.length > 0 ? 0 : 1);
+  });
+
+  test('one judged for a second row still counts as judged once the first row’s answer has come', async () => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    // The first row's judgment, the same again beside exper, and the second row's.
+    const waits = [first.promise, undefined, second.promise];
+    heldRequest = { type: 'judgeInstrument', get until() { return Promise.resolve(waits.shift()); } };
+    await drop('tenure');
+    chip('educ').focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+    await use('exper');
+    await drop('tenure');
+    await act(async () => { first.resolve(undefined); await first.promise; });
+    await waitFor(() => { expect(judgments()).toHaveLength(3); });
+    expect(document.querySelectorAll('.iv-judging')).toHaveLength(1);
+    await act(async () => { second.resolve(undefined); await second.promise; });
+    await waitFor(() => { expect(document.querySelector('.iv-judging')).toBeNull(); });
+    expect(within(screen.getByRole('group', { name: 'Instruments for exper' })).getByRole('button', { name: /takes it out/ }).textContent).toBe('tenure');
+  });
+
   test('Next: Check waits while one is judged, and one judged after Model is left changes neither its row nor the lock', async () => {
     const threadId = await ready();
     const { unmount } = show(threadId);
