@@ -5,6 +5,7 @@ import json
 import math
 import re
 import warnings
+from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
@@ -162,8 +163,15 @@ def _like_numbers(values: pd.Series) -> bool:
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-        separator = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, first_row)
+        separator = separator_of(data, encoding)
+        _, rows, above = opened(data, encoding, separator, None)
+        found = len(above) + 1
+        start = first_row or found
+        # A row of separators above the names is empty under some of them only, so the row the project keeps decides,
+        # unless it already splits the names and the first data row.
+        if start != found or min(len(names_row(above)), len(next(filter(filled, rows), []))) < 2:
+            separator = separator_of(data, encoding, start)
+        _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
         if not any(map(filled, rows)):
@@ -174,7 +182,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
-            stream, _, _ = opened(data, encoding, separator, first_row)
+            stream, _, _ = opened(data, encoding, separator, start)
             # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
             # row, or take memory without end.
             if re.search(rb"\r(?!\n)", data):
@@ -583,8 +591,9 @@ def _plain(value: Any) -> Any:
 
 
 def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> dict[str, ColumnRecipe]:
-    """Each target equal row by row to a square, cube, constant multiple or product of inputs, preferred in that
-    order and then in file order: tried on a handful of rows, then on the screened rows, then on every row."""
+    """Each target equal row by row to a square, cube, product or constant multiple of inputs, preferred in that
+    order and then in file order, but for a form of its own multiple, which comes last: tried on a handful of rows,
+    then on the screened rows, then on every row. None is built from itself through a power."""
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
     rows = _screen(len(values))
     screen, errors = values[rows], _errors(values[rows])
@@ -592,8 +601,8 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
     forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
-    forms += [(2, (j,), "rescale") for j in range(len(inputs))]
-    forms += [(3, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
+    forms += [(2, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
+    forms += [(3, (j,), "rescale") for j in range(len(inputs))]
     candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
     for rank, used, kind in forms:
         fits = _fitting(screen[quick], errors[quick], columns, kind, used, evidence=False)
@@ -602,9 +611,11 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
                 candidates[t].append((rank, used, kind))
 
     full = np.empty(values.shape)
-    found: dict[str, ColumnRecipe] = {}
-    for target, column, ranked in zip(targets, columns, candidates, strict=True):
-        for _, used, kind in sorted(ranked):
+
+    def fitted(column: int, ranked: list[tuple[int, tuple[int, ...], str]]) -> Iterator[ColumnRecipe]:
+        multiples = {used[0] for _, used, kind in ranked if kind == "rescale"}
+        # A column of two values equals its multiple's square too, and the multiple is what holds for any others.
+        for _, used, kind in sorted(ranked, key=lambda f: (f[2] != "rescale" and not multiples.isdisjoint(f[1]), f)):
             needed = [column, *used]
             full[:, needed] = _errors(values[:, needed])
             present = np.isfinite(values[:, needed]).all(axis=1)
@@ -613,9 +624,34 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
                 all(np.unique(values[present, i]).size > 1 for i in used)
                 and _fitting(values, full, [column], kind, used, distinct=True).size
             ):
-                found[target] = _recipe(kind, [inputs[i] for i in used], values[:, needed[:2]], full[:, needed[:2]])
-                break
+                yield _recipe(kind, [inputs[i] for i in used], values[:, needed[:2]], full[:, needed[:2]])
+
+    found: dict[str, ColumnRecipe] = {}
+    # Products last: a column equals its square times its reciprocal, and only the square says how it was made.
+    for products in (False, True):
+        for target, column, ranked in zip(targets, columns, candidates, strict=True):
+            if target in found:
+                continue
+            for recipe in fitted(column, ranked):
+                if recipe["kind"] == "interaction" and not products:
+                    break
+                if not _from_its_power(target, recipe, found):
+                    found[target] = recipe
+                    break
     return found
+
+
+def _from_its_power(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
+    """Whether recipe builds target, through found's, from a power that is itself built from target."""
+    left, reached = [(name, False) for name in recipe["inputs"]], set()
+    while left:
+        name, power = step = left.pop()
+        if step == (target, True):
+            return True
+        if name in found and step not in reached:
+            reached.add(step)
+            left += [(source, power or found[name]["kind"] == "power") for source in found[name]["inputs"]]
+    return False
 
 
 def _fitting(

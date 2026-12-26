@@ -2,7 +2,7 @@
 // Robustness over the real store and bridge, the engine faked: rows appear only through actions.promote (criterion 7),
 // the standard rows are filled in when it first opens and only once, no row changes the locked result or its rule
 // (rule 2, rule 10), and the summary counts (criterion 14).
-import type { ModelSpec, TermRecipe } from '@ceteris/contracts';
+import type { ModelSpec, Panel, TermRecipe } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -226,6 +226,18 @@ describe('Robustness', () => {
     const rows = state.written?.runs.filter((r) => r.id !== main && r.parentId === main) ?? [];
     expect(rows).toHaveLength(5);
     expect(rows.every((r) => r.pipelineHash === 'b'.repeat(64))).toBe(true);
+  });
+
+  test('rule 10: open as another model switches the small-sample rule on, it reads the main result and every row again under it', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    expect(within(table()).queryByRole('columnheader', { name: 'HC3 SE' })).toBeNull();
+    state.n = 187;
+    await act(() => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'tenure'] })));
+    await waitFor(() => {
+      expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
+      for (const name of [/^Main result/, /^SE: HC2/, /^Without 2/]) expect(cell(name, 'HC3 SE')).toBe('0.008');
+    });
   });
 
   test('finding 1: in a small-sample estimand each row prints its own SE, p and interval, with HC3 only in its own columns', async () => {
@@ -906,6 +918,24 @@ describe('Robustness', () => {
     expect(refusals()).toEqual([]);
   });
 
+  test.each([
+    [39, ['clustered by female only 39 units', 'clustered by numdep only 39 clusters', 'HC1']],
+    [40, ['clustered by female', 'clustered by numdep', 'HC1']],
+  ])('each clustered row over %i units or clusters says so under its SE type when that is under 40, one line under the table saying why (P2-6)', async (clusters, said) => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+    state.clusters = clusters;
+    const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }), main);
+    await kit.store.actions.promote(threadId, main, run.id);
+    showRobustness(threadId);
+    await waitFor(() => { expect(rowText(/^SE: HC1/)).toContain('Holds'); });
+    await settle();
+    expect([/^Main result/, /^SE: clustered by numdep/, /^SE: HC1/].map((name) => cell(name, 'SE type'))).toEqual(said);
+    expect(screen.queryAllByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toHaveLength(clusters < 40 ? 1 : 0);
+  });
+
   test('a grouping column saved under a bare name adds no row, and the step says so until it is chosen again (5.6)', async () => {
     const { threadId } = await locked();
     await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } }));
@@ -1378,11 +1408,21 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     expect(rowNames()).toContain('Estimator: fixed effects');
     expect(page()).not.toContain('Couldn’t read what the panel allows');
   });
+
+  test('a pooled OLS model under classical SEs has the row clustered by nr without the panel’s answer too, never one by a column a card named before (P2.2)', async () => {
+    state.unheld = null;
+    const { threadId } = await lockedOn('ols', 'classical');
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));
+    state.influential = [];
+    await filled(threadId, 5);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: HC0', 'SE: HC1', 'SE: HC2', 'SE: HC3', 'SE: clustered by nr']);
+  });
 });
 
 describe('a locked 2SLS model (P2.3, P2-21)', () => {
-  async function lockedIv() {
+  async function lockedIv(panel: Panel | null = null) {
     const threadId = await ready(kit);
+    if (panel) await kit.store.actions.setPanel(hash, panel);
     const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] } }))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     state.influential = [];
@@ -1398,6 +1438,13 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     const debatable = await screen.findByRole('menuitem', { name: /^With and without a debatable control/ });
     expect(debatable.getAttribute('aria-disabled')).toBe('true');
     expect(debatable.textContent).toContain('mark one on Check while the model is OLS');
+    expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test('on a declared panel it also has the row clustered by nr, and no fixed or random effects row (P2.3)', async () => {
+    await filled(await lockedIv({ unit: 'nr', time: 'year' }), 3);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: OLS']);
+    expect(document.querySelector('.rob-refused')).toBeNull();
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
   });
 

@@ -1,8 +1,8 @@
 // What a report shows, read through the store's run actions: every run as its masked view, with the tests run on it,
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
-import type { Dataset, LogEntry, Panel, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
+import type { Dataset, LogEntry, Panel, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
+import { frameOf, panelNow, readAs, reportsHausman, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions, engine } from '../../state';
 import { judgedIn, readings, readsIn, unread, type Judged, type Readings, type TestItem } from '../../workflows/regression/shared';
 import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
@@ -28,9 +28,8 @@ export type ReportData = { project: Project; log: LogEntry[]; version: string; e
 
 /** The Hausman test of a fixed or random effects model whose Check never ran it (P2.2), or the engine's reason it has none. */
 async function hausmanOf(project: Project, dataset: Dataset, run: Run): Promise<TestItem[]> {
-  if (unitOf(run.spec) === null || run.tests.some((test) => test.kind === 'hausman')) return [];
-  const time = panelOf(frameOf(project, dataset, run), run.spec)?.time;
-  const request: TestRequest = { kind: 'hausman', ...(time && { time }) };
+  const request = reportsHausman(project, dataset, run);
+  if (!request) return [];
   try {
     return [{ request, view: await actions.readTest(run.id, request) }];
   } catch (error) {

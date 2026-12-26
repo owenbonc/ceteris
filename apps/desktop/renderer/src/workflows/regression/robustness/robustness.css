@@ -15,6 +15,12 @@
     flex: none;
   }
 }
+/* So is it at 200% zoom, where the summary alone fills it. */
+@container work (max-width: 560px) {
+  .rob-card {
+    flex: none;
+  }
+}
 .rob-summary {
   flex: none;
   padding: var(--space-3) 18px;
@@ -27,6 +33,11 @@
   min-height: 0;
   position: relative;
   overflow: auto;
+  padding: 0 18px;
+}
+/* The expanded view scrolls as a whole, so its headings stay in view; its hidden labels are placed in here and scroll with it. */
+.rob-x {
+  position: relative;
   padding: 0 18px;
 }
 .rob-table thead th {
@@ -48,6 +59,9 @@
   padding: 10px 10px 10px 0;
   border-bottom: 1px solid var(--line-soft);
 }
+.rob-table tr:last-child th[scope='row'] {
+  border-bottom: 0;
+}
 .rob-table.tbl td {
   vertical-align: middle;
   padding-block: 10px;
@@ -68,6 +82,13 @@
   display: block;
   max-width: 34ch;
   font-weight: 400;
+  overflow-wrap: anywhere;
+}
+/* A long cluster column wraps, so the numbers after it stay in the card: over four lines or so, and a short one's no
+   wider than its first word, which the HC3 columns need. */
+.rob-se {
+  display: block;
+  min-width: calc-size(max-content, min(size, clamp(4.5em, size / 3, 8em)));
   overflow-wrap: anywhere;
 }
 .rob-main th[scope='row'] {
@@ -148,7 +169,20 @@
     font-size: var(--text-sm);
   }
 }
+.rob-table .res-few {
+  gap: var(--space-1);
+  white-space: nowrap;
+}
 @container (max-width: 780px) {
+  /* Wide enough for "only 25" beside its icon, so it wraps once and the table still fits. */
+  .rob-table .res-few {
+    display: block;
+    min-width: 68px;
+    white-space: normal;
+  }
+  .rob-table .res-few > .icon {
+    vertical-align: text-bottom;
+  }
   .rob-table.tbl :is(td, th):not(:first-child) {
     padding-inline: var(--space-1);
   }

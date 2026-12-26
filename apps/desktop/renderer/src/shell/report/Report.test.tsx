@@ -50,6 +50,8 @@ let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
 let packaged: { projectId: string; report: string; analysis: { python: string; stata: string } }[] = [];
 let tested: unknown[] = [];
+// The tests of every run each script was asked for with.
+let exported: unknown[] = [];
 // While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
@@ -165,8 +167,10 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       if (helps) return helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
       return { script: '# analysis\n' };
     case 'exportStata':
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
       return { script: '* analysis\n' };
     default:
       throw new Error(`not implemented: ${type}`);
@@ -240,11 +244,13 @@ let views: { Report: typeof import('./Report').Report; History: typeof import('.
 
 beforeEach(async () => {
   small = false;
+  clusters = 545;
   textbook = { statistic: 28.12, df: 3, p: 0.000003 };
   saved = [];
   copied = [];
   packaged = [];
   tested = [];
+  exported = [];
   held = null;
   refused = null;
   unreadable = null;
@@ -792,6 +798,29 @@ describe('Report', () => {
     expect(row.querySelector('th')?.textContent).toBe('Run 2: SE: clustered by female');
   });
 
+  test('a clustered row under 40 clusters says so under its SE type, on the page and in the file, and none at 40 (P2-6)', async () => {
+    clusters = 39;
+    const threadId = await ready();
+    const main = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, main, []);
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), main);
+    await store.actions.promote(threadId, main, clustered.id);
+    const WHY = 'Clustered SEs tend to be too small with under 40 clusters.';
+    const section = () => screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const types = () => within(section()).getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent);
+    await report(threadId);
+    expect(types()).toEqual(['HC1', 'clustered by female only 39 clusters']);
+    expect(within(section()).getByText(WHY)).toBeTruthy();
+    await exportAs('report', session(), threadId);
+    expect(saved.at(-1)?.content).toContain(WHY);
+    cleanup();
+    clusters = 40;
+    const { run: enough } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), main);
+    await store.actions.promote(threadId, main, enough.id);
+    await report(threadId);
+    expect(types()).toEqual(['HC1', 'clustered by female only 39 clusters', 'clustered by female']);
+  });
+
   test('with no SE of its own a row HC3 would judge can’t be tested, so it prints no HC3 p as if one were behind a verdict', async () => {
     small = true;
     const threadId = await ready();
@@ -974,6 +1003,19 @@ describe('Report', () => {
       await screen.findByText('Reported model');
       expect(cellsOf(listed())[1]?.[4]).toContain('Hausman');
       expect(screen.getAllByText('Do the fixed and random effects estimates differ? (Hausman)')).toHaveLength(1);
+    });
+
+    test('both scripts are asked for the Hausman tests the report runs itself, however they are written, and the project keeps none (5.10)', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      await under(threadId, { kind: 'ols' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.runTest(re, { kind: 'joint', terms: ['educ'] });
+      await store.actions.lock(threadId, re, []);
+      const before = project();
+      for (const kind of ['python', 'stata', 'package'] as const) await exportAs(kind, session(), threadId);
+      expect(exported).toEqual(Array(4).fill([[], [{ kind: 'joint', terms: ['educ'] }, { kind: 'hausman', time: 'female' }]]));
+      expect(project()).toEqual(before);
     });
 
     test.each(['bad-request', 'not-a-time'] as const)('a panel the engine can’t read (%s) prints why in place of its units, and the rest of the report', async (kind) => {

@@ -209,11 +209,12 @@ function ShapeNotes({ hash, panel: { unit, time }, shape: { rowsPerUnit, noUnit,
   );
 }
 
-/** Opens Clean with the rows that repeat a unit and period on show. */
+/** Opens Clean with the rows that repeat a unit and period on show, and the keyboard on their finding. */
 export function showRepeats(hash: string): void {
   const route = { screen: 'dataset', dataset: hash, step: 'clean' } as const;
   const key = placeKey(true, screenKey(route));
   leaveDraft(key, 'editing', null);
   leaveDraft(key, 'finding', REPEATS);
+  leaveDraft(key, 'arriving', REPEATS);
   attempt(actions.reach(route));
 }

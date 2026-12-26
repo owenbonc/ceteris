@@ -1,6 +1,6 @@
 // The Export submenu (5.10): everything that leaves the app, in one place in the project's menu and the File menu.
 import type { ExportKind } from '@ceteris/contracts';
-import { threadOf } from '@ceteris/project';
+import { threadOf, withPrintedTests } from '@ceteris/project';
 import { actions, engine, type Session } from '../../state';
 import { attempt } from '../../ui/failure';
 import { MenuItem, MenuSeparator, SubMenu } from '../../ui/menu';
@@ -27,11 +27,11 @@ export async function exportAs(kind: ExportKind, session: Session, threadId: str
     case 'projectReport':
       return saveReport(await combined(session), project.name);
     case 'python': {
-      const { script } = await engine.request('exportPython', { project });
+      const { script } = await engine.request('exportPython', { project: withPrintedTests(project) });
       return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
     }
     case 'stata': {
-      const { script } = await engine.request('exportStata', { project });
+      const { script } = await engine.request('exportStata', { project: withPrintedTests(project) });
       return window.ceteris.invoke('file:save', { name: 'analysis.do', kind: 'stata', content: script });
     }
     case 'package':

@@ -177,7 +177,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         estimator: spec.estimator.kind,
         n: 200,
         df: 200 - spec.regressors.length - 1,
-        rowsLost: { educ: 3 },
+        rowsLost: { educ: 3, college16: 4 },
         coefs: ['const', ...spec.regressors].map(coef),
         binary: [],
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
@@ -324,7 +324,10 @@ describe('the bridge before a run is revealed', () => {
     for (const term of ['const', ...others]) expect(states(view)[term]).toBe('shown');
     expect(view.coefs.find((c) => c.term === 'educ')).toEqual({ state: 'hidden', term: 'educ', se: 0.02, classicalSe: 0.04, hc3: { se: 0.06 } });
     expect(view.fit).toEqual({ state: 'hidden' });
-    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } }, rowsLost: { educ: 3 } });
+    // A built dummy's rows count under the column its set was built from, before the look and after it (5.2).
+    const rowsLost = { educ: 3, educsq: 4 };
+    expect((await bridge.reveal('A', () => Promise.resolve())).rowsLost).toEqual(rowsLost);
+    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } }, rowsLost });
     expect(engine.focuses).toEqual(['educ']);
   });
 
@@ -1240,6 +1243,7 @@ describe('the project file', () => {
     const underRule = {
       result: expect.objectContaining({ mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } } }) as unknown,
       tests: [{ request: educ, result: expect.objectContaining({ test: 'joint', hc3: expect.any(Object) as unknown }) as unknown }],
+      smallSample: true,
     };
     await bridge.estimate(makeProject(tested), 'A');
     expect(records.at(-1)).toEqual(['A', underRule]);
@@ -1258,6 +1262,29 @@ describe('the project file', () => {
     await bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['educ']));
     await bridge.estimate(makeProject(runs), 'A');
     expect(records.at(-1)?.[1].tests).toEqual([{ request: joint(['educ']), result: expect.objectContaining({ hc3: expect.any(Object) as unknown }) as unknown }]);
+  });
+
+  it('marks a test asked for under the rule as computed under it (rule 10)', async () => {
+    const { bridge, records } = setup();
+    await bridge.test(makeProject([makeRun('A')]), 'A', joint(['educ']));
+    expect(records.map(([, { tests, smallSample }]) => [tests.length, smallSample])).toEqual([[0, true], [1, true]]);
+  });
+
+  it.each(['before', 'after'] as const)('runs a test again under the rule when it switches on while the test runs, answered %s the refit (rule 10)', async (answered) => {
+    const { bridge, engine, records } = setup();
+    const runs = [makeRun('A')];
+    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
+    const test = engine.gate('runTest');
+    const refit = engine.gate('estimate');
+    const asked = bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['exper']));
+    const refitted = bridge.estimate(makeProject(runs), 'A');
+    const [first, second] = answered === 'before' ? [test, refit] : [refit, test];
+    first();
+    await new Promise((settle) => setTimeout(settle));
+    second();
+    await refitted;
+    expect(await asked).toMatchObject({ state: 'shown', hc3: expect.any(Object) as unknown });
+    expect(records.at(-1)?.[1]).toMatchObject({ smallSample: true, result: { mde: { value: 0.0123 } }, tests: [{ request: joint(['exper']), result: { hc3: expect.any(Object) as unknown } }] });
   });
 
   it('fits a run once when its first estimate and a test race, and records the test with that fit', async () => {
@@ -1346,19 +1373,6 @@ describe('the project file', () => {
     await bridge.estimate(project, 'A');
     expect(engine.calls).toEqual(['estimate', 'estimate', 'builtFromFocus']);
     expect(records.map(([runId]) => runId)).toEqual(['A']);
-  });
-
-  it('keeps the re-estimated results when a test from before the estimand turned small-sample finishes after', async () => {
-    const { bridge, engine, records } = setup();
-    const runs = [makeRun('A')];
-    await bridge.estimate(makeProject(runs, { smallSample: false }), 'A');
-    const release = engine.gate('runTest');
-    const late = bridge.test(makeProject(runs, { smallSample: false }), 'A', joint(['exper']));
-    await bridge.estimate(makeProject(runs), 'A');
-    release();
-    await late;
-    const [, results] = records.at(-1) ?? [];
-    expect(results).toMatchObject({ result: { mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } } }, tests: [] });
   });
 });
 

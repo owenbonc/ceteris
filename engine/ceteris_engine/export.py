@@ -908,7 +908,7 @@ def show_coefs(coefs, se):
             f"SE ({se})": [c.get("se") for c in coefs],
             "t": [c.get("t") for c in coefs],
             "p": [c.get("p") for c in coefs],
-            **({"HC3 SE": [c["hc3"].get("se") for c in coefs]} if "hc3" in coefs[0] else {}),
+            **({"HC3 SE": [c["hc3"].get("se") for c in coefs]} if "hc3" in coefs[0] and se != "HC3" else {}),
         },
         index=[c["term"] for c in coefs],
         dtype=float,
@@ -918,7 +918,7 @@ def show_coefs(coefs, se):
     for c in coefs:
         for column in (c, c.get("hc3", {})):
             if "unavailable" in column:
-                missing.setdefault(column["unavailable"], []).append(c["term"])
+                missing.setdefault(column["unavailable"], {})[c["term"]] = None
     for reason, terms in missing.items():
         print(f"{', '.join(terms)}: {reason}")
 

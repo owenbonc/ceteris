@@ -156,10 +156,15 @@ export class Bridge {
       this.#live(session);
       // A re-estimate (the estimand turned small-sample) replaced held meanwhile; its record must stand.
       if (this.#held.get(runId) === held) {
-        await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }] });
+        await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }], ...underRule(held.context) });
         this.#live(session);
         held.tests.set(key, { request: test, result });
       }
+      // A refit begun meanwhile has a result of its own, which this test must be run on; its own caller reports its failure.
+      await this.#holding.get(runId)?.catch(() => undefined);
+      this.#live(session);
+      const latest = this.#held.get(runId);
+      if (latest && latest !== held) return this.test(latest.context.project, runId, test);
     }
     return masked(result);
   }
@@ -211,7 +216,7 @@ export class Bridge {
     await log({ type: 'look', at: this.#now(), runId, threadId: run.threadId });
     this.#live(session);
     this.#revealed.set(runId, run);
-    return runView(run, this.#visibility(context), result, hidden);
+    return runView(run, this.#visibility(context), result, hidden, context.recipes);
   }
 
   async #hold(context: RunContext, session: number): Promise<Held> {
@@ -256,7 +261,7 @@ export class Bridge {
       tests.push({ request, result: await this.#runTest(context, request, true) });
       this.#live(session);
     }
-    await this.#options.record(context.run.id, { result, tests });
+    await this.#options.record(context.run.id, { result, tests, ...underRule(context) });
     this.#live(session);
     const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
@@ -297,13 +302,16 @@ export class Bridge {
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
-    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session));
+    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session), context.recipes);
   }
 }
 
 function keyed({ run, key, smallSample }: RunContext) {
   return { key, spec: run.spec, smallSample };
 }
+
+/** The mark a project file keeps with results computed under the small-sample rule (rule 10). */
+const underRule = ({ smallSample }: RunContext): { smallSample?: true } => (smallSample ? { smallSample } : {});
 
 // Failures of the engine itself, or of sending it the data again, which show whatever is hidden: every other kind refuses
 // the question asked, and says why.

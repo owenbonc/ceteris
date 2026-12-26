@@ -70,7 +70,7 @@ export function Result({ threadId }: { threadId: string }) {
   const label = modelLabel(session.log, thread.id);
   return (
     <ResultStep
-      key={locked.id}
+      key={`${locked.id}:${String(thread.smallSample)}`}
       project={project}
       log={session.log}
       thread={thread}
@@ -278,7 +278,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
                 name="Hypothesis tests"
                 title={
                   <>
-                    Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
+                    Hypothesis tests <span className="title-more muted">about {focus} · two-sided</span>
                   </>
                 }
                 actions={
@@ -450,7 +450,7 @@ function ShortNames({ text, names }: { text: string; names: string[] }) {
   const words = wordsWith(text, names.filter((name) => long(name) || isRightToLeft(name)));
   return (
     <>
-      <span className="result-whole">{text}</span>
+      <span className="result-whole">{isolated(text, names)}</span>
       <span aria-hidden="true">
         {words.map((word, i) =>
           typeof word === 'string' ? (
