@@ -31,6 +31,7 @@ import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './varia
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
 export { buildAsk, dismissSuggestion, readAnswer, summaryRequest, type AskSubject, type AskedQuestion, type ReviewedQuestion } from './asks';
+export { askCost, assistanceLine, AUTOMATIC_A_DAY, automaticToday, CLAUDE_MODELS, costToday, totalCost, wordCost } from './assistance';
 export { instructionsFor } from './instructions';
 export {
   DraftRefusedError,
