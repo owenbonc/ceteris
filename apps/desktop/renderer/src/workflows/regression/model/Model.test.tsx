@@ -3171,10 +3171,16 @@ describe('Model on a declared panel (P2.2)', () => {
     heldRequest = { type: 'estimate', until: failing(await lost()) };
     await choose('Random effects');
     await screen.findByRole('button', { name: 'Retry' });
-    heldRequest = null;
     await act(() => store.actions.unlock(threadId));
     await lockOne();
-    await userEvent.setup().click(screen.getByRole('button', { name }));
+    const user = userEvent.setup();
+    // No answer again, so the next try is of an estimator that waits beside the later lock.
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await user.click(screen.getByRole('button', { name }));
+    await settle();
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await user.click(screen.getByRole('button', { name }));
     await waitFor(() => { expect(runs()).toHaveLength(2); });
     await settle();
     expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
