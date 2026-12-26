@@ -53,6 +53,7 @@ function faulted(what: string, detail: string, message: string, kind: 'internal'
   return new EngineError({ kind, message: `${message} The fault is in the app, not in your data, and your work is kept.` });
 }
 const UNREAD = 'Ceteris couldn’t read the engine’s answer, so it shows none.';
+const UNREAD_STOPPED = `${UNREAD} Try again, or leave this step and come back: the engine starts afresh.`;
 
 /** How long the engine may answer nothing before the user is offered Stop: no request ends by a clock (section 8). */
 const WAIT_MS = 10_000;
@@ -169,7 +170,7 @@ export class EngineClient {
   #receive(data: unknown): void {
     const response = responseEnvelope.safeParse(typeof data === 'string' ? parseJson(data) : null);
     if (!response.success) {
-      this.#stop(faulted("The engine's message broke its contract:", broke(responseEnvelope, response.error), UNREAD, 'stopped'));
+      this.#stop(faulted("The engine's message broke its contract:", broke(responseEnvelope, response.error), UNREAD_STOPPED, 'stopped'));
       return;
     }
     if (!this.#started) {
@@ -177,7 +178,11 @@ export class EngineClient {
       this.#restartWait();
     }
     const pending = this.#pending.get(response.data.id);
-    if (!pending) return;
+    if (!pending) {
+      // Dropping it would leave the request it was meant for waiting for ever.
+      if (response.data.id !== 'started') this.#stop(faulted("The engine's message broke its contract:", 'it answers no request that waits', UNREAD_STOPPED, 'stopped'));
+      return;
+    }
     this.#pending.delete(response.data.id);
     this.#restartWait();
     pending.settle(response.data);

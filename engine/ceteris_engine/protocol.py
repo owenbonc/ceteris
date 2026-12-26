@@ -67,8 +67,8 @@ def content_hash(value: Any) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def respond(text: str, data: Any = None) -> str:
-    """The worker's call: a request envelope as JSON in, its response envelope as JSON out.
+def respond(text: str, data: Any = None) -> bytes:
+    """The worker's call: a request envelope as JSON in, its response envelope as JSON's bytes out.
 
     data: a file's bytes for loadDataset, which travel beside the JSON as a buffer.
     """
@@ -602,5 +602,5 @@ def _jsonable(value: Any) -> Any:
     raise TypeError(f"{type(value).__name__} is not a JSON value")
 
 
-def _dumps(value: Any) -> str:
-    return json.dumps(value, allow_nan=False, default=_jsonable, separators=(",", ":"))
+def _dumps(value: Any) -> bytes:
+    return json.dumps(value, allow_nan=False, default=_jsonable, separators=(",", ":")).encode()
