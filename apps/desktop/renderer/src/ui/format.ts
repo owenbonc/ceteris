@@ -65,8 +65,18 @@ export function formatExact(x: number): string {
   return significant(x, Math.max(1, mantissa.replace('.', '').replace(/^0+/, '').length));
 }
 
-/** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up. */
-export const formatFull = (x: number): string => significant(x, 8);
+/** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up, and never a zero in place of a digit of the whole part. */
+export const formatFull = (x: number): string => significant(x, Math.abs(x) < 1e21 ? Math.max(8, String(Math.trunc(Math.abs(x))).length) : 8);
+
+type Format = (x: number) => string;
+
+/** How a column's numbers read on Summary: whole ones without decimals where all of its values are whole, years without a separator. */
+export function columnFormats(column: { whole: boolean; min: number | null; max: number | null }, format: Format): { value: Format; mean: Format } {
+  const years = column.whole && column.min !== null && column.max !== null && column.min >= 1800 && column.max <= 2100;
+  const mean: Format = years ? (x) => format(x).replaceAll(',', '') : format;
+  if (!column.whole) return { value: format, mean };
+  return { mean, value: (x) => (!Number.isInteger(x) || Math.abs(x) >= 1e21 ? mean(x) : years ? String(x) : formatCount(x)) };
+}
 
 const DAY = new Intl.DateTimeFormat([], { day: 'numeric', month: 'short', year: 'numeric' });
 const time = (at: Date) => at.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });

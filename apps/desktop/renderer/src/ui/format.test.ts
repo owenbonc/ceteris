@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clock, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
+import { clock, columnFormats, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
 
 describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
@@ -142,7 +142,14 @@ describe('formatFull: the expanded view at 8 significant digits, trailing zeros 
     [-0.0005400087959, '−0.00054000880'],
     [10.66296809, '10.662968'],
     [2.0883902871340178e-15, '2.0883903 × 10⁻¹⁵'],
-    [12345678901.5, '12,345,679,000'],
+    [12345678901.5, '12,345,678,902'],
+    [-123456789012, '−123,456,789,012'],
+    [99999999.6, '100,000,000'],
+    [1.23456789012e20, '123,456,789,012,000,000,000'],
+    [1e300, '1.0000000 × 10³⁰⁰'],
+    [-1.2345678901234567e-300, '−1.2345679 × 10⁻³⁰⁰'],
+    [0, '0.0000000'],
+    [-0, '0.0000000'],
     [0.5, '0.50000000'],
     [0.1 + 0.2, '0.30000000'],
     [1 / 3, '0.33333333'],
@@ -151,6 +158,33 @@ describe('formatFull: the expanded view at 8 significant digits, trailing zeros 
     [Number.NaN, '—'],
   ])('%d shows as %s', (value, shown) => {
     expect(formatFull(value)).toBe(shown);
+  });
+});
+
+describe('columnFormats: a column of whole numbers and a column of years on Summary', () => {
+  const years = { whole: true, min: 1976, max: 1983 };
+  const [first, last] = [{ whole: true, min: 1800, max: 2100 }, { whole: true, min: 1799, max: 2101 }];
+  it.each([
+    ['a year', years, 1976, '1976'],
+    ['a quartile between two years', years, 1977.5, '1977.500'],
+    ['the first and last years', first, 1800, '1800'],
+    ['a year before the first', { ...first, min: 1799 }, 1799, '1,799'],
+    ['a year after the last', { ...first, max: 2101 }, 2101, '2,101'],
+    ['a whole number', last, 1234567, '1,234,567'],
+    ['a negative one', { whole: true, min: -5000, max: 3 }, -5000, '−5,000'],
+    ['zero with a sign', { whole: true, min: -0, max: 1 }, -0, '0'],
+    ['a quartile between two whole numbers', { whole: true, min: 1, max: 9 }, 2.5, '2.500'],
+    ['a whole number past 10²¹', { whole: true, min: 0, max: 1e300 }, 1e300, '1.000 × 10³⁰⁰'],
+    ['a whole number of a column with decimals', { whole: false, min: 1900, max: 2000 }, 1900, '1,900.000'],
+    ['a column with no values', { whole: true, min: null, max: null }, 1976, '1,976'],
+  ])('%s', (_, column, x, shown) => {
+    expect(columnFormats(column, formatValue).value(x)).toBe(shown);
+  });
+
+  it('a mean keeps its decimals, whole or not, and a mean of years has no separator', () => {
+    expect([years, last].map((column) => columnFormats(column, formatValue).mean(1980))).toEqual(['1980.000', '1,980.000']);
+    expect(columnFormats(years, formatFull).mean(1979.5)).toBe('1979.5000');
+    expect(columnFormats({ whole: false, min: 1900.5, max: 2000 }, formatValue).mean(1950)).toBe('1,950.000');
   });
 });
 

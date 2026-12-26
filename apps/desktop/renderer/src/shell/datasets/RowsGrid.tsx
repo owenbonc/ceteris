@@ -150,6 +150,7 @@ function shown(value: Cell | null): string {
   if (value === null) return '';
   if (typeof value !== 'number' || Number.isInteger(value)) return String(value);
   const short = Number(value.toPrecision(7));
-  const single = Math.fround(value) === value || (digits(value) <= 9 && digits(value) - digits(short) >= 2 && !Number.isInteger(short));
+  // Past a single's range every value rounds to the same 0.
+  const single = Math.fround(value) === value || (Math.fround(value) !== 0 && digits(value) <= 9 && digits(value) - digits(short) >= 2 && !Number.isInteger(short));
   return String(single && Math.fround(short) === Math.fround(value) ? short : value);
 }

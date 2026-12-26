@@ -16,15 +16,15 @@ const wide = (
     <tbody><tr><th scope="row">exper</th><Td>HC1</Td><Td num /><Td num>6</Td><Td num colSpan={2}>can’t be given</Td><Td>No</Td></tr></tbody>
   </Table>
 );
-const narrow = (
-  <Table className="narrow">
+const short = (
+  <Table className="short">
     <thead><tr><Th scope="col">SE</Th><Th scope="col" num>F</Th><Th scope="col" num>df</Th><Th scope="col" num>p</Th></tr></thead>
     <tbody><tr><th scope="row">HC1</th><Td num>1</Td><Td num>2</Td><Td num>3</Td></tr></tbody>
   </Table>
 );
 
-test('a table with more than three columns of numbers carries each heading in its cells at Full precision, and only there', () => {
-  document.body.innerHTML = reportFile('Report', '1.0.0', () => <>{wide}{narrow}</>);
+test('a table with more than three columns of numbers is stacked at Full precision, and only there', () => {
+  document.body.innerHTML = reportFile('Report', '1.0.0', () => <>{wide}{short}</>);
   const labels = (table: string) => [...document.querySelectorAll<HTMLElement>(`${table} td`)].map((cell) => cell.dataset.label);
   expect(labels('.full .wide')).toEqual(['SE', 'Estimate', 'p', '[95% conf. interval], lower', '[95% conf. interval], upper', 'Holds', 'SE', 'Estimate', 'p', '[95% conf. interval]', 'Holds']);
   expect(document.querySelector('.full .wide')?.classList.contains('stacked')).toBe(true);
@@ -35,8 +35,25 @@ test('a table with more than three columns of numbers carries each heading in it
   expect(document.querySelectorAll('.full .wide [role=columnheader]')).toHaveLength(6);
   // A number withheld stays an empty cell (rule 5).
   expect(document.querySelector('.full .wide tbody td.num')?.innerHTML).toBe('');
-  for (const plain of ['.display .wide', '.display .narrow', '.full .narrow']) {
-    expect(labels(plain).filter(Boolean)).toEqual([]);
+  // The others are laid out so only in a narrow window.
+  for (const plain of ['.display .wide', '.display .short', '.full .short']) {
+    expect(document.querySelector(`${plain}.narrow`)).not.toBeNull();
     expect(document.querySelector(`${plain}.stacked`)).toBeNull();
   }
+  expect(labels('.display .short')).toEqual(['F', 'df', 'p']);
+});
+
+test.each([
+  ['123,456,789,012.000', true],
+  ['123,456.000', false],
+])('the normal view stacks a table of five numbers as long as %s: %s', (number, stacked) => {
+  const five = [1, 2, 3, 4, 5];
+  const table = (
+    <Table className="five">
+      <thead><tr><Th scope="col">Term</Th>{five.map((i) => <Th key={i} scope="col" num>t</Th>)}</tr></thead>
+      <tbody><tr><th scope="row">educ</th>{five.map((i) => <Td key={i} num>{number}</Td>)}</tr></tbody>
+    </Table>
+  );
+  document.body.innerHTML = reportFile('Report', '1.0.0', () => table);
+  expect(document.querySelector('.display .five')?.classList.contains('stacked')).toBe(stacked);
 });

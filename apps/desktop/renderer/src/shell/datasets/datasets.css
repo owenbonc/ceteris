@@ -330,6 +330,11 @@
   display: block;
   max-width: 10rem;
 }
+/* A whole number keeps the place of the 3 decimals it doesn't show. */
+.su-whole::after {
+  content: '.000';
+  visibility: hidden;
+}
 th > .su-name {
   max-width: 6.5rem;
   margin-left: auto;

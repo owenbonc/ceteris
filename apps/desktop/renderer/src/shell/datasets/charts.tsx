@@ -1,12 +1,15 @@
 // Summary's two charts, drawn from the engine's numbers (§10 chart rule): bars filled with the blue-to-lavender gradient
 // and edged in chart mark, points in chart mark. Every mark says its numbers on hover; the cards beside them hold the tables.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { formatCount, formatValue } from '../../ui/format';
+import { formatCount } from '../../ui/format';
+
+/** A column's place on a chart: its minimum and maximum, from the engine's summary, and how its values read. */
+export type Axis = { range: [number, number]; format: (x: number) => string };
 
 const PAD = { left: 44, right: 12, top: 10, bottom: 34 };
 
 /** A histogram from the engine's bin edges and counts; one series, so no legend. */
-export function Histogram({ column, edges, counts }: { column: string; edges: number[]; counts: number[] }) {
+export function Histogram({ column, format, edges, counts }: { column: string; format: Axis['format']; edges: number[]; counts: number[] }) {
   const gradient = useId();
   const [box, size] = useSize();
   const most = Math.max(1, ...counts);
@@ -19,7 +22,7 @@ export function Histogram({ column, edges, counts }: { column: string; edges: nu
   return (
     <div className="chart" ref={box}>
       {size.width > 0 && (
-        <svg width={size.width} height={size.height} role="img" aria-label={`Histogram of ${column}: ${formatCount(counts.length)} bins from ${formatValue(lo)} to ${formatValue(hi)}`}>
+        <svg width={size.width} height={size.height} role="img" aria-label={`Histogram of ${column}: ${formatCount(counts.length)} bins from ${format(lo)} to ${format(hi)}`}>
           <defs>
             <linearGradient id={gradient} x1="0" y1="1" x2="0" y2="0">
               <stop offset="0" stopColor="var(--blue)" />
@@ -47,15 +50,15 @@ export function Histogram({ column, edges, counts }: { column: string; edges: nu
                 fill={`url(#${gradient})`}
                 d={n === 0 ? '' : `M${String(left)},${String(bottom)}V${String(top + r)}Q${String(left)},${String(top)} ${String(left + r)},${String(top)}H${String(right - r)}Q${String(right)},${String(top)} ${String(right)},${String(top + r)}V${String(bottom)}Z`}
               >
-                <title>{`${formatValue(edges[i] ?? lo)} to ${formatValue(edges[i + 1] ?? hi)}: ${formatCount(n)} rows`}</title>
+                <title>{`${format(edges[i] ?? lo)} to ${format(edges[i + 1] ?? hi)}: ${formatCount(n)} rows`}</title>
               </path>
             );
           })}
           <text className="tick" x={PAD.left} y={PAD.top + height + 16} textAnchor="start">
-            {formatValue(lo)}
+            {format(lo)}
           </text>
           <text className="tick" x={PAD.left + width} y={PAD.top + height + 16} textAnchor="end">
-            {formatValue(hi)}
+            {format(hi)}
           </text>
           <text className="axis-title" x={PAD.left + width / 2} y={size.height - 4} textAnchor="middle">
             {column}
@@ -68,9 +71,8 @@ export function Histogram({ column, edges, counts }: { column: string; edges: nu
 
 /**
  * Every pair of values as a point, on a canvas so 100,000 points draw at once; the nearest point says its values on hover.
- * xRange, yRange: each column's minimum and maximum from the engine's summary, which set the axes.
  */
-export function Scatter({ x: xName, y: yName, xs, ys, xRange: [xlo, xhi], yRange: [ylo, yhi] }: { x: string; y: string; xs: number[]; ys: number[]; xRange: [number, number]; yRange: [number, number] }) {
+export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi], format: formatX }, yAxis: { range: [ylo, yhi], format: formatY } }: { x: string; y: string; xs: number[]; ys: number[]; xAxis: Axis; yAxis: Axis }) {
   const [box, size] = useSize();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
@@ -130,16 +132,16 @@ export function Scatter({ x: xName, y: yName, xs, ys, xRange: [xlo, xhi], yRange
         onMouseLeave={() => { setHover(null); }}
       />
       <span className="tick chart-label" style={{ left: PAD.left, top: PAD.top + height + 4 }}>
-        {formatValue(xlo)}
+        {formatX(xlo)}
       </span>
       <span className="tick chart-label chart-end" style={{ left: PAD.left + width, top: PAD.top + height + 4 }}>
-        {formatValue(xhi)}
+        {formatX(xhi)}
       </span>
       <span className="tick chart-label chart-ytick" style={{ top: PAD.top + height - 8 }}>
-        {formatValue(ylo)}
+        {formatY(ylo)}
       </span>
       <span className="tick chart-label chart-ytick" style={{ top: PAD.top - 2 }}>
-        {formatValue(yhi)}
+        {formatY(yhi)}
       </span>
       <span className="axis-title chart-label chart-xtitle" style={{ left: PAD.left + width / 2, top: size.height - 18 }}>
         {xName}
@@ -149,7 +151,7 @@ export function Scatter({ x: xName, y: yName, xs, ys, xRange: [xlo, xhi], yRange
       </span>
       {hover && (
         <span className="chart-tip tn" style={{ left: hover.left, top: hover.top }} role="status">
-          {xName} {formatValue(xs[hover.i] ?? 0)} · {yName} {formatValue(ys[hover.i] ?? 0)}
+          {xName} {formatX(xs[hover.i] ?? 0)} · {yName} {formatY(ys[hover.i] ?? 0)}
         </span>
       )}
     </div>

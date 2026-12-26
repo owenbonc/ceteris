@@ -88,7 +88,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
         columns: asked.map(({ name }) =>
           said.categories > 0
             ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1, share: 1 / said.categories })) }
-            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] }, ...said.stats[name] },
+            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, whole: false, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] }, ...said.stats[name] },
         ),
         correlations: { columns: correlate, matrix: correlate.map((_, i) => correlate.map((_, j) => (i === j ? 1 : 0.4059))) },
         scatter: scatter.map(([x, y]) => ({ x, y, xs: [11, 12], ys: [1.1, 1.2] })),
@@ -248,6 +248,7 @@ describe('Data', () => {
     [[12345678.9, 1234567890.12, 524288.12], ['12345678.9', '1234567890.12', '524288.12']],
     [[99999999.5, 0.1234567891, 4194304.1], ['99999999.5', '0.1234567891', '4194304.1']],
     [[3.0999999046325684, 3.0999999, 1.1314021], ['3.1', '3.1', '1.1314021']],
+    [[1.2000001e-300, -1.5000001e-60, 1.7976931348623157e308], ['1.2000001e-300', '-1.5000001e-60', '1.7976931348623157e+308']],
     [[1234567.5, 0.1000000001, 3.0000001], ['1234567.5', '0.1000000001', '3.0000001']],
   ])('the rows grid shows %j as the file holds them, and one stored in single precision as it was written', async (row, texts) => {
     said.row = row;
@@ -1056,6 +1057,25 @@ describe('Summary', () => {
     show(<Summary dataset={hash} />);
     await waitFor(() => { expect(screen.getByRole('region', { name: 'The outcome against the variable of interest' }).textContent).toContain(reason); });
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
+  });
+
+  test('a column of whole numbers shows its quantiles without decimals, a column of years without a separator, in the table, its expanded view and the chart', async () => {
+    const user = userEvent.setup();
+    const quantiles = { min: 1976, q1: 1977.5, median: 1979, q3: 1981, max: 1983, histogram: { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] } };
+    said.stats = { wage: { ...quantiles, mean: 1980, sd: 2, whole: true }, lwage: { ...quantiles, mean: 1980, sd: 2 }, educ: { mean: 1500, sd: 9, min: 0, q1: 2, median: 2.5, q3: 4000, max: 123456, whole: true } };
+    open([]);
+    show(<Summary dataset={hash} />);
+    const table = within(await screen.findByRole('group', { name: 'Summary statistics' }));
+    const row = (name: string, inside = table) => [...(inside.getByRole('cell', { name }).closest('tr')?.cells ?? [])].slice(3).map((cell) => cell.textContent);
+    await waitFor(() => { expect(row('wage')).toEqual(['1980.000', '2.000', '1976', '1977.500', '1979', '1981', '1983']); });
+    expect(row('lwage')).toEqual(['1,980.000', '2.000', '1,976.000', '1,977.500', '1,979.000', '1,981.000', '1,983.000']);
+    expect(row('educ')).toEqual(['1,500.000', '9.000', '0', '2', '2.500', '4,000', '123,456']);
+    // Only a whole number without decimals keeps their place blank.
+    expect([...(table.getByRole('cell', { name: 'educ' }).closest('tr')?.cells ?? [])].map((cell) => cell.classList.contains('su-whole'))).toEqual([false, false, false, false, false, true, true, false, true, true]);
+    await user.click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
+    const expanded = within(await screen.findByRole('dialog'));
+    expect(row('wage', expanded)).toEqual(['1980.0000', '2.0000000', '1976', '1977.5000', '1979', '1981', '1983']);
+    expect(expanded.getByRole('cell', { name: 'wage' }).closest('tr')?.querySelector('.su-whole')).toBeNull();
   });
 
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
