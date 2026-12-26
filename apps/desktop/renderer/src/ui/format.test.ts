@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clock, columnFormats, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatTick, formatValue } from './format';
+import { clock, columnFormats, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatTicks, formatValue } from './format';
 
 describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
@@ -161,16 +161,16 @@ describe('formatFull: the expanded view at 8 significant digits, trailing zeros 
   });
 });
 
-describe('formatTick: a chart axis’s end stays short', () => {
+describe('formatTicks: a chart axis’s ends stay short, and apart', () => {
   it.each([
-    [999999, '999,999.000'],
-    [1000000, '1.000 × 10⁶'],
-    [-123456789012.5, '−1.235 × 10¹¹'],
-    [9999999, '1.000 × 10⁷'],
-    [1e300, '1.000 × 10³⁰⁰'],
-    [1e-300, '1.0 × 10⁻³⁰⁰'],
-  ])('%d shows as %s', (value, shown) => {
-    expect(formatTick(value, formatValue)).toBe(shown);
+    [[-123456789012.5, 999999], ['−1.235 × 10¹¹', '999,999.000']],
+    [[1000000, 9999999], ['1.000 × 10⁶', '1.000 × 10⁷']],
+    [[1e-300, 1e300], ['1.0 × 10⁻³⁰⁰', '1.000 × 10³⁰⁰']],
+    [[20200101, 20201231], ['2.0200 × 10⁷', '2.0201 × 10⁷']],
+    [[20200101, 20200102], ['20,200,101', '20,200,102']],
+    [[5e6, 5e6], ['5.000 × 10⁶', '5.000 × 10⁶']],
+  ] as [[number, number], string[]][])('%j shows as %j', (ends, shown) => {
+    expect(formatTicks(ends, formatValue)).toEqual(shown);
   });
 });
 
@@ -188,6 +188,7 @@ describe('columnFormats: a column of whole numbers and a column of years on Summ
     ['zero with a sign', { whole: true, min: -0, max: 1 }, -0, '0'],
     ['a quartile between two whole numbers', { whole: true, min: 1, max: 9 }, 2.5, '2.500'],
     ['a whole number past 10²¹', { whole: true, min: 0, max: 1e300 }, 1e300, '1.000 × 10³⁰⁰'],
+    ['one as far below zero', { whole: true, min: -1e300, max: 0 }, -1e300, '−1.000 × 10³⁰⁰'],
     ['a whole number of a column with decimals', { whole: false, min: 1900, max: 2000 }, 1900, '1,900.000'],
     ['a column with no values', { whole: true, min: null, max: null }, 1976, '1,976'],
   ])('%s', (_, column, x, shown) => {

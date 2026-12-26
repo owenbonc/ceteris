@@ -46,8 +46,8 @@ test('a table with more than three columns of numbers is stacked at Full precisi
 });
 
 test.each([
-  ['123,456,789,012.000', true],
-  ['123,456.000', false],
+  ['1,234,567.000', true],
+  ['−123,456.000', false],
 ])('the normal view stacks a table of five numbers as long as %s: %s', (number, stacked) => {
   const five = [1, 2, 3, 4, 5];
   const table = (
@@ -61,10 +61,10 @@ test.each([
 });
 
 test('the expanded report stacks its wide tables, and one a control in it draws later', async () => {
-  const { container, rerender } = render(<div ref={stackedTables}>{short}</div>);
+  const { container, rerender } = render(<div ref={stackedTables}><section>{short}</section></div>);
   const classes = () => [...container.querySelectorAll('table')].map((table) => table.className);
   expect(classes()).toEqual(['tbl short']);
-  rerender(<div ref={stackedTables}>{short}{wide}</div>);
+  rerender(<div ref={stackedTables}><section>{short}{wide}</section></div>);
   await waitFor(() => { expect(classes()).toEqual(['tbl short', 'stacked']); });
   expect(container.querySelector<HTMLElement>('.stacked tbody td.num:not(:empty)')?.dataset.label).toBe('p');
 });

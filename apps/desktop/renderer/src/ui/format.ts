@@ -60,8 +60,16 @@ export function formatCount(n: number): string {
   return (n < 0 ? MINUS : '') + grouping.format(Math.abs(n));
 }
 
-/** A chart axis's end, where a long number would run into its neighbours: from a million up, 4 significant digits and "× 10ⁿ". */
-export const formatTick = (x: number, format: Format): string => (Math.abs(x) < 1e6 ? format(x) : significant(x, 4, 6));
+/** A chart axis's two ends, where long numbers would run into each other: from a million up, "× 10ⁿ" and 4 significant digits, or as many as tell them apart. */
+export function formatTicks([lo, hi]: readonly [number, number], format: Format): [string, string] {
+  const at = (digits: number): [string, string] => {
+    const [low, high] = [lo, hi].map((x) => (Math.abs(x) < 1e6 ? format(x) : significant(x, digits, 6)));
+    return [low ?? '', high ?? ''];
+  };
+  let digits = 4;
+  while (lo !== hi && digits < 17 && at(digits)[0] === at(digits)[1]) digits += 1;
+  return at(digits);
+}
 
 /** Every digit the double carries (up to 17), from its shortest exact form: the exported report's Full precision. */
 export function formatExact(x: number): string {

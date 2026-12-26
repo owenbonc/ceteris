@@ -213,8 +213,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
       win.destroy();
     }
   }, { html, drawing, widths, longest: formatExact(-1.2345678901234567e-123) });
-/** Wider than the page's column, A4 less its margins, and two narrow windows. */
-const WIDTHS = [1000, 718, 540, 400];
+/** Wider than the page, A4's column with its margins at 800, where tables lie as they print, and narrower. */
+const WIDTHS = [1000, 800, 700, 600, 400];
 
 test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
   const file = path.join(dir, 'small.ctrs');

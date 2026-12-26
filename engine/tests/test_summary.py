@@ -95,6 +95,23 @@ def test_a_small_correlation_the_data_hold_is_given_as_exact_arithmetic_has_it(l
     assert _correlation(x, y) == pytest.approx(exact, rel=1e-4)
 
 
+def test_the_cut_for_rounding_stays_under_a_hundred_thousandth_of_one_over_root_n():
+    """At a level of 1e9 rounding could make 1e-6 or so, and only what is under 1e-5 / sqrt(100) is given as 0."""
+    x = np.tile([1.0, 2, 3, 4], 25) + 1e9
+    for nudge, cut in ((1e-4, False), (1e-5, True)):
+        y = np.tile([1.0, -1, -1, 1], 25)
+        y[3] += nudge
+        exact = _exact_correlation(x, y)
+        assert (exact < 1e-6) == cut
+        assert _correlation(x, y) == (0 if cut else pytest.approx(exact, rel=1e-4))
+
+
+def test_two_columns_missing_in_different_rows_are_correlated_over_the_rows_with_both():
+    x, y = np.random.default_rng(5).normal(size=(2, 50))
+    x[3], y[[7, 8]] = np.nan, np.nan
+    assert _correlation(x, y) == pytest.approx(pd.Series(x).corr(pd.Series(y)), rel=1e-12)
+
+
 def test_columns_far_from_zero_that_barely_vary_keep_their_correlation():
     assert _correlation([1e17, 1e17 + 16, 1e17 + 32], [1, 2, 3]) == pytest.approx(1)
     assert _correlation([1e17, 1e17 + 16, 1e17 + 32], [1, 2, 1]) == pytest.approx(0, abs=1e-15)

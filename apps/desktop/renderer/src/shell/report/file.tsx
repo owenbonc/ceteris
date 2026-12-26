@@ -14,18 +14,19 @@ const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;
 
 /** A printed A4 page less its margins, in px. */
 const PAGE = 718;
-/** Wider than a digit in any system font at the file's size, so a table is stacked a little early, never late. */
-const LETTER = 8;
+/** A tabular digit in macOS's system font at the file's size, the widest of the platforms'. */
+const LETTER = 8.2;
 /** A cell's padding, and the least room for the row's name. */
 const [PADDING, NAME] = [16, 140];
 
-/** Whether the table's numbers, each on one line, leave its names no room on the page. */
+/** Whether the table's numbers, each on one line, and its words leave its names no room on the page. */
 function tooLong(table: HTMLTableElement): boolean {
   const longest: number[] = [];
   for (const row of table.rows) {
     let at = 0;
     for (const cell of row.cells) {
-      if (cell.colSpan === 1 && cell.classList.contains('num')) longest[at] = Math.max(longest[at] ?? 0, cell.textContent.length);
+      const unbroken = cell.classList.contains('num') ? [cell.textContent] : cell.textContent.split(/\s/);
+      if (at > 0 && cell.colSpan === 1) longest[at] = Math.max(longest[at] ?? 0, ...unbroken.map((text) => text.length));
       at += cell.colSpan;
     }
   }
@@ -56,7 +57,7 @@ export function reportFile(title: string, version: string, draw: (precision: Pre
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="generator" content="Ceteris ${escape(version)}">
 <title>${escape(title)}</title>
-<style>${css}${stack}@media (max-width: 599px) {
+<style>${css}${stack}@media screen and (max-width: 799px) {
 ${stack.replaceAll('.stacked', '.narrow')}}
 </style>
 </head>

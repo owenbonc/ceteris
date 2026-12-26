@@ -1,7 +1,7 @@
 // Summary's two charts, drawn from the engine's numbers (§10 chart rule): bars filled with the blue-to-lavender gradient
 // and edged in chart mark, points in chart mark. Every mark says its numbers on hover; the cards beside them hold the tables.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { formatCount, formatTick } from '../../ui/format';
+import { formatCount, formatTicks } from '../../ui/format';
 
 /** A column's place on a chart: its minimum and maximum, from the engine's summary, and how its values read. */
 export type Axis = { range: [number, number]; format: (x: number) => string };
@@ -17,6 +17,7 @@ export function Histogram({ column, format, edges, counts }: { column: string; f
   const most = Math.max(1, ...counts);
   const lo = edges[0] ?? 0;
   const hi = edges.at(-1) ?? 1;
+  const [startTick, endTick] = formatTicks([lo, hi], format);
   const left = leftOf(formatCount(most));
   const width = Math.max(0, size.width - left - PAD.right);
   const height = Math.max(0, size.height - PAD.top - PAD.bottom);
@@ -58,10 +59,10 @@ export function Histogram({ column, format, edges, counts }: { column: string; f
             );
           })}
           <text className="tick" x={left} y={PAD.top + height + 16} textAnchor="start">
-            {formatTick(lo, format)}
+            {startTick}
           </text>
           <text className="tick" x={left + width} y={PAD.top + height + 16} textAnchor="end">
-            {formatTick(hi, format)}
+            {endTick}
           </text>
           <text className="axis-title" x={left + width / 2} y={size.height - 4} textAnchor="middle">
             {column}
@@ -79,7 +80,8 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
   const [box, size] = useSize();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
-  const [bottomTick, topTick] = [formatTick(ylo, formatY), formatTick(yhi, formatY)];
+  const [bottomTick, topTick] = formatTicks([ylo, yhi], formatY);
+  const [startTick, endTick] = formatTicks([xlo, xhi], formatX);
   const left = leftOf(bottomTick, topTick);
   const width = Math.max(0, size.width - left - PAD.right);
   const height = Math.max(0, size.height - PAD.top - PAD.bottom);
@@ -137,10 +139,10 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
         onMouseLeave={() => { setHover(null); }}
       />
       <span className="tick chart-label" style={{ left, top: PAD.top + height + 4 }}>
-        {formatTick(xlo, formatX)}
+        {startTick}
       </span>
       <span className="tick chart-label chart-end" style={{ left: left + width, top: PAD.top + height + 4 }}>
-        {formatTick(xhi, formatX)}
+        {endTick}
       </span>
       <span className="tick chart-label chart-ytick" style={{ width: left - 6, top: PAD.top + height - 8 }}>
         {bottomTick}

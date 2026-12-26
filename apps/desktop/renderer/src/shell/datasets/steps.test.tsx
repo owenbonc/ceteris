@@ -1059,7 +1059,7 @@ describe('Summary', () => {
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
   });
 
-  test('a column of whole numbers shows its quantiles without decimals, a column of years without a separator, in the table, its expanded view and the chart', async () => {
+  test('a column of whole numbers shows its quantiles without decimals, a column of years without a separator, in the table and its expanded view', async () => {
     const user = userEvent.setup();
     const quantiles = { min: 1976, q1: 1977.5, median: 1979, q3: 1981, max: 1983, histogram: { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] } };
     said.stats = { wage: { ...quantiles, mean: 1980, sd: 2, whole: true }, lwage: { ...quantiles, mean: 1980, sd: 2 }, educ: { mean: 1500, sd: 9, min: 0, q1: 2, median: 2.5, q3: 4000, max: 123456, whole: true } };
@@ -1076,6 +1076,33 @@ describe('Summary', () => {
     const expanded = within(await screen.findByRole('dialog'));
     expect(row('wage', expanded)).toEqual(['1980.0000', '2.0000000', '1976', '1977.5000', '1979', '1981', '1983']);
     expect(expanded.getByRole('cell', { name: 'wage' }).closest('tr')?.querySelector('.su-whole')).toBeNull();
+  });
+
+  test('the charts write a column’s values as the table does, the ends of an axis short and beside the plot', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly drawn: (entries: object[]) => void) {}
+      observe() { this.drawn([{ contentRect: { width: 600, height: 300 } }]); }
+      disconnect() { /* nothing is observed after it */ }
+    });
+    try {
+      const user = userEvent.setup();
+      const histogram = { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] };
+      said.stats = { wage: { min: 1976, max: 1983, whole: true, histogram }, lwage: { min: 123456789012, max: 123456989012, whole: true } };
+      open([], [thread('lwage', 'wage')]);
+      const { container } = show(<Summary dataset={hash} />);
+      await screen.findByRole('img', { name: /^Scatter plot of lwage against wage/ });
+      const ticks = [...container.querySelectorAll<HTMLElement>('.su-pair .tick')];
+      expect(ticks.map((tick) => tick.textContent)).toEqual(['1976', '1983', '1.234568 × 10¹¹', '1.234570 × 10¹¹']);
+      expect(parseFloat(ticks[2]?.style.width ?? '')).toBeGreaterThan(90);
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'wage' }));
+      const bars = await screen.findByRole('img', { name: 'Histogram of wage: 2 bins from 1976 to 1983' });
+      expect([...bars.querySelectorAll('.tick')].map((tick) => tick.textContent)).toEqual(expect.arrayContaining(['1976', '1983']));
+      await user.click(screen.getByRole('button', { name: /^Expand Distribution/ }));
+      expect(within(await screen.findByRole('dialog')).getByText('1976 to 1979.5000')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
