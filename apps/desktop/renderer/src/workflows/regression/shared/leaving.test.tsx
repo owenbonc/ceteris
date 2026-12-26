@@ -74,7 +74,8 @@ test.each(LOADS)('%s failing after the user has left raises no notice on the nex
   expect(said).not.toHaveBeenCalled();
 });
 
-test.each(LOADS)('%s failing on the step raises the notice there', async (_what, step, load) => {
+// Robustness says it in the row instead (5.8).
+test.each(LOADS.filter(([, step]) => step !== robustness))('%s failing on the step raises the notice there', async (_what, step, load) => {
   const { said, fail } = await loading(step, load);
   await fail();
   await waitFor(() => {
