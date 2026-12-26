@@ -213,13 +213,14 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             ]
             written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
             # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
-            # in a column past the last name too, and rounds one of 2**63 or more with a space after it.
+            # and rounds one of 2**63 or more with a space after it.
             least = str(2**63).encode() in written
-            suspects += [
-                name
-                for name in numeric
-                if least or (pd.api.types.is_float_dtype(frame[name]) and frame[name].abs().max() > EXACT)
-            ]
+            for name in numeric:
+                if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
+                    suspects.append(name)
+            # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
+            for _ in cells(dtype=str, chunksize=50_000) if least else ():
+                pass
             # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
             if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
                 coded = [
@@ -228,7 +229,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 # In pieces, since a cell of text takes several times the memory of a number.
                 for piece in as_written(coded, chunksize=50_000) if coded else ():
                     suspects += [name for name in coded if name not in suspects and padded(piece[name])]
-            text = cells(dtype=str) if least else as_written(suspects) if suspects else frame
+            text = as_written(suspects) if suspects else frame
             for name in suspects:
                 if frame[name].dtype == object or why_text(text[name]):
                     frame[name] = text[name]
