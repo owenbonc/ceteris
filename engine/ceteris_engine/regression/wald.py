@@ -156,7 +156,9 @@ class Ols(NamedTuple):
     def r2(self) -> float:
         """The share of y's variation about its mean that the fit gives. Beside a smaller share left it is 1 less that
         one: taken from the effects there, it can pass 1."""
-        given = float((self.effects**2).sum() / self.length**2)
+        # What the level left of the outcome's mean is on the constant, which fixed effects don't keep.
+        slopes = self.effects if self.estimator == "fe" else self.effects[1:]
+        given = float((slopes**2).sum() / self.length**2)
         left = float(self.residuals @ self.residuals / self.length**2)
         return 1 - left if left < given else given
 
@@ -184,7 +186,7 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
     (y, unit), (columns, powers) = (scaled(np.asarray(each, dtype=float)) for each in (y, x))
     basis, triangle, condition, means = orthonormal(columns)
     constant = columns[:, 0]
-    level = (y * constant).sum() / (constant**2).sum()
+    level = mean(y[:, None], constant)[0]
     y = y - level * constant
     effects, residuals = refined(y, basis, columns - np.outer(constant, means), triangle)
     triangle[0] += triangle[0, 0] * means
@@ -200,7 +202,8 @@ def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols
         condition=condition,
         taken=0,
         level=float(level),
-        length=float(np.linalg.norm(y)),
+        # The level is rounded to its own digits, which are coarse beside the spread of an outcome far from zero.
+        length=float(np.linalg.norm(y - mean(y[:, None], constant)[0] * constant)),
         effects=effects,
         residuals=residuals,
         leverage=(basis**2).sum(axis=1),
@@ -425,6 +428,31 @@ def fixed_spread(fit: Ols, y: np.ndarray, x: np.ndarray, units: np.ndarray) -> f
     left = y - y.mean() - by_term(fit, x).sum(axis=1)
     effects, power = scaled(np.bincount(units, left) / np.bincount(units))
     return float(np.ldexp(effects.std(ddof=1) / np.sqrt(fit.variance), power))
+
+
+def squared_correlation(a: np.ndarray, b: np.ndarray, sizes: list[float]) -> float:
+    """0 where either is constant, within the last digits of the numbers of these sizes that each is made from."""
+    if min(np.ptp(x) - 8 * np.finfo(float).eps * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
+        return 0.0
+    return float(np.corrcoef(a, b)[0, 1] ** 2)
+
+
+def r_squareds(fit: Ols, y: np.ndarray, x: np.ndarray, units: np.ndarray) -> dict[str, float]:
+    """Random effects' three as Stata reports them: the squared correlation of y and its prediction from the slopes, of
+    their changes within a unit, of their unit averages (one a unit) and of their values."""
+
+    def parts(columns: np.ndarray) -> list[np.ndarray]:
+        averages, lost = unit_averages(columns, units)
+        # Each keeps the digits that one far larger beside it, or a level, would round away.
+        between, off = two_sum(averages, -averages.mean(axis=0))
+        within, between = columns - averages[units] - lost[units], between + (off + lost)
+        return [within, between, within + between[units]]
+
+    fit, x = fit._replace(powers=np.zeros_like(fit.powers)), np.ldexp(x, -fit.powers)
+    given, own = [by_term(fit, part) for part in parts(x)], [part[:, 0] for part in parts(scaled(y[:, None])[0])]
+    sizes = [np.abs(given[2]).sum(axis=1).max(), np.abs(own[2]).max()]
+    pairs = zip(["within", "between", "overall"], given, own, strict=True)
+    return {name: squared_correlation(a.sum(axis=1), b, sizes) for name, a, b in pairs}
 
 
 def two_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments: int) -> tuple[Ols, Ols]:

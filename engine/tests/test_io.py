@@ -1064,6 +1064,40 @@ def test_tiny_unrelated_columns_carry_no_recipe():
     assert recipes(pd.DataFrame(tiny | {"z": generator.uniform(1e-9, 9e-8, 2000)})) == {}
 
 
+@pytest.mark.parametrize("level", [1e7, 1e10, 1e13])
+def test_unrelated_columns_far_from_zero_carry_no_recipe(level):
+    draws = np.random.default_rng(16).normal(size=(200, 4))
+    assert recipes(pd.DataFrame(draws + level * np.array([1, -0.7, 1.3, 0.2]), columns=list("abcd"))) == {}
+
+
+@pytest.mark.parametrize("rows", [12, 200, 5000])
+def test_the_step_between_a_columns_values_is_found_in_any_units_and_at_any_level(rows):
+    for seed in range(20):
+        draws = np.random.default_rng([19, seed]).uniform(0, 400, rows)
+        for unit in (1, 0.45359237, 1e-300, 1e290):
+            for step, level in ((0.01, 0), (0.01, 1e5), (1, 1e7), (1 / 3, 0)):
+                found = io._step((step * np.round(draws / step) + level) * unit)
+                assert found == pytest.approx(step * unit, rel=1e-6)
+            assert io._step(draws * unit) == 0
+
+
+@pytest.mark.parametrize("unit", [0.01, 1.0837])
+def test_a_million_steps_a_billion_from_zero_are_found_and_numbers_without_steps_have_none(unit):
+    for seed in range(10):
+        draws = np.random.default_rng([20, seed])
+        assert io._step((draws.uniform(0, 1e6, 200).round() + 1e9) * unit) == pytest.approx(unit, rel=1e-6)
+        assert io._step(draws.normal(size=1000) + 1e9) == 0
+
+
+def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
+    """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
+    x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)
+    single = {"x": x, "z": z, "xz": x * z, "xsq": x**2}
+    stored = pd.DataFrame({name: values.astype(np.float32) for name, values in single.items()})
+    for frame in (stored.astype(float), stored.map(lambda value: float(f"{value:.9g}"))):
+        assert {name: kind for name, (kind, *_) in recipes(frame).items()} == {"xz": "interaction", "xsq": "power"}
+
+
 def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}

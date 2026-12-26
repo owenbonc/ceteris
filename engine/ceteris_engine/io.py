@@ -42,6 +42,12 @@ _PRODUCT_INPUTS = 60
 _QUICK_ROWS = 16
 # Four rounding steps of a single-precision float, which wooldridge's files and many .dta files store numbers as.
 _SINGLE = 2.0**-22
+# Two of a double's.
+_DOUBLE = 2.0**-52
+# A column spans this many steps before the step between its values says what they were rounded to.
+_STEPS = 100
+# With fewer values than this a column is codes, which storage in single precision keeps.
+_CODES = 10
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
 BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
@@ -592,8 +598,8 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     then on the screened rows, then on every row. None is built from itself through a power."""
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
     rows = _screen(len(values))
-    screen, places = values[rows], _decimal_places(values[rows])
-    quick = screen[:: max(1, -(-len(rows) // _QUICK_ROWS))]
+    screen, errors = values[rows], _errors(values[rows])
+    quick = slice(None, None, max(1, -(-len(rows) // _QUICK_ROWS)))
     columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
     forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
@@ -601,28 +607,26 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     forms += [(3, (j,), "rescale") for j in range(len(inputs))]
     candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
     for rank, used, kind in forms:
-        fits = _fitting(quick, places, columns, kind, used, evidence=False)
+        fits = _fitting(screen[quick], errors[quick], columns, kind, used, evidence=False)
         if fits.size:
-            for t in fits[_fitting(screen, places, columns[fits], kind, used)]:
+            for t in fits[_fitting(screen, errors, columns[fits], kind, used)]:
                 candidates[t].append((rank, used, kind))
 
-    full = np.full(len(inputs), np.nan)
+    full = np.empty(values.shape)
 
     def fitted(column: int, ranked: list[tuple[int, tuple[int, ...], str]]) -> Iterator[ColumnRecipe]:
         multiples = {used[0] for _, used, kind in ranked if kind == "rescale"}
         # A column of two values equals its multiple's square too, and the multiple is what holds for any others.
         for _, used, kind in sorted(ranked, key=lambda f: (f[2] != "rescale" and not multiples.isdisjoint(f[1]), f)):
             needed = [column, *used]
-            full[needed] = _decimal_places(values[:, needed])
+            full[:, needed] = _errors(values[:, needed])
             present = np.isfinite(values[:, needed]).all(axis=1)
             # Each input takes two values where all are present, so the data can tell the recipe apart.
             if (
                 all(np.unique(values[present, i]).size > 1 for i in used)
                 and _fitting(values, full, [column], kind, used, distinct=True).size
             ):
-                yield _recipe(
-                    kind, [inputs[i] for i in used], values[:, column], values[:, used[0]], full[[column, used[0]]]
-                )
+                yield _recipe(kind, [inputs[i] for i in used], values[:, needed[:2]], full[:, needed[:2]])
 
     found: dict[str, ColumnRecipe] = {}
     # Products last: a column equals its square times its reciprocal, and only the square says how it was made.
@@ -654,7 +658,7 @@ def _from_its_power(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRe
 
 def _fitting(
     sample: np.ndarray,
-    places: np.ndarray,
+    errors: np.ndarray,
     columns,
     kind: str,
     used: tuple[int, ...],
@@ -665,23 +669,24 @@ def _fitting(
     """The positions among columns whose values equal the recipe of the inputs on every row of the sample where both
     are present, within their rounding: on one at least, given evidence; and, when distinct, equal to none of the
     inputs, which only every row can show (a column equal to another is no recipe, 5.1)."""
-    y, y_places = sample[:, columns], places[columns]
-    xs, xs_places = [sample[:, i] for i in used], [places[i] for i in used]
+    y, y_error = sample[:, columns], errors[:, columns]
+    xs = [(sample[:, i], errors[:, i]) for i in used]
     if kind == "rescale":
-        f, spread, multiple = _rescale(y, y_places, xs[0], xs_places[0])
-        fits = _matches(y, y_places, f, spread, evidence=evidence) & multiple
+        f, spread, multiple = _rescale(y, y_error, *xs[0])
+        fits = _matches(y, y_error, f, spread, evidence=evidence) & multiple
     elif kind == "product":
-        fits = _matches(y, y_places, *_product(xs[0], xs_places[0], xs[1], xs_places[1]), evidence=evidence)
+        fits = _matches(y, y_error, *_product(*xs[0], *xs[1]), evidence=evidence)
     else:
-        fits = _matches(y, y_places, *_power(xs[0], xs_places[0], int(kind.removeprefix("power"))), evidence=evidence)
-    for x, p in zip(xs, xs_places, strict=True) if distinct else ():
-        fits &= ~_matches(y, y_places, x[:, None], _error(x, p)[:, None])
+        fits = _matches(y, y_error, *_power(*xs[0], int(kind.removeprefix("power"))), evidence=evidence)
+    for x, error in xs if distinct else ():
+        fits &= ~_matches(y, y_error, x[:, None], error[:, None])
     return np.flatnonzero(fits)
 
 
-def _recipe(kind: str, names: list[str], y: np.ndarray, x: np.ndarray, places: np.ndarray) -> ColumnRecipe:
+def _recipe(kind: str, names: list[str], pair: np.ndarray, errors: np.ndarray) -> ColumnRecipe:
+    """pair, errors: the column and its first input, and how far rounding moved each."""
     if kind == "rescale":
-        c, dc, _ = _multiple(y[:, None], places[:1], x, places[1])
+        c, dc, _ = _multiple(pair[:, :1], errors[:, :1], pair[:, 1], errors[:, 1])
         return {"kind": "rescale", "inputs": names, "params": {"factor": _simplest(c[0], dc[0])}}
     if kind == "product":
         return {"kind": "interaction", "inputs": names, "params": {}}
@@ -692,54 +697,109 @@ def _screen(rows: int) -> np.ndarray:
     return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
 
 
-def _error(x: np.ndarray, places: float) -> np.ndarray:
-    """How far each stored value can be from the one computed: half its last decimal place, and float32 storage."""
-    return _half_unit(np.asarray(places), whole=0.0) + _SINGLE * np.abs(x)
+def _errors(values: np.ndarray, *, steps: bool = False, rounded_counts: bool = False) -> np.ndarray:
+    """How far each stored value can be from the one computed (5.1), read from the digits its column holds and not from
+    how far from zero they lie. steps: read from the step between a column's values too, so that it is the same in any
+    units. rounded_counts: whole numbers in steps of 1 may be rounded too."""
+    errors = np.empty(values.shape)
+    for i, half in enumerate(_half_unit(_decimal_places(values), whole=0.0)):
+        errors[:, i] = _error(values[:, i], half, steps, rounded_counts)
+    return errors
+
+
+def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.ndarray:
+    here = x[np.isfinite(x)]
+    if not here.size:
+        return np.zeros(x.size)
+    size, middle, span = np.abs(x), np.median(here), np.ptp(here)
+    with np.errstate(over="ignore"):
+        single = here.astype(np.float32)
+    step, finest = _step(here), float(np.spacing(np.abs(single).max()))
+    distinct = np.unique(here).size
+    stepped = steps and step * _STEPS <= span and (rounded_counts or abs(step - 1) > 1e-9)
+    if step and (stepped or (step == finest and distinct >= _CODES)):
+        half = max(half, step / 2)
+    worked = 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean())
+    # Stored in single precision: within what nine printed digits leave, and no two values made one. Numbers in steps as
+    # wide as single's own lost no more to it.
+    stored = step < finest and (np.abs(here - single) <= 2.0**-27 * np.abs(here)).all()
+    if stored and np.unique(single).size == distinct:
+        worked = np.maximum(worked, _SINGLE * size)
+    return half + worked + _DOUBLE * size
+
+
+def _step(here: np.ndarray) -> float:
+    """The largest number that every difference between the values is a whole multiple of, in any units; 0 when there is
+    none that a double's rounding shows. Euclid's algorithm on the gaps between neighbours, whose remainders rounding
+    reaches least, then the differences that number divides surely, each farther than the last, for its digits."""
+    values = np.unique(here)
+    rounding = 4 * _DOUBLE * np.abs(values).max()
+    gaps = np.diff(values)
+    apart = np.concatenate([gaps, values - values[0]])
+    left = gaps[gaps > rounding]
+    errors = np.full(left.size, rounding)
+    if not left.size:
+        return 0.0
+    while True:
+        step, error = left[left.argmin()], errors[left.argmin()]
+        if step <= 8 * error:
+            return 0.0
+        times = np.round(left / step)
+        rest, errors = np.abs(left - times * step), errors + times * error
+        more = rest > errors
+        if not more.any():
+            break
+        left, errors = np.append(rest[more], step), np.append(errors[more], error)
+    while True:
+        far = apart[apart / step < step / error / 4].max()
+        times = np.round(far / step)
+        if not times or rounding / times >= error:
+            break
+        step, error = far / times, rounding / times
+    return float(step) if (np.abs(apart - step * np.round(apart / step)) <= rounding).all() else 0.0
 
 
 def _matches(
-    y: np.ndarray, y_places: np.ndarray, f: np.ndarray, spread: np.ndarray, *, evidence: bool = True
+    y: np.ndarray, y_error: np.ndarray, f: np.ndarray, spread: np.ndarray, *, evidence: bool = True
 ) -> np.ndarray:
     """Per column of y, whether it is f to within both roundings on every row where both are present, and, given
     evidence, on one at least. Without it only a real mismatch fails, so a check on some rows rejects nothing true."""
     with np.errstate(invalid="ignore"):
-        close = np.abs(y - f) <= _half_unit(y_places, whole=0.0) + _SINGLE * np.abs(y) + spread
+        close = np.abs(y - f) <= y_error + spread
     both = np.isfinite(y) & np.isfinite(f)
     fits = (close | ~both).all(axis=0)
     return fits & both.any(axis=0) if evidence else fits
 
 
-def _power(x: np.ndarray, places: float, power: int) -> tuple[np.ndarray, np.ndarray]:
-    size, error = np.abs(x), _error(x, places)
+def _power(x: np.ndarray, error: np.ndarray, power: int) -> tuple[np.ndarray, np.ndarray]:
+    size = np.abs(x)
     return (x**power)[:, None], ((size + error) ** power - size**power)[:, None]
 
 
-def _product(a: np.ndarray, a_places: float, b: np.ndarray, b_places: float) -> tuple[np.ndarray, np.ndarray]:
+def _product(a: np.ndarray, a_error: np.ndarray, b: np.ndarray, b_error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     size_a, size_b = np.abs(a), np.abs(b)
-    spread = (size_a + _error(a, a_places)) * (size_b + _error(b, b_places)) - size_a * size_b
-    return (a * b)[:, None], spread[:, None]
+    return (a * b)[:, None], ((size_a + a_error) * (size_b + b_error) - size_a * size_b)[:, None]
 
 
-def _multiple(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
+def _multiple(y: np.ndarray, y_error: np.ndarray, x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, ...]:
     """Per column of y, the multiple c of x read where |x| is largest, how far off rounding can make it, and whether
     the two are present together on some row."""
     both = np.isfinite(y) & (np.isfinite(x) & (x != 0))[:, None]
     row = np.where(both, np.abs(x)[:, None], -1).argmax(axis=0)
-    xr, yr = x[row], y[row, np.arange(y.shape[1])]
-    error = _error(xr, places)
+    at = row, np.arange(y.shape[1])
     with np.errstate(divide="ignore", invalid="ignore"):
-        c = yr / xr
-        dc = (_half_unit(y_places, whole=0.0) + _SINGLE * (np.abs(yr) + 1) + np.abs(c) * error) / (np.abs(xr) - error)
+        c = y[at] / x[row]
+        dc = (y_error[at] + np.abs(c) * error[row]) / (np.abs(x[row]) - error[row])
     return c, dc, both.any(axis=0)
 
 
-def _rescale(y: np.ndarray, y_places: np.ndarray, x: np.ndarray, places: float) -> tuple[np.ndarray, ...]:
+def _rescale(y: np.ndarray, y_error: np.ndarray, x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, ...]:
     """Per column of y, c times x, the spread c's error allows, and, where the two are present together, whether c is
     a multiple other than 0 and 1."""
-    c, dc, together = _multiple(y, y_places, x, places)
-    dx = _error(x, places)[:, None]
+    c, dc, together = _multiple(y, y_error, x, error)
+    error = error[:, None]
     with np.errstate(invalid="ignore"):
-        spread = np.abs(c) * dx + (np.abs(x)[:, None] + dx) * dc
+        spread = np.abs(c) * error + (np.abs(x)[:, None] + error) * dc
         return c * x[:, None], spread, ~together | ((np.abs(c) > dc) & (np.abs(c - 1) > dc))
 
 
@@ -761,9 +821,9 @@ def _decimal_places(values: np.ndarray) -> np.ndarray:
     with np.errstate(invalid="ignore"):
         for p in range(9, -1, -1):
             scaled = values * 10.0**p
-            off = np.abs(scaled - np.round(scaled))
+            off, rounding = np.abs(scaled - np.round(scaled)), _DOUBLE * np.abs(scaled)
             some = (np.abs(np.round(scaled)) > 0).any(axis=0)
-            stored = some & ((off <= 1e-9 * np.maximum(1, np.abs(scaled))) | ~np.isfinite(off)).all(axis=0)
+            stored = some & ((off <= 1e-9 + rounding) | ~np.isfinite(off)).all(axis=0)
             places = np.where(stored, p, places)
     return places
 

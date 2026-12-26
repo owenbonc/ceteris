@@ -782,6 +782,8 @@ def test_the_outcome_is_traced_however_far_back_or_on_its_relations_go(mroz):
             error = refused(estimated, frame, spec, columns={}, recorded=recorded, recipes=recipes)
             assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
             assert says in error.message
+            otherwise = f" If {name} weren't, nothing in the data can show it: leave {name} out, or estimate without"
+            assert (otherwise in error.message) == says.startswith("The data read")
 
 
 def schools() -> pd.DataFrame:

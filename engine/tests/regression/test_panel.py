@@ -856,6 +856,19 @@ def test_near_copies_with_one_average_in_every_unit_have_no_between_r_squared(pa
     assert r2["between"] == 0 < r2["within"]
 
 
+@pytest.mark.parametrize("part", [2.0**-38, 2.0**-47])
+def test_unit_averages_that_barely_differ_keep_their_between_r_squared(panel_answer, part):
+    """The averages of the regressor are the unit's own number times part, which the changes within units, adding up to
+    0 in each, hold exactly beside them."""
+    rng = np.random.default_rng(3)
+    units, own = np.repeat(np.arange(24), 4), rng.integers(-4, 5, 24)
+    moves = np.array([rng.permutation([-3.0, -1.0, 0.0, 4.0]) for _ in range(24)]).ravel()
+    y = moves + own[units] + rng.integers(-4, 5, 96)
+    design = Design("barely", y, (moves + part * own[units])[:, None], units, np.eye(2)[1:], np.zeros(1), 1.0)
+    r2 = np.corrcoef(own, np.bincount(units, y))[0, 1] ** 2
+    assert panel_answer(design, "re")["panel"]["r2"]["between"] == pytest.approx(r2, rel=1e-9)
+
+
 def test_units_far_apart_keep_their_within_r_squared(panel_answer):
     """With one regressor it is that of the changes within units, whose averages the numbers here hold exactly."""
     rng = np.random.default_rng(8)
@@ -865,7 +878,7 @@ def test_units_far_apart_keep_their_within_r_squared(panel_answer):
     r2 = np.corrcoef(moves, y - (np.bincount(units, y) / 4)[units])[0, 1] ** 2
     x = 2.0**41 * rng.permutation(30)[units] + moves
     found = panel_answer(Design("far apart", y, x[:, None], units, np.eye(2)[1:], np.zeros(1), 1.0), "re")
-    assert found["panel"]["r2"]["within"] == pytest.approx(r2, rel=1e-2)
+    assert found["panel"]["r2"]["within"] == pytest.approx(r2, rel=1e-9)
 
 
 def test_random_effects_between_regression_leaves_out_unit_averages_that_are_rounding():
