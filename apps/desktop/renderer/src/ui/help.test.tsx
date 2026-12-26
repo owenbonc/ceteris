@@ -82,6 +82,22 @@ describe('Help', () => {
     expect(text('estimator')).toMatch(/before the lock as a statistic, its degrees of freedom and its p value/);
   });
 
+  test('P2-27: the Hausman and endogeneity entries say what each test gives away before the lock (rule 5)', () => {
+    const text = (id: string) => Object.values(WHY.find((entry) => entry.id === id) ?? {}).join(' ');
+    expect(text('estimator')).toMatch(/With the standard errors on screen it can give the size of the gap between the two, exactly when it compares one coefficient/);
+    expect(text('endogeneity')).toMatch(/With the standard errors on screen it can give the exact size of the gap between the two/);
+    for (const id of ['estimator', 'endogeneity']) {
+      expect(text(id)).toMatch(/neither estimate and no sign/);
+      expect(text(id)).toMatch(/If you have looked at one, that narrows down the other/);
+    }
+    expect(text('endogeneity')).not.toMatch(/not by how much|give the result away/);
+  });
+
+  test('the standard errors entry offers fixed and random effects a cluster column above the unit (P2-6)', () => {
+    const se = WHY.find((entry) => entry.id === 'se');
+    expect(se?.rule).toMatch(/fixed and random effects offer those, classical ones, and SEs clustered by a column that never changes within the unit/);
+  });
+
   test('the keyboard list names Search’s key, moving a sidebar section and opening a menu from the keyboard', () => {
     render(<HowTo />);
     const rows = [...document.querySelectorAll('.key-row')].map((row) => [[...row.querySelectorAll('kbd')].map((k) => k.textContent).join('+'), row.querySelector('dd')?.textContent]);

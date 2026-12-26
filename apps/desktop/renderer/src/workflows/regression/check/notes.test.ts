@@ -1,6 +1,6 @@
 // The testable cards' Concise leads: words only, from the verdicts at 5 percent and the SEs the model uses.
 import { describe, expect, test } from 'vitest';
-import { testLead } from './notes';
+import { ivNotes, panelNotes, testLead, type Note } from './notes';
 
 describe('testLead', () => {
   test('says nothing while no test the card follows has a verdict', () => {
@@ -38,4 +38,11 @@ describe('testLead', () => {
     });
     expect(testLead('mlr1', { reset: false }, 'robust', 517, 'p = 0.412, n = 517')).toEqual({ verdict: 'RESET finds no missing nonlinearity (p = 0.412, n = 517).', then: '' });
   });
+});
+
+test('rule 5: the Hausman and endogeneity cards’ notes say the standard errors can give the size of the gap before the lock', () => {
+  const said = (notes: Note[]) => notes.find(([lead]) => lead === 'Before the lock')?.[1];
+  const names = { focus: 'educ', outcome: 'lwage' };
+  expect(said(panelNotes('hausman', 'fe4-omitted', { ...names, unit: 'nr', kind: 'fe', clusterBy: 'nr' }))).toMatch(/With the standard errors on screen it can give the size of the gap/);
+  expect(said(ivNotes('endogeneity', { ...names, endogenous: 'educ' }))).toMatch(/With the standard errors on screen it can give the exact size of the gap/);
 });
