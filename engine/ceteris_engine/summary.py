@@ -56,10 +56,15 @@ def _of_whole_rows(columns: np.ndarray) -> np.ndarray:
         # The first mean's rounding is most of what a level far above a column's spread leaves in a product.
         centered -= centered.mean(axis=0)
         sizes = np.where(near.min(axis=0) < near.max(axis=0), np.linalg.norm(centered, axis=0), np.nan)
-        matrix = centered.T @ centered / np.outer(sizes, sizes)
-        rounding = 8 * EPS * np.linalg.norm(near, axis=0) / sizes
-        least = np.minimum(np.add.outer(rounding, rounding), 1e-5 / math.sqrt(len(near)))
-        matrix[np.abs(matrix) <= least] = 0
+        return of_centered(centered, sizes, np.linalg.norm(near, axis=0))
+
+
+def of_centered(centered: np.ndarray, sizes: np.ndarray, before: np.ndarray) -> np.ndarray:
+    """correlations of columns whose means are out already, from their norms now and before anything was taken out."""
+    matrix = centered.T @ centered / np.outer(sizes, sizes)
+    rounding = 8 * EPS * before / sizes
+    least = np.minimum(np.add.outer(rounding, rounding), 1e-5 / math.sqrt(len(centered)))
+    matrix[np.abs(matrix) <= least] = 0
     return np.clip(matrix, -1, 1)
 
 

@@ -24,6 +24,7 @@ from ..contracts import (
     TestResult,
 )
 from ..panel_data import by_date, changes_within
+from ..summary import of_centered
 from .diagnose import closest_pairs, diagnostic_reading, inflation, residual_plots, vif_table
 from .estimate import (
     Fit,
@@ -572,14 +573,17 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
     f = _fitted(frame, spec)
-    exog = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
+    x, powers = scaled(f.model.x)
+    exog = pd.DataFrame(x, columns=f.sample.exog.columns)
+    # The columns as they were, in the units of what the transform left of them.
+    before = _slopes(np.ldexp(f.sample.exog, -(f.model.powers + powers)))
     if "const" not in exog:
         exog.insert(0, "const", 1.0)
     # The transformed constant varies with the rows per unit; net of it a VIF means what it does under OLS.
     net = _slopes(exog - np.outer(exog["const"], mean(exog.to_numpy(), exog["const"].to_numpy())))
-    correlated = net / np.linalg.norm(net, axis=0)
+    correlation = of_centered(net.to_numpy(), np.linalg.norm(net, axis=0), np.linalg.norm(before, axis=0))
     return {
         **residual_plots(f.sample.exog.index, np.ldexp(f.model.fitted, f.model.unit), f.model),
         "vif": vif_table(list(net.columns), inflation(exog.to_numpy())),
-        "pairs": closest_pairs(list(net.columns), (correlated.T @ correlated).to_numpy()),
+        "pairs": closest_pairs(list(net.columns), correlation),
     }

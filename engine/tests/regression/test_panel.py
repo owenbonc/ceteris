@@ -1487,3 +1487,25 @@ def test_diagnose_describes_the_transformed_model(few, kind):
     z = (residuals - residuals.mean()) / residuals.std(ddof=0)
     close(result["skewness"], (z**3).mean())
     close(result["kurtosis"], (z**4).mean())
+
+
+@pytest.mark.parametrize(("kind", "beside"), [("fe", "moves"), ("re", "moves"), ("re", "level")])
+def test_a_pair_whose_correlation_only_rounding_makes_has_none(kind, beside):
+    """A balanced panel's years beside changes symmetrical in them, and beside what never changes within a unit."""
+    rng = np.random.default_rng(3)
+    unit, year = np.repeat(np.arange(545), 8), np.tile(np.arange(1980.0, 1988), 545)
+    level = np.repeat(rng.normal(12, 2, 545), 8)
+    moves = np.tile([0.1, 0.2, 0.3, 0.2, 0.2, 0.3, 0.2, 0.1], 545) + np.round(1000 * level)
+    frame = pd.DataFrame({"nr": unit, "year": year, "level": level, "moves": moves, "lwage": rng.normal(size=4360)})
+    pairs = panel.diagnose(frame, panel_spec(kind, ["year", beside]))["pairs"]
+    assert pairs == [{"terms": ["year", beside], "correlation": 0}]
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_small_correlation_the_data_hold_within_units_is_kept(kind):
+    unit, year = np.repeat(np.arange(50), 4), np.tile([1.0, 2, 3, 4], 50)
+    moves = np.tile([1.0, -1, -1, 1], 50)
+    moves[3] += 1e-7
+    frame = pd.DataFrame({"nr": unit, "year": year, "moves": moves, "lwage": np.random.default_rng(3).normal(size=200)})
+    [pair] = panel.diagnose(frame, panel_spec(kind, ["year", "moves"]))["pairs"]
+    assert 1e-10 < pair["correlation"] < 1e-8

@@ -21,6 +21,7 @@ from ..contracts import (
     TestRequest,
     TestResult,
 )
+from ..summary import correlations
 from .diagnose import closest_pairs, inflation, residual_plots, vif_table
 from .estimate import (
     LAST_DIGITS,
@@ -304,5 +305,5 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     return {
         **residual_plots(f.sample.exog.index, f.sample.endog - residuals, f.model),
         "vif": vif_table(list(slopes.columns), inflation(f.model.x)),
-        "pairs": closest_pairs(list(slopes.columns), slopes.corr().to_numpy()),
+        "pairs": closest_pairs(list(slopes.columns), correlations(slopes.to_numpy())),
     }
