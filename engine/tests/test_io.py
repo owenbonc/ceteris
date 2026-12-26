@@ -1081,6 +1081,14 @@ def test_the_step_between_a_columns_values_is_found_in_any_units_and_at_any_leve
             assert io._step(draws * unit) == 0
 
 
+@pytest.mark.parametrize("unit", [0.01, 1.0837])
+def test_a_million_steps_a_billion_from_zero_are_found_and_numbers_without_steps_have_none(unit):
+    for seed in range(10):
+        draws = np.random.default_rng([20, seed])
+        assert io._step((draws.uniform(0, 1e6, 200).round() + 1e9) * unit) == pytest.approx(unit, rel=1e-6)
+        assert io._step(draws.normal(size=1000) + 1e9) == 0
+
+
 def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
     """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
     x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)
