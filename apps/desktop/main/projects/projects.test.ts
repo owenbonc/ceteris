@@ -626,6 +626,22 @@ describe('asks.jsonl (P3.9)', () => {
     await writeFile(changed, zipSync({ ...(await unzipped(file)), 'asks.jsonl': new TextEncoder().encode(bad) }));
     await expect(invoke('project:open', { path: changed, groupId: null, versions })).rejects.toThrow(EARLIER);
   });
+
+  it('refuses an ask whose two lines are each in order but together aren’t an ask: an answer to another job', async () => {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    const [sent] = askLines();
+    const answer = { job: 'findings' as const, codes: [], duplicates: null };
+    const bad = `${JSON.stringify(sent)}\n${JSON.stringify({ type: 'ended', id: sent.id, ended: { at: at(5), how: 'answered', answer, tokens: { in: 1, out: 1 } } })}\n`;
+    await writeFile(asksFile(), bad);
+    await expect(projects.asks.read('p1')).rejects.toThrow(EARLIER);
+    const changed = path.join(dir, 'changed.ctrs');
+    await writeFile(changed, zipSync({ ...(await unzipped(file)), 'asks.jsonl': new TextEncoder().encode(bad) }));
+    main = handlers();
+    expect(await invoke('project:recoverable')).toMatchObject([{ projectId: 'p1', refused: EARLIER }]);
+    await expect(invoke('project:open', { path: changed, groupId: null, versions })).rejects.toThrow(EARLIER);
+  });
 });
 
 describe('the replication package', () => {

@@ -55,6 +55,11 @@ export function parseJson<T>(schema: z.ZodType<T>, text: string, what: string): 
   } catch {
     throw new Error(`${what} isn’t readable JSON.`);
   }
+  return parseValue(schema, value, what);
+}
+
+/** parseJson's refusal for a value already read, as one put together from two lines is. */
+export function parseValue<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
   const parsed = schema.safeParse(value);
   if (!parsed.success) {
     console.error(`${what} doesn’t match what Ceteris writes:`, parsed.error.issues.map(({ code, path }) => ({ code, path: path.map(String) })));
