@@ -447,13 +447,16 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
 function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
   const saved = column.description ?? '';
   return (
-    <input
+    <textarea
       className="ds-desc"
+      rows={1}
       aria-label={`Description of ${column.name}`}
       placeholder="Add a description"
       defaultValue={saved}
       onBlur={(event) => {
-        const text = event.currentTarget.value;
+        // Pasted lines are one paragraph.
+        const text = event.currentTarget.value.replace(/\s*\n\s*/g, ' ');
+        event.currentTarget.value = text;
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {

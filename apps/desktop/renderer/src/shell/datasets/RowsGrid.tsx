@@ -12,6 +12,8 @@ import { TryAgain } from './TryAgain';
 const ROW = 35;
 /** A column's least width: the widest ending a cut heading keeps, twelve capitals, and the cell's padding. */
 const COLUMN = 124;
+/** Room for a digit, and a cell's padding on both sides. */
+const [DIGIT, PADDING] = [9, 20];
 const PAGE = 200;
 const OVERSCAN = 10;
 
@@ -22,17 +24,23 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const box = useRef<HTMLDivElement>(null);
   const [view, setView] = useState({ top: 0, height: 600 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
+  // Each column's longest whole number so far, in characters.
+  const [longest, setLongest] = useState<number[]>([]);
   const [error, setError] = useState<Failure | null>(null);
   const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
-  // Wide enough for the last row's number: a finding's few rows can come from far down the file.
-  const rowWidth = 32 + formatCount(Math.max(total, (positions?.at(-1) ?? 0) + 1)).length * 8;
+  // Some of a file's rows still show their numbers in the whole file, past the count of them.
+  const lastRow = [...pages.values()].reduce((most, page) => Math.max(most, (page.positions.at(-1) ?? 0) + 1), Math.max(total, (positions?.at(-1) ?? 0) + 1));
+  const rowWidth = 32 + formatCount(lastRow).length * DIGIT;
+  const widths = columns.map((_, c) => Math.max(COLUMN, PADDING + (longest[c] ?? 0) * DIGIT));
+  const least = widths.reduce((sum, width) => sum + width, rowWidth);
 
   // A new frame starts from its first page; pages of the old one are dropped.
   useEffect(() => {
     asked.current = new Set();
     setPages(new Map());
+    setLongest([]);
     setError(null);
   }, [frameId]);
 
@@ -68,6 +76,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
           if (shownFrame.current !== asking) return;
           setError(null);
           setPages((held) => new Map(held).set(page, { positions, values }));
+          setLongest((held) => columns.map((_, c) => values.reduce((most, row) => Math.max(most, wholeLength(row[c] ?? null)), held[c] ?? 0)));
         },
         (failure: unknown) => {
           if (shownFrame.current !== asking) return;
@@ -104,11 +113,12 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
       {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
-      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * COLUMN }}>
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: least }}>
         <colgroup>
           <col style={{ width: rowWidth }} />
-          {columns.map((name) => (
-            <col key={name} />
+          {columns.map((name, c) => (
+            // The columns with no width of their own share what the others leave.
+            <col key={name} style={{ width: (widths[c] ?? 0) > COLUMN ? widths[c] : undefined }} />
           ))}
         </colgroup>
         <thead>
@@ -142,6 +152,9 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     </div>
   );
 }
+
+/** A whole number's length as the grid writes it, one held as text for its digits included; 0 for any other value. */
+const wholeLength = (value: Cell | null) => (/^-?\d+$/.test(String(value)) ? String(value).length : 0);
 
 const digits = (value: number) => String(value).replace(/e.*$|[-.]/g, '').replace(/^0+/, '').length;
 
