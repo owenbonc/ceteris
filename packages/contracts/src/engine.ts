@@ -13,6 +13,7 @@ import {
   helperRequest,
   modelSpec,
   panel,
+  presentCell,
   sampleName,
   seType,
   sha256,
@@ -93,6 +94,23 @@ export const agentSummary = z.discriminatedUnion('level', [
   }),
 ]);
 export type AgentSummary = z.infer<typeof agentSummary>;
+
+/**
+ * What Read values may show and send (P3.8): each column's different values, the most common first, with no count under
+ * 10 (rule 1), or a column with too many of them, which sends none.
+ */
+export const columnValues = z.strictObject({
+  columns: z.array(
+    z.union([
+      z.strictObject({
+        column: name,
+        values: z.array(z.strictObject({ value: presentCell, count: z.union([z.int().min(10), z.literal('fewer than 10')]) })).max(500),
+      }),
+      z.strictObject({ column: name, leftOut: z.literal('more than 500 different values') }),
+    ]),
+  ),
+});
+export type ColumnValues = z.infer<typeof columnValues>;
 
 // Rows per unit: the fewest, the average and the most.
 const rowsPerUnit = z.tuple([count, z.number().nonnegative(), count]);
@@ -389,6 +407,8 @@ export const requests = {
     }),
     result: agentSummary,
   },
+  // columns: by their loaded-file names.
+  columnValues: { payload: z.strictObject({ key: frameKey, columns: z.array(name).min(1) }), result: columnValues },
   // positions: only these rows of the frame, in this order, such as a health finding's.
   rows: {
     payload: z.strictObject({ key: frameKey, offset: count, limit: z.int().min(1).max(1000), positions: z.array(count).max(1000).optional() }),
