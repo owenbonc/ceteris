@@ -56,6 +56,7 @@ STATA_17 = {
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
 PROGRAMS += ["clustered", "basis", "grouped", "effect", "effect_clustered"]
+PROGRAMS += ["percent", "detectable", "extra", "sized", "above"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -63,6 +64,11 @@ FUNCTIONS = {
     "real",
     "ln",
     "abs",
+    "max",
+    "exp",
+    "expm1",
+    "invttail",
+    "ustrtrim",
     "floor",
     "ttail",
     "t",
@@ -137,14 +143,14 @@ def only_stata_17(script: str) -> None:
                 r"\b([a-z_][a-z_0-9]*)\(",
                 re.sub(
                     r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant|small|cluster"
-                    r"|endogenous|obs|stub).*",
+                    r"|endogenous|obs|stub|unheld).*",
                     "",
                     code,
                 ),
             )
         )
         allowed = {
-            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub"},
+            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub", "unheld"},
             "egen": EGEN | {"missing"},
         }.get(words.split()[0], FUNCTIONS)
         assert called <= allowed | {"iid", "generate"}, line
@@ -168,8 +174,8 @@ def check(f: Fixture) -> tuple[str, Stata]:
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result = expected["result"]
         panel = run["spec"]["estimator"]["kind"]
-        same_effects(printed, run, expected)
-        printed = [e for e in printed if "effect" not in e]
+        same_effects(printed, run, expected["result"], expected.get("effects", [f.coefficient(run["id"])]))
+        printed = [e for e in printed if not {"effect", "exact", "detectable"} & e.keys()]
         if panel == "2sls":
             same_2sls(printed, run, expected)
             continue
@@ -220,15 +226,42 @@ def check(f: Fixture) -> tuple[str, Stata]:
 NO_TEST = "Ceteris gives no test here"
 
 
-def same_effects(printed: list[dict], run: dict, expected: dict) -> None:
-    """The effects the reading gives, under the model's SEs and then under HC3 where that has a table of its own."""
-    effects, beside = expected.get("effects", []), run["spec"]["se"] != "HC3"
+def same_effects(printed: list[dict], run: dict, result: dict, effects: list[dict]) -> None:
+    """The effects the reading gives, under the model's SEs and then under HC3 where that has a table of its own, each
+    with its exact percentage change where it has one, and the smallest detectable effect last and once."""
+    beside = run["spec"]["se"] != "HC3"
     wanted = [*effects, *(e | e["hc3"] for e in effects if beside and "hc3" in e)]
-    found = [e["effect"] for e in printed if "effect" in e]
-    assert len(found) == len(wanted)
-    for own, effect in zip(found, wanted, strict=True):
-        numbers = [effect[key] for key in ("estimate", "se", "t", "p") if key in effect]
-        assert own == pytest.approx(numbers, rel=1e-6, abs=1e-12)
+    places = [i for i, e in enumerate(printed) if "effect" in e]
+    assert len(places) == len(wanted)
+    for place, effect in zip(places, wanted, strict=True):
+        found = printed[place]["effect"]
+        # Stata's SE may be only rounding where the engine gives none, but not where one cluster alone identifies it.
+        close(found if "se" in effect or one_alone(effect) else found[:1], effect, ("estimate", "se", "t", "p"))
+        after = printed[place + 1 + one_alone(effect)] if printed[place + 1 + one_alone(effect) :] else {}
+        assert ("exact" in after) == ("exact" in effect)
+        assert ("no exact percentage" in after.get("says", "")) == ("percentTooLarge" in effect)
+        if "exact" in effect:
+            under = effect["exact"].get("hc3", {}) if effect not in effects else {}
+            close(after["exact"], effect["exact"] | under, ("estimate", "se"))
+    found = [e for e in printed if "detectable" in e]
+    none = [e for e in printed if "no smallest detectable" in e.get("says", "")]
+    detectable = result["mde"]
+    if "unavailable" in detectable:
+        assert len(found) + len(none) == 1 and (none or "alone identify" not in detectable["unavailable"])
+        return
+    assert (len(found), len(none)) == (1, 0)
+    for entry in found:
+        assert entry["detectable"] == pytest.approx([detectable["value"]], rel=1e-6, abs=0)
+        measure = "percent" if detectable["unit"] == "percent" else "in the effect's own units"
+        assert entry["measure"].startswith("in log points" if "percentTooLarge" in detectable else measure)
+        # Under the SE the conclusion follows, whose table is the last.
+        assert printed.index(entry) > max(i for i in places)
+
+
+def close(found: list[float], want: dict, keys: tuple[str, ...]) -> None:
+    """The numbers under one heading are the engine's, however small, or the estimate alone without an SE."""
+    numbers = [want[key] for key in keys if key in want]
+    assert found == pytest.approx([*numbers, *want.get("ci", [])] if "se" in want else numbers, rel=1e-6, abs=0)
 
 
 def one_alone(coef: dict) -> bool:
@@ -519,6 +552,7 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         'generate double west = (region == "west") if !missing(region)',
         "ceteris_known lwage years union union_years age age2 age3",
         "ceteris_doubles years union age",
+        "ceteris_sized lwage years union union_years age age2 age3",
         "regress lwage years union union_years age age2 age3, vce(robust)",
         "ceteris_complete",
     ]
@@ -589,7 +623,7 @@ def test_rows_left_out_are_the_apps_rows_counted_from_one(everything):
     start = lines.index("generate byte ceteris_kept = 1")
     assert lines[start + 1] == "replace ceteris_kept = 0 if inlist(ceteris_row, 4, 11, 51)"
     assert lines[start + 2] == f"ceteris_known lwage {' '.join(MODEL)}"
-    assert lines[start + 4] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
+    assert lines[start + 5] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
     assert lines[-1] == "drop ceteris_kept"
     assert set(stata.used[3].ceteris_row) - set(stata.used[8].ceteris_row) == {4, 11, 51} & set(
         stata.used[3].ceteris_row
@@ -1218,14 +1252,12 @@ def test_runs_that_take_turns_each_use_their_own_dataset_steps_terms_and_estiman
 
 
 def test_a_rename_in_one_run_leaves_the_next_runs_columns_alone(tmp_path):
-    f = one_run(
-        tmp_path,
-        synthetic(),
-        {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": ["years"], "se": "HC1"},
-        clean=[block("rename", **{"from": "tenure", "to": "years"}), block("dropDuplicates")],
-    )
-    spec = {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": ["tenure"], "se": "HC1"}
-    f.run(f.project["threads"][0]["id"], "tenure", spec, clean=[block("dropDuplicates")])
+    f = Fixture(tmp_path)
+    data = f.dataset("x.csv", "csv", synthetic().to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "tenure"}, small_sample=False)
+    renamed = [block("rename", **{"from": "tenure", "to": "years"}), block("dropDuplicates")]
+    f.run(thread, "years", AGE | {"regressors": ["years"]}, clean=renamed)
+    f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=[block("dropDuplicates")])
     check(f)
 
 
@@ -1323,22 +1355,242 @@ def test_infinity_among_an_excel_file_s_text_numbers_keeps_them_text_as_in_the_a
     assert stata.frames["dataset_1"].data.x.tolist() == ["inf", "5", "7"] * 20
 
 
-def test_a_run_on_text_read_as_numbers_or_on_a_later_first_row_is_left_out_with_the_reason(tmp_path):
+STYLE = {"decimal": ".", "thousands": None, "currency": False, "percent": False}
+# How a column of text is written and what Read as number was told of it. Among the values are some that a rule taking
+# characters out wherever they stand would read as other numbers.
+WRITTEN = {
+    "dollars": (STYLE | {"thousands": ",", "currency": True}, lambda i: ["$", "-$", "$ -", "+$"][i % 4] + f"{i},234.5"),
+    "euros": (STYLE | {"decimal": ",", "thousands": ".", "currency": True}, lambda i: f" {i}.050,{i % 7} \u20ac"),
+    "francs": (STYLE | {"thousands": "'"}, lambda i: f"{i}{chr(39) if i % 2 else chr(0x2019)}100.25"),
+    "spaces": (STYLE | {"decimal": ",", "thousands": " "}, lambda i: f"{i}{[' ', chr(0xA0), chr(0x202F)][i % 3]}100,5"),
+    "shares": (STYLE | {"percent": True}, lambda i: f"{i}.5 %"),
+    "codes": (STYLE, lambda i: f"{i * 37 % 100:03}"),
+    "minus": (STYLE, lambda i: ["\u2212", "-", "+", ""][i % 4] + ["00.5", ".25", f"{i}.", "0"][i // 4 % 4]),
+    "decimals": (STYLE | {"decimal": ","}, lambda i: f"0{i},{i % 9}"),
+}
+
+
+@pytest.mark.parametrize("written", WRITTEN)
+@pytest.mark.parametrize("fmt", ["csv", "xlsx", "dta"])
+def test_text_read_as_numbers_is_the_numbers_the_app_reads(tmp_path, written, fmt):
+    style, text = WRITTEN[written]
+    frame = synthetic()[["wage", "age"]].head(60)
+    frame["paid"] = [text(i) if i % 11 else "" for i in range(60)]
+    f = Fixture(tmp_path)
+    if fmt == "dta":
+        data = stored(frame, version=118)
+    else:
+        rows = [["wage", "age", "paid"], *([w, a, p or None] for w, a, p in frame.itertuples(index=False))]
+        data = xlsx(rows) if fmt == "xlsx" else frame.to_csv(index=False).encode()
+    thread = f.thread(f.dataset(f"d.{fmt}", fmt, data), {"column": "paid"}, small_sample=False)
+    clean = [
+        block("readNumber", columns=["paid"], **style),
+        block("filter", column="paid", op="!=", value=0),
+    ]
+    f.run(thread, "paid", AGE | {"regressors": ["paid"]}, clean=clean)
+    _, stata = check(f)
+    frame["paid"] = frame.paid.replace("", None)
+    kept = apply_pipeline(read_file(data, fmt).frame, clean)[0]
+    assert stata.data.paid.tolist() == kept.paid.tolist()
+
+
+@pytest.mark.parametrize("value", ["1.5,0", "1.00,5", "$5", "5%", "5 000", "x"])
+def test_a_value_that_isnt_written_as_the_step_says_stops_the_do_file(tmp_path, value):
+    """The app read another file than this one, or read it otherwise."""
+    frame = synthetic()[["wage", "age"]].head(60)
+    frame["paid"] = [f"{i}.000,5" for i in range(60)]
+    style = STYLE | {"decimal": ",", "thousands": "."}
+    f = one_run(tmp_path, frame, AGE | {"regressors": ["paid"]}, clean=[block("readNumber", columns=["paid"], **style)])
+    check(f)
+    path = next(tmp_path.rglob("x.csv"))
+    path.write_text(path.read_text().replace(',"7.000,5"\n', f',"{value}"\n'))
+    stops(f, r"assertion is false: paid == .* \| ustrregexm")
+
+
+def test_a_column_a_step_reads_as_numbers_stays_as_it_is_when_it_holds_numbers(tmp_path):
     frame = synthetic()[["wage", "age"]]
-    frame["paid"] = [f"${i},5" for i in range(len(frame))]
-    style = {"columns": ["paid"], "decimal": ",", "thousands": None, "currency": True, "percent": False}
-    f = one_run(tmp_path, frame, AGE | {"regressors": ["age", "paid"]}, clean=[block("readNumber", **style)])
+    f = one_run(tmp_path, frame, AGE, clean=[block("readNumber", columns=["age"], **STYLE | {"decimal": ","})])
+    check(f)
+
+
+def test_an_excel_column_read_as_numbers_loads_as_text_whatever_type_it_was_given_since(tmp_path):
+    """An error cell among text is a value there, and none in a column of numbers."""
+    rows = [["wage", "age", "paid"], *([float(10 + i % 7), i % 5, f"{i}%"] for i in range(60))]
+    f = Fixture(tmp_path)
+    data = f.dataset("e.xlsx", "xlsx", xlsx(rows))
+    retype(f, paid="numeric")
+    clean = [block("readNumber", columns=["paid"], **STYLE | {"percent": True})]
+    f.run(f.thread(data, {"column": "paid"}, small_sample=False), "paid", AGE | {"regressors": ["paid"]}, clean=clean)
+    assert "ceteris_paid" not in check(f)[0]
+    path = next(tmp_path.rglob("e.xlsx"))
+    # special replaces a number's cell.
+    rows[3][2] = 1
+    path.write_bytes(special({"C4": ("e", "#N/A")}, xlsx(rows)))
+    stops(f, UNSURE)
+
+
+@pytest.mark.parametrize(("key", "value"), [("decimal", '"'), ("thousands", "`"), ("thousands", ".")])
+def test_a_way_of_writing_numbers_that_isnt_one_never_reaches_the_do_file(tmp_path, key, value):
+    frame = synthetic()[["wage", "age"]].assign(paid="$5")
+    clean = [block("readNumber", columns=["paid"], **STYLE | {"currency": True})]
+    f = one_run(tmp_path, frame, AGE, clean=clean)
+    clean[0]["params"][key] = value
+    with pytest.raises(EngineError, match="can't be written with"):
+        export_stata(f.project)
+
+
+def titled(separator: str = ",", above: str = "Table 1. Wages; by age, 2020") -> bytes:
+    """A title, a blank line, two rows of names, the second filling what the first leaves out, and the data."""
+    frame = synthetic()[["wage", "age", "tenure", "region"]]
+    rows = [["pay", "", "pay", "", ""], ["", "age", "", "", " in  town "]]
+    lines = [separator.join(row) for row in rows]
+    lines += [separator.join(map(str, row)) for row in frame.assign(town=1).itertuples(index=False)]
+    return (f'"{above}"\n\n' + "\n".join(lines) + "\n").encode()
+
+
+@pytest.mark.parametrize("separator", [",", ";", "\t"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+@pytest.mark.parametrize("blank_lines", [False, True])
+def test_a_csv_with_a_title_or_two_rows_of_names_loads_from_its_first_data_row(
+    tmp_path, separator, encoding, blank_lines
+):
+    f = Fixture(tmp_path)
+    data = f.dataset("t.csv", "csv", titled(separator, "Löhne").decode().encode(encoding), first_row=5)
+    names = [column["name"] for column in f.project["datasets"][0]["meta"]["columns"]]
+    assert names == ["pay", "age", "pay.1", "Unnamed: 3", " in  town "]
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE | {"outcome": "pay"})
+    script, _ = check(f)
+    stata = Stata(tmp_path)
+    stata.blank_lines = blank_lines
+    stata.run(script)
+    assert len(stata.runs) == 1 and stata.frames["dataset_1"].data.pay.tolist() == synthetic().wage.tolist()
+
+
+def test_a_csv_that_starts_with_blank_lines_loads(tmp_path):
+    f = csv_run(tmp_path, b"\n\n" + synthetic().to_csv(index=False).encode())
+    assert f.project["datasets"][0]["meta"]["reading"]["firstRow"] == 4
+    check(f)
+
+
+def test_a_title_with_more_cells_than_columns_loads(tmp_path):
+    f = Fixture(tmp_path)
+    csv_data = b"Table 1,2020,by age\n" + synthetic()[["wage", "age"]].to_csv(index=False).encode()
+    f.run(f.thread(f.dataset("t.csv", "csv", csv_data, 3), {"column": "age"}, small_sample=False), "age", AGE)
+    check(f)
+
+
+@pytest.mark.parametrize("blank_lines", [False, True])
+def test_a_titled_csv_whose_names_or_rows_arent_the_apps_stops(tmp_path, blank_lines):
+    f = Fixture(tmp_path)
+    data = f.dataset("t.csv", "csv", titled(), first_row=5)
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE | {"outcome": "pay"})
     script = export_stata(f.project)
-    assert "* This run isn't in the do-file: one of its steps reads text as numbers." in script
-    assert "\nregress" not in script
-    f = Fixture(tmp_path / "titled")
-    data = f.dataset(
-        "t.csv", "csv", b"Table 1,\n" + synthetic()[["wage", "age"]].to_csv(index=False).encode(), first_row=3
+    path = next(tmp_path.rglob("t.csv"))
+    whole = path.read_text()
+    changed = {
+        "a name": whole.replace(",age,", ",years,"),
+        "a column with no name": whole.replace("pay,,pay,,", "pay,,pay,more,"),
+        "one row fewer": whole.rstrip("\n").rpartition("\n")[0],
+        "one row more": whole + "1,2,3,west,1\n",
+        "a value past the names": whole.rstrip("\n") + ",7\n",
+    }
+    for what, text in changed.items():
+        path.write_text(text)
+        stata = Stata(tmp_path)
+        stata.blank_lines = blank_lines
+        with pytest.raises(StataError, match="assertion is false"):
+            stata.run(script)
+        assert not stata.runs.get(1), what
+
+
+def test_an_excel_file_loads_from_its_first_data_row(tmp_path):
+    rng = np.random.default_rng(6)
+    rows = [["Table 1", None, None], [None] * 3, ["pay", None, "x"], [None, "age", "in 2020"]]
+    rows += [[float(w), i % 7, "n/a" if i == 5 else i % 5] for i, w in enumerate(rng.normal(10, 2, 60))]
+    f = Fixture(tmp_path)
+    data = f.dataset("t.xlsx", "xlsx", xlsx(rows), first_row=5)
+    names = [column["name"] for column in f.project["datasets"][0]["meta"]["columns"]]
+    assert names == ["pay", "age", "in 2020"]
+    clean = [block("markMissing", columns=["in 2020"], values=["n/a"])]
+    spec = AGE | {"outcome": "pay", "regressors": ["age", "in 2020"]}
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec, clean=clean)
+    script, stata = check(f)
+    assert script.count("cellrange(A5)") == 2 and stata.runs[1][0]["n"] == 59
+
+
+@pytest.mark.parametrize("size", [1e-69, 1e-30, 1e30, 1e69])
+@pytest.mark.parametrize("kind", ["ols", "fe", "re"])
+def test_an_effect_of_any_size_stata_can_hold_is_printed_in_full(tmp_path, kind, size):
+    """Coefficients of 1e-138 to 1e138, of a small sample and beside a square."""
+    frame = small_panel(3)
+    frame["y"], frame["x"] = frame.y / 10 * size, frame.x / 10 / size
+    square = {"id": "p", "name": "x2", "kind": "power", "inputs": ["x"], "params": {"power": 2}}
+    spec = panel_spec(kind, ["x"], "classical", "y")
+    spec |= {"estimator": {"kind": "ols"}, "se": "HC1"} if kind == "ols" else {}
+    f = one_run(tmp_path, frame, spec, terms=[square], small=True)
+    check(f)
+    if 1e-40 < size < 1e40:
+        f.run(f.project["threads"][0]["id"], "x", spec | {"regressors": ["x", "x2"]}, terms=[square])
+        check(f)
+
+
+@pytest.mark.parametrize("column", ["y", "x"])
+@pytest.mark.parametrize("size", [1e-80, 1e80])
+def test_a_variable_whose_square_statas_variances_cant_hold_stops_the_do_file(tmp_path, column, size):
+    f = one_run(tmp_path, small_panel(3).assign(**{column: lambda d: d[column] * size}), AGE | MODEL_XY)
+    stops(f, UNSURE)
+
+
+MODEL_XY = {"outcome": "y", "regressors": ["x"]}
+
+
+def test_a_variable_that_is_0_or_missing_everywhere_isnt_too_small(tmp_path):
+    script = export_stata({"name": "", "threads": [], "runs": []})
+    stata = Stata(tmp_path).run(script)
+    stata.frame.data = pd.DataFrame({"zero": [0.0, 0.0], "none": [np.nan, np.nan]})
+    stata.run("ceteris_sized zero none")
+    assert not stata.runs
+
+
+@pytest.mark.parametrize("small", [False, True])
+def test_a_percentage_too_large_for_a_number_or_an_se_too_close_to_zero_is_left_in_log_points(tmp_path, small):
+    rng = np.random.default_rng(7)
+    frame = pd.DataFrame({"pay": np.exp(rng.normal(size=400)), "rate": rng.uniform(1e-6, 5e-6, 400)})
+    # A rate that moves log pay by hundreds of log points, up or down, or is only known to that.
+    frame["up"] = np.log(frame.pay) / 800 + rng.normal(size=400) / 1e4
+    frame["down"] = -frame.up
+    log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
+    f = Fixture(tmp_path)
+    data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
+    for name in ("rate", "up", "down"):
+        spec = {"outcome": "lpay", "regressors": [name], "estimator": {"kind": "ols"}, "se": "HC1"}
+        f.run(f.thread(data, {"column": name}, small_sample=small), name, spec, terms=[log])
+    _, stata = check(f)
+    assert f.expected["run-0"]["result"]["mde"]["percentTooLarge"]
+    assert "percentTooLarge" in f.expected["run-1"]["effects"][0]
+    for number in (1, 2):
+        assert any("no exact percentage change" in e.get("says", "") for e in stata.runs[number])
+
+
+def test_a_product_that_isnt_an_extra_gap_keeps_its_percentage(tmp_path):
+    """Its variables aren't both in the model, or one isn't 0/1 there."""
+    rng = np.random.default_rng(5)
+    frame = pd.DataFrame(
+        {"pay": np.exp(rng.normal(size=300)), "a": rng.integers(0, 2, 300), "b": rng.integers(0, 2, 300)}
     )
-    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
-    script = export_stata(f.project)
-    assert "* This run isn't in the do-file: its file's data don't start on row 2." in script
-    assert "\nregress" not in script and "import delimited" not in script
+    frame["c"] = rng.integers(0, 3, 300)
+    log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
+    made = [
+        {"id": name, "name": name, "kind": "interaction", "inputs": list(name), "params": {}} for name in ("ab", "ac")
+    ]
+    f = Fixture(tmp_path)
+    data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
+    for own in (["ab", "a", "b"], ["ab", "a"], ["ac", "a", "c"]):
+        spec = {"outcome": "lpay", "regressors": own, "estimator": {"kind": "ols"}, "se": "HC1"}
+        f.run(f.thread(data, {"term": own[0]}, small_sample=False), own[0], spec, terms=[log, *made])
+    _, stata = check(f)
+    assert ["gap" in f.expected[run]["result"] for run in f.expected] == [True, False, False]
+    assert [sum("exact" in e for e in stata.runs[number]) for number in (1, 2, 3)] == [0, 1, 1]
 
 
 def test_a_long_whole_number_beside_a_missing_one_is_text_as_in_the_app(tmp_path):
@@ -1738,15 +1990,17 @@ def test_a_runs_heading_names_its_cluster_its_note_and_the_rows_left_out(everyth
     model = f"lwage on {', '.join(MODEL)}"
     assert f"* Run 7: {model}, cluster SEs by firm (all terms)" in script
     assert "* Without some rows, by their number in the loaded file." in script
-    assert script.count('"one-sided p, expecting +: " (ttail(') == script.count('"one-sided p, expecting -: " (t(') > 0
+    assert script.count('expecting +: " %21.0g (ttail(') == script.count('expecting -: " %21.0g (t(') > 0
 
 
 def test_the_runs_come_in_the_order_they_were_made_with_their_estimand_and_look(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
     threads = [f.thread(data, {"column": name}, small_sample=False) for name in ("age", "tenure")]
-    for thread, name in zip([*threads, threads[0]], ("age", "tenure", "firm"), strict=True):
-        f.run(thread, name, {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": [name], "se": "HC1"})
+    models = [["age"], ["tenure"], ["age", "firm"]]
+    for thread, regressors in zip([*threads, threads[0]], models, strict=True):
+        spec = {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": regressors, "se": "HC1"}
+        f.run(thread, regressors[0], spec)
     f.project["runs"][1]["lookedAt"] = "2026-12-25T01:02:03Z"
     script = check(f)[0]
     headings = re.findall(r"^\* (?:Run|Estimand|Looked|Not looked).*", script, re.M)
@@ -1754,7 +2008,7 @@ def test_the_runs_come_in_the_order_they_were_made_with_their_estimand_and_look(
     assert headings == [
         *("* Run 1: wage on age, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
         *("* Run 2: wage on tenure, HC1 SEs", f"* Estimand 2: {question}", "* Looked at 2026-12-25T01:02:03Z."),
-        *("* Run 3: wage on firm, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
+        *("* Run 3: wage on age, firm, HC1 SEs", f"* Estimand 1: {question}", "* Not looked at."),
     ]
 
 
@@ -1869,7 +2123,9 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
     one = block("markMissing", columns=["age"], values=["inf"])
     kept = [one, block("filter", column="age", op=">", value=-50), block("dropDuplicates")]
     f.run(thread, "age", AGE, clean=kept)
-    f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=[block("filter", column="age", op=">=", value=30)])
+    old = [block("filter", column="age", op=">=", value=30)]
+    tenure = f.thread(f.project["datasets"][0]["meta"]["hash"], {"column": "tenure"}, small_sample=False)
+    f.run(tenure, "tenure", AGE | {"regressors": ["tenure"]}, clean=old)
     neither = [block("filter", column="age", op="!=", value=word) for word in ("inf", "-Infinity")]
     f.run(thread, "age", AGE, clean=neither)
     script, _ = check(f)
@@ -1884,7 +2140,7 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
     ):
         for sign in ("<", ">"):
             clean = [block("filter", column="age", op=sign, value=0)]
-            f.run(thread, "tenure", AGE | {"regressors": ["tenure"]}, clean=clean, terms=[recipe])
+            f.run(tenure, "tenure", AGE | {"regressors": ["tenure"]}, clean=clean, terms=[recipe])
             stops(f, UNSURE)
             f.project["runs"].pop()
 
@@ -2237,7 +2493,7 @@ def test_an_error_cell_in_an_excel_column_that_a_run_uses_as_numbers_is_missing_
         "term": {"spec": AGE | {"regressors": ["age", "x2"]}, "terms": [square]},
         "filter": {"spec": AGE, "clean": [block("filter", column="x", op=">", value=1)]},
         "renamed": {
-            "spec": AGE | {"regressors": ["z"]},
+            "spec": AGE | {"regressors": ["age", "z"]},
             "clean": [block("rename", **{"from": "x", "to": "z"}), block("filter", column="z", op=">", value=1)],
         },
     }
@@ -2283,10 +2539,11 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:13] == [
+    assert body(script, 3)[:16] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
         "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
+        "ceteris_sized lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
         "quietly xtset ceteris_unit",
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
@@ -2294,6 +2551,8 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
         "ceteris_shown",
+        "ceteris_effect_clustered union 1",
+        "ceteris_detectable",
         "estimates store ceteris_model",
         "ceteris_rests married 1 , union 1",
         "if ceteris_rest == 0 {",
@@ -2354,14 +2613,14 @@ def test_every_reading_under_every_estimator_is_in_the_do_file(tmp_path):
     }
     first = body(script, runs["xsq"])
     at = first.index("summarize x if e(sample)")
-    effect = "ceteris_effect x 1 xsq `ceteris_weight1'"
+    effect = "ceteris_effect x 1 xsq ceteris_weight1"
     assert first[at : at + 4] == [
         "summarize x if e(sample)",
         "scalar ceteris_average1 = r(mean)",
-        "local ceteris_weight1 = (2) * ceteris_average1",
+        "scalar ceteris_weight1 = (2) * ceteris_average1",
         effect,
     ]
-    assert first[-1] == effect and first.count(effect) == 2
+    assert first[-2:] == [effect, "ceteris_detectable"] and first.count(effect) == 2
     assert first.count("summarize x if e(sample)") == 1
 
     # An average may be of a column that no other line of the run uses.
@@ -2373,9 +2632,12 @@ def test_every_reading_under_every_estimator_is_in_the_do_file(tmp_path):
 
     assert said(runs["x_d"]) == ["At d = 0:", "effect", "At d = 1:", "effect"] * 2
     alone = said(runs["own"] + 2)
-    assert alone[-6:-3] == ["At own = 0:", "effect", "At own = 1:"]
-    assert NO_TEST in alone[-3] and alone[-1] == "effect"
-    assert said(runs["luv"]) == ["Ceteris gives no effect at these averages: it would divide by one that is 0."] * 2
+    refused = "Ceteris gives it no standard error: the rows of one cluster alone identify it."
+    assert alone == [*alone[:-6], "At own = 0:", "effect", "At own = 1:", "effect", refused, alone[-1]]
+    assert said(runs["luv"]) == [
+        *["Ceteris gives no effect at these averages: it would divide by one that is 0."] * 2,
+        "Ceteris gives no smallest detectable effect: the effect has no standard error.",
+    ]
 
 
 def small_panel(seed: int, units: int = 40, periods: int = 5) -> pd.DataFrame:
@@ -2557,7 +2819,8 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
     )
     frame["y"] = 2 * base + noise
     f = one_run(tmp_path, frame, panel_spec("fe", ["late"], "cluster", "y"))
-    f.run(f.project["threads"][0]["id"], "x", panel_spec("fe", ["x", "z"], "cluster", "y"))
+    other = f.thread(f.project["datasets"][0]["meta"]["hash"], {"column": "x"}, small_sample=False)
+    f.run(other, "x", panel_spec("fe", ["x", "z"], "cluster", "y"))
     assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
     _, stata = check(f)
     assert any("may give no standard error for late" in e.get("says", "") for e in stata.runs[1])

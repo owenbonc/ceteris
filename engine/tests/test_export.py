@@ -96,6 +96,7 @@ class Fixture:
             "recipes": {},
         }
         self.expected: dict[str, dict] = {}
+        self.focus: dict[str, str] = {}
 
     def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None) -> str:
         return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt, "firstRow": first_row}, data))
@@ -150,6 +151,7 @@ class Fixture:
         read = {"focus": focus, "recipes": recipes}
         if spec["estimator"]["kind"] == "2sls":
             read["recorded"] = [{"name": name, "inputs": recipe["inputs"]} for name, recipe in recipes.items()]
+        self.focus[run["id"]] = focus
         self.expected[run["id"]] = {
             "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
@@ -167,7 +169,17 @@ class Fixture:
             if request["kind"] == "interaction":
                 effects = [effect | {"at": {by: effect["at"]}} for effect in effects]
             self.expected[run["id"]]["effects"] = effects
+        elif unit == "percent" and "gap" not in self.expected[run["id"]]["result"]:
+            read = ask("helper", keyed | {"recipes": recipes, "helper": {"kind": "logs", "term": focus}})
+            # The helper's own effect is 100 times the coefficient, whose exact percentage it gives.
+            exact = {key: read[key] for key in ("exact", "percentTooLarge") if key in read}
+            self.expected[run["id"]]["effects"] = [self.coefficient(run["id"]) | exact]
         return run
+
+    def coefficient(self, run_id: str) -> dict:
+        """The variable of interest's row of a run's table, as an effect that is its coefficient as it stands."""
+        row = next(c for c in self.expected[run_id]["result"]["coefs"] if c["term"] == self.focus[run_id])
+        return {key: value for key, value in row.items() if key not in ("term", "classicalSe")} | {"at": {}}
 
     def recipes(self, dataset: str, clean) -> dict:
         """The loaded columns' recipes the app sends: by their names after the Rename blocks, inputs renamed too."""
@@ -1272,7 +1284,8 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
 def readings(folder: Path) -> Fixture:
     """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
     of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent
-    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two."""
+    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two; and
+    of a logged outcome, an extra gap (5.7) among them whose black fixed effects hold."""
     rng = np.random.default_rng(3)
     unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
     effect = rng.normal(size=40)[unit]
@@ -1286,6 +1299,7 @@ def readings(folder: Path) -> Fixture:
     frame["y"] = (
         x - 0.1 * x**2 + 0.4 * x * frame.d - 0.6 * x * frame.black + 0.3 * x * w + effect + rng.normal(size=200)
     )
+    frame["pay"] = np.exp(0.1 * frame.y)
     frame = frame.round(4)
     frame.loc[::17, "w"], frame.loc[5::23, "x"] = np.nan, np.nan
 
@@ -1296,10 +1310,12 @@ def readings(folder: Path) -> Fixture:
     terms += [term(f"x_{by}", "interaction", "x", by) for by in ("d", "black", "w", "own")]
     terms.append(term("lx_d", "interaction", "lx", "d"))
     terms += [term("uv", "interaction", "u", "v"), term("luv", "log", "uv", dropNonPositive=False)]
+    terms += [term("lpay", "log", "pay", dropNonPositive=False), term("both", "interaction", "d", "black")]
     f = Fixture(folder)
     data = f.dataset("readings.csv", "csv", frame.to_csv(index=False).encode())
-    x, lx, u = (
-        f.thread(data, focus, small_sample=True) for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"})
+    x, lx, u, both = (
+        f.thread(data, focus, small_sample=True)
+        for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"}, {"term": "both"})
     )
     models = [
         (x, ["x", "xsq", "d"]),
@@ -1320,17 +1336,27 @@ def readings(folder: Path) -> Fixture:
         "re": [{"se": "classical"}, region],
         "2sls": [{"se": "HC1"}, region],
     }
-    for thread, regressors in models:
-        for kind, errors in kinds.items():
+    logged = [
+        (x, ["x", "d"]),
+        (x, ["x", "xsq"]),
+        (x, ["x", "x_d", "d"]),
+        (x, ["x", "x_own", "own"]),
+        (lx, ["lx", "d"]),
+        (both, ["both", "d", "black"]),
+    ]
+    # Under one kind of SE each, for time.
+    some = {kind: errors[-1 if kind in ("fe", "2sls") else 0 :][:1] for kind, errors in kinds.items()}
+    asked = [("y", *model, kinds) for model in models] + [("lpay", *model, some) for model in logged]
+    for outcome, thread, regressors, under in asked:
+        for kind, errors in under.items():
             estimator = {"kind": kind} | ({"unit": "nr"} if kind in ("fe", "re") else {})
             if kind == "2sls":
                 # What is built from the endogenous regressor would need instruments of its own.
                 estimator |= {"endogenous": "q", "instruments": ["z1", "z2"]}
             own = [name for name in regressors if kind != "fe" or name != "black"] + ["q"] * (kind == "2sls")
             for se in errors:
-                f.run(
-                    thread, regressors[0], {"outcome": "y", "regressors": own, "estimator": estimator} | se, terms=terms
-                )
+                spec = {"outcome": outcome, "regressors": own, "estimator": estimator} | se
+                f.run(thread, regressors[0], spec, terms=terms)
     return f
 
 
@@ -1338,7 +1364,7 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     f = readings(tmp_path)
     check(f)
     # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
-    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
+    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"][:100]]
     by_model = [effects[i : i + 10] for i in range(0, 100, 10)]
     counts = [{len(found) for found in model} for model in by_model]
     assert counts == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
@@ -1347,6 +1373,11 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
     # A share, though the model leaves black out.
     assert f.expected["run-23"]["result"]["binary"] == ["black"]
+    # Four runs each of the models with a logged outcome.
+    logged = [f.expected[run["id"]] for run in f.project["runs"][100:]]
+    exact = [["exact" in effect for effect in run.get("effects", [])] for run in logged]
+    assert exact == [*[[True]] * 8, *[[True, True]] * 8, *[[]] * 8]
+    assert ["gap" in run["result"] for run in logged] == [False] * 20 + [True] * 4
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
