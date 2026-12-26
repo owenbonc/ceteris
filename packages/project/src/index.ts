@@ -643,7 +643,6 @@ export const sameEstimator = (a: ModelSpec, b: ModelSpec): boolean => {
   return sameValue(sorted(a), sorted(b));
 };
 /** What a model reads as a variable: its outcome, its terms and its instruments. */
-/** The variables a model is of: its outcome, regressors and instruments. */
 export const specVariables = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;

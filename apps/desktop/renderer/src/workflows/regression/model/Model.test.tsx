@@ -1350,6 +1350,24 @@ describe('Model', () => {
     expect(document.querySelector('.card-note-warn')).toBeNull();
   });
 
+  test('a refusal of a model changed before the user left Model is said over the step too (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    const step = show(threadId);
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await pickSe('Cluster by', 'wage');
+    await add('tenure');
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); });
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    heldRequest = null;
+    await settle();
+    expect(screen.getByTestId('said').textContent).toBe(`lwage on educ, exper (clustered by wage): ${FAILS.message}`);
+  });
+
   test('Retry of a model with another equation unlocks the locked estimand once it is estimated, and goes with a variable renamed since (4.3, 5.5)', async () => {
     const threadId = await ready();
     show(threadId);
@@ -2513,6 +2531,74 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(runs()?.at(-1)).toEqual(['ols', 'cluster', 'nr', 'union,exper']);
   });
 
+  test('an estimator that waits for Estimate outlasts a new SE type for the run on screen (P2.2)', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await add('exper');
+    await choose('Fixed effects');
+    await pickSe('Classical');
+    await onScreen('Run 2:');
+    expect(screen.getByText(/estimator: fixed effects/)).toBeTruthy();
+    await estimate();
+    await onScreen('Run 3:');
+    expect(runs()?.at(-1)).toEqual(['fe', 'cluster', 'nr', 'union,exper']);
+  });
+
+  test('an estimator picked just before starting from another run, and given no answer, stays with its own model (5.5)', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await choose('Fixed effects');
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await choose('Random effects');
+    await startsFrom(1);
+    await act(async () => { gate.reject(await lost()); });
+    heldRequest = null;
+    await settle();
+    await add('exper');
+    await estimate();
+    await onScreen('Run 3:');
+    expect(runs()?.at(-1)).toEqual(['ols', 'cluster', 'nr', 'union,exper']);
+  });
+
+  test('an estimator given no answer waits for Estimate, also once the user has left Model and come back (5.5)', async () => {
+    const threadId = await panel();
+    const step = show(threadId);
+    await choose('Pooled OLS');
+    await estimate();
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await choose('Fixed effects');
+    step.unmount();
+    show(threadId);
+    await act(async () => { gate.reject(await lost()); });
+    heldRequest = null;
+    await settle();
+    expect(screen.getByText(/estimator: fixed effects/)).toBeTruthy();
+  });
+
+  test('a fixed effects refusal takes focus from the control that asked, and from nothing else (P2.2)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    unheld = { neverChange: ['educ'], collinear: [] };
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const search = screen.getByRole('searchbox');
+    await user.click(search);
+    gate.resolve(undefined);
+    heldRequest = null;
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    expect(document.activeElement).toBe(search);
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
+  });
+
   test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
     const step = show(await panel());
     await choose('Fixed effects');
@@ -3072,6 +3158,37 @@ describe('instruments (P2.3)', () => {
     await estimateNow();
     await onScreen('Run 4:');
     expect(specs().at(-1)).toEqual({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC3' });
+  });
+
+  test('added and taken away while an SE type is estimated, they leave the next model that type (5.5)', async () => {
+    show(await ready());
+    await estimateNow();
+    await onScreen('Run 1:');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    await use('educ');
+    await instrument('tenure');
+    await stop();
+    gate.resolve(undefined);
+    heldRequest = null;
+    await onScreen('Run 2:');
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 3:');
+    expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' }, se: 'HC0' });
+  });
+
+  test('a 2SLS estimate with no answer has no Retry once an instrument is renamed (5.5)', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await estimateNow();
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
   test('on a panel, taken away while the model is estimated, they leave pooled OLS chosen (5.5, P2.3)', async () => {

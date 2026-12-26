@@ -81,10 +81,11 @@ type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
 type Kind = Exclude<Next['estimator'], object>;
 /**
  * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
- * screen; chosen: the estimator the user chose for it, null until they do (P2.2). Each change of either is a new object, so
- * an estimate that lands tells whether the user has moved on from what it was asked as.
+ * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
+ * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
+ * changed the estimator meanwhile.
  */
-type Grows = { from: string | null; chosen: Kind };
+type Grows = { from: string | null; chosen: Kind; before?: Grows };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
 const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
@@ -373,8 +374,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     actions.equationChanged(thread.id);
     if (held === 'none') setToRow(false);
     const to = nextWith(held);
-    // Another estimator than the one being estimated: what lands leaves this one as it is.
-    if (busy && kindOf(to.estimator) !== kindOf(estimator)) setGrows({ from: parent?.id ?? null, chosen: grows.chosen });
+    // Another estimator than the one being estimated: what lands leaves this one as it is, until the row is as it was.
+    if (busy && kindOf(to.estimator) !== kindOf(estimator)) setGrows(grows !== askedAs && grows.before ? grows.before : { from: parent?.id ?? null, chosen: grows.chosen, before: grows });
     changed(to);
   };
   const nextWith = (held: InstrumentDraft | 'none'): Next => {
@@ -536,8 +537,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setView(result.view);
       setWarnings(result.warnings);
       setRefused(null);
-      // The next model grows from this run, unless the user has moved on since.
-      setGrows((now) => (now === started ? FROM_SCREEN : now));
+      // The next model grows from this run, unless the user has moved on since or another estimator waits for Estimate.
+      if (kindOf(to.estimator) === kindOf(estimator)) setGrows((now) => (now === started ? FROM_SCREEN : now));
       if (latestRow.current === heldRow) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
@@ -552,7 +553,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       const why = stayed ? await refusedBy(error, to) : null;
       setExplaining(false);
       setRefused(why);
-      toRefusal.current = why !== null;
+      // Only from the control that asked: the user may be typing elsewhere by now.
+      toRefusal.current = why !== null && [document.body, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && kindOf(to.estimator) !== runNow?.estimator.kind) {
         const asChosen = { ...started, chosen: withoutInstruments(to.estimator) };

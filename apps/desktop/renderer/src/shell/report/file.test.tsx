@@ -45,6 +45,17 @@ test('a table with more than three columns of numbers is stacked at Full precisi
   expect(labels('.display .short')).toEqual(['F', 'df', 'p']);
 });
 
+test('words across several columns of numbers stand under none of their headings (P2.2)', () => {
+  const absorbed = (
+    <Table className="wide">
+      <thead><tr><Th scope="col">Term</Th><Th scope="col" num>Estimate</Th><Th scope="col" num>p</Th><Th scope="col" colSpan={2} num>[95% conf. interval]</Th></tr></thead>
+      <tbody><tr><th scope="row">unit effects (nr)</th><Td num colSpan={4}>545 absorbed, no constant</Td></tr></tbody>
+    </Table>
+  );
+  document.body.innerHTML = reportFile('Report', '1.0.0', () => absorbed);
+  expect(document.querySelector<HTMLElement>('.full .stacked tbody td')?.dataset.label).toBe('');
+});
+
 test.each([
   ['1,234,567.000', '', true],
   ['−123,456.000', '', false],

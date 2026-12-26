@@ -26,8 +26,9 @@ export function headed(table: HTMLTableElement): void {
     for (const cell of row.cells) {
       const under = headings[at];
       at += cell.colSpan;
+      const across = cell.colSpan > 1 && headings[at - 1]?.whole !== under?.whole;
       cell.setAttribute('role', cell.tagName === 'TH' ? 'rowheader' : 'cell');
-      if (cell.tagName === 'TD') cell.dataset.label = (cell.colSpan === 1 ? under?.heading : under?.whole) ?? '';
+      if (cell.tagName === 'TD') cell.dataset.label = across ? '' : ((cell.colSpan === 1 ? under?.heading : under?.whole) ?? '');
     }
   }
 }

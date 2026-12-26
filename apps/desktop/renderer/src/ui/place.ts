@@ -1,7 +1,7 @@
 // Coming back keeps your place (SPEC section 10): each screen's scroll position, unsubmitted text and folded panels, held
 // in memory while the project is open and never written to the project file. Choices about the work live in the project
 // and the store, not here; menus, dropdowns and popovers keep their state in components, so they come back closed.
-import { createContext, useCallback, useContext, useRef, useState, type RefCallback } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type RefCallback } from 'react';
 import { onProjectClosed } from '../state';
 
 type Place = { scroll: number; drafts: Map<string, unknown> };
@@ -68,6 +68,9 @@ export function useScrollPlace(key: string): RefCallback<HTMLElement> {
   );
 }
 
+/** The screens showing each value a place holds: an answer to a screen since left reaches the one that took its place. */
+const showing = new Map<string, Set<(value: unknown) => void>>();
+
 /** What a screen holds, as when a link into it would overwrite it. */
 export const draftLeft = (key: string, name: string): unknown => places.get(key)?.drafts.get(name);
 
@@ -84,19 +87,35 @@ export function leaveDraft(key: string, name: string, value: unknown): void {
 export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T | ((now: T) => T)) => void, () => void] {
   const [value, setValue] = useState<T>(() => (places.get(key)?.drafts.get(name) as T | undefined) ?? initial);
   const empty = useRef(initial);
+  const held = `${key} ${name}`;
+  const tell = useCallback(
+    (next: T) => {
+      setValue(() => next);
+      for (const show of showing.get(held) ?? []) if (show !== setValue) show(() => next);
+    },
+    [held],
+  );
+  useEffect(() => {
+    const all = showing.get(held) ?? new Set();
+    showing.set(held, all.add(setValue as (value: unknown) => void));
+    return () => {
+      all.delete(setValue as (value: unknown) => void);
+      if (all.size === 0) showing.delete(held);
+    };
+  }, [held]);
   const set = useCallback(
     (change: T | ((now: T) => T)) => {
       const { drafts } = place(key);
       const now = drafts.has(name) ? (drafts.get(name) as T) : empty.current;
       const next = change instanceof Function ? change(now) : change;
       drafts.set(name, next);
-      setValue(() => next);
+      tell(next);
     },
-    [key, name],
+    [key, name, tell],
   );
   const clear = useCallback(() => {
     places.get(key)?.drafts.delete(name);
-    setValue(empty.current);
-  }, [key, name]);
+    tell(empty.current);
+  }, [key, name, tell]);
   return [value, set, clear];
 }

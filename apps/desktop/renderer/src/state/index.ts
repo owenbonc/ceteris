@@ -247,8 +247,7 @@ async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>)
     }
     if (opened !== sessions) throw closedFirst();
     const now = own();
-    if (now?.changed && isRefusal(error)) put(undefined);
-    else if (now) put({ ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
+    if (now) put(now.changed && isRefusal(error) ? undefined : { ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
   }
 }
