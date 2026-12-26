@@ -524,15 +524,15 @@ class Stata:
         self.frame.data = getattr(self, f"read_{kind}")(path, options)
 
     def read_delimited(self, path: Path, options: str) -> pd.DataFrame:
-        first, separator, encoding = re.fullmatch(
-            r'(rowrange\(1:1\) )?delimiters\("(.*)"\) varnames\(nonames\) stringcols\(_all\) bindquotes\(strict\) '
+        separator, encoding = re.fullmatch(
+            r'delimiters\("(.*)"\) varnames\(nonames\) stringcols\(_all\) bindquotes\(strict\) '
             r'maxquotedrows\(unlimited\) encoding\("(.*)"\) clear',
             options,
         ).groups()
         text = StringIO(path.read_bytes().decode(encoding), newline="")
         rows = [row for row in csv.reader(text, delimiter=separator.replace("\\t", "\t")) if row or self.blank_lines]
         width = max(map(len, rows))
-        rows = [[*row, *[""] * (width - len(row))] for row in rows[: 1 if first else None]]
+        rows = [[*row, *[""] * (width - len(row))] for row in rows]
         return pd.DataFrame(rows, columns=[f"v{i + 1}" for i in range(width)], dtype=object)
 
     def read_excel(self, path: Path, options: str) -> pd.DataFrame:
@@ -1169,8 +1169,8 @@ class Expression:
             self.take("[")
             row = self.either()
             self.take("]")
-            # No row 0 is a missing value ([U] 13.7).
-            return self.variable(name)[int(row) - 1] if row else ""
+            # Row 0 or none is a missing value ([U] 13.7).
+            return self.variable(name)[int(row) - 1] if row > 0 else ""
         if self.peek() != "(":
             return self.variable(name)
         self.take("(")
@@ -1353,6 +1353,3 @@ class Expression:
 
     def fn_ustrfrom(self, x, encoding, mode):
         return self.each(lambda v: v.encode(errors="surrogateescape").decode(encoding), x)
-
-    def fn_ustrinvalidcnt(self, text):
-        return float(sum("\udc80" <= c <= "\udcff" for c in text))

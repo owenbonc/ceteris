@@ -1,7 +1,7 @@
 import { READING } from './reading.test-util';
 import { describe, expect, it } from 'vitest';
 import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, cleanBlock, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { channels, cleanBlock, columnMeta, dataset, datasetMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -334,6 +334,18 @@ describe('engine messages', () => {
     const meta = { name: 'WAGE1', format: 'sample', rows: 526, hash: hash('a'), reading: READING, columns: [] };
     expect(requests.loadSample.result.parse({ meta, bytes: 'AP+ACiw=' })).toEqual({ meta, bytes });
     expect(requests.loadSample.result.safeParse({ meta, bytes: 'not base64!' }).success).toBe(false);
+  });
+
+  it('says how a CSV file was split and decoded, and nothing of the kind for another format', () => {
+    const accepts = (format: string, csv: unknown) => datasetMeta.safeParse({ name: 'wage', format, rows: 1, hash: hash('a'), reading: { ...READING, csv }, columns: [] }).success;
+    for (const separator of [',', ';', '\t', '|']) expect(accepts('csv', { separator, encoding: 'utf-16' })).toBe(true);
+    expect(accepts('csv', { separator: ' ', encoding: 'utf-16' })).toBe(false);
+    expect(accepts('csv', { separator: ',', encoding: 'latin1' })).toBe(false);
+    for (const format of ['csv', 'sample']) expect(accepts(format, null)).toBe(false);
+    for (const format of ['xlsx', 'xls', 'dta']) {
+      expect(accepts(format, null)).toBe(true);
+      expect(accepts(format, READING.csv)).toBe(false);
+    }
   });
 
   // Example 8.1's educ row under HC1, from the Phase 0 spike (P0.4).

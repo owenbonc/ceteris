@@ -182,6 +182,21 @@ def test_each_value_is_read_under_its_own_column_whatever_separates_them(text, e
     assert frame.index.tolist() == [0, 1]
 
 
+@pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+def test_a_csv_s_separator_and_encoding_are_kept_with_its_reading(separator, encoding):
+    text = "name,Löhne\nJürgen,1\nAnn,2\n".replace(",", separator)
+    read = {"separator": separator, "encoding": "utf-8-sig" if encoding == "utf-8" else encoding}
+    assert io.read_file(text.encode(encoding), "csv").reading["csv"] == read
+
+
+def test_only_a_csv_has_a_separator_and_an_encoding():
+    frame = pd.DataFrame({"a": [1.0, 2.0]})
+    assert io.read_file(xlsx([["a"], [1]]), "xlsx").reading["csv"] is None
+    assert io.read_file(XLS.read_bytes(), "xls").reading["csv"] is None
+    assert io.read_file(dta(frame, {}), "dta").reading["csv"] is None
+
+
 def test_a_comma_file_keeps_its_commas_whatever_else_its_names_and_values_hold():
     text = '"wage (gross; hourly; EUR)",note\n3.5,a;b\n4,"c\nd;e"\n'
     frame = io.read_file(text.encode(), "csv").frame

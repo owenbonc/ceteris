@@ -56,8 +56,8 @@ _UNICODE_DTA = "<stata_dta><header><release>"
 _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"])
 # What pandas skips around a number.
 _BLANK = r"[ \t\n\x0B\f\r]"
-# A quoted value of a CSV file, between separators or line ends. The \uFEFF is a byte-order mark.
-_QUOTED = r"""(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator'\r\n])"""
+# Stata's names for the encodings the app reads a CSV file in.
+_ENCODINGS = {"utf-8-sig": "UTF-8", "utf-16": "UTF-16", "cp1252": "windows-1252"}
 # The infinities as the app sends them, and what stands for them in Stata.
 _INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
@@ -756,13 +756,41 @@ program ceteris_sized
     }
 end
 
-* Whether a column's nearest filled cell above the data, on the rows left, is the name given after it as an expression.
+* Stops where Stata read another table from a file than Ceteris did.
+program ceteris_counts
+    args rows columns
+    if _N != `rows' | c(k) != `columns' {
+        display as error "Ceteris read `rows' rows and `columns' columns from this file, and Stata " _N " and " c(k) "."
+        display as error "The do-file stops here."
+        exit 459
+    }
+end
+
+* Drops the columns that hold nothing from the one given on, the first past the last name. A separator at the end of
+* every row makes one.
+program ceteris_spare
+    args first
+    local width = c(k)
+    forvalues extra = `first'/`width' {
+        quietly count if v`extra' != ""
+        if r(N) == 0 {
+            drop v`extra'
+        }
+    }
+end
+
+* Stops unless a column's nearest filled cell on these rows, those above the data, is the name given after it as an
+* expression.
 program ceteris_above
     gettoken column name : 0
     replace `column' = ustrtrim(subinstr(`column', char(34), "", .))
     generate long ceteris_place = cond(`column' == "", 0, _n)
     quietly summarize ceteris_place
-    scalar ceteris_matched = ceteris_matched == 1 & `column'[r(max)] == (`name')
+    if `column'[r(max)] != (`name') {
+        display as error "The rows above the data don't give column `column' the name Ceteris read."
+        display as error "The do-file stops here."
+        exit 459
+    }
     drop ceteris_place
 end
 
@@ -1352,112 +1380,70 @@ def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
             return lines + _load_excel(data.frame, first, _shape(meta), kinds, {data.names[x] for x in numbers})
         case "dta":
             return lines + _load_dta(data.frame, _shape(meta), columns, names)
-    return lines + _load_csv(meta, names)
+    return lines + _load_csv(data.frame, meta, names)
 
 
 def _shape(meta: dict[str, Any]) -> str:
     """Stops the file when Stata read other rows or columns than the app did."""
-    return f"assert _N == {_number(meta['rows'])} & c(k) == {len(meta['columns'])}"
+    return f"ceteris_counts {_number(meta['rows'])} {len(meta['columns'])}"
 
 
-def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
-    count, first = len(names), meta["columns"][0]["name"]
-    # A first column without a name is called this by pandas, and so by any file pandas saved.
-    header = 'inlist(v1[1], "", "Unnamed: 0")' if first == "Unnamed: 0" else None
-    header = header or f"strtrim(v1[1]) == strtrim({_text(first.replace('"', ''))})"
-    options = "varnames(nonames) stringcols(_all) bindquotes(strict) maxquotedrows(unlimited)"
-    options = f'delimiters("`separator\'") {options} encoding("`encoding\'") clear'
+def _load_csv(frame: str, meta: dict[str, Any], names: list[str]) -> list[str]:
+    reading, count, rows = meta["reading"], len(names), _number(meta["rows"])
+    separator = reading["csv"]["separator"].replace("\t", "\\t")
+    encoding = _ENCODINGS[reading["csv"]["encoding"]]
+    options = (
+        f'delimiters("{separator}") varnames(nonames) stringcols(_all) bindquotes(strict) maxquotedrows(unlimited)'
+    )
     lines = [
-        "* As Ceteris does, UTF-8 unless the file says UTF-16 or isn't valid UTF-8.",
-        f"scalar ceteris_file = fileread({_FILE})",
-        'local encoding = cond(ustrinvalidcnt(ceteris_file) == 0, "UTF-8", "windows-1252")',
-        "if inlist(substr(ceteris_file, 1, 2), char(255) + char(254), char(254) + char(255)) {",
-        '    local encoding "UTF-16"',
-        "}",
-        'if "`encoding\'" != "UTF-8" {',
-        '    scalar ceteris_file = ustrfrom(ceteris_file, "`encoding\'", 1)',
-        "}",
+        "* Split and decoded as Ceteris did it, with every cell as text.",
+        f'import delimited using {_FILE}, {options} encoding("{encoding}") clear',
     ]
-    if meta["reading"]["firstRow"] != 2:
-        return [*lines, *_below_titles(meta, options), *_checked_csv(meta, names)]
-    if count == 1:
-        lines.append('local separator ","')
-    else:
+    titled = reading["firstRow"] != 2
+    if titled:
+        # Stata's help doesn't say whether a line of blanks is one of the empty lines it skips.
         lines += [
-            "* The separator is the one that gives the first column its name.",
-            'local found ""',
-            'foreach separator in "\\t" ";" "|" "," {',
-            f"    import delimited using {_FILE}, rowrange(1:1) {options}",
-            "    * Stata may keep a byte-order mark, and then the quotation marks after it.",
-            '    replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
-            f"    if c(k) > 1 & {header} {{",
-            '        local found "`separator\'"',
-            "    }",
-            "}",
-            'assert "`found\'" != ""',
-            'local separator "`found\'"',
+            "* The data are the file's last rows.",
+            f"frame copy {frame} ceteris_titles, replace",
+            f"drop if _n <= _N - {rows}",
         ]
+    else:
+        lines += ["* The first row holds the column names.", "drop in 1"]
+    lines += [f"ceteris_spare {count + 1}", _shape(meta)]
+    if titled:
+        lines += _named_above(frame, meta)
+    text = f"fileread({_FILE})"
+    if encoding != "UTF-8":
+        text = f'ustrfrom({text}, "{encoding}", 1)'
+    # A quoted value, between separators or line ends. FEFF is a byte-order mark.
+    quoted = rf"""(?<![^{separator}\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^{separator}\r\n])"""
     return [
         *lines,
-        "* The first row holds the column names.",
-        f"import delimited using {_FILE}, {options}",
-        "drop in 1",
-        "* A separator at the end of every row makes one more column, with nothing in it.",
-        f"if c(k) == {count + 1} {{",
-        f'    assert v{count + 1} == ""',
-        f"    drop v{count + 1}",
-        "}",
-        *_checked_csv(meta, names),
-    ]
-
-
-def _below_titles(meta: dict[str, Any], options: str) -> list[str]:
-    """Loads a CSV file whose data don't start on its second row. Stata's manual doesn't say whether it counts blank
-    lines, so those above the data are passed by counting its rows from the end."""
-    count, rows = len(meta["columns"]), _number(meta["rows"])
-    written = {change["column"]: change["was"] for change in meta["reading"]["renamed"]}
-    found = [written.get(column["name"], column["name"]).replace('"', "").strip() for column in meta["columns"]]
-    separators = '","' if count == 1 else '"\\t" ";" "|" ","'
-    return [
-        "* The data are the file's last rows, and a column's name is the nearest filled cell above them. The separator",
-        "* is the one that gives them all.",
-        'local found ""',
-        f"foreach separator in {separators} {{",
-        f"    import delimited using {_FILE}, {options}",
-        f"    if c(k) >= {count} & _N > {rows} {{",
-        f"        drop if _n > _N - {rows}",
-        '        replace v1 = subinstr(v1, uchar(65279), "", .)',
-        "        scalar ceteris_matched = 1",
-        *(f"        ceteris_above v{i} {_text(name)}" for i, name in enumerate(found, 1)),
-        "        if ceteris_matched == 1 {",
-        '            local found "`separator\'"',
-        "        }",
-        "    }",
-        "}",
-        'assert "`found\'" != ""',
-        'local separator "`found\'"',
-        f"import delimited using {_FILE}, {options}",
-        f"drop if _n <= _N - {rows}",
-        "* The rows above may hold more cells than there are columns.",
-        "local width = c(k)",
-        f"forvalues extra = {count + 1}/`width' {{",
-        '    assert v`extra\' == ""',
-        "    drop v`extra'",
-        "}",
-    ]
-
-
-def _checked_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
-    return [
-        _shape(meta),
         "* Stata may take a quotation mark inside a value for the start of a quoted one, and shift the row.",
-        f'scalar ceteris_rest = ustrregexra(ceteris_file, `"{_QUOTED}"\', "")',
+        f'scalar ceteris_rest = ustrregexra({text}, `"{quoted}"\', "")',
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest ceteris_file",
-        f"rename ({' '.join(f'v{i}' for i in range(1, len(names) + 1))}) ({' '.join(names)})",
+        "scalar drop ceteris_rest",
+        f"rename ({' '.join(f'v{i}' for i in range(1, count + 1))}) ({' '.join(names)})",
         "ceteris_booleans _all, csv",
         "ceteris_numbers _all, csv",
         "generate long ceteris_row = _n",
+    ]
+
+
+def _named_above(frame: str, meta: dict[str, Any]) -> list[str]:
+    """Stops the file when the rows above its data don't give every column the name the app read."""
+    written = {change["column"]: change["was"] for change in meta["reading"]["renamed"]}
+    found = [written.get(column["name"], column["name"]).replace('"', "").strip() for column in meta["columns"]]
+    return [
+        "* A column's name is the nearest filled cell above its data. Stata may keep a byte-order mark.",
+        "frame change ceteris_titles",
+        f"drop if _n > _N - {_number(meta['rows'])}",
+        'replace v1 = subinstr(v1, uchar(65279), "", .)',
+        *(f"ceteris_above v{i} {_text(name)}" for i, name in enumerate(found, 1)),
+        "* More rows than Ceteris counts here would be the data's, pushed up by a blank line under them.",
+        f"assert _N < {_number(meta['reading']['firstRow'])}",
+        f"frame change {frame}",
+        "frame drop ceteris_titles",
     ]
 
 

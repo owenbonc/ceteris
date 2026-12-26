@@ -76,13 +76,14 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     name is the file's in that message.
     """
     descriptions: dict[str, str] = {}
-    reading = {"firstRow": None, "renamed": [], "textNumbers": []}
+    reading = {"csv": None, "firstRow": None, "renamed": [], "textNumbers": []}
     empty, header = _EMPTY[fmt]
     try:
         if fmt == "dta":
             frame, descriptions = _read_dta(data)
         else:
-            frame, reading = (read_csv if fmt == "csv" else read_excel)(data, first_row)
+            frame, read = (read_csv if fmt == "csv" else read_excel)(data, first_row)
+            reading |= read
         reading |= {"textAbove": [], "keptText": [], "suggested": []}
     except MemoryError:
         raise
@@ -177,88 +178,8 @@ def _like_numbers(values: pd.Series) -> bool:
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
         separator, start = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, start)
-        names, renamed = named(above)
-        reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
-        if not any(map(filled, rows)):
-            return pd.DataFrame(columns=names), reading
-
-        def cells(**options: Any) -> Any:
-            # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
-            # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
-            # text in another; index_col would read values under the next column's name where rows are longer than the
-            # names.
-            stream, _, _ = opened(data, encoding, separator, start)
-            # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
-            # row, or take memory without end.
-            if re.search(rb"\r(?!\n)", data):
-                text = without_returns(stream.read(), separator).encode()
-                stream = TextIOWrapper(BytesIO(text), "utf-8", newline="")
-            return pd.read_csv(
-                stream,
-                sep=separator,
-                header=None,
-                names=names,
-                index_col=False,
-                keep_default_na=False,
-                na_values=[""],
-                float_precision="round_trip",
-                low_memory=False,
-                **options,
-            )
-
-        def as_written(columns: list[str], **options: Any) -> Any:
-            # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
-            alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
-            return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
-
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", pd.errors.ParserWarning)
-            try:
-                frame = cells()
-            except pd.errors.ParserError as error:
-                # pandas counts the lines from the first data row, and the message names the file's own row.
-                longer = TOO_LONG.search(str(error))
-                if longer is None:
-                    raise
-                message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
-                raise pd.errors.ParserError(message) from error
-            numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
-            # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
-            # unsigned, with 0 for an empty cell, or as if text.
-            suspects = [
-                name
-                for name in names
-                if frame[name].dtype == "uint64"
-                or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
-            ]
-            written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
-            # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
-            # and rounds one of 2**63 or more with a space after it.
-            least = str(2**63).encode() in written
-            for name in (name for name in numeric if name not in suspects):
-                if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
-                    suspects.append(name)
-            # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
-            for _ in cells(dtype=str, chunksize=50_000) if least else ():
-                pass
-            # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
-            if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
-                coded = [
-                    name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()
-                ]
-                # In pieces, since a cell of text takes several times the memory of a number.
-                for piece in as_written(coded, chunksize=50_000) if coded else ():
-                    suspects += [name for name in coded if name not in suspects and padded(piece[name])]
-            text = as_written(suspects) if suspects else frame
-            for name in suspects:
-                present = text[name].dropna()
-                if why_text(text[name]):
-                    frame[name] = text[name]
-                elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
-                    frame[name] = present.map(int).reindex(frame.index)
-        return frame, reading
+        frame, reading = read_separated(data, encoding, separator, start)
+        return frame, reading | {"csv": {"separator": separator, "encoding": encoding}}
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
         return read("utf-16")
@@ -267,6 +188,91 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
     except UnicodeDecodeError:
         # Excel on Windows saves CSV in its own code page, which cp1252 reads.
         return read("cp1252")
+
+
+def read_separated(
+    data: bytes, encoding: str, separator: str, first_row: int | None
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    _, rows, above = opened(data, encoding, separator, first_row)
+    names, renamed = named(above)
+    reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
+    if not any(map(filled, rows)):
+        return pd.DataFrame(columns=names), reading
+
+    def cells(**options: Any) -> Any:
+        # pandas' default float parser rounds differently on x86, arm64 and wasm; round_trip is exact everywhere.
+        # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
+        # text in another; index_col would read values under the next column's name where rows are longer than the
+        # names.
+        stream, _, _ = opened(data, encoding, separator, first_row)
+        # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
+        # row, or take memory without end.
+        if re.search(rb"\r(?!\n)", data):
+            text = without_returns(stream.read(), separator).encode()
+            stream = TextIOWrapper(BytesIO(text), "utf-8", newline="")
+        return pd.read_csv(
+            stream,
+            sep=separator,
+            header=None,
+            names=names,
+            index_col=False,
+            keep_default_na=False,
+            na_values=[""],
+            float_precision="round_trip",
+            low_memory=False,
+            **options,
+        )
+
+    def as_written(columns: list[str], **options: Any) -> Any:
+        # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
+        alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
+        return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", pd.errors.ParserWarning)
+        try:
+            frame = cells()
+        except pd.errors.ParserError as error:
+            # pandas counts the lines from the first data row, and the message names the file's own row.
+            longer = TOO_LONG.search(str(error))
+            if longer is None:
+                raise
+            message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
+            raise pd.errors.ParserError(message) from error
+        numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
+        # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
+        # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
+        # unsigned, with 0 for an empty cell, or as if text.
+        suspects = [
+            name
+            for name in names
+            if frame[name].dtype == "uint64"
+            or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
+        ]
+        written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
+        # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
+        # and rounds one of 2**63 or more with a space after it.
+        least = str(2**63).encode() in written
+        for name in (name for name in numeric if name not in suspects):
+            if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
+                suspects.append(name)
+        # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
+        for _ in cells(dtype=str, chunksize=50_000) if least else ():
+            pass
+        # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
+        if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
+            coded = [name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()]
+            # In pieces, since a cell of text takes several times the memory of a number.
+            for piece in as_written(coded, chunksize=50_000) if coded else ():
+                suspects += [name for name in coded if name not in suspects and padded(piece[name])]
+        text = as_written(suspects) if suspects else frame
+        for name in suspects:
+            present = text[name].dropna()
+            if why_text(text[name]):
+                frame[name] = text[name]
+            elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                frame[name] = present.map(int).reindex(frame.index)
+    return frame, reading
 
 
 def without_returns(text: str, separator: str) -> str:
