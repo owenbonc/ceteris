@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "body": {
+    "id": "msg_recorded_points",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-5-6",
+    "content": [
+      {
+        "type": "thinking",
+        "thinking": "",
+        "signature": "recorded"
+      },
+      {
+        "type": "text",
+        "text": "{\"points\": [{\"question\": \"q1\", \"point\": \"The survey covers people with a paid job, so those who chose not to work are missing.\", \"reason\": \"Whether someone works depends on the wage they could earn.\", \"confidence\": \"medium\"}]}",
+        "citations": null
+      }
+    ],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+      "input_tokens": 2407,
+      "output_tokens": 317,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "service_tier": "standard"
+    }
+  }
+}

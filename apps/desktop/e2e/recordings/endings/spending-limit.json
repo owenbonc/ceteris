@@ -1,0 +1,14 @@
+{
+  "status": 429,
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "rate_limit_error",
+      "message": "monthly spend cap",
+      "details": {
+        "error_code": "enforced_spend_limit_reached"
+      }
+    },
+    "request_id": "req_recorded"
+  }
+}

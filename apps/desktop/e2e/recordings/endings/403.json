@@ -1,0 +1,11 @@
+{
+  "status": 403,
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "permission_error",
+      "message": "not allowed for this credential"
+    },
+    "request_id": "req_recorded"
+  }
+}

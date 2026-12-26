@@ -1,0 +1,11 @@
+{
+  "status": 402,
+  "body": {
+    "type": "error",
+    "error": {
+      "type": "billing_error",
+      "message": "billing problem"
+    },
+    "request_id": "req_recorded"
+  }
+}
