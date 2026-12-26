@@ -171,19 +171,27 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     for (const left of [picking.get(locked.id), filling.get(locked.id)?.work]) if (left) void adding(left);
   }, [locked.id]);
 
-  const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
+  /** The rows' reads still in line, none for a step the user has left. */
+  const reading = useRef(new Set<string>());
+  useEffect(() => () => {
+    reading.current.clear();
+  }, []);
+  const lookOf = (r: Run) => `${r.id}:${r.lookedAt ?? ''}`;
+  const looked = [locked, ...rowRuns].map(lookOf).join();
   useEffect(() => {
-    // All in line at once, so the rows there show before another is added.
-    for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
+    // All in line at once, so the rows there show before another is added, and each once, since one can stop the engine.
+    for (const run of [locked, ...rowRuns].filter((r) => !shown(answers[r.id]) && !answers[r.id]?.failed && !reading.current.has(lookOf(r)))) {
+      reading.current.add(lookOf(run));
       let view: RunView | undefined;
       void inTurn(stopsBefore.current, async (): Promise<Answer> => {
+        if (!reading.current.has(lookOf(run))) throw new Error('The user has left the step.');
         view = await actions.runView(run.id);
         return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
       })
         .catch((error: unknown): Answer => ({ view, judged: unread(run, plainMessage(error)), failed: true }))
         .then((answer) => {
-          // An answer is kept though a row was added since, so the rows show as they are filled in.
-          setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
+          reading.current.delete(lookOf(run));
+          setAnswers((current) => ({ ...current, [run.id]: answer }));
         });
     }
   }, [looked, asks]);

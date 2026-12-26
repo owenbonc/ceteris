@@ -1069,7 +1069,7 @@ describe('Robustness', () => {
     expect(screen.getByRole('button', { name: 'Retry the rows that got no answer' })).toBeTruthy();
   });
 
-  test.each(['failure', 'answer'])('of two loads of a row, the answer stands though the %s comes last (5.8)', async (last) => {
+  test('back on the step while a row is added, a row there whose reading stops the engine is asked for once, until Retry (5.8, section 8)', async () => {
     const { threadId } = await locked();
     const { estimateAlternative, runView } = kit.store.actions;
     const row = Promise.withResolvers<undefined>();
@@ -1080,19 +1080,37 @@ describe('Robustness', () => {
     const step = showRobustness(threadId);
     await waitFor(() => { expect(adding).toHaveBeenCalledTimes(3); });
     step.unmount();
-    const error = await failure('internal');
-    const loads = last === 'failure' ? ['answer', 'failure'] : ['failure', 'answer'];
+    const error = await failure('stopped');
+    let reads = 0;
     vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
-      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC0' && loads.shift() === 'failure') throw error;
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC0' && ++reads) throw error;
       return runView(id);
     });
-    // Back on the step, the rows there are loaded once the row being added is in, which loads them again.
     showRobustness(threadId);
     await settle();
     row.resolve(undefined);
     await rowsIn(5);
-    expect(loads).toHaveLength(0);
-    expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.432');
+    expect(screen.getByText('SE: HC0: No answer came.')).toBeTruthy();
+    expect(cell(/^SE: classical/, 'Estimate')).toBe('0.432');
+    expect(reads).toBe(1);
+  });
+
+  test('a step the user has left asks for none of its rows still in line, so another estimand’s don’t wait for them (5.8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const { runView } = kit.store.actions;
+    const reading = Promise.withResolvers<undefined>();
+    const reads = vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    const step = showRobustness(threadId);
+    await settle();
+    step.unmount();
+    reading.resolve(undefined);
+    await settle();
+    expect(reads).toHaveBeenCalledOnce();
   });
 
   test('a row that stops the engine takes no other row with it (5.8, section 8)', async () => {
