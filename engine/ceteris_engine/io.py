@@ -289,8 +289,8 @@ class Undecided(ValueError):
 
 def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str, int | None]:
     """What separates a CSV's columns, and the first data row where its rows had to be read to tell: the one that gives
-    the names and every row as many values, else the only one that splits the names and a row, or every row alike. With
-    none, the file is one column, which a comma reads (5.1)."""
+    the names and every row as many values, else the only one that splits the names and a row, or every row alike, else
+    the comma (5.1)."""
     found = [separator for separator in SEPARATORS if separator.encode() in data]
     if found in ([], [","]):
         return ",", first_row
@@ -303,29 +303,41 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             raise pd.errors.EmptyDataError
         above = re.sub(quoted(SEPARATORS), "", text[: first.start()])
         first_row = len(re.findall(r"\r\n?|\n", above)) + 2
-    # Every separator left stands between cells, and every line is a row. A title's row doesn't count.
-    text = re.sub(quoted(SEPARATORS), '""', text)
-    text = re.sub(rf"\A(?:[^\r\n]*(?:\r\n?|\n)){{0,{first_row - 2}}}", "", text)
-    fit, could = [], []
+    titles = re.compile(rf"\A(?:[^\r\n]*(?:\r\n?|\n)){{0,{first_row - 2}}}")
+    could, rivals, fits = [], [], []
     for separator in found:
-        others = SEPARATORS.replace(separator, "")
-        if any(f'{other}""' in text or f'""{other}' in text for other in others):
-            continue
         _, _, head = opened(data, encoding, separator, first_row)
         names = len(names_row(head))
+        if not names:
+            raise pd.errors.EmptyDataError
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
-        rows, lines = set(), TextIOWrapper(BytesIO(text.encode()), "utf-8")
+        # Without its quoted cells, each line is a row and each separator splits it, as the reader does.
+        kept = titles.sub("", re.sub(quoted(separator), '""', text))
+        rows, lines = set(), TextIOWrapper(BytesIO(kept.encode()), "utf-8")
         next(lines, None)
         for line in filter(str.strip, lines):
             cells = line.count(separator) + 1
-            rows.add(cells - (cells == names + 1 and not line.rpartition(separator)[2].strip()))
-        if rows | empty == {names} != {1}:
-            fit.append(separator)
-        if (max(rows, default=1) > 1 and (names > 1 or len(rows) == 1)) or max(empty, default=1) > 1:
+            rows.add(cells - (cells == names + 1 > 2 and line.rstrip("\n").endswith(separator)))
+        least, most = min(rows, default=1), max(rows, default=1)
+        if (most > 1 and (names > 1 or least == most)) or max(empty, default=1) > 1:
             could.append(separator)
-    if len(fit or could) > 1:
-        raise Undecided(*(fit or could))
-    return (fit or could or [","])[0], first_row
+        if 1 < least <= most <= names and empty <= {names}:
+            rivals.append(separator)
+            if least == names:
+                fits.append(separator)
+    if len(could) > 1:
+
+        def outside(separators: str, separator: str) -> int:
+            cells = rf"{quoted(separators)}(?=[{separators}\r\n]|\Z)"
+            return titles.sub("", re.sub(cells, '""', text)).count(separator)
+
+        # One that stands in a quoted cell between others gives way to one that doesn't.
+        could = [mark for mark in could if outside(mark, mark) == outside(SEPARATORS, mark)] or could
+        if any(separator in could for separator in fits):
+            could = [separator for separator in could if separator in rivals]
+    if len(could) > 1:
+        raise Undecided(*could)
+    return (could or [","])[0], first_row
 
 
 def opened(data: bytes, encoding: str, separator: str, first_row: int | None) -> tuple[Any, Any, list[list[str]]]:
