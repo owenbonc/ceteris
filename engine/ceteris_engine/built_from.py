@@ -32,11 +32,11 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
     return relations(frame)(focus, released)
 
 
-def relations(frame: pd.DataFrame, *, rounded_counts: bool = False) -> Callable[..., BuiltFromFocusResult]:
-    """built_from on one frame, whose columns are read once however many times it is asked. rounded_counts: whether
-    whole numbers may be rounded ones, as they are in other units. any_units, of an answer: whether a product counts
-    whatever units its columns are in."""
-    read = _Columns(frame, rounded_counts)
+def relations(frame: pd.DataFrame, *, steps_only: bool = False) -> Callable[..., BuiltFromFocusResult]:
+    """built_from on one frame, whose columns are read once however many times it is asked. steps_only: whether
+    a column's rounding comes from its steps alone (P2.3), whole numbers too. any_units, of an answer: whether a product
+    counts whatever units its columns are in."""
+    read = _Columns(frame, steps_only)
     return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
@@ -162,8 +162,8 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame, rounded_counts: bool) -> None:
-        self.frame = frame
+    def __init__(self, frame: pd.DataFrame, steps_only: bool) -> None:
+        self.frame, self.steps_only = frame, steps_only
         self.counts = frame.nunique()
         self.varying = [name for name in frame.columns if self.counts[name] > 1]
         numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
@@ -172,7 +172,7 @@ class _Columns:
         # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
         # double's range.
         self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
-        self.errors = _errors(self.values, steps=True, rounded_counts=rounded_counts)
+        self.errors = _errors(self.values, steps=True, steps_only=steps_only)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
@@ -259,7 +259,8 @@ class _Columns:
 
     def _rounded(self, c: str, h: str) -> bool:
         """c holds whole numbers: h, or its log, square or cube, times one constant, rounded on every row."""
-        if not self.whole[c] or self.counts[c] < _ROUNDED_VALUES:
+        # Read from its steps, a rounded multiple is a line.
+        if self.steps_only or not self.whole[c] or self.counts[c] < _ROUNDED_VALUES:
             return False
 
         def on(rows: _Rows, form: _Form) -> bool:
@@ -310,11 +311,13 @@ class _Columns:
         return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
 
     def _support(self, c: str) -> np.ndarray:
-        """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
+        """Some of the rows where c isn't 0, the only rows that tell its product's other column apart. The row where c
+        is largest comes first, since units are read there."""
         if c not in self.support:
             y, y_error = self._column(c, _ALL)
             rows = np.flatnonzero(np.abs(y) > y_error)
-            self.support[c] = rows[_screen(rows.size)]
+            some = rows[_screen(rows.size)]
+            self.support[c] = np.append(rows[np.abs(y[rows]).argmax()], some) if rows.size else some
         return self.support[c]
 
     def _dummy(self, c: str, h: str) -> _Kind:

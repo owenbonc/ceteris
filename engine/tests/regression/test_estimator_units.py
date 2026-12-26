@@ -4,6 +4,7 @@ in decimal units exact arithmetic judges."""
 
 from collections.abc import Callable
 from fractions import Fraction
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from test_units import MOVES, in_first_units, numbers, off
 from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
+from ceteris_engine.io import read_file
 from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.instruments import refuse_bad_instruments
 
@@ -353,7 +355,177 @@ def test_a_rounded_copy_is_refused_in_any_units_and_at_any_level(level):
         dollars, cents, w = rng.uniform(0, 3000, 200), rng.uniform(0, 400, 200), rng.normal(size=200)
         frame = pd.DataFrame({"y": dollars.round() + level, "x": cents.round(2) + level, "w": w})
         for made, reason in (((0.79 * dollars).round(), OUTCOME), ((0.79 * cents).round(2), ENDOGENOUS)):
-            # Ten billion leaves a double too few digits to show steps of a cent once they are in other units.
-            for unit in [1] if level == 1e10 else [1, *UNITS]:
+            for unit in [1, *(unit for unit in UNITS if level * unit < 1e308)]:
                 found = [verdict(frame.assign(z=(made + level) * unit)), verdict((frame * unit).assign(z=made + level))]
                 assert all(reason in (each or "") for each in found), (seed, unit, found)
+
+
+def coarse(spread: float) -> pd.DataFrame:
+    """An outcome's and an endogenous regressor's sources, each spread evenly from 0, a control and an instrument's
+    own whole numbers."""
+    rng = np.random.default_rng(38)
+    y, x, own = rng.uniform(0, spread, (3, 120))
+    return pd.DataFrame({"y": y, "x": x, "w": rng.normal(size=120), "own": own.round()})
+
+
+# An instrument by the variable whose source it shares, and how the two were rounded, to a whole number or not at all.
+COARSE: dict[str, tuple[str, bool, Callable[[pd.DataFrame], pd.Series]]] = {
+    "the endogenous one's source in other units": ("x", True, lambda f: (0.79 * f.x).round()),
+    "the outcome's source in other units": ("y", True, lambda f: (0.79 * f.y).round()),
+    "the endogenous one unrounded": ("x", True, lambda f: f.x),
+    "the endogenous one rounded": ("x", False, lambda f: f.x.round()),
+    "its own whole numbers": ("own", True, lambda f: f.own),
+}
+
+
+@pytest.mark.parametrize("spread", [5, 14, 90])
+@pytest.mark.parametrize("kind", COARSE)
+def test_the_verdict_on_a_coarsely_rounded_column_is_the_same_in_any_units_and_at_any_level(kind, spread):
+    """10 values or more may be a copy's rounded ones, and fewer are codes."""
+    source, rounded, made = COARSE[kind]
+    refused = {"x": ENDOGENOUS, "y": OUTCOME, "own": None}[source] if spread > 12 else None
+    frame = coarse(spread)
+    z = made(frame)
+    frame = frame.assign(z=z, **({"x": frame.x.round(), "y": frame.y.round()} if rounded else {}))
+    frame = frame[["y", "x", "w", "z"]]
+    kept = verdict(frame)
+    assert (kept is None) if refused is None else refused in (kept or ""), kept
+    moves = {f"{name} x {unit}": frame.assign(**{name: frame[name] * unit}) for name in frame for unit in UNITS}
+    moves |= {f"all x {unit}": frame * unit for unit in (*UNITS, 1e-3)}
+    for level in (0.5, 1e7, -1e10):
+        moves |= {f"{name} + {level}": frame.assign(**{name: frame[name] + level}) for name in frame}
+        moves[f"all / 1000 + {level}"] = frame / 1000 + level
+    assert {move: found for move, there in moves.items() if (found := verdict(there)) != kept} == {}
+
+
+@pytest.mark.parametrize("top", [3, 400, 8000])
+@pytest.mark.parametrize("copied", ["y", "x"])
+def test_a_copy_among_cents_that_a_dta_file_stored_in_single_precision_is_refused(copied, top):
+    """An outcome and an endogenous regressor in cents, and the source of one in cents of another currency."""
+    for seed in range(3):
+        rng = np.random.default_rng([39, seed])
+        cents = pd.DataFrame(top * rng.beta(1, 3, (200, 2)), columns=["y", "x"])
+        copy = (0.79 * cents[copied]).round(2)
+        own = pd.Series(top * rng.beta(1, 3, 200)).round(2)
+        for z, reason in ((copy, {"y": OUTCOME, "x": ENDOGENOUS}[copied]), (own, None)):
+            file = BytesIO()
+            frame = cents.round(2).assign(w=rng.normal(size=200), z=z)
+            frame.astype(np.float32).to_stata(file, write_index=False)
+            loaded = read_file(file.getvalue(), "dta").frame
+            assert (loaded.dtypes == np.float32).all()
+            for unit in (1, 0.45359237, 1e-3, 1e6):
+                for there in (loaded * unit, loaded.astype(float) * unit):
+                    found = verdict(there)
+                    assert (found is None) if reason is None else reason in (found or ""), (seed, unit, found)
+
+
+def test_a_copy_beside_one_value_far_from_the_rest_is_refused_and_an_unrelated_variable_isnt():
+    for seed in range(8):
+        rng = np.random.default_rng([41, seed])
+        own = pd.DataFrame(rng.normal(size=(30, 4)), columns=["y", "x", "w", "z"])
+        for far, level in ((999999999, 0), (99, 1e8), (1e4, -1e10)):
+            x = own.x.where(own.index > 0, far) + level
+            assert ENDOGENOUS in (verdict(own.assign(x=x, z=x)) or ""), (seed, far)
+            assert verdict(own.assign(x=x)) is None, (seed, far)
+            assert verdict(own.assign(y=x, x=own.y)) is None, (seed, far)
+
+
+def test_a_copy_among_cents_in_single_precision_that_lie_away_from_0_is_refused():
+    for seed in range(40):
+        rng = np.random.default_rng([42, seed])
+        x = rng.normal(6000, 250, 150)
+        frame = pd.DataFrame({"y": rng.normal(size=150), "x": x.round(2), "w": 0.0, "z": (0.79 * x).round(2)})
+        frame = frame.astype(np.float32).assign(w=rng.normal(size=150))
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
+
+
+@pytest.mark.parametrize(
+    "clusters",
+    [((500, 25, 149), (7000, 0, 1)), ((3000, 60, 75), (6500, 130, 75)), ((98, 1, 149), (999, 0, 1))],
+    ids=["one far value", "two clusters", "one missing code"],
+)
+def test_a_copy_among_cents_in_single_precision_with_a_gap_between_them_is_refused(clusters):
+    for seed in range(20):
+        rng = np.random.default_rng([43, seed])
+        x = np.concatenate([rng.normal(middle, spread, size) for middle, spread, size in clusters])
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32)
+        frame = cents.assign(y=rng.normal(size=150), w=rng.normal(size=150))
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
+
+
+@pytest.mark.parametrize(("middle", "spread"), [(20, 4), (500, 50), (6000, 600)])
+def test_a_copy_among_cents_in_single_precision_is_refused_once_centred_or_raised(middle, spread):
+    for seed in range(10):
+        rng = np.random.default_rng([47, seed])
+        x = rng.normal(middle, spread, 150)
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32).astype(float)
+        frame = cents.assign(y=rng.normal(size=150), w=rng.normal(size=150))
+        centred, raised = frame.x - frame.x.mean(), frame.x + 10 * spread
+        for there in (frame.assign(x=centred), frame.assign(x=raised), frame.assign(x=raised, z=frame.z + 10 * spread)):
+            assert ENDOGENOUS in (verdict(there) or ""), seed
+
+
+def test_a_copy_among_cents_in_single_precision_is_refused_at_either_end_of_what_a_level_hides():
+    """Loaded at 200 times the spread, where the step is under single precision's own share of the number, and centred
+    from under 3 times, where the least error is the one that shows it."""
+    for seed in range(10):
+        rng = np.random.default_rng([49, seed])
+        for middle, spread, centred in ((6000, 30, False), (5000, 1800, True)):
+            x = rng.normal(middle, spread, 150)
+            cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32).astype(float)
+            there = (cents - cents.mean() if centred else cents).assign(y=rng.normal(size=150), w=rng.normal(size=150))
+            assert ENDOGENOUS in (verdict(there) or ""), (seed, middle)
+
+
+def test_a_copy_of_ten_different_prices_in_single_precision_is_refused():
+    for seed in range(10):
+        rng = np.random.default_rng([48, seed])
+        x = np.tile(rng.permutation(np.arange(100, 6000, 600)) / 100 + rng.uniform(0, 5, 10), 12)
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32)
+        assert ENDOGENOUS in (verdict(cents.assign(y=rng.normal(size=120), w=rng.normal(size=120))) or ""), seed
+
+
+def test_a_copy_of_a_few_prices_that_span_many_steps_is_refused_at_any_level():
+    for seed in range(5):
+        rng = np.random.default_rng([44, seed])
+        x = rng.choice(rng.uniform(1, 60, 7), 120)
+        frame = pd.DataFrame({"y": rng.normal(size=120), "x": x.round(2), "w": rng.normal(size=120)})
+        frame["z"] = (0.79 * x).round(2)
+        for level in (0, 1e5):
+            there = frame.assign(x=frame.x + level, z=frame.z + level)
+            assert ENDOGENOUS in (verdict(there) or ""), (seed, level)
+
+
+def test_a_variable_near_the_endogenous_regressor_by_more_than_its_rounding_is_allowed_in_any_units():
+    for seed in range(5):
+        rng = np.random.default_rng([45, seed])
+        x = rng.uniform(0, 60, 120)
+        z = (x + rng.uniform(-0.45, 0.45, 120)).round()
+        frame = pd.DataFrame({"y": rng.normal(size=120), "x": x, "w": rng.normal(size=120), "z": z})
+        assert [verdict(frame.assign(z=z * unit)) for unit in (1, *UNITS)] == [None] * (1 + len(UNITS)), seed
+
+
+def test_a_rounded_product_seldom_past_1_is_refused_in_any_units_in_a_large_file():
+    for seed in range(4):
+        rng = np.random.default_rng([46, seed])
+        x, w = rng.uniform(-0.9, 0.9, 20_000), rng.integers(0, 2, 20_000) * 1.0
+        x[rng.choice(20_000, 40, replace=False)] = rng.uniform(5, 90, 40)
+        z = (x * w).round()
+        assert np.unique(z).size >= 10
+        frame = pd.DataFrame({"y": rng.normal(size=20_000), "x": x, "w": w, "z": z})
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(z=z * unit)) or ""), (seed, unit)
+
+
+def test_a_rounded_product_of_the_endogenous_regressor_and_a_dummy_is_refused_in_any_units():
+    rng = np.random.default_rng(40)
+    x, w = rng.uniform(1, 9, 40) * rng.choice([-1, 1], 40), np.arange(40) % 2 * 1.0
+    # Every 16th row where the product isn't 0 is read first, and these are 1 step from 0, which rounding could make 0.
+    x[[1, 33]] = 1.2, -0.8
+    frame = pd.DataFrame({"y": rng.normal(size=40), "x": x, "w": w, "z": (x * w).round()})
+    assert frame.z.nunique() >= 10
+    for unit in (1, *UNITS):
+        found = verdict(frame.assign(x=x * unit)), verdict(frame.assign(z=frame.z * unit))
+        assert all(ENDOGENOUS in (each or "") for each in found), (unit, found)
