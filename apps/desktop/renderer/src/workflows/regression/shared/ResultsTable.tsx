@@ -469,7 +469,7 @@ function Compared({ runs, focus, groups, titles, precision }: ResultsTableProps)
               const count = fewClusters(run);
               return (
                 <>
-                  {run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType}
+                  {run.seType === 'cluster' ? <span className="res-cluster">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
                   {count !== null && (
                     <span className="res-few">
                       <Icon name="alert" small /> only {count} {groups[i]}
