@@ -228,6 +228,18 @@ describe('Robustness', () => {
     expect(rows.every((r) => r.pipelineHash === 'b'.repeat(64))).toBe(true);
   });
 
+  test('rule 10: open as another model switches the small-sample rule on, it reads the main result and every row again under it', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    expect(within(table()).queryByRole('columnheader', { name: 'HC3 SE' })).toBeNull();
+    state.n = 187;
+    await act(() => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'tenure'] })));
+    await waitFor(() => {
+      expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
+      for (const name of [/^Main result/, /^SE: HC2/, /^Without 2/]) expect(cell(name, 'HC3 SE')).toBe('0.008');
+    });
+  });
+
   test('finding 1: in a small-sample estimand each row prints its own SE, p and interval, with HC3 only in its own columns', async () => {
     state.n = 187;
     await filled((await locked()).threadId, 4);
