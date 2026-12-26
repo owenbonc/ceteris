@@ -406,10 +406,8 @@ def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe 
     logged = is_log(focus)
     level = built[focus]["inputs"][0] if logged else focus
     ends, tangled = loops(focus, regressors, built)
-    if level in tangled:
-        ends.add(level)
-    scale, makings = opened(level, built, ends, tangled)
-    ends.add(focus)
+    scale, makings = opened(level, built, ends | tangled, ())
+    ends |= {focus} | ({level} & tangled)
 
     def holds(powers: dict[str, int]) -> int:
         """How many times over a product holds what focus, or its level, is made of."""

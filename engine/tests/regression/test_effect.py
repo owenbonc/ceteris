@@ -538,6 +538,7 @@ def test_an_effect_that_depends_on_which_column_was_made_from_which_is_refused_u
         (["z", "dollars", "euros", "rate"], []),
         (["dollars", "rate", "z"], []),
         (["dollars", "square"], [("square", [2], {"dollars": 1})]),
+        (["dollars_z", "rate", "z"], []),
         (["ldollars", "square"], [("square", [2], {"dollars": 2})]),
         (["ldollars", "dollars"], [("dollars", [1], {"dollars": 1})]),
     ],
