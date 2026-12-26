@@ -256,7 +256,18 @@ def test_a_separator_that_only_the_names_or_only_the_rows_hold_does_not_split_a_
         ('a,"l\nm"\n1;\n', {"a": ["1;"], "l\nm": [None]}),
         ('n,b;c\n1,"2;3"', {"n": [1], "b;c": ["2;3"]}),
         ('n;size 5,"\nAnn;1\nBob;2\n', {"n": ["Ann", "Bob"], 'size 5,"': [1, 2]}),
+        # Each stands in a quoted cell beside the other, so the marks settle nothing and only semicolons fit.
+        ('"1,2";\n"a;",;\n', {"1,2": ["a;,"], "Unnamed: 1": [None]}),
         # A quotation mark that closes one value before another opens quotes nothing between them.
+        (
+            'id,tags,more\n1,"|a|b|","|c|"\n2,"|x|y|","|z|"\n',
+            {"id": [1, 2], "tags": ["|a|b|", "|x|y|"], "more": ["|c|", "|z|"]},
+        ),
+        (
+            'id;first;last\n1;"x,";",y"\n2;"z,";",w"\n',
+            {"id": [1, 2], "first": ["x,", "z,"], "last": [",y", ",w"]},
+        ),
+        ('n\t";"\n1\t";"\nd\t";"\n', {"n": ["1", "d"], ";": [";", ";"]}),
         (
             ',\tyear\t,year\n","\ta,\t,a\n","\tc,\t,c\n',
             {",": [",", ","], "year": ["a,", "c,"], ",year": [",a", ",c"]},
@@ -311,11 +322,11 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ('wage, hourly;place\n5;"Paris; France"\t\n6,5;Rome\n', "semicolons or at its commas"),
         # Each fits every row and would cut a value the other quotes.
         ('p, q, r;s\n"a;b",x;"c,d"\n', "semicolons or at its commas"),
-        ('"1,2";\n"a;",;\n', "semicolons or at its commas"),
         # A quotation mark that closes one value before another opens quotes nothing between them.
         ('z,x;y,z\n"b;",";b"\n"a",";b",a\n', "semicolons or at its commas"),
         ('y,z,x|y\n"|a|",a|\n"|a|",a|,2\n', "vertical bars or at its commas"),
         ('educ|"\t"\ny\t5|"\t"|" "\nb\t5|"\t"|" "\nb\tc|"\t"|" "\n', "tabs or at its vertical bars"),
+        ('|,b,",c",d\n|1,"22\n",1|,"|""22"\n|1,""\n', "vertical bars or at its commas"),
         # One that would cut a value which another in the names quotes.
         ('id;"pay, x\n(EUR)"\n7\n8,5\n', "commas or at its semicolons"),
         ('a,b\nx;"1,2"\n', "semicolons or at its commas"),

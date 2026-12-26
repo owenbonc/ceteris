@@ -308,8 +308,9 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             raise pd.errors.EmptyDataError
         above = re.sub(quoted(SEPARATORS), "", text[: first.start()])
         first_row = len(re.findall(r"\r\n?|\n", above)) + 2
-    titles = re.compile(rf"\A(?:[^\r\n]*(?:\r\n?|\n)){{0,{first_row - 2}}}")
     could, splits, fits = [], [], []
+    # The text from the names on, as each separator reads the rows above them.
+    under = {}
     for separator in found:
         _, _, head = opened(data, encoding, separator, first_row)
         names = len(names_row(head))
@@ -318,8 +319,10 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
         # A line of tabs alone is blank.
         empty = set() if separator == "\t" else empty
+        titles = rf"(?:(?:{quoted(separator)}|[^\r\n])*+(?:\r\n?|\n)){{0,{first_row - 2}}}"
+        under[separator] = text[re.match(titles, text).end() :]
         # Without its quoted cells, each line is a row and each separator splits it, as the reader does.
-        kept = titles.sub("", re.sub(quoted(separator), '""', text))
+        kept = re.sub(quoted(separator), '""', under[separator])
         rows, lines = [], TextIOWrapper(BytesIO(kept.encode()), "utf-8")
         next(lines, None)
         for line in filter(str.strip, lines):
@@ -338,15 +341,16 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         # Only the names hold one, as those of a file of one column may.
         raise Undecided(*splits, *([""] if len(splits) == 1 else []))
     if len({*could, *splits}) > 1:
-        # The text without the cells that each quotes, between its own separators or at an end of a row. A quoted cell
-        # with more after it is stepped over whole and kept, or its last quotation mark could open another.
-        outside = {
-            mark: titles.sub("", re.sub(rf'{quoted(mark)}(?<=")(?=[{mark}\r\n]|\Z)|({quoted(mark)})', r'""\1', text))
-            for mark in {*could, *splits}
-        }
+        # The text without the cells that each quotes, between two of it or one and an end of a row. A quoted cell with
+        # more after it is stepped over whole and kept, or its last quotation mark could open another.
+        outside = {}
+        for mark in {*could, *splits}:
+            cell = quoted(mark)
+            cells = rf'(?:{cell}(?=[{mark}])|(?<=[{mark}]){cell}(?=[\r\n]|\Z))(?<=")|({cell})'
+            outside[mark] = re.sub(cells, r"\1", under[mark])
 
         def cuts(mark: str, other: str) -> bool:
-            return outside[other].count(mark) < outside[mark].count(mark)
+            return mark != other and outside[other].count(mark) < under[other].count(mark)
 
         def yields(mark: str, other: str) -> bool:
             settled = other in fits or mark not in outside[other]
@@ -354,7 +358,12 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
 
         doubts = [mark for mark in splits if mark not in could and any(cuts(other, mark) for other in could)]
         could = [mark for mark in could if not any(yields(mark, other) for other in could)] or could
-        fits = [mark for mark in fits if mark in could and not any(cuts(mark, other) for other in could)]
+        fits = [
+            mark
+            for mark in fits
+            if mark in could
+            and not any(cuts(mark, other) and (other in splits or not cuts(other, mark)) for other in could)
+        ]
         could = [mark for mark in could if mark in splits or not fits]
         could += doubts
     if len(could) > 1:
