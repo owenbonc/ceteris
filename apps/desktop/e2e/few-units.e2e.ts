@@ -184,7 +184,7 @@ test.describe('25 workers', () => {
     await expect(page.getByText('Clustered SEs tend to be too small with under 40 units.')).toBeVisible();
     await shoot('under-40-robustness', '.rob-table .res-few');
     await page.setViewportSize({ width: 1024, height: 700 });
-    expect(await page.locator('.rob-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.evaluate<number>("document.querySelector('.rob-scroll').scrollWidth - document.querySelector('.rob-scroll').clientWidth")).toBeLessThanOrEqual(0);
     await page.setViewportSize({ width: 1280, height: 800 });
     await press('Next: Report');
     await expect(page.locator('.rep-robust .res-few').first()).toHaveText('only 25 units', { timeout: 120_000 });
