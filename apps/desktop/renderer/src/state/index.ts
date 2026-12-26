@@ -358,7 +358,8 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
 /** save, for a change that shows all the same when only its save failed: that is said, and what follows goes on (5.11). */
 async function saveShown(next: domain.Change): Promise<void> {
   await save(next).catch((error: unknown) => {
-    if (current().project !== next.project) throw error;
+    const { project, log } = current();
+    if (project !== next.project || next.entries.some((entry) => !log.includes(entry))) throw error;
     actions.fail(error);
   });
 }
@@ -1196,7 +1197,12 @@ export const actions = {
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
         // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
-        if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await queuedHere(() => saveShown(domain.claimRun(current().project, { runId: existing.id, n: view.n, now: now() })), { opened });
+        if (own.panel) {
+          await queuedHere(async () => {
+            const { project, log } = current();
+            if (!domain.panelAt(log, dataset, existing.id)) await saveShown(domain.claimRun(project, { runId: existing.id, n: view.n, now: now() }));
+          }, { opened });
+        }
         show(threadId, existing.id);
         return { run: existing, view, warnings, reopened: true };
       }

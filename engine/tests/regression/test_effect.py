@@ -501,6 +501,18 @@ def test_an_effect_is_read_at_the_mean_of_the_unit_its_terms_are_built_from_what
     reads_as(frame, model(["z", "xz"], "y"), "z", {"z": 1, "xz": frame.x.mean()}, {"x": frame.x.mean()}, **known)
 
 
+def test_the_unit_in_the_model_gives_the_mean_though_a_term_is_built_from_the_other():
+    rng = np.random.default_rng(3)
+    metres, z = rng.lognormal(1, 0.4, 200), rng.normal(2, 1, 200)
+    frame = pd.DataFrame({"m": metres, "cm": 100 * metres, "z": z, "cmz": 100 * metres * z})
+    frame["y"] = metres + z + rng.normal(size=200)
+    frame.loc[metres > np.median(metres), "cm"] = np.nan
+    columns = {"m": recipe("m", "rescale", ["cm"], factor=0.01), "cm": recipe("cm", "rescale", ["m"], factor=100)}
+    columns["cmz"] = recipe("cmz", "interaction", ["cm", "z"])
+    weights, at = {"z": 1, "cmz": 100 * metres.mean()}, {"m": metres.mean()}
+    reads_as(frame, model(["z", "cmz", "m"], "y"), "z", weights, at, [], columns)
+
+
 def currencies() -> tuple[pd.DataFrame, dict[str, dict]]:
     """An amount in two currencies beside the rate and its inverse, each amount the other's product (5.1)."""
     rng = np.random.default_rng(8)

@@ -842,6 +842,27 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
   });
 
+  it('logs the choice of a run asked for twice at once only once (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, panel);
+    await Promise.all([1, 2].map(() => store.actions.estimate(threadId, draftOf(spec(['educ'])))));
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(2);
+  });
+
+  it('says a run chosen again after the declaration wasn’t recorded when the log refuses it, until another try goes through (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, panel);
+    const release = main.hold('project:appendLog', () => true);
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('couldn’t write to this project’s log, so nothing was changed');
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').at(-1)?.entries).toMatchObject([{ type: 'run' }]); });
+    release(new Error('disk full'));
+    await refused;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id } });
+    expect(session().log.filter((e) => e.type === 'run')).toHaveLength(2);
+  });
+
   it('estimates fixed or random effects by no route while rows repeat a unit and period; pooled OLS estimates (P2.2)', async () => {
     const threadId = await ready();
     await store.actions.setPanel(file, panel);
