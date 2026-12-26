@@ -150,12 +150,12 @@ describe('a column’s description', () => {
   it('is set trimmed, removed when emptied, and touches no run', () => {
     const story = new Story().dataset().estimand('t1', 2);
     story.apply(record(story, run('A', ['educ'])));
-    const described = describeColumn(story.project, { dataset: hash('a'), column: 'educ', description: ' years of education ' });
+    const described = describeColumn(story.project, { dataset: hash('a'), column: 'educ', description: ' years of education ', now: at(0) }).project;
     expect(described.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric', description: 'years of education' });
     expect(described.runs).toBe(story.project.runs);
-    const cleared = describeColumn(described, { dataset: hash('a'), column: 'educ', description: '' });
+    const cleared = describeColumn(described, { dataset: hash('a'), column: 'educ', description: '', now: at(0) }).project;
     expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'educ')).toEqual({ name: 'educ', kind: 'numeric' });
-    expect(() => describeColumn(cleared, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
+    expect(() => describeColumn(cleared, { dataset: hash('a'), column: 'salary', description: 'x', now: at(0) }).project).toThrow('no column salary');
   });
 });
 
@@ -165,10 +165,10 @@ describe('a column’s type', () => {
     story.apply(record(story, run('A', ['educ'])));
     const before = story.project;
     const described = { ...before, datasets: [{ ...wage1, meta: { ...wage1.meta, columns: [{ name: 'lwage', kind: 'numeric' as const, description: 'log(wage)' }] } }] };
-    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: ' wage ' } });
+    const logged = setColumnType(described, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: ' wage ' }, now: at(0) }).project;
     expect(logged.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'log', recipe: { kind: 'log', inputs: ['wage'], params: {} }, description: 'log(wage)' }]);
     expect(logged.runs).toBe(before.runs);
-    const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' } });
+    const back = setColumnType(logged, { dataset: hash('a'), column: 'lwage', type: { kind: 'numeric' }, now: at(0) }).project;
     expect(back.datasets[0]?.meta.columns).toEqual([{ name: 'lwage', kind: 'numeric', description: 'log(wage)' }]);
     expect(dataset.parse(back.datasets[0])).toEqual(back.datasets[0]);
   });
@@ -179,18 +179,18 @@ describe('a column’s type', () => {
     expect(sourced.datasets[0]?.meta.source).toBe('CPS March 1976');
     expect(setSource(sourced, { dataset: hash('a'), source: ' ' }).datasets[0]?.meta).not.toHaveProperty('source');
     const column = project.datasets[0]?.meta.columns[0]?.name ?? '';
-    const described = describeColumn(project, { dataset: hash('a'), column, description: 'hourly wage' });
+    const described = describeColumn(project, { dataset: hash('a'), column, description: 'hourly wage', now: at(0) }).project;
     expect(described.datasets[0]?.meta.columns[0]?.description).toBe('hourly wage');
     expect(described.runs).toBe(project.runs);
-    expect(describeColumn(described, { dataset: hash('a'), column, description: '' }).datasets[0]?.meta.columns[0]).not.toHaveProperty('description');
+    expect(describeColumn(described, { dataset: hash('a'), column, description: '', now: at(0) }).project.datasets[0]?.meta.columns[0]).not.toHaveProperty('description');
     expect(dataset.parse(described.datasets[0])).toEqual(described.datasets[0]);
-    expect(() => describeColumn(project, { dataset: hash('a'), column: 'salary', description: 'x' })).toThrow('no column salary');
+    expect(() => describeColumn(project, { dataset: hash('a'), column: 'salary', description: 'x', now: at(0) }).project).toThrow('no column salary');
   });
 
   it('refuses a log that names nothing and a column the dataset lacks', () => {
     const { project } = new Story().dataset();
-    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: '  ' } })).toThrow('names the variable');
-    expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' } })).toThrow('no column salary');
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'lwage', type: { kind: 'log', of: '  ' }, now: at(0) }).project).toThrow('names the variable');
+    expect(() => setColumnType(project, { dataset: hash('a'), column: 'salary', type: { kind: 'numeric' }, now: at(0) }).project).toThrow('no column salary');
   });
 
   it('remembers for good every column once typed a log of another, whatever its type says now (rule 5, 5.1)', () => {
@@ -200,7 +200,7 @@ describe('a column’s type', () => {
       { name: 'roe', kind: 'numeric' as const },
     ];
     const { project } = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } });
-    const retype = (p: Project, column: string, type: ColumnType) => setColumnType(p, { dataset: hash('a'), column, type });
+    const retype = (p: Project, column: string, type: ColumnType) => setColumnType(p, { dataset: hash('a'), column, type, now: at(0) }).project;
     const history = (p: Project) => p.datasets[0]?.recipeHistory;
     expect(history(retype(project, 'lsales', { kind: 'log', of: 'sales' }))).toEqual([]);
     expect(history(retype(project, 'roe', { kind: 'binary' }))).toEqual([]);
@@ -219,7 +219,7 @@ describe('what a column is built from', () => {
     { name: 'lexper', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['exper'] as [string], params: {} } },
     { name: 'bins', kind: 'numeric' as const, description: 'tenure in bands' },
   ];
-  const named = (p: Project, column: string, recipe: ColumnRecipe | null) => setColumnRecipe(p, { dataset: hash('a'), column, recipe });
+  const named = (p: Project, column: string, recipe: ColumnRecipe | null) => setColumnRecipe(p, { dataset: hash('a'), column, recipe, now: at(0) }).project;
   const story = () => {
     const s = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns } }).estimand('t1', 2);
     s.apply(record(s, run('A', ['educ'])));
@@ -256,14 +256,14 @@ describe('what a column is built from', () => {
 
   it('keeps a recipe through a change of type, except Log’s own', () => {
     const project = story();
-    expect(column(setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'categorical' } }), 'expersq')).toMatchObject({ kind: 'categorical', recipe: { kind: 'power' } });
-    const logged = setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'log', of: 'exper' } });
+    expect(column(setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'categorical' }, now: at(0) }).project, 'expersq')).toMatchObject({ kind: 'categorical', recipe: { kind: 'power' } });
+    const logged = setColumnType(project, { dataset: hash('a'), column: 'expersq', type: { kind: 'log', of: 'exper' }, now: at(0) }).project;
     expect(history(logged)).toEqual([{ column: 'expersq', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } }]);
   });
 
   it('Add a term adds built from to what a column has, never changing its type or dropping its form (5.4)', () => {
     const project = story();
-    const added = (p: Project, column: string, input = 'educ') => addBuiltFrom(p, { dataset: hash('a'), column, input });
+    const added = (p: Project, column: string, input = 'educ') => addBuiltFrom(p, { dataset: hash('a'), column, input, now: at(0) }).project;
     const logged = added(project, 'lexper');
     expect(column(logged, 'lexper')).toEqual(column(project, 'lexper'));
     expect(history(logged)).toEqual([{ column: 'lexper', recipe: { kind: 'other', inputs: ['educ'], params: {} } }]);
@@ -314,7 +314,7 @@ describe('estimands', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const thread = (estimand: Estimand) => {
       const filled = editEstimand(story.project, { threadId: 't1', estimand, now: at(0) }).project;
-      const confirmed = filled.threads[0] && setCard(filled, { threadId: 't1', card: confirmCard(filled.threads[0]) }).threads[0];
+      const confirmed = filled.threads[0] && setCard(filled, { threadId: 't1', card: confirmCard(filled.threads[0]), now: at(0) }).project.threads[0];
       if (!confirmed) throw new Error('The story has no estimand.');
       return confirmed;
     };
@@ -330,7 +330,7 @@ describe('estimands', () => {
       if (!found) throw new Error('The story has no estimand.');
       return found;
     };
-    const confirm = () => setCard(story.project, { threadId: 't1', card: confirmCard(thread()) });
+    const confirm = () => setCard(story.project, { threadId: 't1', card: confirmCard(thread()), now: at(0) }).project;
     story.project = reach(story.project, { threadId: 't1', step: 'model' });
     expect(openSteps(thread())).toEqual(['estimand']);
     story.project = confirm();
@@ -357,7 +357,7 @@ describe('estimands', () => {
   it('releases a column and ticks it back, each logged once, leaving No others as it is (5.4)', () => {
     const story = new Story().dataset().estimand('t1', 2);
     story.project = editEstimand(story.project, { threadId: 't1', estimand: page, now: at(0) }).project;
-    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')) });
+    story.project = setCard(story.project, { threadId: 't1', card: confirmCard(threadOf(story.project, 't1')), now: at(0) }).project;
     const tick = (column: string, released: boolean, minute: number) => setReleased(story.project, { threadId: 't1', column, released, now: at(minute) });
     story.apply(tick('size', true, 3));
     expect(threadOf(story.project, 't1').released).toEqual(['size']);
@@ -1180,8 +1180,8 @@ describe('the rest of the project', () => {
     project = reach(project, { threadId: 't1', step: 'model' });
     expect(project.reached).toEqual({ [hash('a')]: ['data', 'clean'] });
     expect(project.threads[0]?.reached).toEqual(['estimand', 'model']);
-    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'not-checked', answers: {} } });
-    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } } });
+    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'not-checked', answers: {} }, now: at(0) }).project;
+    project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } }, now: at(0) }).project;
     expect(project.threads[0]?.cards).toEqual([{ card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } }]);
   });
 });

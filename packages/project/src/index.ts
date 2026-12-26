@@ -25,11 +25,26 @@ import {
 import { appMade } from './history';
 import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
 import { confirmed, datasetOf, estimated, runOf, sameValue, threadOf, unchanged, updateDataset, type Change } from './project';
+import { replacedInEquation, replacing } from './replaced';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { confirmCard, confirmed, datasetOf, estimated, sameValue, threadOf, type Change } from './project';
 export { buildAsk, dismissSuggestion, readAnswer, summaryRequest, type AskSubject, type AskedQuestion, type ReviewedQuestion } from './asks';
+export {
+  acceptBlocks,
+  acceptBuiltFrom,
+  acceptCandidate,
+  acceptDescription,
+  acceptField,
+  acceptTerm,
+  acceptType,
+  cleanWith,
+  keepSuggestion,
+  pickQuestion,
+} from './suggestions';
+export { replacedInEquation } from './replaced';
+export { outOfDate, type ModelInView } from './out-of-date';
 export { instructionsFor } from './instructions';
 export {
   DraftRefusedError,
@@ -140,7 +155,7 @@ export function changeClean(
   const entries = (namesOnly(before, clean) ? [] : blockChanges(before.clean, clean)).map(
     ({ change, block }): LogEntry => ({ type: 'sampleChange', at: now, dataset, pipelineHash, change, block }),
   );
-  return { project: updateDataset(project, dataset, (d) => ({ ...d, clean, terms })), entries };
+  return replacing(project, { project: updateDataset(project, dataset, (d) => ({ ...d, clean, terms })), entries }, now);
 }
 
 /**
@@ -155,7 +170,7 @@ export function followKinds(project: Project, { dataset, clean, before, after }:
     const was = kindIn(before, columnName(name, clean));
     const is = kindIn(after, columnName(name, own.clean));
     if (!was || !is || holdsNumbers(was) === holdsNumbers(is)) return next;
-    return setColumnType(next, { dataset, column: name, type: { kind: is === 'log' ? 'numeric' : is } });
+    return withType(next, { dataset, column: name, type: { kind: is === 'log' ? 'numeric' : is } });
   }, project);
 }
 
@@ -391,7 +406,13 @@ function rebuild(project: Project, dataset: string, column: string, next: (befor
  * Changes no data and no run: a run's frame comes from its snapshots, and the helpers read the type as it is now. Log
  * records what the column is the log of; leaving Log leaves its log recipe behind; any other change keeps the recipe.
  */
-export function setColumnType(project: Project, { dataset, column, type }: { dataset: string; column: string; type: ColumnType }): Project {
+export function setColumnType(project: Project, { now, ...set }: TypeSet & { now: string }): Change {
+  return replacing(project, { project: withType(project, set), entries: [] }, now);
+}
+
+type TypeSet = { dataset: string; column: string; type: ColumnType };
+
+function withType(project: Project, { dataset, column, type }: TypeSet): Project {
   if (type.kind === 'log' && !type.of.trim()) throw new Error('A log column names the variable it is the log of.');
   return rebuild(project, dataset, column, (before): ColumnMeta => {
     if (type.kind === 'log') return { name: column, kind: 'log', recipe: { kind: 'log', inputs: [type.of.trim()], params: {} } };
@@ -401,16 +422,17 @@ export function setColumnType(project: Project, { dataset, column, type }: { dat
 
 /**
  * What a column is built from, as the user names it on Data (5.1); null clears it. A log recipe types the column Log,
- * and another recipe, or none, takes a log column back to Numeric. Changes no data and no run and logs nothing.
+ * and another recipe, or none, takes a log column back to Numeric. Changes no data and no run.
  */
-export function setColumnRecipe(project: Project, { dataset, column, recipe }: { dataset: string; column: string; recipe: ColumnRecipe | null }): Project {
+export function setColumnRecipe(project: Project, { dataset, column, recipe, now }: { dataset: string; column: string; recipe: ColumnRecipe | null; now: string }): Change {
   const named = recipe && columnRecipe.parse(recipe);
   if (named?.inputs.includes(column)) throw new Error(`${column} can't be built from itself.`);
-  return rebuild(project, dataset, column, (before): ColumnMeta => {
+  const next = rebuild(project, dataset, column, (before): ColumnMeta => {
     if (named?.kind === 'log') return { name: column, kind: 'log', recipe: named };
     const kind = before.kind === 'log' ? 'numeric' : before.kind;
     return named ? { name: column, kind, recipe: named } : { name: column, kind };
   });
+  return replacing(project, { project: next, entries: [] }, now);
 }
 
 /**
@@ -418,12 +440,13 @@ export function setColumnRecipe(project: Project, { dataset, column, recipe }: {
  * joins its inputs, as Data's Other form of names it; a column with another form keeps its type and form, and the
  * built-from record joins the recipes the dataset keeps for good (5.1), which rule 5 reads.
  */
-export function addBuiltFrom(project: Project, { dataset, column, input }: { dataset: string; column: string; input: string }): Project {
+export function addBuiltFrom(project: Project, { dataset, column, input, now }: { dataset: string; column: string; input: string; now: string }): Change {
   const { recipe } = datasetOf(project, dataset).meta.columns.find((c) => c.name === column) ?? {};
-  if (!recipe || recipe.kind === 'other') return setColumnRecipe(project, { dataset, column, recipe: { kind: 'other', inputs: [...new Set([...(recipe?.inputs ?? []), input])], params: {} } });
+  if (!recipe || recipe.kind === 'other') return setColumnRecipe(project, { dataset, column, recipe: { kind: 'other', inputs: [...new Set([...(recipe?.inputs ?? []), input])], params: {} }, now });
   if (input === column) throw new Error(`${column} can't be built from itself.`);
   const record = { column, recipe: columnRecipe.parse({ kind: 'other', inputs: [input], params: {} }) };
-  return updateDataset(project, dataset, (d) => (d.recipeHistory.some((h) => sameValue(h, record)) ? d : { ...d, recipeHistory: [...d.recipeHistory, record] }));
+  const next = updateDataset(project, dataset, (d) => (d.recipeHistory.some((h) => sameValue(h, record)) ? d : { ...d, recipeHistory: [...d.recipeHistory, record] }));
+  return replacing(project, { project: next, entries: [] }, now);
 }
 
 /** Where the dataset came from, shown in every report beside its row count (5.1); blank removes it. */
@@ -439,16 +462,17 @@ export function setSource(project: Project, { dataset, source }: { dataset: stri
 const withoutDescription = ({ description: _description, ...column }: ColumnMeta): ColumnMeta => column;
 
 /** A column's plain-English description (5.1); an empty one removes it. Changes no data and no run. */
-export function describeColumn(project: Project, { dataset, column, description }: { dataset: string; column: string; description: string }): Project {
+export function describeColumn(project: Project, { dataset, column, description, now }: { dataset: string; column: string; description: string; now: string }): Change {
   if (!datasetOf(project, dataset).meta.columns.some((c) => c.name === column)) throw new Error(`The dataset has no column ${column}.`);
   const text = description.trim();
-  return updateDataset(project, dataset, (d) => ({
+  const next = updateDataset(project, dataset, (d) => ({
     ...d,
     meta: {
       ...d.meta,
       columns: d.meta.columns.map((c): ColumnMeta => (c.name !== column ? c : text ? { ...c, description: text } : withoutDescription(c))),
     },
   }));
+  return replacing(project, { project: next, entries: [] }, now);
 }
 
 /** Logs each change of the outcome or the variable of interest, and the question written or emptied, but not its wording (5.4). */
@@ -563,8 +587,11 @@ export function editEstimand(project: Project, { threadId, estimand, now }: { th
     throw new Error('The outcome, variable of interest, reading and expected sign are fixed at the estimand’s first estimate (5.4).');
   }
   const entries = defined(threadId, before, estimand, now);
-  if (sameRef(before.focus, estimand.focus)) return { project: updateThread(project, threadId, (t) => ({ ...t, estimand })), entries };
-  return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: [...entries, ...cleared(thread, now, 'focus')] };
+  const sameFocus = sameRef(before.focus, estimand.focus);
+  const change = sameFocus
+    ? { project: updateThread(project, threadId, (t) => ({ ...t, estimand })), entries }
+    : { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: [...entries, ...cleared(thread, now, 'focus')] };
+  return replacing(project, change, now);
 }
 
 const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
@@ -624,6 +651,12 @@ export function addRun(
 const smallFrom = (project: Project, threadId: string, n: number) =>
   n >= 250 ? project : updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
+/** The change with the suggested terms the run's equation has dropped. */
+function estimatedByHand({ project, entries }: Change, { threadId, spec }: Run, { clean, terms }: Pick<Dataset, 'clean' | 'terms'>, now: string): Change {
+  const placed = replacedInEquation(project, { threadId, terms: spec.regressors, frame: { clean, terms }, now });
+  return { project: placed.project, entries: [...entries, ...placed.entries] };
+}
+
 /**
  * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
  * smallSample turns on and never clears (rule 10).
@@ -632,8 +665,8 @@ export function recordRun(
   project: Project,
   { n, ...added }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
-  const change = addRun(project, added);
-  return { ...change, project: smallFrom(change.project, change.run.threadId, n) };
+  const { project: next, entries, run } = addRun(project, added);
+  return { ...estimatedByHand({ project: smallFrom(next, run.threadId, n), entries }, run, added, added.now), run };
 }
 
 /**
@@ -644,7 +677,8 @@ export function recordRun(
 export function claimRun(project: Project, { runId, n, now }: { runId: string; n: number; now: string }): Change {
   const run = project.runs.find((r) => r.id === runId);
   if (!run) throw new Error(`The project has no run ${runId}.`);
-  return { project: smallFrom(project, run.threadId, n), entries: [runEntry(run, now)] };
+  const frame = { clean: project.pipelines[run.pipelineHash] ?? [], terms: project.recipes[run.recipeHash] ?? [] };
+  return estimatedByHand({ project: smallFrom(project, run.threadId, n), entries: [runEntry(run, now)] }, run, frame, now);
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
@@ -894,8 +928,9 @@ export function markLooked(project: Project, { runId, at }: { runId: string; at:
   return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
 }
 
-export function setCard(project: Project, { threadId, card }: { threadId: string; card: CardState }): Project {
-  return updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
+export function setCard(project: Project, { threadId, card, now }: { threadId: string; card: CardState; now: string }): Change {
+  const next = updateThread(project, threadId, (t) => ({ ...t, cards: [...t.cards.filter((c) => c.card !== card.card), card] }));
+  return replacing(project, { project: next, entries: [] }, now);
 }
 
 /** The page is complete: outcome, variable of interest, reading and expected sign set, and No others pressed (5.4). */

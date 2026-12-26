@@ -79,7 +79,7 @@ async function seed(file: string, small = false): Promise<void> {
   const asked = newEstimand(added.project, { threadId: 't1', text: question, dataset: hash, now: at(2) });
   const estimand = { text: question, outcome: { column: small ? 'y' : 'lwage' }, focus: { column: small ? 'x' : 'educ' }, unit: 'person', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
-  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')), now: at(2) }).project;
   const project: Project = reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: created.id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });

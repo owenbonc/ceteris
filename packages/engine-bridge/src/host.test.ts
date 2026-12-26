@@ -231,8 +231,8 @@ describe('the engine in Pyodide', () => {
     const estimandOn = (project: Project, threadId: string, focus: string) =>
       editEstimand(newEstimand(project, { threadId, text: 'Do sales raise CEO pay?', dataset: cut.hash, now: at }).project, { threadId, estimand: about(focus), now: at }).project;
     const declaredThenNumeric = (project: Project) => {
-      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' } });
-      return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' } });
+      const declared = setColumnType(project, { dataset: cut.hash, column: 'lsales', type: { kind: 'log', of: 'sales' }, now: at }).project;
+      return setColumnType(declared, { dataset: cut.hash, column: 'lsales', type: { kind: 'numeric' }, now: at }).project;
     };
 
     /** Estimates the estimand on lsales and its square, as the store does, and reads every view of lsales before the look. */
@@ -301,7 +301,7 @@ describe('the engine in Pyodide', () => {
       return recordRun(project, { run, clean: [], terms: [], n: wage1.rows, now: at }).project;
     }
     const bridgeOn = () => new Bridge({ engine: engineClient, record: () => Promise.resolve() });
-    const binnedFromExper = (project: Project) => setColumnRecipe(project, { dataset: wage1.hash, column: 'experbin', recipe: { kind: 'other', inputs: ['exper'], params: {} } });
+    const binnedFromExper = (project: Project) => setColumnRecipe(project, { dataset: wage1.hash, column: 'experbin', recipe: { kind: 'other', inputs: ['exper'], params: {} }, now: at }).project;
 
     it('infers expersq as the square of exper and leaves experbin to be named', () => {
       expect(wage1.columns.find((c) => c.name === 'expersq')?.recipe).toEqual({ kind: 'power', inputs: ['exper'], params: { power: 2 } });
@@ -328,7 +328,7 @@ describe('the engine in Pyodide', () => {
 
     it('hides experbin once named as built from exper, and still once its recipe is cleared', async () => {
       const named = await estimated(binnedFromExper);
-      const cleared = await estimated((p) => setColumnRecipe(binnedFromExper(p), { dataset: wage1.hash, column: 'experbin', recipe: null }));
+      const cleared = await estimated((p) => setColumnRecipe(binnedFromExper(p), { dataset: wage1.hash, column: 'experbin', recipe: null, now: at }).project);
       expect(cleared.datasets[0]?.meta.columns.find((c) => c.name === 'experbin')).not.toHaveProperty('recipe');
       for (const project of [named, cleared]) {
         const bridge = bridgeOn();

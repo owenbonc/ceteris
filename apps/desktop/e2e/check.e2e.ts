@@ -77,7 +77,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
   };
   let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
-  const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')), now: at(2) }).project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   if (state === 'regions') {
     project = editEstimand(project, {
       threadId: 't1',

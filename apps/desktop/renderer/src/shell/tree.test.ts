@@ -125,7 +125,7 @@ describe('a folded section shows only what the user is working in', () => {
 
 describe("the open project's tree", () => {
   /** No others on every estimand's page (5.4). */
-  const confirm = (p: Project) => p.threads.reduce((q, t) => setCard(q, { threadId: t.id, card: confirmCard(t) }), p);
+  const confirm = (p: Project) => p.threads.reduce((q, t) => setCard(q, { threadId: t.id, card: confirmCard(t), now: at }).project, p);
   const added = addDataset(createProject({ id: 'p', name: 'WAGE1', track: 'data-first', now: at }), { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
 
   test('a dataset shows only the steps reached, in order, and marks the one the user is in', () => {

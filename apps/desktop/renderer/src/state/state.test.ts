@@ -692,6 +692,35 @@ describe('a column’s type', () => {
     expect(session().log).toHaveLength(entries);
     expect(main.copies.get(session().project.id)?.project).toEqual(session().project);
   });
+
+  it('a waiting suggestion the user fills by hand is dropped, and the log says it was replaced (P3.3)', async () => {
+    const threadId = await ready();
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    const saved = main.files.get(path ?? '');
+    if (!saved) throw new Error('not saved');
+    const from = { askId: 'a1', reason: 'The name says so.', confidence: 'high' as const };
+    const on = (column: string) => ({ dataset: file, column });
+    saved.project.suggestions = [
+      { ...from, id: 's1', target: { kind: 'description', ...on('educ') }, value: 'Years of schooling' },
+      { ...from, id: 's2', target: { kind: 'type', ...on('educ') }, value: 'categorical' },
+      { ...from, id: 's3', target: { kind: 'builtFrom', ...on('lwage') }, value: { kind: 'log', inputs: ['wage'], params: {} } },
+      { ...from, id: 's4', target: { kind: 'estimandField', threadId, field: 'builtFromFocus' }, value: { column: 'exper' } },
+      { ...from, id: 's5', target: { kind: 'candidate', threadId, card: 'mlr4-omitted' }, value: { name: 'ability', effectOnOutcome: '+', movesWithFocus: '+', column: null, proxy: null } },
+    ];
+    await store.actions.openProject(path);
+    const entries = session().log.length;
+    await store.actions.describeColumn(file, 'educ', 'Schooling');
+    await store.actions.setColumnType(file, 'educ', { kind: 'binary' });
+    await store.actions.setColumnRecipe(file, 'lwage', { kind: 'other', inputs: ['wage'], params: {} });
+    await store.actions.addBuiltFrom(file, 'exper', 'educ');
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-omitted', status: 'cant-test', answers: { candidates: [{ name: 'ability', effect: '?', moves: '?' }] } }));
+    expect(session().project.suggestions).toEqual([]);
+    const replaced = session().log.slice(entries).map((e) => e.type === 'suggestion' && [e.suggestionId, e.became]);
+    expect(replaced).toEqual(['s1', 's2', 's3', 's4', 's5'].map((id) => [id, 'replaced']));
+    expect(main.copies.get(session().project.id)).toMatchObject({ project: session().project, log: session().log });
+  });
 });
 
 describe('a dataset’s panel (P2.2)', () => {

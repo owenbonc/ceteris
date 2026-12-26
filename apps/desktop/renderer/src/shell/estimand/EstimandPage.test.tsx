@@ -58,7 +58,6 @@ function story(build: (apply: (change: Change) => Project, project: () => Projec
   build(apply, () => project);
   return { project, log };
 }
-const unchanged = (project: Project): Change => ({ project, entries: [] });
 const next = () => screen.queryByRole('button', { name: 'Next: Model' });
 const noOthers = () => screen.queryByRole('button', { name: 'No others' });
 /**
@@ -454,7 +453,7 @@ describe('other terms built from the variable of interest', () => {
   test('locking and unlocking ask nothing again', async () => {
     engine({ female: ['marrfem'] });
     page(ready({ column: 'female' }), (apply, current) => {
-      apply(unchanged(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')) })));
+      apply(setCard(current(), { threadId: 't1', card: confirmCard(threadOf(current(), 't1')), now: at(2) }));
       const run = { id: 'A', threadId: 't1', createdAt: at(4), spec: { outcome: 'lwage', regressors: ['female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
       apply(recordRun(current(), { run, clean: [], terms: [], n: 526, now: at(4) }));
       apply(lock(current(), { threadId: 't1', runId: 'A', openCards: [], now: at(5), log: [] }));
