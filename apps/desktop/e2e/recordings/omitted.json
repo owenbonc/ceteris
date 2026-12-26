@@ -13,7 +13,7 @@
       },
       {
         "type": "text",
-        "text": "{\"candidates\": [{\"name\": \"ability\", \"effect\": \"+\", \"moves\": \"+\", \"column\": null, \"proxy\": null, \"reason\": \"More able people tend to earn more and to stay in school longer.\", \"confidence\": \"high\"}, {\"name\": \"region\", \"effect\": \"?\", \"moves\": \"?\", \"column\": \"c11\", \"reason\": \"Pay and schooling can differ between the South and elsewhere.\", \"confidence\": \"low\", \"proxy\": null}]}",
+        "text": "{\"candidates\": [{\"name\": \"ability\", \"effectOnOutcome\": \"+\", \"movesWithFocus\": \"+\", \"column\": null, \"proxy\": null, \"reason\": \"More able people tend to earn more and to stay in school longer.\", \"confidence\": \"high\"}, {\"name\": \"region\", \"effectOnOutcome\": \"?\", \"movesWithFocus\": \"?\", \"column\": \"c11\", \"reason\": \"Pay and schooling can differ between the South and elsewhere.\", \"confidence\": \"low\", \"proxy\": null}]}",
         "citations": null
       }
     ],
