@@ -247,7 +247,6 @@ def written(draw, value, separator, quoted):
 
 
 def damaged(draw, table, lines, separator, quoted):
-    """The table and lines once some rows are cut short, some or all with separators and blanks at their ends."""
     width, some, ends = len(table[0]), draw.choice([0.2, 0.6, 1]), draw.choice([0, 0, 0.3, 1])
     for i in range(1, len(table)):
         if draw.random() < some:
@@ -255,7 +254,7 @@ def damaged(draw, table, lines, separator, quoted):
             lines[i] = separator.join(written(draw, value, separator, quoted) for value in table[i])
         if draw.random() < ends:
             lines[i] += draw.choice([separator, separator + " ", separator + '""', separator * 2])
-    # A row that holds the separator is all that tells a file whose names hold another one too.
+    # Where every row is cut before its first separator, nothing shows it.
     if all(len(row) == 1 for row in table[1:]):
         table[1].append("Ann")
         lines[1] = separator.join(written(draw, value, separator, quoted) for value in table[1])
