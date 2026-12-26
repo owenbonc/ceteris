@@ -133,7 +133,7 @@ import platform
 import re
 import sys
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from math import frexp, fsum, gcd, lcm, sumprod

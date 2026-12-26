@@ -5,7 +5,7 @@ import json
 import math
 import re
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import Any
@@ -49,12 +49,13 @@ MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "
 SIGNS = "$\u00a2-\u00a5\u058f\u060b\u09f2\u09f3\u0e3f\u17db\u20a0-\u20cf\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6"
 # Text that Read as number may read, however it is written (5.2).
 _LIKE_A_NUMBER = re.compile(
-    rf"\s*[+\u2212-]?\s*[{SIGNS}]?\s*[+\u2212-]?\s*[0-9]+([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*)?([eE][+-]?[0-9]+)?\s*[{SIGNS}]?\s*%?\s*"
+    rf"\s*+[+\u2212-]?\s*+[{SIGNS}]?\s*+[+\u2212-]?\s*+[0-9]++([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*+)?([eE][+-]?[0-9]++)?"
+    rf"\s*+[{SIGNS}]?\s*+%?\s*+"
 )
 # A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell in a CSV's bytes.
 PLAIN = re.compile(r"[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)")
 PADDED = re.compile(r"\s*[+-]?0[0-9]")
-PADDED_CELL = re.compile(rb'[,;"\s][+-]?0[0-9]')
+PADDED_CELL = re.compile(rb'[,;"\s][+-]?"*0"*[0-9]')
 
 
 def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
@@ -119,8 +120,7 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         # As Clean leaves it once the text that stands for missing is marked so.
         marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
         plain = marked.dropna().str.fullmatch(PLAIN).all()
-        # Plain numbers alone that still loaded as text are whole ones past what a number column holds.
-        if why := why_text(marked) or ("longWhole" if plain and not marked.hasnans else None):
+        if why := why_text(marked):
             reading["keptText"].append({"column": name, "why": why})
         # Read as number takes no exponent.
         elif not plain and not marked.str.contains("e", case=False, na=False).any():
@@ -188,6 +188,11 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 **options,
             )
 
+        def as_written(columns: list[str], **options: Any) -> Any:
+            # pandas refuses usecols where no row it reads reaches the last column.
+            alone = {} if frame[names[-1]].hasnans else {"usecols": columns}
+            return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
+
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
             try:
@@ -200,21 +205,37 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
                 raise pd.errors.ParserError(message) from error
             numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            suspects = [name for name in numeric if frame[name].hasnans and frame[name].abs().max() > EXACT]
+            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces.
+            suspects = [
+                name
+                for name in names
+                if frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer"
+            ]
+            written = data.decode(encoding).encode() if encoding == "utf-16" else data
+            # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
+            # in a column past the last name too, and rounds one of 2**63 or more with a space after it.
+            least = str(2**63).encode() in written.replace(b'"', b"")
+            suspects += [
+                name
+                for name in numeric
+                if least or (pd.api.types.is_float_dtype(frame[name]) and frame[name].abs().max() > EXACT)
+            ]
             # Reading a column again as text is slow, so the file's bytes tell whether any cell has a leading zero, and
             # only a column that holds such a cell's value is read again.
-            if encoding == "utf-16" or PADDED_CELL.search(data):
-                codes = padded_values(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
+            if PADDED_CELL.search(written):
+                codes = padded_values(written, separator)
                 coded = [
                     name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()
                 ]
                 # In pieces, since a cell of text takes several times the memory of a number.
-                for piece in cells(dtype=str, usecols=coded, chunksize=50_000) if coded else ():
+                for piece in as_written(coded, chunksize=50_000) if coded else ():
                     suspects += [name for name in coded if name not in suspects and padded(piece[name])]
-            text = cells(dtype=str, usecols=suspects) if suspects else frame
+            text = cells(dtype=str) if least else as_written(suspects) if suspects else frame
             for name in suspects:
-                if why_text(text[name]):
+                if frame[name].dtype == object or why_text(text[name]):
                     frame[name] = text[name]
+                elif not text[name].hasnans and text[name].str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                    frame[name] = text[name].map(int)
         return frame, reading
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -307,14 +328,19 @@ def named(above: list[list[Any]]) -> tuple[list[str], list[dict[str, str]]]:
 
 
 def why_text(values: pd.Series) -> str | None:
-    """Why a column of text that reads as numbers stays text (5.1): a number has no leading zero, and a column with gaps
-    holds doubles, which merge long whole numbers."""
+    """Why a column of text that reads as numbers stays text (5.1): a value has a leading zero, or they are whole
+    numbers too long for a number column, which holds doubles when it has gaps."""
     if padded(values):
         return "leadingZero"
-    text = values.dropna().str.strip().str.lstrip("+-")
-    # Of whole numbers of one length, the later in the alphabet is the larger.
-    long = (text.str.len() > 16) | ((text.str.len() == 16) & (text > str(EXACT)))
-    return "longWhole" if values.hasnans and long.any() and text.str.fullmatch("[0-9]+").all() else None
+    text = values.dropna().str.strip()
+    if text.empty or not text.str.fullmatch("[+-]?[0-9]+").all():
+        return None
+    # Python makes no number of text with thousands of digits, and 20 are the most a number column holds.
+    if text.str.len().max() > 21:
+        return "longWhole"
+    whole = [int(value) for value in text]
+    long = max(map(abs, whole)) > EXACT if values.hasnans else pd.Series(whole).dtype == object
+    return "longWhole" if long else None
 
 
 def padded(values: pd.Series) -> bool:
@@ -348,8 +374,7 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
         elif kinds <= {str, int, float} and all(map(PLAIN.fullmatch, text)):
             if not why_text(values.map(str, na_action="ignore")):
                 present = numbers_in(present, values.hasnans)
-                if present.dtype != object:
-                    reading["textNumbers"].append(name)
+                reading["textNumbers"].append(name)
         else:
             present = present.infer_objects()
         frame[name] = present.reindex(values.index)
@@ -357,17 +382,21 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
 
 
 def excel_cell(value: Any) -> Any:
-    """A whole number without its decimal point, and a day as the date and time pandas holds."""
+    """A whole number without its decimal point, a day as the date and time pandas holds, and a length of time as text,
+    the way a time of day is written."""
     if isinstance(value, float) and value.is_integer():
         return int(value)
     if isinstance(value, date) and not isinstance(value, datetime):
         return datetime(value.year, value.month, value.day)
+    if isinstance(value, timedelta):
+        hours, rest = divmod(abs(value), timedelta(hours=1))
+        return f"{'-' if value < timedelta(0) else ''}{hours:02}:{str(rest)[2:]}"
     return value
 
 
 def numbers_in(present: pd.Series, gaps: bool) -> pd.Series:
     """Plain numbers, some of them text, as numbers: whole ones exactly unless the column has gaps or fractions, which
-    only doubles hold. Whole numbers too long for that stay as they are."""
+    only doubles hold."""
     numbers = present.map(as_number)
     fractions = numbers.map(lambda cell: isinstance(cell, float)).any()
     return numbers.astype(float) if gaps or fractions else numbers.infer_objects()
