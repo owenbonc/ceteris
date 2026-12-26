@@ -187,6 +187,14 @@ test('with a square and an interaction of educ, the size, its verdict, its row a
   await expect(row).toContainText('educ’s effect at the averages');
   await expect(row.getByRole('cell').first()).toHaveText('0.098');
   await expect(row.getByRole('cell').nth(2)).toHaveText('12.40');
+  // Robustness gives and judges that effect, each line saying where it is read in full.
+  await page.locator('.decision-bar').getByRole('button', { name: /Next: Robustness/ }).click();
+  const main = page.getByRole('row', { name: `Main result (locked), ${means}` });
+  await expect(main.getByRole('cell').nth(1)).toHaveText('0.098', { timeout: 60_000 });
+  await expect(page.locator('.rob-summary')).toHaveText('Holds in 5 of 5 alternatives: same sign, significant at 5%', { timeout: 60_000 });
+  await expect(page.locator('.rob-where')).toHaveCount(6);
+  expect(await page.locator('.rob-where').evaluateAll((all: { scrollWidth: number; clientWidth: number }[]) => all.filter((el) => el.scrollWidth > el.clientWidth).length)).toBe(0);
+  await shoot('averages-robustness');
   await onCheck();
   await page.locator('.decision-bar').getByRole('button', { name: 'Unlock' }).click();
   await expect(page.locator('.check-mde-row').first()).toHaveText(`Smallest detectable effectabout 2.25% of wage per one more educ, ${means}`);

@@ -125,6 +125,26 @@ def test_every_answer_about_one_model_shares_one_fit(near, fits):
     assert len(fits) == 1
 
 
+def test_models_that_share_a_fit_read_the_effect_at_the_means_of_their_own_rows(fits):
+    """Rows 0 and 1 differ only in w, which the model holds through a times w alone, and a is 0 in both."""
+    frame = design(1, 1.0)
+    frame.loc[[0, 1], "a"] = 0.0
+    frame["w"] = 1 + np.random.default_rng(1).random(len(frame))
+    product = {"id": "t", "name": "aw", "kind": "interaction", "inputs": ["a", "w"], "params": {}}
+    dataset = loaded(frame)["dataset"]
+    built = json.loads(applied(dataset, terms=[product]))["result"]
+    key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+    for kind in (KINDS[1], {"type": "helper", "se": "HC1", "helper": {"kind": "average", "term": "a"}}):
+        rows = [(key, {"outcome": "y", "regressors": ["a", "b", "aw"], "excludeRows": [row]}) for row in (0, 1)]
+        fresh = [(estimate.forget(), request(row, kind))[1] for row in rows]
+        assert fresh[0] != fresh[1]
+        assert all('"ok":true' in answer for answer in fresh)
+        fits.clear()
+        estimate.forget()
+        assert [request(row, kind) for row in rows] == fresh
+        assert len(fits) == 1
+
+
 def test_only_the_last_model_is_kept_and_its_outcome_apart_from_the_frame():
     first, second, *_ = models(design(1, 1.0))
     for model in (first, second):

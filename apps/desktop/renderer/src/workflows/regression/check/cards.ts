@@ -1,5 +1,6 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
+import { TEST_NAMES } from '../shared/hypothesis';
 import type { CardState, DiagnoseResult, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
@@ -74,8 +75,6 @@ export function verdictsOf(tests: Tests): Verdicts {
   }
   return verdicts;
 }
-
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera' };
 
 export type NoNumbers = { lead: string; why: string };
 
