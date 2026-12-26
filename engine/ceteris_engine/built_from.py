@@ -11,10 +11,11 @@ import numpy as np
 import pandas as pd
 
 from .contracts import BuiltFromFocusResult
-from .io import _SINGLE, _decimal_places, _error, _matches, _power, _screen
+from .io import _errors, _matches, _power, _rescale, _screen
+from .regression.wald import scaled
 
 type _Rows = np.ndarray | slice
-type _Form = Callable[[np.ndarray, float], tuple[np.ndarray, np.ndarray]]
+type _Form = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
 type _Kind = Literal["exact", "nested"] | None
 _ALL = slice(None)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
@@ -31,16 +32,18 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
     return relations(frame)(focus, released)
 
 
-def relations(frame: pd.DataFrame) -> Callable[..., BuiltFromFocusResult]:
-    """built_from on one frame, whose columns are read once however many times it is asked."""
-    read = _Columns(frame)
-    return lambda focus, released=(): _found(read, focus, released)
+def relations(frame: pd.DataFrame, *, rounded_counts: bool = False) -> Callable[..., BuiltFromFocusResult]:
+    """built_from on one frame, whose columns are read once however many times it is asked. rounded_counts: whether
+    whole numbers may be rounded ones, as they are in other units. any_units, of an answer: whether a product counts
+    whatever units its columns are in."""
+    read = _Columns(frame, rounded_counts)
+    return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
-def _found(read: _Columns, focus: list[str], released: Iterable[str]) -> BuiltFromFocusResult:
+def _found(read: _Columns, focus: list[str], released: Iterable[str], any_units: bool) -> BuiltFromFocusResult:
     frame = read.frame
     seeds = [name for name in focus if name in frame.columns]
-    columns = read.asked(seeds)
+    columns = read.asked(seeds, any_units)
     exact = columns.grow(set(seeds), lambda c, h: columns.kind(c, h) == "exact")
     hidden = columns.grow(exact, lambda c, h: columns.kind(c, h) is not None)
     free = set(released)
@@ -55,24 +58,23 @@ def _found(read: _Columns, focus: list[str], released: Iterable[str]) -> BuiltFr
     }
 
 
-def _same(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
-    return x, _error(x, places)
+def _same(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    return x, error
 
 
-def _log(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
-    # log moves most, by -log(1 - e/x), when x was rounded up by e.
-    error = _error(x, places)
+def _log(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    # log moves most, by -log(1 - e/x), when x was rounded up by e, and without limit when x may have been 0.
     with np.errstate(divide="ignore", invalid="ignore"):
-        inside = x > error
-        return np.log(np.where(inside, x, np.nan)), np.where(inside, -np.log1p(-error / x), np.nan)
+        logs = np.log(np.where(x > 0, x, np.nan))
+        return logs, np.where(x > error, -np.log1p(-error / x), np.inf)
 
 
-def _square(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
-    return tuple(part.ravel() for part in _power(x, places, 2))
+def _square(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    return tuple(part.ravel() for part in _power(x, error, 2))
 
 
-def _cube(x: np.ndarray, places: float) -> tuple[np.ndarray, np.ndarray]:
-    return tuple(part.ravel() for part in _power(x, places, 3))
+def _cube(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    return tuple(part.ravel() for part in _power(x, error, 3))
 
 
 _FORMS: list[_Form] = [_same, _log, _square, _cube]
@@ -80,7 +82,7 @@ _FORMS: list[_Form] = [_same, _log, _square, _cube]
 
 def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool | None:
     """Whether y = a + bu with b not 0 on every row where both are present, within both roundings; None when those rows
-    can't tell. a and b come from the rows where u is least and most, with the error that carries."""
+    can't tell. The rows where u is least and most bound b."""
     both = np.isfinite(y) & np.isfinite(u) & np.isfinite(u_error)
     y, y_error, u, u_error = y[both], y_error[both], u[both], u_error[both]
     if y.size < _ROWS + 2:
@@ -92,10 +94,31 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     b = (y[j] - y[i]) / span
     b_error = (y_error[i] + y_error[j] + abs(b) * span_error) / (span - span_error)
     tolerance = y_error + y_error[i] + (abs(b) + b_error) * (u_error + u_error[i]) + b_error * np.abs(u - u[i])
+    # Rules most columns out in one pass, before the search for a line.
     if not (np.abs(y - y[i] - b * (u - u[i])) <= tolerance).all():
         return False
     # A b that rounding can't tell from 0 leaves y as good as constant, which is no recipe.
-    return True if abs(b) > b_error else None
+    if not abs(b) > b_error:
+        return None
+    return _in_a_line(y - y[i], y_error, u - u[i], u_error, b - b_error, b + b_error)
+
+
+def _in_a_line(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray, low: float, high: float) -> bool:
+    """Whether one line with a slope between low and high, of one sign, passes within both roundings of every row."""
+
+    def apart(b: float) -> float:
+        """How far the line that passes nearest every row at this slope is out of reach."""
+        off, reach = y - b * u, y_error + abs(b) * u_error
+        return float((off - reach).max() - (off + reach).min())
+
+    # apart falls and then rises with the slope, so each pass drops the third its least isn't in: 100 leave one double.
+    for _ in range(100):
+        left, right = low + (high - low) / 3, high - (high - low) / 3
+        a, b = apart(left), apart(right)
+        if min(a, b) <= 0:
+            return True
+        low, high = (low, right) if a < b else (left, high)
+    return False
 
 
 def _one_value(codes: np.ndarray) -> bool:
@@ -103,9 +126,15 @@ def _one_value(codes: np.ndarray) -> bool:
     return bool(present.size) and present.min() == present.max()
 
 
-def _scaled(y: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
+def _whole(values: np.ndarray) -> bool:
+    """Whether they are whole numbers but for rounding, not all 0."""
+    whole = np.round(values)
+    return bool(whole.any() and (np.abs(values - whole) <= 1e-9).all())
+
+
+def _scaled(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
     """Whether one s > 0 puts every y within a half of s*u, allowing for u's rounding and y's storage."""
-    reach = 0.5 + _SINGLE * np.abs(y)
+    reach = 0.5 + y_error
     # s(u - e) <= y + reach and s(u + e) >= y - reach, each a bound a*s <= b on s.
     a = np.concatenate([u - u_error, -(u + u_error)])
     b = np.concatenate([y + reach, reach - y])
@@ -133,34 +162,41 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame) -> None:
+    def __init__(self, frame: pd.DataFrame, rounded_counts: bool) -> None:
         self.frame = frame
-        counts = self.counts = frame.nunique()
-        self.varying = [name for name in frame.columns if counts[name] > 1]
+        self.counts = frame.nunique()
+        self.varying = [name for name in frame.columns if self.counts[name] > 1]
         numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
         self.index = {name: i for i, name in enumerate(numbers)}
         values = frame[numbers].to_numpy(dtype=float, na_value=np.nan)
-        # An infinity is no value a recipe could have made, so it counts as missing.
-        self.values = np.where(np.isfinite(values), values, np.nan)
-        self.places = _decimal_places(self.values)
-        self.errors = _error(self.values, self.places)
+        # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
+        # double's range.
+        self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
+        self.errors = _errors(self.values, steps=True, rounded_counts=rounded_counts)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
-        whole = {name: bool((values % 1 == 0).all()) for name, values in present.items()}
-        self.binary = [name for name in self.varying if name in self.index and np.isin(present[name], (0, 1)).all()]
-        self.groups = [name for name in frame.columns if name not in self.index or whole[name]]
+        self.whole = {name: _whole(values) for name, values in present.items()}
+        self.groups = [name for name in frame.columns if name not in self.index or (present[name] % 1 == 0).all()]
+        # A column of two numbers is a dummy that is 1 at the larger, however the two are coded.
+        self.binary = [name for name in self.varying if name in self.index and np.unique(present[name]).size == 2]
+        self.flags = {name: self._flag(self.values[:, self.index[name]]) for name in self.binary}
         self.codes: dict[str, np.ndarray] = {}
         self.support: dict[str, np.ndarray] = {}
         self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
 
-    def asked(self, seeds: list[str]) -> _Columns:
+    @staticmethod
+    def _flag(values: np.ndarray) -> np.ndarray:
+        """1 where a column of two values takes the larger, 0 where it takes the other and missing where it is."""
+        return np.where(np.isfinite(values), values == np.fmax.reduce(values), np.nan)
+
+    def asked(self, seeds: list[str], any_units: bool) -> _Columns:
         """These columns, with what they read of the frame, about seeds: a relation depends on the rows seeds reach."""
         columns = copy(self)
         columns.seen = np.zeros(len(self.frame), dtype=bool)
         for name in seeds:
             columns.seen |= self._present(name)
-        columns.kinds = {}
+        columns.kinds, columns.any_units = {}, any_units
         return columns
 
     def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
@@ -204,56 +240,74 @@ class _Columns:
     def _one_input(self, c: str, h: str) -> bool:
         """c is an affine function of h, or of h's log, square or cube; or h is one of c's log, square or cube."""
         # A column of two values gains nothing from a log, square or cube that its affine forms don't already say.
-        forms = [(c, h, _same)] + [(y, x, f) for f in _FORMS[1:] for y, x in ((c, h), (h, c)) if self.counts[x] > 2]
-        return any(self._fits(c, y, x, form) for y, x, form in forms)
+        forms = [(y, x, f) for f in _FORMS[1:] for y, x in ((c, h), (h, c)) if self.counts[x] > 2]
+        line = self._fits(c, c, h, _same)
+        if line is None:
+            # h's values can lie too few roundings apart to bound a slope that c's bound.
+            line = self._fits(c, h, c, _same)
+        return line is True or any(self._fits(c, *form) for form in forms)
 
-    def _fits(self, c: str, y: str, x: str, form: _Form) -> bool:
+    def _fits(self, c: str, y: str, x: str, form: _Form) -> bool | None:
         def on(rows: _Rows) -> bool | None:
-            u, u_error = form(self.values[rows, self.index[x]], self.places[self.index[x]])
+            u, u_error = form(*self._column(x, rows))
             y_values, y_error = self._column(y, rows)
             if self._unexplained(c, rows, np.isfinite(u) & np.isfinite(y_values)):
                 return False
             return _affine(y_values, y_error, u, u_error)
 
-        return on(self.probe) is not False and on(_ALL) is True
+        return False if on(self.probe) is False else on(_ALL)
 
     def _rounded(self, c: str, h: str) -> bool:
         """c holds whole numbers: h, or its log, square or cube, times one constant, rounded on every row."""
-        if self.places[self.index[c]] != 0 or self.counts[c] < _ROUNDED_VALUES:
+        if not self.whole[c] or self.counts[c] < _ROUNDED_VALUES:
             return False
 
         def on(rows: _Rows, form: _Form) -> bool:
-            y = self.values[rows, self.index[c]]
-            u, u_error = form(self.values[rows, self.index[h]], self.places[self.index[h]])
+            y, y_error = self._column(c, rows)
+            u, u_error = form(*self._column(h, rows))
             both = np.isfinite(y) & np.isfinite(u)
             if self._unexplained(c, rows, np.isfinite(u)) or (
                 rows is _ALL and np.unique(y[both]).size < _ROUNDED_VALUES
             ):
                 return False
-            y, u, u_error = y[both], u[both], u_error[both]
-            return _scaled(y, u, u_error) or _scaled(y, -u, u_error)
+            y, y_error, u, u_error = y[both], y_error[both], u[both], u_error[both]
+            return _scaled(y, y_error, u, u_error) or _scaled(y, y_error, -u, u_error)
 
         return any(on(self.probe, form) and on(_ALL, form) for form in _FORMS)
 
     def _product(self, c: str, h: str) -> bool:
-        """c is h times another column, and isn't only equal to that column (as when h is 1 wherever it isn't 0)."""
+        """c is h times another column, in any units if that one takes two values or any_units, and isn't that column
+        alone (as when h is 1 wherever it isn't 0)."""
         others = np.array([self.index[z] for z in self.varying if z in self.index and z != c], dtype=int)
-        places, support = self.places[[self.index[c]]], self._support(c)
+        support, two_valued = self._support(c), np.array([name in self.flags for name in self.index])
         for rows in (support[::_QUICK], support, _ALL):
-            y, (x, x_error) = self.values[rows, self.index[c]][:, None], self._column(h, rows)
+            (y, y_error), (x, x_error) = self._column(c, rows), self._column(h, rows)
             z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
             xz = x[:, None] * z
-            spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(x)[:, None] * np.abs(z)
-            fits = _matches(y, places, xz, spread, evidence=False)
+            spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(xz)
+            fits = _matches(y[:, None], y_error[:, None], xz, spread, evidence=False)
+            other = np.flatnonzero(~fits & (two_valued[others] | self.any_units))
+            if other.size:
+                fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other])
             if rows is _ALL:
                 defined = np.isfinite(xz)
-                fits &= (np.isfinite(y) & defined).sum(axis=0) >= _ROWS
-                fits &= ~(np.isfinite(y) & self.seen[:, None] & ~defined).any(axis=0)
-                fits &= ~_matches(y, places, z, z_error)
+                both = np.isfinite(y)[:, None] & defined
+                # A product that rounding can't tell from 0 fits any column of numbers small enough.
+                told, nonzero = both & (np.abs(xz) > spread), both & (np.abs(y) > y_error)[:, None]
+                fits &= (both.sum(axis=0) >= _ROWS) & (told.any(axis=0) | ~nonzero.any(axis=0))
+                fits &= ~(np.isfinite(y)[:, None] & self.seen[:, None] & ~defined).any(axis=0)
+                fits &= ~_matches(y[:, None], y_error[:, None], z, z_error)
+                if other.size:
+                    fits[other] &= ~self._multiples(c, rows, z[:, other], z_error[:, other])
             others = others[fits]
             if not others.size:
                 return False
         return True
+
+    def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
+        """Per column of f, whether it is c in other units on these rows."""
+        scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
+        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
@@ -266,7 +320,7 @@ class _Columns:
     def _dummy(self, c: str, h: str) -> _Kind:
         """c is 1 exactly where h takes one category, alone or with a category another column names, or is coded with
         its siblings as a category column that splits h's."""
-        y = self.values[:, self.index[c]]
+        y = self.flags[c]
         category = self._codes(h)
         rows = np.isfinite(y) & (category >= 0)
         ones = rows & (y == 1)
@@ -288,7 +342,7 @@ class _Columns:
             if (codes[on] < 0).any() or not _one_value(codes[on]):
                 continue
             row = on[codes[on] >= 0][0]
-            if group in self.binary and self.values[row, self.index[group]] != 1:
+            if group in self.binary and self.values[row, self.index[group]] == 0:
                 continue
             value = codes[row]
             if (codes[off] == value).any() or (codes[off] < 0).all():
@@ -326,11 +380,11 @@ class _Columns:
             category = self._codes(h)
             names = []
             for d in self.binary:
-                y = self.values[:, self.index[d]]
+                y = self.flags[d]
                 ones = (y == 1) & (category >= 0)
                 if _one_value(category[ones]) and ((category == category[ones][0]) & (y == 0)).any():
                     names.append(d)
-            columns = self.values[:, [self.index[d] for d in names]]
+            columns = np.column_stack([self.flags[d] for d in names])
             self.one_sided[h] = names, _bits(columns == 1), _bits(np.isnan(columns))
         return self.one_sided[h]
 
