@@ -58,8 +58,15 @@ function fakeEngine() {
         const spec = payload.spec as ModelSpec;
         const hc3 = payload.smallSample ? { hc3: { se: 0.03, t: 1000, p: 1000, ci: [1000, 1001] } } : {};
         const coefs = ['const', ...spec.regressors].map((term, i) => ({ term, estimate: 1000 + i, se: 0.01, classicalSe: 0.02, t: 1000, p: 1000, ci: [1000, 1001], ownSignificant: true, conclusion: { significant: true, borderline: payload.smallSample === true }, ...hc3 }));
-        const own = spec.estimator.kind === 'ols' ? { adjR2: 1000 } : { panel: { units: 25, rowsPerUnit: [7, 8, 9] as [number, number, number], belowMost: 12, singletons: 1 } };
-        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], r2: 1000, ...own, f: { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length], robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        const f = { stat: 1000, p: 1000, df: [coefs.length - 1, n - coefs.length] };
+        const stage = { coefs, f: { ...f, classical: { statistic: 1000, df: f.df, p: 1000 } } };
+        const own = {
+          ols: { r2: 1000, adjR2: 1000 },
+          fe: { r2: 1000, panel: { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1, unitShare: 0.5, absorbed: 25 } },
+          re: { r2: 1000, panel: { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1, unitShare: 0.5, r2: { within: 0.1, between: 0.1, overall: 0.1 } } },
+          '2sls': { firstStage: { ...stage, partialR2: 0.2, weak: false }, reducedForm: stage },
+        }[spec.estimator.kind];
+        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], ...own, f: { ...f, robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'panelShape': {
         const { time } = payload.panel as Panel;
@@ -824,6 +831,17 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(session().log).toHaveLength(entries);
   });
 
+  it('shows a run chosen again after the panel was declared, though the save fails, and says so (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.setPanel(file, panel)).rejects.toThrow('Your change is still here');
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id }, reopened: true });
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
+  });
+
   it('estimates fixed or random effects by no route while rows repeat a unit and period; pooled OLS estimates (P2.2)', async () => {
     const threadId = await ready();
     await store.actions.setPanel(file, panel);
@@ -1533,6 +1551,7 @@ describe('log first', () => {
   it.each([
     ['a Clean change', () => store.actions.changeClean(file, () => []), 'so nothing was changed'],
     ['a first data row', () => store.actions.setFirstRow(file, 3), 'so nothing was changed'],
+    ['a panel declared', () => store.actions.setPanel(file, { unit: 'exper', time: null }), 'so nothing was changed'],
     ['a save', () => store.actions.saveProject(false), 'and every change to it is kept'],
   ])('%s asked for while its project closes says so (5.11)', async (_, ask, then) => {
     await ready();
@@ -3743,6 +3762,15 @@ describe('on main’s own project handlers', () => {
     underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 
+  /** The app crashed, and the next one opens the file. */
+  async function crash(saved: string) {
+    vi.resetModules();
+    store = await import('./index');
+    const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
+    vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
+    await store.actions.openProject(saved);
+  }
+
   it('a crash before the rule is saved reopens with it from the log, shows every model under it, and saves no test from before it (5.11, rule 10)', async () => {
     const { threadId, first, saved } = await beforeTheRule();
     writesFail();
@@ -3751,14 +3779,7 @@ describe('on main’s own project handlers', () => {
     before = () => Promise.resolve();
     engine.intercept(() => false, () => Promise.resolve());
 
-    const reopen = async () => {
-      vi.resetModules();
-      store = await import('./index');
-      const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
-      vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
-      await store.actions.openProject(saved);
-    };
-    await reopen();
+    await crash(saved);
     expect(threadOf(session().project, threadId).smallSample).toBe(true);
     // Saved at once, with nothing fitted: the stale entry stays out, and the recipe has the rule.
     await store.actions.saveProject(false);
@@ -3766,6 +3787,24 @@ describe('on main’s own project handlers', () => {
     expect((JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['recipe.json'])) as Project).threads[0]?.smallSample).toBe(true);
     expect((await store.actions.runView(first)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
     await store.actions.closeProject();
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
+  });
+
+  it.each<[string, Pick<ModelSpec, 'estimator'>]>([
+    ['fixed effects', { estimator: { kind: 'fe', unit: 'exper' } }],
+    ['random effects', { estimator: { kind: 're', unit: 'exper' } }],
+    ['2SLS', { estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] } }],
+  ])('a %s model on a declared panel switches the rule on though its save fails, for every model, and for good after a crash (P2.2, P2.3, rule 10)', async (_, by) => {
+    const { threadId, first, saved } = await beforeTheRule();
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    writesFail();
+    const { run } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], ...by, se: 'cluster', clusterBy: 'exper' }));
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    before = () => Promise.resolve();
+    await crash(saved);
+    expect(session().project.datasets[0]?.panel).toEqual({ unit: 'exper', time: null });
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    await store.actions.saveProject(false);
     underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 });

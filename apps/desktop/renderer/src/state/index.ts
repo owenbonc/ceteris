@@ -1114,7 +1114,7 @@ export const actions = {
    * stored when the engine can't read the time column as a time.
    */
   setPanel: (dataset: string, panel: Panel | null): Promise<void> =>
-    queued(async () => {
+    queuedHere(async () => {
       const change = domain.setPanel(current().project, { dataset, panel, now: now() });
       const { meta, clean, terms } = domain.datasetOf(change.project, dataset);
       const declared = domain.panelNow({ clean, panel });
@@ -1196,7 +1196,7 @@ export const actions = {
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
         // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
-        if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await persist((latest) => domain.claimRun(latest, { runId: existing.id, n: view.n, now: now() }));
+        if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await queuedHere(() => saveShown(domain.claimRun(current().project, { runId: existing.id, n: view.n, now: now() })), { opened });
         show(threadId, existing.id);
         return { run: existing, view, warnings, reopened: true };
       }
