@@ -21,13 +21,14 @@ jobs:
         parts:
           - typecheck lint build test secrets
           - engine
-          - build e2e:1/4
-          - build e2e:2/4
-          - build e2e:3/4
-          - build e2e:4/4
+          - build e2e:1/5
+          - build e2e:2/5
+          - build e2e:3/5
+          - build e2e:4/5
+          - build e2e:5/5
     name: ${{ matrix.parts }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
