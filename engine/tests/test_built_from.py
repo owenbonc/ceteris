@@ -940,6 +940,31 @@ def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_
     assert built(frame, ["wage"]) == ["lwage"]
 
 
+@pytest.mark.parametrize("level", [0, 1e7, 1e10, 1e13])
+def test_a_line_of_the_focus_is_built_from_it_and_other_columns_arent_at_any_level(level):
+    x, z = np.round(512 * rng(36).normal(size=(2, ROWS))) / 512
+    frame = pd.DataFrame({"x": x + level, "line": 3 - 2 * x, "z": z + level, "near": x + z / 16 - level})
+    assert built(frame, ["x"]) == ["line"]
+
+
+@pytest.mark.parametrize("unit", [1e-300, 0.45359237, 1e300])
+def test_a_rounded_form_of_the_focus_is_built_from_it_in_any_units(unit):
+    x = pd.Series(rng(37).uniform(1, 40, ROWS)).round(3)
+    frame = pd.DataFrame(
+        {"x": x, "cents": (2 * x).round(2) * unit, "single": (3 * x).astype(np.float32).astype(float) * unit}
+    )
+    assert built(frame, ["x"]) == ["cents", "single"]
+
+
+@pytest.mark.parametrize("unit", [1e-3, 0.45359237, 1e300])
+def test_the_focus_times_a_dummy_is_built_from_it_in_any_units_and_with_a_dummy_of_any_two_numbers(wage1, unit):
+    frame = wage1[["wage", "educ", "female"]].assign(
+        hers=wage1.wage * wage1.female * unit, sex=1 + wage1.female, graduate=2.5 + (wage1.educ == 16)
+    )
+    assert built(frame, ["wage"]) == ["hers"]
+    assert built(frame, ["educ"]) == ["graduate"]
+
+
 def test_a_cube_of_a_loaded_square_is_found_through_the_square():
     x = pd.Series(rng(3).uniform(-3, 3, ROWS).round(2))
     frame = pd.DataFrame({"sqcube": (x**2) ** 3, "x": x, "sq": x**2})

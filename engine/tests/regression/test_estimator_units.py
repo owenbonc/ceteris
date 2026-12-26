@@ -15,6 +15,7 @@ from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import iv, panel
+from ceteris_engine.regression.instruments import refuse_bad_instruments
 
 # unit: clustered by the panel's unit; cluster: by a column above it, or 2SLS's own.
 SES = {
@@ -238,8 +239,7 @@ def without_constants(result: dict) -> dict:
 
 @pytest.mark.parametrize(("kind", "se"), [(kind, se) for kind, ses in SES.items() for se in ses])
 def test_a_models_numbers_and_its_tests_are_the_same_at_any_level(answer, kind, se):
-    # Past these, data read as single precision can't tell an instrument from the outcome (P2.3).
-    for seed, level in enumerate(LEVELS[:1] if kind == "2sls" else LEVELS):
+    for seed, level in enumerate(LEVELS):
         # Near copies would lose at the level what sets them apart.
         base = data(kind, seed).assign(x2=np.random.default_rng([33, seed]).normal(size=len(data(kind, seed))))
         for power in (-980, 0, 970):
@@ -278,3 +278,66 @@ def test_a_multiple_of_the_outcome_is_refused_as_an_instrument_in_any_units(unit
     frame = frame.assign(y=frame.y * unit, z0=frame.y * unit * 2, z1=frame.z1 * unit)
     with pytest.raises(EngineError, match="z0 can't be an instrument"):
         iv.estimate(frame, spec_of("2sls", "HC1"), focus="x0", recorded=[], **PLAIN)
+
+
+# An instrument by how it was made, and the verdict on it: allowed, or whose copy, band or form it is refused as.
+ALLOWED, OUTCOME, ENDOGENOUS = None, "waits for the lock", "is as endogenous as x"
+MADE: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
+    "its own numbers": (lambda f: f.own, ALLOWED),
+    "whole numbers": (lambda f: (4 * f.own).round(), ALLOWED),
+    "a dummy": (lambda f: (f.own > 0) * 1.0, ALLOWED),
+    "a noisy copy of the outcome": (lambda f: f.y + f.noise / 8, ALLOWED),
+    "a noisy copy of the endogenous": (lambda f: f.x + f.noise / 8, ALLOWED),
+    "a line of the outcome": (lambda f: 3 - 2 * f.y, OUTCOME),
+    "a band of the outcome": (lambda f: (f.y.abs() < 1) * 1.0, OUTCOME),
+    "the outcome above a number": (lambda f: (f.y > 0.3) * 1.0, OUTCOME),
+    "a rising function of the outcome": (lambda f: np.round(512 * np.arctan(f.y)) / 512, OUTCOME),
+    "a line of the endogenous": (lambda f: 3 - 2 * f.x, ENDOGENOUS),
+}
+# Forms of the numbers themselves, which are others of the numbers plus a level.
+OF_THE_LEVEL: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
+    "the outcome's square": (lambda f: f.y**2, OUTCOME),
+    "the endogenous one's square": (lambda f: f.x**2, ENDOGENOUS),
+    "the outcome times a control": (lambda f: f.y * f.w, OUTCOME),
+    "the endogenous one times a control": (lambda f: f.x * f.w, ENDOGENOUS),
+}
+
+
+def judged(made: Callable[[pd.DataFrame], pd.Series], seed: int) -> pd.DataFrame:
+    """An outcome, an endogenous regressor, a control and an instrument z in steps of 1/512, which a double holds
+    exactly up to 1e13."""
+    own, hidden, error, w, noise = np.round(512 * np.random.default_rng([35, seed]).normal(size=(5, 80))) / 512
+    x = own + hidden + w
+    frame = pd.DataFrame({"y": x + hidden + error, "x": x, "w": w, "own": own, "noise": noise})
+    return frame.assign(z=made(frame))[["y", "x", "w", "z"]]
+
+
+def verdict(frame: pd.DataFrame) -> str | None:
+    spec = {"kind": "2sls", "endogenous": "x", "instruments": ["z"]}
+    try:
+        refuse_bad_instruments(
+            frame, {"outcome": "y", "regressors": ["x", "w"], "se": "HC1", "estimator": spec}, recorded=[], **PLAIN
+        )
+    except EngineError as error:
+        return error.message
+    return None
+
+
+UNITS = [2.0**-990, 1e-300, 1e-6, 0.45359237, 1e6, 1e300]
+
+
+@pytest.mark.parametrize("kind", MADE | OF_THE_LEVEL)
+def test_an_instruments_verdict_is_the_same_in_any_units_and_at_any_level(kind):
+    made, expected = (MADE | OF_THE_LEVEL)[kind]
+    changed = []
+    for seed in range(3):
+        frame = judged(made, seed)
+        kept = verdict(frame)
+        assert (kept is None) if expected is None else expected in (kept or "")
+        moves = {f"{name} x {unit}": frame.assign(**{name: frame[name] * unit}) for name in frame for unit in UNITS}
+        if kind in MADE:
+            for level in (1e7, -1e10, 1e13):
+                moves |= {f"{name} + {level}": frame.assign(**{name: frame[name] + level}) for name in frame}
+                moves[f"all + {level}"] = frame + level
+        changed += [(seed, move, found) for move, there in moves.items() if (found := verdict(there)) != kept]
+    assert not changed

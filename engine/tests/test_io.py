@@ -1038,6 +1038,12 @@ def test_tiny_unrelated_columns_carry_no_recipe():
     assert recipes(pd.DataFrame(tiny | {"z": generator.uniform(1e-9, 9e-8, 2000)})) == {}
 
 
+@pytest.mark.parametrize("level", [1e7, 1e10, 1e13])
+def test_unrelated_columns_far_from_zero_carry_no_recipe(level):
+    draws = np.random.default_rng(16).normal(size=(200, 4))
+    assert recipes(pd.DataFrame(draws + level * np.array([1, -0.7, 1.3, 0.2]), columns=list("abcd"))) == {}
+
+
 def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}
