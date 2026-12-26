@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type ProjectGroup, type RecentProject } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -36,7 +36,7 @@ beforeEach(async () => {
   // jsdom lays nothing out, so it has no scrollIntoView.
   Element.prototype.scrollIntoView = () => undefined;
   const answers: Record<string, unknown> = {
-    'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+    'settings:get': DEFAULT_SETTINGS,
     'project:recent': [wages, houses],
     'groups:list': groups,
     'project:archived': [],

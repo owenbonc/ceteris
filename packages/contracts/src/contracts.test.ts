@@ -98,6 +98,8 @@ const wage1Project = {
       lookedAt: at,
     },
   ],
+  ai: true,
+  suggestions: [],
 };
 
 describe('the project model', () => {
@@ -617,6 +619,14 @@ describe('log.jsonl entries', () => {
       { at, type: 'panelChange', dataset: hash('a'), panel: null },
     ];
     for (const entry of entries) expect(logEntry.parse(entry)).toEqual(entry);
+  });
+
+  it('notes an ask by its job and how it ended, and what became of a suggestion, never what was sent or said', () => {
+    const asked = { at, type: 'ask', askId: 'a1', job: 'omitted', how: 'answered' };
+    const became = { at, type: 'suggestion', suggestionId: 's1', askId: 'a1', kind: 'candidate', became: 'accepted' };
+    for (const entry of [asked, became]) expect(logEntry.parse(entry)).toEqual(entry);
+    expect(logEntry.safeParse({ ...asked, answer: {} }).success).toBe(false);
+    expect(logEntry.safeParse({ ...became, value: 'ability' }).success).toBe(false);
   });
 
   it('rejects an entry without its time or of an unknown type', () => {

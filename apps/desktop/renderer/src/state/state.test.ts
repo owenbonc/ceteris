@@ -1,4 +1,4 @@
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
 import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, locks, modelLabel, startingModel, threadLog, threadOf, type ModelDraft } from '@ceteris/project';
 import { createHash } from 'node:crypto';
@@ -132,7 +132,7 @@ function fakeMain() {
   const groups: ProjectGroup[] = [];
   // The library and the settings file as main holds them.
   const library: RecentProject[] = [];
-  let settings: unknown = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+  let settings: unknown = DEFAULT_SETTINGS;
   const sent: { channel: Channel; input: Record<string, unknown> }[] = [];
   const listeners = new Map<AppEvent, (payload: unknown) => void>();
   let closing: Error | null = null;
@@ -2178,7 +2178,7 @@ describe('the library and settings', () => {
     expect(store.useFailure()).toBe('The recent list is unreadable.');
   });
 
-  const stored = { explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null, sidebarWidth: 300, projectViews: {} };
+  const stored = { ...DEFAULT_SETTINGS, tipsDone: ['press-plus'], sidebarWidth: 300 };
 
   it('a settings change made while they are still being read waits for them and lands on the stored settings', async () => {
     main.storesSettings(stored);
@@ -2267,7 +2267,7 @@ describe('the library and settings', () => {
       expect(store.useTipsDone()).toEqual([]);
     });
     await store.actions.setSettings({ explanations: 'detailed' });
-    expect(main.sent('settings:set')).toEqual([{ explanations: 'detailed', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }]);
+    expect(main.sent('settings:set')).toEqual([{ ...DEFAULT_SETTINGS, explanations: 'detailed' }]);
   });
 
   describe('when a write of the settings fails', () => {
@@ -2337,7 +2337,7 @@ describe('the library and settings', () => {
       store.actions.retireTip('press-plus'),
       store.actions.retireTip('drag-variable'),
     ];
-    const both = { explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+    const both = { ...DEFAULT_SETTINGS, explanations: 'detailed', tipsDone: ['drag-variable', 'press-plus'] };
     expect(store.useSettings()).toEqual(both);
     release();
     await Promise.all(writes);
@@ -2348,7 +2348,7 @@ describe('the library and settings', () => {
   describe('views of projects the library no longer lists', () => {
     const view = { open: ['datasets'], last: {} };
     const listed = (id: string): RecentProject => ({ id, path: `/p/${id}.ctrs`, name: id, openedAt: '2026-12-13T10:00:00.000Z', createdAt: '2026-12-13T10:00:00.000Z', stage: 'datasets', datasets: [], estimands: [] });
-    const withViews = (projectViews: Record<string, unknown>) => ({ explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews });
+    const withViews = (projectViews: Record<string, unknown>) => ({ ...DEFAULT_SETTINGS, projectViews });
     const loaded = async () => {
       await vi.waitFor(() => {
         expect(store.useTipsDone()).toEqual([]);

@@ -1,12 +1,12 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
-import type { CardState, DiagnoseResult, EngineErrorBody, Estimator, LogEntry, SeType, TestKind, TestView } from '@ceteris/contracts';
+import type { AskCard, CardState, DiagnoseResult, EngineErrorBody, Estimator, LogEntry, SeType, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
 
 export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
 /** MLR.4's reasoning cards, each saved on its own and reasoned through on its own. */
-export type ReasoningId = 'mlr4-omitted' | 'mlr4-measurement' | 'mlr4-proxy' | 'mlr4-bad';
+export type ReasoningId = Extract<AskCard, `mlr4-${string}`>;
 
 type Card = {
   name: string;
@@ -169,7 +169,7 @@ export function openCards(context: Parameters<typeof cardStatus>[1]): CardId[] {
 /** Fixed and random effects, whose Check lists P2.2's cards in place of the MLR ones. */
 export type PanelKind = Extract<Estimator['kind'], 'fe' | 're'>;
 export type PanelCardId = 'fe1' | 'fe2' | 'fe3' | 'fe4' | 'fe5' | 'fe6' | 'fe7' | 're3' | 're4' | 're5' | 'hausman';
-export type PanelReasoningId = 'fe1' | 'fe2' | 'fe4-omitted' | 'fe4-measurement' | 'fe4-bad' | 'fe4-feedback' | 'fe4-lagged' | 're4-unit';
+export type PanelReasoningId = Extract<AskCard, `fe${string}` | `re${string}`>;
 
 const BIASED = "the estimate is biased, and more data doesn't fix it";
 const CLASSICAL_WRONG = 'classical SEs and every test built on them are wrong';
@@ -189,7 +189,7 @@ export const PANEL_CARDS: Record<PanelCardId, Card> = {
 
 /** 2SLS, whose Check lists P2.3's cards. */
 export type IvCardId = 'iv1' | 'iv2' | 'iv3' | 'iv4' | 'iv5' | 'endogeneity';
-export type IvReasoningId = 'iv1' | 'iv2' | 'iv4';
+export type IvReasoningId = Extract<AskCard, `iv${string}`>;
 export const IV_CARDS: Record<IvCardId, Card> = {
   iv1: { name: '2SLS.1 Linear in parameters', tests: [], fails: CARDS.mlr1.fails },
   endogeneity: { name: 'OLS or 2SLS', subtitle: 'endogeneity', tests: ['endogeneity'], fails: '' },

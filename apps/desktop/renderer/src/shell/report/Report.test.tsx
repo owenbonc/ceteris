@@ -2,7 +2,7 @@
 // History, Compare and the Report over the real store and bridge, with the engine's far side faked: rule 5 in each of
 // them and in the exported file (criterion 7), the label story of criterion 9, sample changes (criterion 3), and
 // comparing, promoting and naming runs (criterion 15).
-import { channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, channels, type Channel, type ModelSpec, type Project } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -161,7 +161,7 @@ function fakeMain() {
   const answer = (channel: Channel, input: unknown): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+        return DEFAULT_SETTINGS;
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'project:recent':

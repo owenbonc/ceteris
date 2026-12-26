@@ -1,6 +1,6 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
-import { channels, type Channel, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, channels, type Channel, type FixedEffectsTerms, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -270,7 +270,7 @@ function fakeMain() {
   const answer = (channel: Channel): unknown => {
     switch (channel) {
       case 'settings:get':
-        return { explanations: state.explanations, tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} };
+        return { ...DEFAULT_SETTINGS, explanations: state.explanations };
       case 'sidebar:get':
         return { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
       case 'project:recent':

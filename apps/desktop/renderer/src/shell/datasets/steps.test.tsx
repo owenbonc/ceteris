@@ -2,7 +2,7 @@
 // The Datasets steps over a stand-in store: the Log picker stores loaded-file names, a Clean change after a look asks
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import { EngineError } from '@ceteris/engine-bridge';
-import type { CleanBlock, ColumnMeta, Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type CleanBlock, type ColumnMeta, type Dataset, type LogEntry, type Project, type Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -31,7 +31,7 @@ const store = vi.hoisted(() => ({
 vi.mock('../../state', () => ({
   useSession: () => store.session,
   useLoadingDataset: () => null,
-  useSettings: () => ({ explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }),
+  useSettings: () => DEFAULT_SETTINGS,
   useTipsDone: () => [],
   actions: store.actions,
   plainMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),

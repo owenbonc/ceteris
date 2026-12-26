@@ -1,17 +1,18 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, test, vi } from 'vitest';
 import { actions } from '../state';
 import { Start } from './Start';
 
-const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }, 'groups:list': [], 'project:archived': [], 'project:recent': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
+const answers: Record<string, unknown> = { 'settings:get': DEFAULT_SETTINGS, 'groups:list': [], 'project:archived': [], 'project:recent': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
 
 afterEach(cleanup);
 
 test('the samples wait for the recent list, so a returning user never sees them flash', async () => {
   const recent = Promise.withResolvers<unknown[]>();
-  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }, 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
+  const answers: Record<string, unknown> = { 'settings:get': DEFAULT_SETTINGS, 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => (channel === 'project:recent' ? recent.promise : Promise.resolve(answers[channel])),
     on: () => () => undefined,

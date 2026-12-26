@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
-import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type CoefView, type RunView, type TestRequest, type TestView } from '@ceteris/contracts';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -13,7 +13,7 @@ import { TestBuilder, TestList } from './tests';
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
   vi.stubGlobal('ceteris', {
-    invoke: (channel: string) => Promise.resolve(channel === 'settings:get' ? { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } : []),
+    invoke: (channel: string) => Promise.resolve(channel === 'settings:get' ? DEFAULT_SETTINGS : []),
     on: () => () => undefined,
   });
 });

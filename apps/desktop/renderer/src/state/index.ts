@@ -1,8 +1,8 @@
 // The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this module: steps get
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import {
+  DEFAULT_SETTINGS,
   SAMPLES,
-  SIDEBAR_WIDTH,
   datasetStep,
   estimandStep,
   type Analysis,
@@ -99,8 +99,6 @@ type State = {
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
 
-const concise: Settings = { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: SIDEBAR_WIDTH.start, projectViews: {} };
-
 const startLayout: SidebarLayout = { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } };
 
 let state: State = {
@@ -148,7 +146,7 @@ export const useGroups = () => useStore((s) => s.groups);
 export const useArchivedGroups = () => useStore((s) => s.archivedGroups);
 export const useSidebarLayout = () => useStore((s) => s.sidebarShown);
 export const useRecoverable = () => useStore((s) => s.recoverable);
-export const useSettings = () => useStore((s) => s.settings ?? concise);
+export const useSettings = () => useStore((s) => s.settings ?? DEFAULT_SETTINGS);
 export const useTipsDone = () => useStore((s) => s.settings?.tipsDone ?? null);
 /** false until main has answered, so nothing saves the defaults over the user's settings. */
 export const useSettingsLoaded = () => useStore((s) => s.settings !== null);

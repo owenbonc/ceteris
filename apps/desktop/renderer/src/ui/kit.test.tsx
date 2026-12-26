@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -236,7 +237,7 @@ describe('Hint', () => {
       invoke: (channel: string, input: unknown) => {
         if (channel === 'settings:set') saved.push(input as (typeof saved)[number]);
         const answers: Record<string, unknown> = {
-          'settings:get': { explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null, sidebarWidth: 272, projectViews: {} },
+          'settings:get': { ...DEFAULT_SETTINGS, tipsDone: ['press-plus'] },
           'project:recent': [],
           'groups:list': [],
           'project:archived': [],
@@ -256,7 +257,7 @@ describe('Hint', () => {
     render(<Hint id="drag-variable">Drag a variable in</Hint>);
     expect(screen.queryByText('Drag a variable in')).toBeNull();
     await act(async () => {
-      settings.resolve({ explanations: 'concise', tipsDone: ['press-plus'], updateDismissed: null, sidebarWidth: 272, projectViews: {} });
+      settings.resolve({ ...DEFAULT_SETTINGS, tipsDone: ['press-plus'] });
       await settings.promise;
     });
     expect(screen.getByText('Drag a variable in')).toBeTruthy();
@@ -284,7 +285,7 @@ describe('Hint', () => {
       add.click();
       await Promise.resolve();
     });
-    expect(saved).toEqual([{ explanations: 'concise', tipsDone: ['press-plus', 'drag-variable'], updateDismissed: null, sidebarWidth: 272, projectViews: {} }]);
+    expect(saved).toEqual([{ ...DEFAULT_SETTINGS, tipsDone: ['press-plus', 'drag-variable'] }]);
     expect(screen.queryByText('Drag a variable in')).toBeNull();
     await act(async () => {
       add.click();

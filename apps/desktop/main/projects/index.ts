@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
+import { asksFiles, type AsksFiles } from './asks';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
 import { serial, sha256, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
@@ -13,6 +14,9 @@ import { workingCopies, type WorkingCopy } from './working';
 
 export type ProjectChannel = Extract<keyof Handlers, `project:${string}` | `groups:${string}` | `sidebar:${string}`>;
 export type ProjectHandlers = Pick<Handlers, ProjectChannel>;
+
+/** isOpen: whether a project is open, which quitting must close first (5.11); project and asks: the open project's, refused for any other. */
+export type ProjectFiles = { handlers: ProjectHandlers; isOpen: () => boolean; project: (projectId: string) => Promise<Project>; asks: AsksFiles };
 
 /** userData: the app's settings folder; window: the open window, for dialogs; version: the app's. */
 export type ProjectContext = { userData: string; window: () => BrowserWindow | null; version: string };
@@ -40,8 +44,7 @@ const unrecorded = (wrote: string | null, error: unknown, next: string) =>
 const alsoKept = (error: unknown, apart: string | null) =>
   apart === null ? error : new Error(`${(error instanceof Error ? error.message : String(error)).replace(/\.?$/, '.')} ${apart}`, { cause: error });
 
-/** The project and group handlers, and whether a project is open, which quitting must close first (5.11). */
-export function projectFiles({ userData, window, version }: ProjectContext): { handlers: ProjectHandlers; isOpen: () => boolean } {
+export function projectFiles({ userData, window, version }: ProjectContext): ProjectFiles {
   const library = libraryFile(userData);
   const working = workingCopies(userData);
   // The project open in the window: the only one the renderer may change.
@@ -418,5 +421,14 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       });
     },
   };
-  return { handlers, isOpen: () => current !== null };
+  const asks = asksFiles(working.dir);
+  return {
+    handlers,
+    isOpen: () => current !== null,
+    project: async (projectId) => inCopy(opened(projectId), () => working.project(projectId)),
+    asks: {
+      append: async (projectId, lines) => inCopy(opened(projectId), () => asks.append(projectId, lines)),
+      read: async (projectId) => inCopy(opened(projectId), () => asks.read(projectId)),
+    },
+  };
 }

@@ -1,9 +1,12 @@
 // Everything the UI may use. Full results live in './engine', which renderer code reaches only through the bridge (rule 5).
 export * from './model';
+export * from './ask';
+export * from './project';
 export * from './log';
 export * from './ipc';
 export type * from './views';
 export {
+  agentSummary,
   diagnoseResult,
   engineError,
   fixedEffectsTerms,
@@ -13,6 +16,8 @@ export {
   pipelineResult,
   rowsResult,
   summaryResult,
+  type AgentSummary,
+  type AgentSummaryRequest,
   type ColumnSummary,
   type DiagnoseResult,
   type EngineErrorBody,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { DEFAULT_SETTINGS } from '@ceteris/contracts';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Waiting } from '@ceteris/engine-bridge';
 import { readdir, readFile } from 'node:fs/promises';
@@ -24,7 +25,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => ({
 
 const menu: ((command: unknown) => void)[] = [];
 beforeEach(() => {
-  const answers: Record<string, unknown> = { 'settings:get': { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} }, 'project:recent': [], 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
+  const answers: Record<string, unknown> = { 'settings:get': DEFAULT_SETTINGS, 'project:recent': [], 'groups:list': [], 'project:archived': [], 'sidebar:get': { first: 'groups', sort: 'recent', folded: { groups: false, projects: false } }, 'project:recoverable': [] };
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => Promise.resolve(answers[channel]),
     on: (event: string, listener: (command: unknown) => void) => {
