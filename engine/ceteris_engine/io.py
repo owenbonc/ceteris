@@ -327,12 +327,13 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
                 fits.append(separator)
     if len(could) > 1:
 
-        def outside(separators: str, separator: str) -> int:
+        def outside(separators: str) -> str:
             cells = rf"{quoted(separators)}(?=[{separators}\r\n]|\Z)"
-            return titles.sub("", re.sub(cells, '""', text)).count(separator)
+            return titles.sub("", re.sub(cells, '""', text))
 
         # One that stands in a quoted cell between others gives way to one that doesn't.
-        could = [mark for mark in could if outside(mark, mark) == outside(SEPARATORS, mark)] or could
+        whole = outside(SEPARATORS)
+        could = [mark for mark in could if outside(mark).count(mark) == whole.count(mark)] or could
         if any(separator in could for separator in fits):
             could = [separator for separator in could if separator in rivals]
     if len(could) > 1:
