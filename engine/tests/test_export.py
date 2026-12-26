@@ -1271,8 +1271,8 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
 
 def readings(folder: Path) -> Fixture:
     """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
-    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent there and alone, where it would
-    divide by an average of 0 and where one cluster alone identifies one of the two."""
+    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent
+    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two."""
     rng = np.random.default_rng(3)
     unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
     effect = rng.normal(size=40)[unit]
@@ -1340,7 +1340,8 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
     effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
     by_model = [effects[i : i + 10] for i in range(0, 100, 10)]
-    assert [{len(found) for found in model} for model in by_model] == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
+    counts = [{len(found) for found in model} for model in by_model]
+    assert counts == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
     # Fixed effects hold black, so its share is where their one effect is read.
     assert [len(found) for found in by_model[2]] == [2, 2, 2, 1, 1, 1, 2, 2, 2, 2]
     assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
