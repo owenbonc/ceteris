@@ -178,7 +178,7 @@ test.describe('25 workers', () => {
     await shoot('under-40-result', '.result-warn');
     await page.getByRole('button', { name: /Next: Robustness/ }).click();
     const rows = page.locator('.rob-table tbody tr');
-    await expect(rows.filter({ hasText: /^Fixed effects/ })).toContainText('only 25 units', { timeout: 120_000 });
+    await expect(rows.filter({ hasText: /^Estimator: fixed effects/ })).toContainText('only 25 units', { timeout: 120_000 });
     await expect(page.getByRole('row', { name: 'Adding a row' })).toHaveCount(0, { timeout: 120_000 });
     await expect(rows.filter({ hasText: 'clustered by nr' })).toHaveCount(await page.locator('.rob-table .res-few').count());
     await expect(page.getByText('Clustered SEs tend to be too small with under 40 units.')).toBeVisible();

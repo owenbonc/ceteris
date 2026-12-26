@@ -99,7 +99,7 @@ export function FewClustersCell({ run, groups }: { run: RunView; groups: RowGrou
   );
 }
 
-export function FewClustersNote({ rows }: { rows: { run: RunView | null | undefined; groups: RowGroups }[] }) {
+export function FewClustersNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
   const few = [...new Set(rows.filter(({ run }) => run && fewClusters(run) !== null).map(({ groups }) => groups))];
   return (
     few.length > 0 && (

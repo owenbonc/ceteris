@@ -863,7 +863,7 @@ function CardBody({
     case 'mlr3':
       return <Mlr3 evidence={evidence} precision={precision} />;
     case 'mlr5':
-      return <Mlr5 evidence={evidence} precision={precision} />;
+      return <Mlr5 evidence={evidence} groups={groups} precision={precision} />;
     case 'fe3':
     case 're3':
       return <Mlr3 evidence={evidence} precision={precision} unit={unit ?? ''} varies={card === 'fe3'} />;

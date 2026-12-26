@@ -2164,6 +2164,17 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     }
   });
 
+  test.each([
+    [39, 'Only 39 units: clustered SEs tend to be too small with under 40.'],
+    [40, undefined],
+  ])('pooled OLS’s MLR.5, beside its clustered SEs, warns under 40 units: %i (P2-6)', async (count, said) => {
+    clusters = count;
+    show(await panel('ols'));
+    const card = await openRow(/MLR\.5/);
+    await waitFor(() => { expect(card.textContent).toContain('No test picks the SE type'); });
+    expect(card.querySelector('.res-few')?.textContent).toBe(said);
+  });
+
   test('FE.4’s five questions are saved apart from MLR.4’s, and each is marked on its own', async () => {
     hausman = BOTH;
     show(await panel('fe'));
