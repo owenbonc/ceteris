@@ -323,6 +323,12 @@ export const NOTICES: { library: string; use: string; licence: string; packages:
   { library: 'dnd-kit', use: 'dragging projects into groups', licence: 'MIT', packages: ['@dnd-kit/core', '@dnd-kit/accessibility', '@dnd-kit/utilities'] },
   { library: 'Rolldown, Vite', use: 'small runtime helpers inside the app’s code', licence: 'MIT', packages: ['rolldown'] },
   { library: 'zod', use: 'checking data where it enters the app', licence: 'MIT', packages: ['zod'] },
+  {
+    library: 'Anthropic’s SDK, with OpenTelemetry’s API, standardwebhooks, StableLib’s base64 and fast-sha256',
+    use: 'asking Claude',
+    licence: 'Apache 2.0, MIT and the Unlicense',
+    packages: ['@anthropic-ai/sdk', '@opentelemetry/api', 'standardwebhooks', '@stablelib/base64', 'fast-sha256'],
+  },
   { library: 'fflate', use: 'reading and writing project files', licence: 'MIT', packages: ['fflate'] },
   {
     library: 'Google Sans Flex, Google Sans Code',

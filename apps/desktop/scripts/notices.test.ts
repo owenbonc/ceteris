@@ -78,6 +78,18 @@ describe('THIRD-PARTY-NOTICES.txt', () => {
     expect(python).toMatch(/Licenses and Acknowledgements for Incorporated Software/);
   });
 
+  test('takes a package’s text from licences/ only where it is known to carry none, and fails the build on any other', async () => {
+    const packaged = async (name: string) => {
+      const dir = path.join(web, 'node_modules', name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+      return path.join(dir, 'index.js');
+    };
+    await writeNotices(bundles([await packaged('standardwebhooks')]), web);
+    expect(await notices()).toMatch(/^standardwebhooks 1\.0\.0\n={80}\n\nSource: .+\n\nThe MIT License\n\nCopyright \(c\) 2023 Svix/m);
+    await expect(writeNotices(bundles([await packaged('unknown')]), web)).rejects.toThrow('unknown ships in the app but has no licence file.');
+  });
+
   test('has one section for the bundler’s runtime helpers when a bundle holds them', async () => {
     await writeNotices(bundles(['\0rolldown/runtime.js', '\0vite/modulepreload-polyfill.js']), web);
     const text = await notices();

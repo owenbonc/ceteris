@@ -28,6 +28,9 @@ const LINKED = [
   'libffi', 'expat', 'mpdecimal', 'hacl', 'zlib', 'bzip2', 'liblzma', 'zstd', 'sqlite', 'emscripten', 'musl', 'libc++', 'libc++abi', 'compiler-rt',
 ];
 
+/** npm packages published without the licence file their repository has, each with its text in licences/. */
+const UNPACKED = ['standardwebhooks'];
+
 /** Shared libraries a wheel vendors beside its own code, by file name: each one's text in licences/. */
 const VENDORED = new Map([['libopenblas.so', 'openblas']]);
 // A wheel's own Python extension modules, which its own licence covers.
@@ -68,6 +71,7 @@ const kept = (name) => readText(path.join(licences, `${name}.txt`));
 async function npmPackage(dir) {
   const { name, version } = await readJson(path.join(dir, 'package.json'));
   const files = (await readdir(dir)).filter((f) => LICENCE.test(f)).sort();
+  if (!files.length && UNPACKED.includes(name)) return [`${name} ${version}`, [await kept(name)]];
   if (!files.length) throw new Error(`${name} ships in the app but has no licence file.`);
   return [`${name} ${version}`, await Promise.all(files.map((f) => readText(path.join(dir, f))))];
 }

@@ -1,20 +1,33 @@
-// The --test-hooks switch (SPEC §6): it only redirects the data folder, the request log and the update feed, and can keep
-// the app off the screen and away from the keyboard.
+// The --test-hooks switch (SPEC §6): it only redirects the data folder, the request log, the update feed and the asks
+// of Claude, and can keep the app off the screen and away from the keyboard.
 import type { App, Dialog, Shell } from 'electron';
 import { LATEST } from './update';
 
-/** feed: the release feed to check, or null for no check at all; inactive: the app stays off the screen (keepOffScreen). */
-export type Hooks = { userData: string | undefined; requestLog: string | undefined; feed: string | null; inactive: boolean };
+/**
+ * feed: the release feed to check, or null for no check at all; recordings: the folder of recorded answers that stands in
+ * for Anthropic (P3.12); inactive: the app stays off the screen (keepOffScreen).
+ */
+export type Hooks = { userData: string | undefined; requestLog: string | undefined; feed: string | null; recordings: string | undefined; inactive: boolean };
 
 /** The harness's redirects, read from env only under the switch. */
 export function testHooks(enabled: boolean, env: Record<string, string | undefined>): Hooks {
-  if (!enabled) return { userData: undefined, requestLog: undefined, feed: LATEST, inactive: false };
+  if (!enabled) return { userData: undefined, requestLog: undefined, feed: LATEST, recordings: undefined, inactive: false };
   return {
     userData: env.CETERIS_USER_DATA || undefined,
     requestLog: env.CETERIS_REQUEST_LOG || undefined,
     feed: env.CETERIS_UPDATE_FEED || null,
+    recordings: env.CETERIS_AGENT_FIXTURES || undefined,
     inactive: Boolean(env.CETERIS_INACTIVE),
   };
+}
+
+const CREDENTIALS = ['authorization', 'x-api-key'];
+
+/** One request of main's own as the request log keeps it, without the headers that carry a credential (rule 9). */
+export function loggedRequest(input: string | URL | Request, init?: RequestInit): string {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  const headers = [...new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))].filter(([name]) => !CREDENTIALS.includes(name));
+  return `main ${JSON.stringify({ url, headers: Object.fromEntries(headers), body: init?.body ?? null })}\n`;
 }
 
 /**

@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "body": {
+    "id": "msg_recorded_estimand",
+    "type": "message",
+    "role": "assistant",
+    "model": "claude-sonnet-5-6",
+    "content": [
+      {
+        "type": "thinking",
+        "thinking": "",
+        "signature": "recorded"
+      },
+      {
+        "type": "text",
+        "text": "{\"outcome\": {\"column\": \"c22\", \"reason\": \"The question is about wages, and wage equations are usually in logs.\", \"confidence\": \"high\"}, \"focus\": {\"columns\": [\"c2\"], \"reason\": \"Education is what the question asks the effect of.\", \"confidence\": \"high\"}, \"unit\": {\"unit\": \"worker\", \"reason\": \"Each row is one person’s job.\", \"confidence\": \"high\"}, \"reading\": {\"reading\": \"causal\", \"reason\": \"The question asks for an effect.\", \"confidence\": \"high\"}, \"builtFromFocus\": []}",
+        "citations": null
+      }
+    ],
+    "stop_reason": "end_turn",
+    "stop_sequence": null,
+    "stop_details": null,
+    "usage": {
+      "input_tokens": 2402,
+      "output_tokens": 312,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 0,
+      "service_tier": "standard"
+    }
+  }
+}
