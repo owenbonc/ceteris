@@ -295,9 +295,8 @@ MADE: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
     "a rising function of the outcome": (lambda f: np.round(512 * np.arctan(f.y)) / 512, OUTCOME),
     "a line of the endogenous": (lambda f: 3 - 2 * f.x, ENDOGENOUS),
 }
-# Forms of the numbers themselves, which are others of the numbers plus a level, and tenths, which binary can't hold.
+# Forms of the numbers themselves, which are others of the numbers plus a level.
 OF_THE_LEVEL: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
-    "three codes in tenths": (lambda f: f.own.round().clip(-1, 1) / 10, ALLOWED),
     "the outcome's square": (lambda f: f.y**2, OUTCOME),
     "the endogenous one's square": (lambda f: f.x**2, ENDOGENOUS),
     "the outcome times a control": (lambda f: f.y * f.w, OUTCOME),

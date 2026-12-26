@@ -46,7 +46,7 @@ _SINGLE = 2.0**-22
 _DOUBLE = 2.0**-52
 # A column spans this many steps before the step between its values says what they were rounded to.
 _STEPS = 100
-# With fewer values than this, or a span of fewer last decimal places, a column is codes, which nothing rounded.
+# With fewer values than this a column is codes, which storage in single precision keeps.
 _CODES = 10
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
@@ -715,8 +715,6 @@ def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.
     with np.errstate(over="ignore"):
         single = here.astype(np.float32)
     step, finest = _step(here), float(np.spacing(np.abs(single).max()))
-    if steps and span < 2 * half * _CODES:
-        half = 0.0
     distinct = np.unique(here).size
     stepped = steps and step * _STEPS <= span and (rounded_counts or abs(step - 1) > 1e-9)
     if step and (stepped or (step == finest and distinct >= _CODES)):

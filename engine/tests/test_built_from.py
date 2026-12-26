@@ -992,6 +992,11 @@ def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
     assert built(frame, ["x"]) == []
 
 
+def test_a_rounded_copy_with_few_values_is_built_from_the_focus():
+    x = rng(54).uniform(2.5, 3.3, ROWS)
+    assert built(pd.DataFrame({"x": x, "tenths": x.round(1)}), ["x"]) == ["tenths"]
+
+
 def test_a_dummy_of_the_first_period_is_not_built_from_a_change_that_is_missing_in_it():
     first = np.arange(ROWS) % 3 == 0
     change = np.where(first, np.nan, rng(52).normal(size=ROWS))
