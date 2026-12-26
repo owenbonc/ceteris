@@ -23,7 +23,7 @@ KINDS = [
 
 
 def ask(type_: str, payload: dict, data: bytes | None = None) -> str:
-    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data)
+    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data).decode()
 
 
 def design(seed: int, near: float) -> pd.DataFrame:
