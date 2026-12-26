@@ -8,7 +8,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
 import type { PyBuffer } from 'pyodide/ffi';
-import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
 import { EngineClient, type EngineError, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
@@ -42,6 +42,10 @@ beforeAll(async () => {
   py = await loadPyodide({ indexURL });
   engine = await bootEngine(py);
   bootMs = performance.now() - started;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
@@ -1069,13 +1073,24 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
   // What lies where an answer is read from, given what the engine wrote; null reads it from the right place.
   let garble: Garble | null = null;
   let earlier: Uint8Array;
+  // The answers and the views of them not yet let go.
   let held = 0;
   let misreading: Engine;
   beforeAll(async () => {
     const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (...asked: unknown[]) => PyBuffer };
     const { crc32 } = py.pyimport('zlib') as { crc32: (data: PyBuffer) => number };
     const modules: Record<string, unknown> = {
-      builtins: py.pyimport('builtins'),
+      builtins: py.runPython(`
+import types, weakref
+class Sent(bytearray):
+    pass
+sent = []
+def new(length):
+    data = Sent(length)
+    sent.append(weakref.ref(data))
+    return data
+types.SimpleNamespace(bytearray=new)
+`),
       zlib: { crc32: ({ read }: Answer) => crc32(read) },
       'ceteris_engine.protocol': {
         respond: (...asked: unknown[]): Answer => {
@@ -1085,7 +1100,7 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
           const data = garble?.(written.slice()) ?? written;
           if (garble) expect(data).not.toEqual(written);
           else earlier = written;
-          return { read, getBuffer: () => ({ data, release: () => undefined }), destroy: () => { held--; read.destroy(); } };
+          return { read, getBuffer: () => { held++; return { data, release: () => { held--; } }; }, destroy: () => { held--; read.destroy(); } };
         },
       },
     };
@@ -1126,6 +1141,12 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
       failure: { kind: 'stopped', message: expect.stringContaining('Try again') as unknown },
     });
   });
+
+  it('leaves no copy of the file it is about in the engine’s memory', async () => {
+    garble = null;
+    await misreading.handle({ id: '1', type: 'loadDataset', payload: { name: 'wage.csv', format: 'csv', firstRow: null, bytes: csv } }, () => undefined);
+    expect(py.runPython('sent[-1]() is None')).toBe(true);
+  });
 });
 
 describe('above 2 GB of the engine’s memory (section 8)', () => {
@@ -1152,6 +1173,7 @@ while id(high[-1]) < 2**31:
 
   it('a file reaches the engine as it was sent', async () => {
     const bytes = new TextEncoder().encode(`a,b\n${'1,2\n'.repeat(2 ** 19)}`);
+    expect(py.runPython('id(bytes(2**21)) >= 2**31')).toBe(true);
     const meta = await client(noRestore).request('loadDataset', { name: 'two.csv', format: 'csv', firstRow: null, bytes }).catch((error: unknown) => (error as EngineError).failure);
     expect(meta).toMatchObject({ rows: 2 ** 19, hash: createHash('sha256').update(bytes).digest('hex') });
   });
