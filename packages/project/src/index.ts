@@ -26,7 +26,7 @@ import {
 import { appMade } from './history';
 import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
-import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
+import { columnName, frameOf, refOf, sameRef, specNow, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, nameNow, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
@@ -842,6 +842,15 @@ function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: Mode
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
       !sameValue(recipesRead(then, variablesOf(run.spec)), recipesRead(dataset, variablesOf(now))),
   };
+}
+
+/** Whether names, as then calls them, still read the same data now: the same rows and what makes each recipe. A new name changes nothing. */
+export function readsTheSame(then: Dataset, now: Dataset, names: string[]): boolean {
+  const today = names.map((name) => {
+    const ref = refOf(name, then.meta.columns, then.clean, then.terms);
+    return (ref && variableName(ref, now.clean, now.terms)) ?? name;
+  });
+  return sameValue(rowsWork(then), rowsWork(now)) && sameValue(recipesRead(then, names), recipesRead(now, today));
 }
 
 /**

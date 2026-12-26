@@ -3,14 +3,15 @@
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
-import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
+import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
 import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, engine, useSession, useShownRun } from '../../../state';
+import { actions, askedFor, engine, useEstimating, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
+import { focusPart } from '../../../ui/focus';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
@@ -23,6 +24,8 @@ import { History } from '../../../shell/history/History';
 import { focusIn } from '../result/locked';
 import {
   ASKS,
+  answeredAt,
+  askedAt,
   atDummyValues,
   CardNote,
   EstimatorChip,
@@ -160,8 +163,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const loaded = (choice: SeChoice): SeChoice =>
     choice.se === 'cluster' ? { se: 'cluster', clusterBy: dataset.meta.columns.find((c) => columnName(c.name, dataset.clean) === choice.clusterBy)?.name ?? choice.clusterBy } : choice;
   const start = startingModel(project, log, dataset, run);
-  // Only a robustness row the user starts from brings SEs of its own; null: those the next model starts with.
+  // The SE type of the run the equation was started from; null: those the next model starts with.
   const [draftSe, setDraftSe] = useDraft<SeChoice | null>(key, 'se', null);
+  // draftSe as the last model was asked for, which its Retry goes by.
+  const [askedSe, setAskedSe] = useDraft<SeChoice | null>(key, 'askedSe', null);
   // The estimator the user chose for the next model; until they do on this place, the shown run's (P2.2).
   const [chosen, setChosen] = useDraft<Kind>(key, 'estimator', null);
   const panel = panelNow(dataset);
@@ -192,8 +197,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [reopened, setReopened] = useState<string | null>(null);
   const [view, setView] = useState<RunView | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<EngineFailure | null>(null);
+  const asked = useEstimating(thread.id);
+  const busy = asked !== null && asked.error === null;
+  const failure = asked?.error?.failure;
+  const refusedByEngine = isRefusal(asked?.error);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [builder, setBuilder] = useState<Ask | null>(null);
@@ -238,6 +245,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
+  const stillNamed = (spec: ModelSpec) =>
+    spec.outcome === outcome &&
+    spec.regressors.includes(focus) &&
+    [...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : [])].every((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms));
   const estimated = runs.length > 0 && run !== null;
   const next: Next = { regressors: terms, estimator, se };
   /**
@@ -349,7 +360,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       return;
     }
     setRefused((was) => stillRefused(was));
-    setFailure(null);
+    actions.equationChanged(thread.id);
     changed({ ...next, regressors });
   };
   // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
@@ -360,7 +371,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     latestRow.current = held;
     setRow(held);
     setRefused((was) => stillRefused(was, drop));
-    setFailure(null);
+    actions.equationChanged(thread.id);
     if (held === 'none') setToRow(false);
     const to = nextWith(held);
     if (kindOf(to.estimator) !== kindOf(estimator)) setDraftSe(null);
@@ -507,26 +518,25 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
    * lock (5.5), and the new run stays on screen.
    */
-  const estimate = async (to: Next, changes = false): Promise<boolean> => {
+  const estimate = async (to: Next, changes = false, started = draftSe): Promise<boolean> => {
     if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
-    setBusy(true);
-    const asked = { terms: latestTerms.current, row: latestRow.current };
+    setAskedSe(started);
     try {
       const result = await actions.estimate(thread.id, { outcome, ...to }, run?.id);
       const moved = locked && changedFrom(locked, to);
       if (moved && (moved.data || (changes && moved.equation))) {
         // The estimate stands and shows even when the unlock can't be saved.
-        await actions.unlock(thread.id).catch(actions.fail);
+        await actions.unlock(thread.id, lastLock(thread, locked.id)?.at).catch(actions.fail);
         actions.showRun(thread.id, result.run.id);
       }
       setReopened(result.reopened ? result.run.id : null);
       setView(result.view);
       setWarnings(result.warnings);
-      setFailure(null);
       setRefused(null);
-      setDraftSe(null);
+      // The run on screen has this SE type now; one the user has started from since stays.
+      setDraftSe((now) => (now === started ? null : now));
       setChosen(panel && withoutInstruments(to.estimator));
       setToRow(false);
       setCompared(null);
@@ -538,16 +548,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     } catch (error) {
       top.current = null;
       const why = await refusedBy(error, to);
-      const edited = asked.row !== latestRow.current || asked.terms.length !== latestTerms.current.length || asked.terms.some((t) => !latestTerms.current.includes(t));
       setRefused(why);
-      setFailure(!why && !edited && error instanceof EngineError ? error.failure : null);
       toRefusal.current = why !== null;
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (kindOf(to.estimator) !== runNow?.estimator.kind) setChosen(panel && withoutInstruments(to.estimator));
       if (!why && !(error instanceof EngineError)) actions.fail(error);
       return false;
-    } finally {
-      setBusy(false);
     }
   };
 
@@ -564,10 +570,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const spec = specNow(project, dataset, from);
     setTerms(spec.regressors);
     setRow(rowOf(spec));
-    setDraftSe(shown === from.id ? null : loaded(from_.se));
+    setDraftSe(loaded(from_.se));
     setChosen(panel && withoutInstruments(from_.estimator));
     setWarnings([]);
-    setFailure(null);
+    actions.equationChanged(thread.id);
     setRefused(null);
     setCompared(null);
   };
@@ -599,9 +605,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   useEffect(() => {
-    if (!shown) return;
+    // Not at the new run's first drawing: unlocking the model it replaces draws the card once more.
+    if (!shown || !toResults.current) return;
     const chip = chipBack.current?.current;
-    const results = toResults.current ? resultsCard.current : null;
+    const results = resultsCard.current;
     chipBack.current = null;
     toResults.current = false;
     if (document.activeElement !== document.body) return;
@@ -761,7 +768,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
         />
       )}
-      {failure && <EngineFailureNotice failure={failure} terms={terms} focus={focus} onRemove={remove} />}
+      {failure && refusedByEngine && !why && <RefusedNotice failure={failure} terms={terms} focus={focus} onRemove={remove} />}
       <div
         className="eq-line"
         onFocus={(e) => {
@@ -808,6 +815,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             }}
             onSearch={() => search.current?.focus()}
             details={detailsHandlers}
+          />
+        )}
+        {failure && !refusedByEngine && (
+          <UnansweredNotice
+            failure={failure}
+            spec={asked.spec}
+            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), true, askedSe) : undefined}
           />
         )}
       </div>
@@ -918,9 +932,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               gap={shown.gap}
               level={levelName}
               onAt={(request, next) => {
+                setHelpers((current) => askedAt(current, request, next));
                 attempt(
                   actions.runHelper(run.id, next).then((result) => {
-                    setHelpers((current) => current.map((h) => (h.request === request ? { request: next, view: result } : h)));
+                    setHelpers((current) => answeredAt(current, next, result));
                   }),
                 );
               }}
@@ -955,7 +970,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 
   // Tests with the variable of interest or a term built from it are Result's (5.7).
-  const shownTests = tests.filter((t) => t.view.state === 'shown' && !(isRestrictionTest(t.request) && termsOf(t.request).some((term) => runFocusTerms.has(term))));
+  const shownTests = tests.filter((t) => t.view?.state !== 'withheld' && !(isRestrictionTest(t.request) && termsOf(t.request).some((term) => runFocusTerms.has(term))));
   const testsCard = run && (
     <Card
       className="spec-card"
@@ -1286,21 +1301,35 @@ function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: stri
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
+/** The model an estimate gave no answer for, and why (5.5). onRetry: none once a name it had is gone. */
+function UnansweredNotice({ failure, spec, onRetry }: { failure: EngineFailure; spec: ModelSpec; onRetry?: () => void }) {
+  return (
+    <CardNote
+      tone="warn"
+      actions={
+        onRetry && (
+          <Button
+            variant="quiet"
+            onClick={(event) => {
+              focusPart(event.currentTarget);
+              onRetry();
+            }}
+          >
+            Retry
+          </Button>
+        )
+      }
+    >
+      <Sentence text={`${askedFor(spec)}: ${failure.message}`} names={[spec.outcome, ...spec.regressors]} />
+    </CardNote>
+  );
+}
+
 /**
  * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms (MLR.3), and those that
  * never change within a unit (P2.2), can each be left out here; a term one row determines names its three fixes (5.5).
  */
-function EngineFailureNotice({
-  failure,
-  terms,
-  focus,
-  onRemove,
-}: {
-  failure: EngineFailure;
-  terms: string[];
-  focus: string;
-  onRemove: (term: string) => void;
-}) {
+function RefusedNotice({ failure, terms, focus, onRemove }: { failure: EngineFailure; terms: string[]; focus: string; onRemove: (term: string) => void }) {
   const named = failure.kind === 'collinear' || failure.kind === 'never-changes';
   const removable = named ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
   return (

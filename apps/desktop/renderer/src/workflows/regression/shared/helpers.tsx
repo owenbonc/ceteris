@@ -17,7 +17,12 @@ import { formats, type Precision } from './ResultsTable';
 import { Beta } from './tests';
 import './shared.css';
 
-export type HelperItem = { request: HelperRequest; view: HelperView };
+/** asked: the value it was last asked to be read at, while that has no answer. */
+export type HelperItem = { request: HelperRequest; view: HelperView; asked?: AtRequest };
+
+/** The helpers with request asked at another value of x; answeredAt puts the answer in its place, unless another was asked since. */
+export const askedAt = (helpers: HelperItem[], request: AtRequest, asked: AtRequest): HelperItem[] => helpers.map((h) => (h.request === request ? { ...h, asked } : h));
+export const answeredAt = (helpers: HelperItem[], asked: AtRequest, view: HelperView): HelperItem[] => helpers.map((h) => (h.asked === asked ? { request: asked, view } : h));
 
 /** A helper that reads at a value of x: a quadratic's marginal effect, or an interaction's effect at a value of its other variable. */
 export type AtRequest = Extract<HelperRequest, { kind: 'quadratic' | 'interaction' }>;
