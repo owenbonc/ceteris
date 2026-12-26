@@ -949,9 +949,9 @@ export const actions = {
       // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
       const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
       const applied = await engine.request('applyPipeline', { dataset, clean, terms });
-      // Only a Mark as missing turns text into numbers. A pipeline the engine refused shows no types to compare with.
-      const marks = [...old, ...clean].some((b) => b.enabled && b.kind === 'markMissing');
-      const before = marks ? await engine.request('applyPipeline', { dataset, clean: old, terms: [] }).catch(() => null) : null;
+      // Only Mark as missing and Recode values turn text into numbers. A pipeline the engine refused shows no types to compare with.
+      const retypes = [...old, ...clean].some((b) => b.enabled && (b.kind === 'markMissing' || b.kind === 'recode'));
+      const before = retypes ? await engine.request('applyPipeline', { dataset, clean: old, terms: [] }).catch(() => null) : null;
       const next = change(current().project, applied.pipelineHash);
       await save(before ? { ...next, project: domain.followKinds(next.project, { dataset, clean: old, before: before.meta.columns, after: applied.meta.columns }) } : next);
       return applied;

@@ -160,8 +160,8 @@ export function changeClean(
 }
 
 /**
- * A text column Clean's Mark as missing leaves only numbers takes the type its frame shows, and so does one that is text
- * again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
+ * A text column Clean's Mark as missing or Recode values leaves only numbers takes the type its frame shows, and so does
+ * one that is text again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
  */
 export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
   const own = datasetOf(project, dataset);
@@ -202,6 +202,8 @@ function rowWork({ meta }: Dataset, clean: CleanBlock[]): CleanBlock[] {
         return [{ ...block, params: { columns: block.params.columns.map(loaded) } }];
       case 'markMissing':
         return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
+      case 'recode':
+        return [{ ...block, params: { ...block.params, column: loaded(block.params.column) } }];
       case 'dropDuplicates':
         return [block];
     }

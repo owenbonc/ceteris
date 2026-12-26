@@ -121,6 +121,20 @@ describe('datasets', () => {
     expect(changes([filter('exper')])).toEqual([]);
   });
 
+  it('logs a Recode values block as a sample change, when added and when its map changes, and never for a Rename beside it (P3.8)', () => {
+    const story = new Story().dataset();
+    const changes = (clean: CleanBlock[]) => {
+      const before = story.log.length;
+      story.apply(changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) }));
+      return story.log.slice(before).map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    };
+    const rename: CleanBlock = { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'years' } };
+    const recode = (column: string, to: number): CleanBlock => ({ id: 'c', enabled: true, kind: 'recode', params: { column, map: [{ from: 99, to }] } });
+    expect(changes([recode('exper', 0)])).toEqual([['added', 'c']]);
+    expect(changes([rename, recode('years', 0)])).toEqual([]);
+    expect(changes([rename, recode('years', 1)])).toEqual([['edited', 'c']]);
+  });
+
   it('logs a Rename edit that points a later block at another column, since the rows change', () => {
     const story = new Story().dataset();
     const rename = (from: string): CleanBlock => ({ id: 'r', enabled: true, kind: 'rename', params: { from, to: 'pay' } });

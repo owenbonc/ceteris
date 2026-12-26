@@ -34,6 +34,8 @@ describe('report lines', () => {
     expect(blockLine({ id: 'b', enabled: true, kind: 'filter', params: { column: 'educ', op: '>', value: 0 } })).toBe('Filter: educ > 0');
     expect(blockLine({ id: 'b', enabled: true, kind: 'dropMissing', params: { columns: ['exper', 'tenure'] } })).toBe('Drop missing: exper, tenure');
     expect(blockLine({ id: 'b', enabled: true, kind: 'markMissing', params: { columns: ['wage'], values: [-99, 'NA'] } })).toBe('Mark as missing: -99, NA in wage');
+    const map = [{ from: 'male', to: 'Male' }, { from: 'M', to: 'Male' }];
+    expect(blockLine({ id: 'b', enabled: true, kind: 'recode', params: { column: 'sex', map } })).toBe('Recode values: male → Male, M → Male in sex');
     expect(blockLine({ id: 'b', enabled: true, kind: 'dropDuplicates', params: {} })).toBe('Drop duplicate rows');
     expect(blockLine({ id: 'b', enabled: true, kind: 'rename', params: { from: 'wage', to: 'hourly_wage' } })).toBe('Rename: wage → hourly_wage');
   });

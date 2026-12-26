@@ -35,7 +35,7 @@ const namesIn = ({ meta, clean }: Dataset) => [...meta.columns.map((c) => c.name
 type WithRows = Exclude<Finding, { kind: 'constant' }>;
 
 /** What the editor on the right holds: a block of the pipeline, or a new one not yet added. */
-type Editing = { id: string } | { fresh: CleanBlock['kind'] } | null;
+type Editing = { id: string } | { fresh: AddedKind } | null;
 
 export function Clean({ dataset: hash }: { dataset: string }) {
   const session = useSession();
@@ -347,8 +347,10 @@ function findingTitle(finding: WithRows): Words {
   }
 }
 
-const KINDS: CleanBlock['kind'][] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
-const KIND_HINTS: Record<CleanBlock['kind'], string> = {
+// Recode values has no form here: it comes only as a block already made.
+type AddedKind = Exclude<CleanBlock['kind'], 'recode'>;
+const KINDS: AddedKind[] = ['dropMissing', 'filter', 'markMissing', 'dropDuplicates', 'rename'];
+const KIND_HINTS: Record<AddedKind, string> = {
   dropMissing: 'Drops rows missing any chosen column',
   filter: 'Keeps rows that meet a condition',
   markMissing: 'Turns codes such as −99 into missing values',
@@ -375,7 +377,7 @@ function Pipeline({
   onSelect: (id: string) => void;
   onChange: (change: Pending) => void;
   onFocused: () => void;
-  onAdd: (kind: CleanBlock['kind']) => void;
+  onAdd: (kind: AddedKind) => void;
 }) {
   const session = useSession();
   const [dragged, setDragged] = useState<number | null>(null);
@@ -520,17 +522,19 @@ const moveTo = (id: string | undefined, to: number) => (blocks: CleanBlock[]) =>
 function effectText(block: CleanBlock, effect: BlockEffect | undefined): string {
   if (!effect) return '…';
   if (block.kind === 'rename') return 'a name changes, no row or value does';
-  if (block.kind === 'markMissing') return `${formatCount(effect.changed)} value${effect.changed === 1 ? '' : 's'} changed · drops ${formatCount(effect.dropped)}`;
-  return `drops ${formatCount(effect.dropped)}`;
+  const changed = `${formatCount(effect.changed)} value${effect.changed === 1 ? '' : 's'} changed`;
+  const drops = `drops ${formatCount(effect.dropped)}`;
+  if (block.kind === 'recode') return changed;
+  return block.kind === 'markMissing' ? `${changed} · ${drops}` : drops;
 }
 
 /** A new block of the kind, with every setting still to choose. */
 function blank(kind: CleanBlock['kind']): Draft {
-  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '' };
+  return { id: newId(), enabled: true, kind, columns: [], column: '', op: '==', value: '', codes: [], to: '', map: [] };
 }
 
 /** A block being edited, with room for settings not yet complete. */
-type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string };
+type Draft = { id: string; enabled: boolean; kind: CleanBlock['kind']; columns: string[]; column: string; op: Extract<CleanBlock, { kind: 'filter' }>['params']['op']; value: string; codes: string[]; to: string; map: Extract<CleanBlock, { kind: 'recode' }>['params']['map'] };
 
 function draftOf(block: CleanBlock): Draft {
   const base = blank(block.kind);
@@ -544,6 +548,8 @@ function draftOf(block: CleanBlock): Draft {
       return { ...base, id, enabled, columns: block.params.columns, codes: typedCodes(block.params.values) };
     case 'dropDuplicates':
       return { ...base, id, enabled };
+    case 'recode':
+      return { ...base, id, enabled, column: block.params.column, map: block.params.map };
     case 'rename':
       return { ...base, id, enabled, column: block.params.from, to: block.params.to };
   }
@@ -564,6 +570,8 @@ function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock
     }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
+    case 'recode':
+      return { id, enabled, kind: 'recode', params: { column: draft.column, map: draft.map } };
     case 'rename':
       return draft.column && draft.to.trim() && draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : null;
   }
@@ -652,6 +660,7 @@ function Editor({
           </span>
         )}
         {draft.kind === 'dropDuplicates' && <p className="small muted">Drops each row that repeats an earlier row exactly, in every column.</p>}
+        {draft.kind === 'recode' && <p className="small muted">Replaces chosen values of one column with others. It drops no row and makes no value missing.</p>}
         {draft.kind === 'rename' && (
           <span className="cl-line">
             <span>Column</span>
