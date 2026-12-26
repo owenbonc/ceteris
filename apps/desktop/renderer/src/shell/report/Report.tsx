@@ -54,7 +54,7 @@ export function Report({ threadId }: { threadId: string }) {
           name="Report"
           title={
             <>
-              {question} <span className="muted small rep-sub">Report · Ceteris {ready?.version ?? ''}</span>
+              {question} <span className="title-more muted small">Report · Ceteris {ready?.version ?? ''}</span>
             </>
           }
           onExpand={

@@ -277,7 +277,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
                 name="Hypothesis tests"
                 title={
                   <>
-                    Hypothesis tests <span className="result-sub muted">about {focus} · two-sided</span>
+                    Hypothesis tests <span className="title-more muted">about {focus} · two-sided</span>
                   </>
                 }
                 actions={
