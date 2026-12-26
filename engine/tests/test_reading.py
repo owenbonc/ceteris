@@ -317,3 +317,4 @@ def test_a_table_is_read_exactly_or_refused_whatever_separates_it_and_whatever_i
     counts = json.loads(child.stdout)
     assert counts["exact"] > 1000
     assert counts["refused"] > 100
+    assert counts["damaged"] > 200
