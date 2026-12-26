@@ -222,7 +222,7 @@ export const estimateResult = z.strictObject({
   f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
-  // Under clustered SEs, and only there: how many units or clusters the rows fall in (P2.2). Under 40 the model carries a warning.
+  // Under clustered SEs, and only there: how many units or clusters the rows fall in (P2.2).
   clusters: count.optional(),
   // Fixed and random effects only (P2.2). belowMost: the units with fewer rows than the most; singletons: the units with one row; absorbed: the unit effects fixed effects
   // absorbed; r2: random effects' three; unitShare: the share of the error variance that belongs to the units. Rule 5

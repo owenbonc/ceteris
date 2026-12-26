@@ -372,7 +372,7 @@ export type TestListProps = {
 };
 
 /** Under this many units or clusters behind its 0/1 terms, a clustered test tends to reject too often (P2.2). */
-const FEW = 10;
+const FEW_IDENTIFYING = 10;
 
 function FewUnits({ count, terms, groups }: { count: number; terms: number; groups: RowGroups }) {
   const one = count === 1;
@@ -488,7 +488,7 @@ export function TestList({ tests, seLabel, binary, groups, precision }: TestList
                 </tbody>
               </Table>
             )}
-            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groups} />}
+            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW_IDENTIFYING && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groups} />}
           </li>
         );
       })}

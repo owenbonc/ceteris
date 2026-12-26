@@ -1472,6 +1472,20 @@ describe('Model on a declared panel (P2.2)', () => {
   }
   const runs = () => written?.runs.map(({ spec }) => [spec.estimator.kind, spec.se, spec.se === 'cluster' ? spec.clusterBy : null, spec.regressors.join()]);
 
+  test('a cross-section’s few clusters are called clusters, over the table and expanded (P2-6)', async () => {
+    clusters = 25;
+    show(await ready());
+    await estimate();
+    await userEvent.click(seChip());
+    await userEvent.click(await screen.findByRole('menuitem', { name: 'Cluster by' }));
+    await userEvent.click(within(await screen.findByRole('menu', { name: 'Cluster by' })).getByRole('menuitem', { name: 'tenure' }));
+    const few = () => [...document.querySelectorAll('.res-few')].map((e) => e.textContent);
+    const WARNING = 'Only 25 clusters: clustered SEs tend to be too small with under 40.';
+    await waitFor(() => { expect(few()).toEqual([WARNING]); });
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Results' }));
+    expect(few()).toEqual([WARNING, WARNING]);
+  });
+
   test('a cross-section has no estimator chip; a panel’s reads Choose estimator, and Estimate comes once one is chosen', async () => {
     const wage1 = show(await ready());
     expect(screen.queryByRole('button', { name: /estimator/i })).toBeNull();
@@ -2081,7 +2095,6 @@ describe('instruments (P2.3)', () => {
     show(await ready());
     await use('educ');
     const release = holding();
-    // The engine's answer to the equation as it was asked about.
     verdict = () => before;
     await drop('tenure');
     await waitFor(() => { expect(judgments()).toHaveLength(1); });
@@ -2098,6 +2111,35 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(after ? [] : ['tenure']);
     expect(screen.queryAllByRole('group', { name: COLLINEAR_ONE.message })).toHaveLength(after ? 1 : 0);
     expect(heard).not.toContain(after ? 'Added tenure to the instruments for educ.' : COLLINEAR_ONE.message);
+  });
+
+  test.each([
+    ['a rename', 'pay', () => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'wage', to: 'pay' } }])],
+    ['a new variable', 'wage', () => store.actions.changeTerms(hash, () => [{ id: 's', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }])],
+  ] as [string, string, () => Promise<unknown>][])('one still judged when %s changes the data is judged again on them', async (_, logged, change) => {
+    show(await ready());
+    await use('educ');
+    const release = holding();
+    await drop('tenure');
+    await waitFor(() => { expect(judgments()).toHaveLength(1); });
+    await act(change);
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure']); });
+    expect(judgments()).toMatchObject([{ recipes: { lwage: { inputs: ['wage'] } } }, { recipes: { lwage: { inputs: [logged] } } }]);
+  });
+
+  test('one still judged when the row loses an instrument is judged again without it', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    const release = holding();
+    await drop('female');
+    await waitFor(() => { expect(judgments()).toHaveLength(2); });
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    await userEvent.keyboard('{Delete}');
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['female']); });
+    expect(judgments().map((p) => (p.spec as ModelSpec).estimator)).toMatchObject([{ instruments: ['tenure'] }, { instruments: ['tenure', 'female'] }, { instruments: ['female'] }]);
   });
 
   test('one still judged when the SE type changes is judged again under the new SEs', async () => {

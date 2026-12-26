@@ -385,17 +385,16 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (fresh.length === 0) return null;
     return { fresh, endogenous: now.endogenous, row: { ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] } };
   };
-  /** The model with the item among its instruments, on the data as they stand; null when there is none to judge. */
+  /** The model with the item among its instruments and the data it stands on; null when there is none to judge. */
   const modelWith = (item: TrayItem) => {
     const to = rowWith(item);
     const made = to && specToEstimate(dataset, { outcome, ...nextWith(to.row) }, 0);
     return made && 'spec' in made ? { spec: made.spec, fresh: to.fresh, clean: dataset.clean, terms: dataset.terms } : null;
   };
   /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
-  const judge = async (item: TrayItem): Promise<RefusedInstrument | null> => {
-    const asked = modelWith(item);
-    if (!asked) return null;
-    const { spec, fresh } = asked;
+  const judge = async (item: TrayItem, model: ReturnType<typeof modelWith>): Promise<RefusedInstrument | null> => {
+    if (!model) return null;
+    const { spec, fresh } = model;
     const columns = datasetColumns(dataset, dataset.clean).map(({ name, inputs }) => ({ name, inputs: [...inputs] }));
     const recorded = findRunNow(project, dataset, thread.id, spec)?.lookedAt === undefined ? columns : null;
     try {
@@ -433,13 +432,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
     announce(`Checking ${item.name}.`);
     judged.current = judged.current.then(async () => {
-      let about, why;
+      let model, why;
       do {
-        about = latest.current.modelWith(item);
-        why = await latest.current.judge(item);
+        model = latest.current.modelWith(item);
+        why = await latest.current.judge(item, model);
         if (!here.current) return;
-        // An answer about a model that has changed since is dropped, and the item judged beside the model as it stands.
-      } while (!sameValue(about, latest.current.modelWith(item)));
+      } while (!sameValue(model, latest.current.modelWith(item)));
       setJudging((items) => items.filter((i) => i.key !== item.key));
       latest.current.land(item, to.endogenous, drop, why);
     });
