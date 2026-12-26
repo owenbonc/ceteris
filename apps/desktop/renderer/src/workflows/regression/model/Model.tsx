@@ -295,7 +295,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       const result = await actions.estimate(thread.id, spec, run?.id);
       const moved = locked && changedSince(project, dataset, locked, spec);
       if (moved && (moved.data || (changes && moved.equation))) {
-        await actions.unlock(thread.id);
+        // The estimate stands and shows even when the unlock can't be saved.
+        await actions.unlock(thread.id).catch(actions.fail);
         actions.showRun(thread.id, result.run.id);
       }
       setReopened(result.reopened ? result.run.id : null);

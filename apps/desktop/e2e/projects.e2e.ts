@@ -55,6 +55,7 @@ const results: RunResults = {
     mde: { value: 0.28, se: 0.0074, unit: 'level' },
   },
   tests: [],
+  smallSample: true,
 };
 
 test.beforeAll(async () => {

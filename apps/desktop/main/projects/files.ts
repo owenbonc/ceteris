@@ -39,15 +39,19 @@ const READ_FAILURES: Record<string, string> = {
   EBUSY: 'another program has it open',
   ERR_FS_FILE_TOO_LARGE: 'it is too large. Try a file with fewer rows or columns',
 };
+const isSystem = (error: unknown): error is Error => error instanceof Error && 'syscall' in error;
 /** An error in the user's words: the system's own hold a path and a code, so one with no words here keeps only its code. */
 const worded = (failures: Record<string, string>) => (error: unknown): string => {
   const code = error instanceof Error && 'code' in error ? String(error.code) : '';
   if (failures[code] !== undefined) return failures[code];
-  if (error instanceof Error && 'syscall' in error) return `the system refused it (${code})`;
+  if (isSystem(error)) return `the system refused it (${code})`;
   return error instanceof Error ? error.message : String(error);
 };
 export const whyUnwritten = worded(WRITE_FAILURES);
 const whyUnread = worded(READ_FAILURES);
+
+/** A system error as what Ceteris couldn't do, why, and then; an error already in words is itself. */
+export const inWords = (error: unknown, doing: string, then = ''): unknown => (isSystem(error) ? new Error(`Ceteris couldn’t ${doing}: ${whyUnwritten(error)}${then}`, { cause: error }) : error);
 
 export async function writeExport(file: string, data: Uint8Array | string): Promise<void> {
   await writeAtomic(file, data).catch((error: unknown) => {
@@ -55,7 +59,7 @@ export async function writeExport(file: string, data: Uint8Array | string): Prom
   });
 }
 
-export const readDataset = (file: string, named: string): Promise<Buffer<ArrayBuffer>> =>
+export const readNamed = (file: string, named: string): Promise<Buffer<ArrayBuffer>> =>
   readFile(file).catch((error: unknown) => {
     throw new Error(`Ceteris couldn’t read ${named}: ${whyUnread(error)}`, { cause: error });
   });
