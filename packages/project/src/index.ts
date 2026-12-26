@@ -27,7 +27,7 @@ import {
 import { appMade } from './history';
 import { estimatorName, panelNow, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
-import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
+import { columnName, frameOf, refOf, sameRef, specNow, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
@@ -326,7 +326,7 @@ function usedIn(project: Project, dataset: Dataset, recipe: TermRecipe, terms: T
   const ids = new Set(threads.map((t) => t.id));
   const run = project.runs.find((r) => {
     const snapshot = project.recipes[r.recipeHash]?.find((s) => s.id === recipe.id);
-    return ids.has(r.threadId) && snapshot !== undefined && termNames(snapshot).some((name) => variablesOf(r.spec).includes(name));
+    return ids.has(r.threadId) && snapshot !== undefined && termNames(snapshot).some((name) => specVariables(r.spec).includes(name));
   });
   return run ? `Run “${runName(project, run)}” uses it.` : null;
 }
@@ -644,7 +644,7 @@ export const sameEstimator = (a: ModelSpec, b: ModelSpec): boolean => {
   return sameValue(sorted(a), sorted(b));
 };
 /** What a model reads as a variable: its outcome, its terms and its instruments. */
-const variablesOf = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
+export const specVariables = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash' | 'columnRecipes'>;
 
@@ -656,7 +656,7 @@ export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
 export function findRun(project: Project, key: ModelKey): Run | undefined {
   const read = (of: ModelKey) => {
     const { dataset } = threadOf(project, key.threadId);
-    return dataset !== null && recipesRead(frameOf(project, datasetOf(project, dataset), of), variablesOf(key.spec));
+    return dataset !== null && recipesRead(frameOf(project, datasetOf(project, dataset), of), specVariables(key.spec));
   };
   return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameSpec(r.spec, key.spec) && sameValue(read(r), read(key)));
 }
@@ -765,16 +765,16 @@ export function runName(project: Project, run: Run): string {
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const read = (spec: ModelSpec) => [...variablesOf(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
+  const read = (spec: ModelSpec) => [...specVariables(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
   const readNow = read(then);
   const renames = read(parent.spec).flatMap((from, i) => {
     const to = readNow[i] ?? from;
     return from === to ? [] : [`${from} → ${to}`];
   });
   const sameKind = now.estimator.kind === then.estimator.kind;
-  const recipes = variablesOf(now).filter((r) => {
-    const j = variablesOf(then).indexOf(r);
-    return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [variablesOf(parent.spec)[j] ?? r]));
+  const recipes = specVariables(now).filter((r) => {
+    const j = specVariables(then).indexOf(r);
+    return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [specVariables(parent.spec)[j] ?? r]));
   });
   const iv = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? estimator : null);
   const [ivNow, ivThen] = [iv(now), iv(then)];
@@ -865,8 +865,17 @@ function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: Mode
       !recipes ||
       !sameValue(now, run.spec) ||
       !sameValue(rowsWork(then), rowsWork(dataset)) ||
-      !sameValue(recipesRead(then, variablesOf(run.spec)), recipesRead(dataset, variablesOf(now))),
+      !sameValue(recipesRead(then, specVariables(run.spec)), recipesRead(dataset, specVariables(now))),
   };
+}
+
+/** Whether names, as then calls them, still read the same data now: the same rows and what makes each recipe. A new name changes nothing. */
+export function readsTheSame(then: Dataset, now: Dataset, names: string[]): boolean {
+  const today = names.map((name) => {
+    const ref = refOf(name, then.meta.columns, then.clean, then.terms);
+    return (ref && variableName(ref, now.clean, now.terms)) ?? name;
+  });
+  return sameValue(rowsWork(then), rowsWork(now)) && sameValue(recipesRead(then, names), recipesRead(now, today));
 }
 
 /**

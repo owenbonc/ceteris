@@ -652,7 +652,8 @@ h2.hf {
   flex: 1;
   min-height: 100%;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* The column never grows to fit a long file name. */
+  grid-template: minmax(0, 1fr) auto minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: var(--space-6) 0;
 }

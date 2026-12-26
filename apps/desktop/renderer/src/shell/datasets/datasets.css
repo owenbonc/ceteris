@@ -311,6 +311,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.grid-power {
+  display: flex;
+  justify-content: flex-end;
+}
+.grid-power > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .grid-sk {
   display: inline-block;
 }
@@ -340,6 +348,8 @@
     'hist corr';
 }
 .su-paired {
+  /* The plot keeps its height over a correlation whose line wraps. */
+  grid-template-rows: minmax(270px, 1fr) minmax(260px, 1fr);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
   grid-template-areas:
     'pair sum'
@@ -372,6 +382,11 @@
 .su-within {
   display: block;
   overflow-wrap: anywhere;
+}
+/* A whole number keeps the place of the 3 decimals it doesn't show. */
+.su-whole::after {
+  content: '.000';
+  visibility: hidden;
 }
 th > .su-name {
   max-width: 6.5rem;
@@ -454,7 +469,6 @@ th > .su-name {
 }
 .chart-ytick {
   left: 0;
-  width: 38px;
   text-align: right;
 }
 .chart-ytitle {
