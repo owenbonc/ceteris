@@ -571,7 +571,7 @@ function shaped(term: AskTerm, read: (column: string) => AskTerm): AskTerm {
     case 'dummy':
       return { kind: term.kind, where: term.where.map(({ of, is }) => ({ of: shaped(of, read), is })).sort(inOrder) };
     case 'dummies':
-      return { kind: term.kind, of: term.of.map((of) => shaped(of, read)).sort(inOrder) };
+      return { kind: term.kind, of: term.of.map((of) => shaped(of, read)) };
     default:
       return { kind: term.kind, of: [shaped(term.of[0], read)] };
   }

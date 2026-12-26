@@ -195,6 +195,11 @@ const MODELLING: AskJob[] = JOBS.filter((job) => job !== 'columns' && job !== 'f
 
 const ask = <J extends AskJob>(project: Project, subject: AskSubject & { job: J }, change?: Partial<Summaries>) =>
   buildAsk(project, { subject, summary: summarise(project, subject, change) }) as Extract<AskRequest, { job: J }>;
+/** The request, once it fits its job's schema. */
+function fitted<J extends AskJob>(job: J, request: AskRequest) {
+  expect(askJobs[job].request.safeParse(request).error).toBeUndefined();
+  return request as Extract<AskRequest, { job: J }>;
+}
 /** What a request says, its ids replaced by the names of the columns they stand for. */
 const named = (request: AskRequest, value: unknown) =>
   JSON.parse(JSON.stringify(value).replace(/"(c\d+)"/g, (_, id: string) => JSON.stringify(request.columns.find((c) => c.id === id)?.name))) as unknown;
@@ -294,11 +299,11 @@ describe('a request’s data', () => {
     const twins = [`${long(80)}a`, `${long(80)}b`];
     const summary = summarise(story.project, SUBJECTS.columns, { codes: [...twins, 'x'].map((value) => ({ column: 'occ', value, share: 5 })) });
     summary.columns = summary.columns.map((c) => (c.column === 'occ' ? { ...c, name: long(81), labels: [...twins, 'clerk'] } : c));
-    const request = askJobs.columns.request.parse(buildAsk(story.project, { subject: SUBJECTS.columns, summary }));
+    const request = fitted('columns', buildAsk(story.project, { subject: SUBJECTS.columns, summary }));
     expect(request.dataset.source).toBe(long(300));
     expect(request.columns.at(-1)).toMatchObject({ name: long(80), description: long(300), labels: [long(80), 'clerk'] });
     expect(request.codes.map(({ id, code }) => [id, code])).toEqual([['f1', long(80)], ['f2', 'x']]);
-    const { estimand } = askJobs.estimand.request.parse(ask(story.project, { job: 'estimand', threadId: 't2' }));
+    const { estimand } = fitted('estimand', ask(story.project, { job: 'estimand', threadId: 't2' }));
     expect(estimand).toMatchObject({ question: long(500), unit: long(80) });
   });
 
@@ -307,7 +312,9 @@ describe('a request’s data', () => {
     const wide = { ...workers, meta: { ...workers.meta, columns: [...extra, ...columns, { name: 'mix', kind: 'numeric', recipe: { kind: 'other', inputs: ['x0', 'x599'], params: {} } } as ColumnMeta, { name: 'gone', kind: 'numeric', recipe: { kind: 'power', inputs: ['x599'], params: { power: 2 } } } as ColumnMeta] } };
     for (const job of JOBS) {
       const { project: project_ } = locked('2sls', wide);
-      const request = ask(project_, SUBJECTS[job], { codes: [{ column: 'x599', value: 9, share: 9 }, { column: 'x0', value: 9, share: 9 }] });
+      const asked = () => ask(project_, SUBJECTS[job], { codes: [{ column: 'x599', value: 9, share: 9 }, { column: 'x0', value: 9, share: 9 }] });
+      expect(asked, job).not.toThrow();
+      const request = asked();
       expect(askJobs[job].request.safeParse(request).error, job).toBeUndefined();
       expect(request.columns).toHaveLength(500);
       expect(request.dataset.panel).toBeDefined();
@@ -325,7 +332,7 @@ describe('a request’s data', () => {
   it('is of the types now, whatever the summary was asked under', () => {
     const summary = summarise(project, SUBJECTS.columns);
     const retyped = { ...project, datasets: project.datasets.map((d) => ({ ...d, meta: { ...d.meta, columns: d.meta.columns.map((c) => (c.name === 'region' ? { name: c.name, kind: 'numeric' as const } : c.name === 'exper' ? { name: c.name, kind: 'text' as const } : c)) } })) };
-    const request = askJobs.columns.request.parse(buildAsk(retyped, { subject: SUBJECTS.columns, summary }));
+    const request = fitted('columns', buildAsk(retyped, { subject: SUBJECTS.columns, summary }));
     expect(request.columns.find((c) => c.name === 'region')).not.toHaveProperty('labels');
     expect(request.columns.find((c) => c.name === 'exper')).not.toHaveProperty('mean');
   });
@@ -382,7 +389,7 @@ describe('a request’s design', () => {
     const story = locked('ols', { ...workers, meta: { ...workers.meta, columns: [...columns, ...many] }, terms: [...terms, cells] });
     const names = many.map((c) => c.name);
     const draft = { outcome: 'lwage', regressors: ['cell', ...names], estimator: { kind: '2sls' as const, endogenous: 'x0', instruments: names as [string, ...string[]] }, se: { se: 'HC1' as const } };
-    const request = askJobs.terms.request.parse(ask(story.project, { job: 'terms', threadId: 't1', draft }));
+    const request = fitted('terms', ask(story.project, { job: 'terms', threadId: 't1', draft }));
     expect(named(request, request.model.terms)).toEqual(names.slice(0, ASK_LIMITS.terms));
     expect(named(request, request.model.estimator)).toEqual({ kind: '2sls', endogenous: 'x0', instruments: names.slice(0, ASK_LIMITS.instruments) });
   });
@@ -392,7 +399,7 @@ describe('a request’s design', () => {
     story.apply(renameColumn(story.project, { dataset: hash('a'), column: 'exper', to: 'experience', blockId: 'b1', pipelineHash: hash('d'), now: at(9) }));
     const summary = summarise(story.project, SUBJECTS.badControls);
     summary.columns = summary.columns.map((c) => (c.column === 'exper' ? { ...c, name: 'experience' } : c));
-    const request = askJobs.badControls.request.parse(buildAsk(story.project, { subject: SUBJECTS.badControls, summary }));
+    const request = fitted('badControls', buildAsk(story.project, { subject: SUBJECTS.badControls, summary }));
     expect(named(request, request.controls[0])).toEqual({ id: 't1', terms: ['experience', { kind: 'square', of: ['experience'] }] });
   });
 
@@ -484,12 +491,12 @@ describe('a card’s own words', () => {
       cards: [{ card: 'mlr2', name: 'MLR.2 Random sampling', questions: [{ key: 'groups', question: 'How was 11 recorded beside 3.1, log_11 and 113.12?' }] }],
     };
     const summary: AgentSummary = { level: 'meaning', columns: summaryRequest(story.project, subject).columns.map(({ column }) => ({ column, name: place(column) })) };
-    const request = askJobs.review.request.parse(buildAsk(story.project, { subject, summary }));
+    const request = fitted('review', buildAsk(story.project, { subject, summary }));
     expect(request.cards[0]?.questions[0]).toMatchObject({ question: 'How was column 2 recorded beside column 1, a variable built from column 2 and 113.12?', answer: 'column 4' });
     expect(JSON.stringify(request)).not.toMatch(/3\.1\b|Ines|"11"/);
     // The app's words for an answer can be a column's name too.
     const chosen = { ...subject, cards: subject.cards.map((card) => ({ ...card, questions: card.questions.map((q) => ({ ...q, choices: { 'Ines Duarte': 'By Ines Duarte' } })) })) };
-    expect(askJobs.review.request.parse(buildAsk(story.project, { subject: chosen, summary })).cards[0]?.questions[0]?.answer).toBe('By column 4');
+    expect(fitted('review', buildAsk(story.project, { subject: chosen, summary })).cards[0]?.questions[0]?.answer).toBe('By column 4');
   });
 
   it('call a column the request doesn’t carry a column, wherever the card names it (rule 1)', () => {
@@ -516,7 +523,7 @@ describe('a card’s own words', () => {
       cards: [{ card: 'mlr2', name: 'MLR.2 Random sampling', questions: [{ key: 'groups', question: 'Do observations come in groups?' }] }, { card: 'mlr4-proxy', name: 'Proxy variables', questions }],
     };
     const summary: AgentSummary = { level: 'meaning', columns: summaryRequest(story.project, subject).columns.map(({ column }) => ({ column, name: `column ${String(names.indexOf(column) + 1)}` })) };
-    const request = askJobs.review.request.parse(buildAsk(story.project, { subject, summary }));
+    const request = fitted('review', buildAsk(story.project, { subject, summary }));
     expect(request.cards.map((card) => card.questions)).toEqual([
       [{ id: 'q1', question: 'Do observations come in groups?', answer: 'a column', why: 'a column is the village' }],
       [
@@ -613,8 +620,9 @@ describe('an ask that ended', () => {
       { at: at(21), how: 'stopped' },
     ];
     for (const end of ends) {
-      const read = readAnswer(waiting, { subject: SUBJECTS.columns, summary, request, dataset: hash('a'), found: [], askId: 'ask2', end, newId: () => 'x', now: at(21) });
-      expect(read).toEqual({ project: waiting, entries: [{ type: 'ask', at: at(21), askId: 'ask2', job: 'columns', how: end.how }] });
+      const read = () => readAnswer(waiting, { subject: SUBJECTS.columns, summary, request, dataset: hash('a'), found: [], askId: 'ask2', end, newId: () => 'x', now: at(21) });
+      expect(read, end.how).not.toThrow();
+      expect(read()).toEqual({ project: waiting, entries: [{ type: 'ask', at: at(21), askId: 'ask2', job: 'columns', how: end.how }] });
     }
   });
 
@@ -969,7 +977,8 @@ describe('an answer about the model', () => {
 
   it('never the set of dummies the variable of interest is one of', () => {
     const story = new Story().dataset(workers).estimand('t1', 2).set('t1', 3, { focus: { term: 'r2', dummy: 'd1' } });
-    expect(answered(story.project, SUBJECTS.terms, (id) => ({ terms: [{ form: 'dummies' as const, column: id('region'), ...why }] })).said).toEqual([]);
+    const subject = { ...SUBJECTS.terms, draft: { outcome: 'lwage', regressors: ['south'], estimator: 'ols' as const, se: { se: 'HC1' as const } } };
+    expect(answered(story.project, subject, (id) => ({ terms: [{ form: 'dummies' as const, column: id('region'), ...why }] })).said).toEqual([]);
   });
 
   it('nothing the model holds already, as built in Model or as loaded', () => {
@@ -1032,6 +1041,15 @@ describe('an answer judged against the whole model', () => {
     const project = on(plain(...zs, ...ws));
     expect(suggest(project, ['educ'], iv('educ', ...(zs as [string, ...string[]])), [['column', 'z49'], ['column', 'z55'], ['log', 'z55']])).toEqual([]);
     expect(suggest(project, ['educ', ...ws], 'ols', [['column', 'w5'], ['column', 'w205'], ['column', 'iq']])).toEqual(['column iq']);
+    const regions: TermRecipe = { id: 'r1', name: 'regions', kind: 'dummies', inputs: ['region'], params: { base: ['north'], dummies: [{ id: 'd1', name: 'south', values: ['south'] }, { id: 'd2', name: 'west', values: ['west'] }] } };
+    const last = (...dummies: string[]) => suggest(on(plain(...ws), [regions]), ['educ', ...ws, ...dummies], 'ols', [['dummies', 'region']]);
+    expect(last('south', 'west')).toEqual([]);
+    expect(last('south')).toEqual(['dummies region']);
+  });
+
+  it('bars the variable of interest and what is built from it, in the model or not', () => {
+    const project = on([loaded('educ2', { kind: 'power', inputs: ['educ'], params: { power: 2 } })]);
+    expect(suggest(project, ['exper'], 'ols', [['column', 'educ'], ['log', 'educ'], ['column', 'educ2'], ['column', 'iq']])).toEqual(['column iq']);
   });
 
   it('knows a term under every form it comes in, built or loaded', () => {
@@ -1041,6 +1059,7 @@ describe('an answer judged against the whole model', () => {
       { id: 'r3', name: 'tenure_cu', kind: 'power', inputs: ['tenure'], params: { power: 3 } },
       { id: 'r4', name: 'regions', kind: 'dummies', inputs: ['region'], params: { base: ['north'], dummies: [{ id: 'd1', name: 'south', values: ['south'] }, { id: 'd2', name: 'west', values: ['west'] }] } },
       { id: 'r5', name: 'log_exper_x12', kind: 'log', inputs: ['exper_x12'], params: { dropNonPositive: false } },
+      { id: 'r8', name: 'cells', kind: 'dummies', inputs: ['region', 'female'], params: { base: ['north', 0], dummies: [{ id: 'd1', name: 'south_woman', values: ['south', 1] }] } },
       { id: 'r7', name: 'women', kind: 'dummies', inputs: ['female'], params: { base: [0], dummies: [{ id: 'd1', name: 'woman', values: [1] }] } },
       { id: 'r6', name: 'exper_x12', kind: 'rescale', inputs: ['exper'], params: { factor: 12 } },
     ];
@@ -1049,6 +1068,7 @@ describe('an answer judged against the whole model', () => {
       loaded('tenure3', { kind: 'power', inputs: ['tenure'], params: { power: 3 } }),
       loaded('in_south', { kind: 'dummies', inputs: ['region'], params: { values: ['south'] } }, 'binary'),
       loaded('in_west', { kind: 'dummies', inputs: ['region'], params: { values: ['west'] } }, 'binary'),
+      loaded('woman_south', { kind: 'dummies', inputs: ['female', 'region'], params: { values: [1, 'south'] } }, 'binary'),
       loaded('iq100', { kind: 'rescale', inputs: ['iq'], params: { factor: 100 } }),
     ];
     const beside = (focus: string, ref: VariableRef, regressors: string[], ...suggested: [Form, string][]) => suggest(on(more, built, { focus: ref }), [focus, ...regressors], 'ols', suggested);
@@ -1056,6 +1076,7 @@ describe('an answer judged against the whole model', () => {
     expect(beside('ef', { term: 'r2' }, ['educ', 'female'], ['column', 'fe'], ['column', 'iq'])).toEqual(['column iq']);
     const controls = (...regressors: string[]) => (...suggested: [Form, string][]) => beside('educ', { column: 'educ' }, regressors, ...suggested);
     expect(controls('tenure_cu', 'south')(['column', 'tenure3'], ['column', 'in_south'], ['column', 'in_west'], ['column', 'tenure'])).toEqual(['column in_west', 'column tenure']);
+    expect(controls('south_woman')(['column', 'woman_south'], ['column', 'iq'])).toEqual(['column iq']);
     expect(controls('woman')(['column', 'female'], ['column', 'iq'])).toEqual(['column iq']);
     expect(controls('log_exper_x12')(['log', 'exper'], ['column', 'exper'])).toEqual(['column exper']);
     expect(controls('iq100')(['column', 'iq'], ['square', 'iq'])).toEqual(['square iq']);
@@ -1064,7 +1085,9 @@ describe('an answer judged against the whole model', () => {
 
   it('survives two columns recorded as built from each other', () => {
     const loop = [loaded('a', { kind: 'power', inputs: ['b'], params: { power: 2 } }), loaded('b', { kind: 'power', inputs: ['a'], params: { power: 3 } })];
-    expect(suggest(on(loop), ['educ', 'a'], 'ols', [['column', 'a'], ['column', 'iq']])).toEqual(['column iq']);
+    const held = () => suggest(on(loop), ['educ', 'a'], 'ols', [['column', 'a'], ['column', 'iq']]);
+    expect(held).not.toThrow();
+    expect(held()).toEqual(['column iq']);
     expect(suggest(on(loop), ['a', 'educ'], iv('a', 'z'), [['column', 'b'], ['column', 'iq']])).toEqual(['column iq']);
   });
 
