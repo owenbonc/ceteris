@@ -56,6 +56,7 @@ const results: RunResults = {
     mde: { value: 0.0213, se: 0.0074, unit: 'level' },
   },
   tests: [],
+  smallSample: true,
 };
 
 // The head of the engine's analysis.py, which both readmes take the Python version and the pip line from.
@@ -596,7 +597,7 @@ describe('results.json', () => {
     const reset: TestRequest = { kind: 'reset' };
     const linear: TestRequest = { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 };
     const outcome = (test: 'reset' | 'linear', statistic: number) => ({ test, statistic, p: 0.5, reading: 'No evidence against it at 5 percent.', conclusion: { significant: false, borderline: false } });
-    const record = (result: RunResults['result'], tests: RunResults['tests']) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: { result, tests } });
+    const record = (result: RunResults['result'], tests: RunResults['tests']) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: { ...results, result, tests } });
     await record(results.result, [{ request: reset, result: outcome('reset', 1) }]);
     await record(results.result, [{ request: linear, result: outcome('linear', 2) }]);
     const refit = { ...results.result, mde: { value: 0.03, se: 0.0074, unit: 'level' as const } };
@@ -607,7 +608,7 @@ describe('results.json', () => {
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
     expect(JSON.parse(text((await unzipped(file))['results.json']))).toEqual({
-      A: { result: refit, tests: [{ request: reset, result: outcome('reset', 1) }, { request: linear, result: outcome('linear', 3) }] },
+      A: { result: refit, tests: [{ request: reset, result: outcome('reset', 1) }, { request: linear, result: outcome('linear', 3) }], smallSample: true },
     });
   });
 
@@ -626,6 +627,52 @@ describe('results.json', () => {
     await invoke('project:recordResults', { projectId: 'p2', runId: 'B', results });
     await invoke('project:close', { projectId: 'p2', file: null, place: null });
     expect(JSON.parse(await readFile(path.join(userData, 'working', 'p2', 'results.json'), 'utf8'))).toEqual({ A: results });
+  });
+
+  describe('of an estimand under the small-sample rule (rule 10)', () => {
+    const reset = { request: { kind: 'reset' as const }, result: { test: 'reset' as const, statistic: 1, p: 0.5, reading: 'No evidence against it at 5 percent.', conclusion: { significant: false, borderline: false } } };
+    const linear = { ...reset, request: { kind: 'linear' as const, combination: [{ term: 'educ', weight: 1 }], value: 0 } };
+    const before: RunResults = { result: results.result, tests: [reset] };
+    const under: RunResults = { ...results, tests: [linear] };
+    const record = (value: RunResults) => invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: value });
+    const stored = async () => JSON.parse(await readFile(path.join(userData, 'working', 'p1', 'results.json'), 'utf8')) as unknown;
+    /** p1 with its run's results not yet recorded. */
+    const empty = async () => {
+      const made = await started();
+      await rm(path.join(userData, 'working', 'p1', 'results.json'));
+      return made;
+    };
+
+    it('a refit under the rule drops the tests run before it, and nothing from before it goes over that refit', async () => {
+      await empty();
+      await record(before);
+      await record(under);
+      expect(await stored()).toEqual({ A: under });
+      await record(before);
+      expect(await stored()).toEqual({ A: under });
+      await record({ ...under, tests: [reset] });
+      expect(await stored()).toEqual({ A: { ...under, tests: [linear, reset] } });
+    });
+
+    it('a file leaves out what was computed before the rule, on a save, a Save As and a close, and keeps the rest', async () => {
+      const { project } = await empty();
+      await record(before);
+      const [first, second] = [path.join(dir, 'first.ctrs'), path.join(dir, 'second.ctrs')];
+      const held = async (file: string) => JSON.parse(text((await unzipped(file))['results.json'])) as unknown;
+      // The same entry in an estimand without the rule is kept as it is.
+      await invoke('project:write', { project: { ...project, threads: project.threads.map((t) => ({ ...t, smallSample: false })) } });
+      saveTo(first);
+      await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+      expect(await held(first)).toEqual({ A: before });
+      await invoke('project:write', { project });
+      await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+      expect(await held(first)).toEqual({});
+      saveTo(second);
+      const copy = await invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions });
+      expect(await held(second)).toEqual({});
+      await invoke('project:close', { projectId: copy?.projectId ?? '', file: { analysis: '', versions }, place: null });
+      expect(await held(second)).toEqual({});
+    });
   });
 
   it('that can’t lose an unused entry never holds a close', async () => {
@@ -656,6 +703,7 @@ describe('a run holding a coefficient whose SE the data can’t give (section 8)
         mde: none,
       },
       tests: [{ request: { kind: 'linear', combination: [{ term: 'educ', weight: 1 }], value: 0 }, result: { test: 'linear', ...none } }],
+      smallSample: true,
     };
     await invoke('project:recordResults', { projectId: 'p1', runId: 'A', results: unavailable });
     const file = path.join(dir, 'returns.ctrs');

@@ -1308,7 +1308,7 @@ describe('log first', () => {
     expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
   });
 
-  it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s open before the refits it asks for, says the model is kept (5.11, rule 10)', async (then) => {
+  it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s to open next, keeps the model and waits for the refits it asks for (5.11, rule 10)', async (then) => {
     const threadId = await ready();
     const { id } = session().project;
     await store.actions.estimate(threadId, spec(['educ']));
@@ -1321,8 +1321,9 @@ describe('log first', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     release();
     await leaving;
-    expect(await estimating).toBe('The project was closed before this finished, but the model is in it.');
-    expect(main.copies.get(id)?.project.runs).toHaveLength(2);
+    expect(await estimating).toBe('went through');
+    const { project, results } = main.copies.get(id) ?? {};
+    expect(project?.runs.map((r) => (results?.[r.id] as { smallSample?: true }).smallSample)).toEqual([true, true]);
   });
 
   it('a refused row whose project closes for another before it is logged is in neither log (5.8)', async () => {
@@ -1750,7 +1751,7 @@ describe('log first', () => {
     const a = (await store.actions.estimate(threadId, spec(['educ']))).run.id;
     await store.actions.lock(threadId, a, []);
     main.writesFail(new Error('disk full'));
-    await expect(store.actions.estimate(threadId, spec(['educ', 'exper']))).rejects.toThrow('disk full');
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
     const b = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
     await store.actions.lock(threadId, b, [], 'exper drives wages');
     expect(store.useFailure()).toBe(UNSAVED);
@@ -2461,7 +2462,8 @@ describe('quitting', () => {
         expect(main.sent('project:write').some((input) => (input.project as Project).runs.length > 0)).toBe(true);
       });
       release(new Error('disk full'));
-      await expect(estimating).rejects.toThrow('disk full');
+      await estimating;
+      expect(store.useFailure()).toContain('disk full');
       const runId = session().log.findLast((e) => e.type === 'run')?.runId;
       await closeIt();
       await store.actions.openProject(path);
@@ -3437,7 +3439,77 @@ describe('on main’s own project handlers', () => {
     await new Promise((settle) => setTimeout(settle, 20));
     resolve(undefined);
     await Promise.all([estimating, closing]);
-    const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['results.json'])) as Recorded;
-    underRule(results[first.id]);
+    underRule((await resultsIn(saved) as Recorded)[first.id]);
+  });
+
+  /** A project saved to a file, with a model of enough rows and a test of it, then too few rows for the next. */
+  async function beforeTheRule() {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.runTest(run.id, { kind: 'reset' });
+    const saved = path.join(userData, 'returns.ctrs');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
+    await store.actions.saveProject(false);
+    engine.observations(200);
+    return { threadId, first: run.id, saved };
+  }
+  const writesFail = () => {
+    before = (channel) => (channel === 'project:write' ? Promise.reject(new Error('the disk is full')) : Promise.resolve());
+  };
+  const isRun = (channel: Channel, input: unknown) => channel === 'project:appendLog' && (input as { entries: LogEntry[] }).entries.some((e) => e.type === 'run');
+
+  it('an estimate that switches the rule on but can’t be saved shows its model, and the file saved later holds no test from before the rule (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    store.actions.showRun(threadId, first);
+    writesFail();
+    const { run, view } = await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    expect(store.useFailure()).toBe('Ceteris couldn’t save the project: the disk is full. Your change is still here, and Ceteris tries again with your next change and when the project closes.');
+    before = () => Promise.resolve();
+    await store.actions.closeProject();
+    const results = (await resultsIn(saved)) as Recorded;
+    expect(Object.keys(results)).toEqual([first, run.id]);
+    underRule(results[first]);
+  });
+
+  it('a close asked for as the estimate that switches the rule on is recorded waits for the refits (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const held = vi.fn(() => promise);
+    before = (channel, input) => (isRun(channel, input) ? held() : Promise.resolve());
+    const estimating = store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await vi.waitFor(() => { expect(held).toHaveBeenCalled(); });
+    const closing = store.actions.closeProject();
+    resolve(undefined);
+    await expect(estimating).resolves.toMatchObject({ reopened: false });
+    await closing;
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
+  });
+
+  it('a crash before the rule is saved reopens with it from the log, shows every model under it, and saves no test from before it (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    writesFail();
+    engine.intercept(isRefit, () => Promise.reject(new Error('The engine stopped.')));
+    await expect(store.actions.estimate(threadId, spec(['educ', 'exper']))).rejects.toThrow('The engine stopped.');
+    before = () => Promise.resolve();
+    engine.intercept(() => false, () => Promise.resolve());
+
+    const reopen = async () => {
+      vi.resetModules();
+      store = await import('./index');
+      const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
+      vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
+      await store.actions.openProject(saved);
+    };
+    await reopen();
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    // Saved at once, with nothing fitted: the stale entry stays out, and the recipe has the rule.
+    await store.actions.saveProject(false);
+    expect(((await resultsIn(saved)) as Recorded)[first]).toBeUndefined();
+    expect((JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['recipe.json'])) as Project).threads[0]?.smallSample).toBe(true);
+    expect((await store.actions.runView(first)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    await store.actions.closeProject();
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 });

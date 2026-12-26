@@ -155,7 +155,7 @@ export class Bridge {
       this.#live(session);
       // A re-estimate (the estimand turned small-sample) replaced held meanwhile; its record must stand.
       if (this.#held.get(runId) === held) {
-        await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }] });
+        await this.#options.record(runId, { result: held.result, tests: [{ request: test, result }], ...underRule(held.context) });
         this.#live(session);
         held.tests.set(key, { request: test, result });
       }
@@ -247,7 +247,7 @@ export class Bridge {
       tests.push({ request, result: await this.#runTest(context, request, true) });
       this.#live(session);
     }
-    await this.#options.record(context.run.id, { result, tests });
+    await this.#options.record(context.run.id, { result, tests, ...underRule(context) });
     this.#live(session);
     const fresh: Held = { context, result, tests: new Map(tests.map((t) => [JSON.stringify(t.request), t])), helpers: new Map() };
     this.#held.set(context.run.id, fresh);
@@ -294,6 +294,9 @@ export class Bridge {
 function keyed({ run, key, smallSample }: RunContext) {
   return { key, spec: run.spec, smallSample };
 }
+
+/** The mark a project file keeps with results computed under the small-sample rule (rule 10). */
+const underRule = ({ smallSample }: RunContext): { smallSample?: true } => (smallSample ? { smallSample } : {});
 
 // Failures of the engine itself, or of sending it the data again, which show whatever is hidden: every other kind refuses
 // the question asked, and says why.

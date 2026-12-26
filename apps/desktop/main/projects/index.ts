@@ -66,7 +66,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   async function writeCtrs(projectId: string, target: string, analysis: string, versions: EngineVersions): Promise<void> {
     const files = await shared(projectId, analysis, versions);
     files['recipe.json'] = await working.raw(projectId, 'recipe.json');
-    files['results.json'] = await working.raw(projectId, 'results.json');
+    files['results.json'] = await working.results(projectId);
     files['README.txt'] = readme(analysis);
     await writeAtomic(target, await pack(files));
   }

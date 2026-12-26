@@ -22,6 +22,7 @@ import {
   lastLock,
   lock,
   lostRuns,
+  smallSampleIn,
   markLooked,
   nests,
   newEstimand,
@@ -529,6 +530,10 @@ describe('runs', () => {
     expect(story.project.threads[0]?.smallSample).toBe(true);
     story.apply(record(story, run('C', ['educ', 'tenure']), 526));
     expect(story.project.threads[0]?.smallSample).toBe(true);
+    // The log says which run switched it on, so a project whose save failed reopens under it (5.11).
+    expect(story.log.flatMap((e) => (e.type === 'run' ? [e.smallSample] : []))).toEqual([undefined, true, undefined]);
+    expect(smallSampleIn(story.log, 't1')).toBe(true);
+    expect(smallSampleIn(story.log, 't2')).toBe(false);
   });
 
   it('names a run by what changed from the run it came from', () => {
@@ -820,7 +825,7 @@ describe('locking', () => {
     story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), standard: true }));
     expect(story.log.at(-1)).toMatchObject({ type: 'run', runId: 'S', standard: true });
     story.apply(claimRun(story.project, { runId: 'S', n: 200, now: at(7) }));
-    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'A' });
+    expect(story.log.at(-1)).toEqual({ type: 'run', at: at(7), runId: 'S', threadId: 't1', spec: made.spec, pipelineHash: hash('b'), recipeHash: hash('c'), parentId: 'A', smallSample: true });
     expect(story.project.runs.filter((r) => r.id === 'S')).toHaveLength(1);
     expect(story.project.threads[0]?.smallSample).toBe(true);
   });

@@ -324,8 +324,8 @@ async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<
 const closedFirst = (then = 'so nothing was changed') => new Error(`The project was closed before this finished, ${then}.`);
 
 /** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
-function stillOpen(session: number, then?: string): void {
-  if (session !== sessions) throw closedFirst(then);
+function stillOpen(session: number): void {
+  if (session !== sessions) throw closedFirst();
 }
 
 /**
@@ -343,6 +343,14 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
     });
   }
   return next;
+}
+
+/** save, for a change that shows all the same when only its save failed: that is said, and what follows goes on (5.11). */
+async function saveShown(next: domain.Change): Promise<void> {
+  await save(next).catch((error: unknown) => {
+    if (current().project !== next.project) throw error;
+    actions.fail(error);
+  });
 }
 
 async function append({ project, entries }: domain.Change, failed = 'nothing was changed'): Promise<void> {
@@ -575,14 +583,16 @@ const lostWarning = (lost: number) => {
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
-  // A run's lookedAt and each estimand's lock and rows are what the log says, so a project write that failed after its entries
-  // reached the log reopens as the log has it (rule 2, rule 6).
+  // A run's lookedAt and each estimand's lock, rows and small-sample rule are what the log says, so a project write that failed
+  // after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
   const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
   const held = new Set(looked.runs.map((r) => r.id));
   // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
   const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
     lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
-  const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held) })) };
+  const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held), smallSample: t.smallSample || domain.smallSampleIn(saved.log, t.id) })) };
+  // What the log decided is written before a file is made from the working copy.
+  unwritten = !domain.sameValue(project, saved.project);
   const lost = domain.lostRuns(project, saved.log).size;
   const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
   const opened = { ...saved, project, warnings };
@@ -1128,26 +1138,26 @@ export const actions = {
       const asked = existing ?? fresh;
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
       const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
-      const { project, entries, run, wasSmall } = await persist((latest) => {
+      return queued(async () => {
+        stillOpen(opened);
+        const latest = current().project;
         // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
         const held = domain.findRunNow(latest, own, threadId, spec);
-        const change = !held
+        const { run, ...change } = !held
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
           : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
-        return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
-      }, opened);
-      // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
-      // so a save or close waits for the refits; one that fails leaves the others refit.
-      if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
-        await queued(async () => {
-          stillOpen(opened, 'but the model is in it');
-          const errors: unknown[] = [];
-          for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
-          if (errors.length > 0) throw errors[0];
-        });
-      }
-      show(threadId, run.id);
-      return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: entries.length === 0 };
+        await saveShown(change);
+        const { project } = change;
+        // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
+        // turn, so a save or close waits for the refits; one that fails leaves the others refit.
+        if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
+          const failed: unknown[] = [];
+          for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(project, other.id).catch((error: unknown) => failed.push(error));
+          if (failed.length > 0) throw failed[0];
+        }
+        show(threadId, run.id);
+        return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
+      });
     }),
 
   /**
