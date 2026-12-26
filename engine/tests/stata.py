@@ -23,6 +23,8 @@ TOKEN = re.compile(
     r"""\s*(?:(?P<text>`"(?P<compound>.*?)"'|"(?P<plain>[^"]*)")|(?P<number>(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|\.)"""
     r"""|(?P<name>[^\W\d]\w*)|(?P<op>[=!<>]=|[-+*/^&|!<>(),\[\]]))"""
 )
+# The numbers that go on the lines under a first one, by how that line starts.
+SHOWN = {"Effect = ": "effect", "Exact percentage change = ": "exact", "Smallest detectable effect = ": "detectable"}
 MAX_DOUBLE = float(np.nextafter(2.0**1023, 0))
 UNICODE_DTA = (b"<stata_dta><header><release>118", b"<stata_dta><header><release>119")
 STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
@@ -79,6 +81,8 @@ class Stata:
         self.ivregress_factor = 1.0
         # Whether Stata drops a restriction from every test, as it does one that the others or the data make redundant.
         self.drops = False
+        # Whether import delimited counts a blank line as a row, which the manual doesn't say.
+        self.blank_lines = False
         # What each run printed, by the number in its heading, with what came before the first under 0.
         self.runs: dict[int, list[dict]] = {}
         self.number = 0
@@ -127,7 +131,7 @@ class Stata:
             elif line.startswith("program "):
                 self.programs[re.match(r"program (\w+)", line)[1]] = body
             elif loop := re.match(r"foreach (\w+) (?:in (.*)|of local (\w+)) \{$", line):
-                items = local[loop[3]] if loop[3] else self.expand(loop[2], local)
+                items = local.get(loop[3], "") if loop[3] else self.expand(loop[2], local)
                 for quoted, bare in re.findall(r'"([^"]*)"|(\S+)', items):
                     local[loop[1]] = quoted or bare
                     self.block(body, local)
@@ -168,6 +172,8 @@ class Stata:
     def extended(self, function: str) -> str:
         if function == "colnames e(b)":
             return " ".join(self.e["colnames"])
+        if found := re.fullmatch(r"rownames (\w+)", function):
+            return " ".join(self.row_names[found[1]])
         if found := re.fullmatch(r"char (\w+)\[(\w+)\]", function):
             return self.frame.chars.get((found[1], found[2]), "")
         if found := re.fullmatch(r"type (\w+)", function):
@@ -180,12 +186,15 @@ class Stata:
 
     def line(self, line: str, local: dict[str, str]) -> None:
         if line.startswith("capture "):
-            before = self.frame.copy()
+            before, command = self.frame.copy(), line.removeprefix("capture ").removeprefix("noisily ")
             try:
-                self.line(line.removeprefix("capture ").removeprefix("noisily "), local)
+                self.line(command, local)
                 self.rc = 0
             except StataError as error:
-                self.frames[self.current], self.rc = before, error.code
+                self.rc = error.code
+                # A program that stops leaves the data as it had made them by then.
+                if command.split()[0] not in self.programs:
+                    self.frames[self.current] = before
             return
         if line.startswith("quietly "):
             before, self.quiet = self.quiet, True
@@ -204,14 +213,16 @@ class Stata:
             local[found[1]] = self.extended(self.expand(found[2], local))
             return
         line = self.expand(line, local)
-        if conditional := re.match(r"if (.*?) (display .*)", line):
+        if conditional := re.match(r"if (.*?) ((?:display|ceteris_few_identify) .*)", line):
             if self.truth(conditional[1]):
                 self.line(conditional[2], local)
             return
         command, _, rest = line.partition(" ")
         if command in self.programs and self.programs[command][0].strip().startswith("args "):
             names = self.programs[command][0].split()[1:]
-            return self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
+            with contextlib.suppress(Leave):
+                self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
+            return
         if command in self.programs and not self.programs[command][0].strip().startswith("syntax "):
             return self.block(self.programs[command], {"0": rest})
         if command in self.programs:
@@ -322,26 +333,39 @@ class Stata:
 
     def do_summarize(self, rest: str) -> None:
         name, condition, _ = self.split(rest)
-        assert self.data[name].dtype != object, f"{name} is text, which has no average"
-        self.r = {"mean": float(self.data.loc[self.rows(condition), name].mean())}
+        values = self.data.loc[self.rows(condition), name]
+        # Text has no observations here ([R] summarize).
+        values = pd.Series(dtype=float) if values.dtype == object else values
+        self.r = {"mean": float(values.mean()), "min": float(values.min()), "max": float(values.max())}
 
     def do_display(self, rest: str) -> None:
         if rest.startswith("as error"):
             return self.print(error=rest)
-        if alone := re.fullmatch(r'"(\w+) = " (_b\[\w+\])', rest):
-            return self.print(alone={alone[1]: float(self.value(alone[2]))})
         if rest == '"Number of obs = " e(N)':
             return self.print(says=f"Number of obs = {self.e['N']:g}")
-        if few := re.fullmatch(r'"Only " e\(N_clust\) "( clusters: [^"]*)"', rest):
-            return self.print(says=f"Only {self.e['N_clust']:g}{few[1]}")
+        if few := re.fullmatch(r'"Only " (e\(N_clust\)|\w+) "( clusters[^"]*)"', rest):
+            return self.print(says=f"Only {self.value(few[1]):g}{few[2]}")
         if rest.startswith('"FAIL') or rest.startswith('"PASS'):
             return self.print(says=rest)
-        numbers = [float(self.value(part)) for part in re.split(r'"[^"]*"', rest) if part.strip()]
-        if rest.startswith('"Effect = '):
-            return self.print(effect=numbers)
+        first, *others = re.findall(r'"([^"]*)"', rest)
+        parts = [part.strip() for part in re.split(r'"[^"]*"', rest) if part.strip()]
+        numbers = [self.displayed(part) for part in parts]
         if not numbers:
             return self.print(says=rest.strip('"'))
+        if first in SHOWN:
+            return self.print(**{SHOWN[first]: numbers}, **({"measure": others[0].strip()} if others else {}))
+        if first.startswith("  "):
+            if not self.quiet:
+                next(iter(self.runs[self.number][-1].values())).extend(numbers)
+            return None
+        if re.fullmatch(r"%21\.0g _b\[\w+\]", parts[0]):
+            return self.print(alone={first.removesuffix(" = "): numbers[0]})
         self.print(display=numbers)
+
+    def displayed(self, part: str) -> float:
+        """A number as someone reads it from the log, which has the digits its format shows and no more."""
+        form, value = re.fullmatch(r"(%\S+g )?(.*)", part).groups()
+        return float(formatted(self.value(value), (form or "%9.0g").strip()))
 
     def do_exit(self, rest: str) -> None:
         if not rest:
@@ -506,14 +530,15 @@ class Stata:
             options,
         ).groups()
         text = StringIO(path.read_bytes().decode(encoding), newline="")
-        rows = [row for row in csv.reader(text, delimiter=separator.replace("\\t", "\t")) if row]
+        rows = [row for row in csv.reader(text, delimiter=separator.replace("\\t", "\t")) if row or self.blank_lines]
         width = max(map(len, rows))
         rows = [[*row, *[""] * (width - len(row))] for row in rows[: 1 if first else None]]
         return pd.DataFrame(rows, columns=[f"v{i + 1}" for i in range(width)], dtype=object)
 
     def read_excel(self, path: Path, options: str) -> pd.DataFrame:
-        shown = re.fullmatch(r'cellrange\(A2\)(?: allstring\("(.*)"\))? clear', options)[1]
-        rows = python_calamine.CalamineWorkbook.from_path(path).get_sheet_by_index(0).to_python()[1:]
+        first, shown = re.fullmatch(r'cellrange\(A(\d+)\)(?: allstring\("(.*)"\))? clear', options).groups()
+        sheet = python_calamine.CalamineWorkbook.from_path(path).get_sheet_by_index(0)
+        rows = sheet.to_python(skip_empty_area=False)[int(first) - 1 :]
         # calamine reads an error cell as an empty one.
         errors = {}
         if path.suffix == ".xlsx":
@@ -523,7 +548,7 @@ class Stata:
         for i, cells in enumerate(zip(*rows, strict=True)):
             # The manual doesn't say how true, false and error cells come in; the do-file reads them as text.
             cells = [str(cell).upper() if isinstance(cell, bool) else cell for cell in cells]
-            cells = [errors.get(f"{chr(ord('A') + i)}{row}", cell) for row, cell in enumerate(cells, 2)]
+            cells = [errors.get(f"{chr(ord('A') + i)}{row}", cell) for row, cell in enumerate(cells, int(first))]
             # A column of numbers with one date cell comes in wholly as dates ([D] import excel).
             serial = date(1899, 12, 30)
             if not shown and any(isinstance(cell, date) for cell in cells):
@@ -550,7 +575,7 @@ class Stata:
 
     def do_egen(self, rest: str) -> None:
         target, condition, options = self.split(rest)
-        kind, name, function, inside = re.fullmatch(r"(double|long) (\w+) = (\w+)\((.+)\)", target).groups()
+        kind, name, function, inside = re.fullmatch(r"(double|long|byte) (\w+) = (\w+)\((.+)\)", target).groups()
         assert name not in self.data.columns, f"{name} is already defined"
         self.frame.types[name] = kind
         rows, values = self.rows(condition), pd.Series(self.value(inside), index=self.data.index)
@@ -558,6 +583,12 @@ class Stata:
             assert kind == "long" and not condition and not options
             values = values.mask(absent(values.to_numpy()))
             self.data[name] = pd.Series(1 + pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
+            return
+        if function == "tag":
+            assert kind == "byte" and not options
+            # The first row of each value but a missing one is 1, and every other row 0 ([D] egen).
+            found = values.where(rows & ~absent(values.to_numpy()))
+            self.data[name] = (found.notna() & ~found.duplicated()).astype(float)
             return
         by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]] if options else pd.Series(0, index=self.data.index)
         groups = values[rows].groupby(by[rows].to_numpy(), dropna=False)
@@ -590,6 +621,10 @@ class Stata:
         rows, count, n = np.bincount(units), units.max() + 1, int(sample.sum())
         y = self.data.loc[sample, outcome].to_numpy()
         x = np.column_stack([self.data.loc[sample, regressors], np.ones(n)])
+        # Scaled, or least squares takes a small column beside a very large one for rounding.
+        sizes = np.abs(x).max(axis=0)
+        sizes[sizes == 0] = 1
+        x = x / sizes
 
         def average(values: np.ndarray) -> np.ndarray:
             return np.array([values[units == unit].mean(axis=0) for unit in range(count)])
@@ -638,8 +673,8 @@ class Stata:
             v = v * (self.xtreg_factor["conventional"] if model == "re" else 1)
         every = [*regressors, "_cons"]
         self.e = {
-            "b": fit.params,
-            "V": v,
+            "b": fit.params / sizes[kept],
+            "V": v / np.outer(sizes[kept], sizes[kept]),
             "names": [every[i] for i in kept],
             "colnames": [name if i in kept else f"o.{name}" for i, name in enumerate(every)],
             "N": float(n),
@@ -1029,9 +1064,18 @@ def as_utf8(text: str) -> str:
     return text.encode("latin-1").decode(errors="surrogateescape")
 
 
+# The digits %w.0g holds for a number of any size: %21.0g's exponent and sign take the rest of its width.
+GENERAL = {"9": 7, "21": 13}
+
+
 def formatted(number: float, form: str) -> str:
     width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([efg])", form).groups()
-    return format(number, ">9.7g") if kind == "g" else format(number, f">{width}.{digits}{kind}")
+    return format(number, f">{width}.{GENERAL[width] if kind == 'g' else digits}{kind}")
+
+
+def held(value):
+    """A result that isn't a number, or is too large for one, is missing."""
+    return np.where(np.isfinite(value), value, np.nan)[()]
 
 
 class Expression:
@@ -1082,7 +1126,7 @@ class Expression:
         return self.level({"+": lambda a, b: a + b, "-": lambda a, b: a - b}, self.multiplied)
 
     def multiplied(self):
-        return self.level({"*": lambda a, b: a * b, "/": lambda a, b: a / b}, self.signed)
+        return self.level({"*": lambda a, b: held(a * b), "/": lambda a, b: held(a / b)}, self.signed)
 
     def signed(self):
         if self.peek() in {"-", "+", "!"}:
@@ -1094,10 +1138,8 @@ class Expression:
 
     @staticmethod
     def raised(a, b):
-        """A result that isn't a number, or is too large for one, is missing."""
         with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
-            value = np.power(np.asarray(a, dtype=float), b)
-        return np.where(np.isfinite(value), value, np.nan)[()]
+            return held(np.power(np.asarray(a, dtype=float), b))
 
     def atom(self):
         token = self.tokens[self.at]
@@ -1124,8 +1166,11 @@ class Expression:
             self.take("]")
             return self.stata.matrices[name][int(row) - 1, int(column) - 1]
         if self.peek() == "[":
-            self.at += 3
-            return self.variable(name)[int(self.tokens[self.at - 2]["number"]) - 1]
+            self.take("[")
+            row = self.either()
+            self.take("]")
+            # No row 0 is a missing value ([U] 13.7).
+            return self.variable(name)[int(row) - 1] if row else ""
         if self.peek() != "(":
             return self.variable(name)
         self.take("(")
@@ -1170,9 +1215,11 @@ class Expression:
 
     def result(self, kind: str, key: str):
         if kind == "c":
-            return {"k": float(len(self.stata.data.columns))}[key]
+            return {"k": float(len(self.stata.data.columns)), "smallestdouble": 2.0**-1022}[key]
         if key == "sample":
             return self.stata.e["sample"].to_numpy(dtype=float)
+        if key == "drop":
+            return self.stata.r.get(key, np.nan)  # which only test leaves
         return (self.stata.e if kind == "e" else self.stata.r)[key]
 
     def fn_missing(self, *values):
@@ -1192,6 +1239,21 @@ class Expression:
 
     def fn_sqrt(self, x):
         return np.sqrt(x)
+
+    def fn_max(self, *values):
+        """Missing ones are left out ([FN] Mathematical functions)."""
+        return np.fmax.reduce(values)
+
+    def fn_min(self, *values):
+        return np.fmin.reduce(values)
+
+    def fn_exp(self, x):
+        with np.errstate(over="ignore"):
+            return held(np.exp(x))
+
+    def fn_expm1(self, x):
+        with np.errstate(over="ignore"):
+            return held(np.expm1(x))
 
     def fn_chi2tail(self, df, x):
         return stats.chi2.sf(x, df)
@@ -1249,6 +1311,9 @@ class Expression:
 
     def fn_strtrim(self, x):
         return self.each(lambda v: v.strip(" "), x)
+
+    def fn_ustrtrim(self, x):
+        return self.each(str.strip, x)
 
     def fn_strlower(self, x):
         return self.each(str.lower, x)

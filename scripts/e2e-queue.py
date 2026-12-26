@@ -20,10 +20,25 @@ except BlockingIOError:
     print("e2e: waiting for the suite already running on this machine to finish", flush=True)
     fcntl.flock(fd, fcntl.LOCK_EX)
 
+child = None
+early = []
+
+
+def forward(received, _frame):
+    if child is None:
+        early.append(received)
+    else:
+        child.send_signal(received)
+
+
+for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    # The command inherits an ignored signal, as under nohup, but not a handled one, so handling it here would undo that.
+    if signal.getsignal(sig) != signal.SIG_IGN:
+        signal.signal(sig, forward)
 child = subprocess.Popen(sys.argv[1:], pass_fds=(fd,))
 # Ctrl-C already reaches the command through the terminal's process group; a second one would make Playwright force-quit.
 signal.signal(signal.SIGINT, signal.SIG_IGN)
-for sig in (signal.SIGHUP, signal.SIGTERM):
-    signal.signal(sig, lambda received, _frame: child.send_signal(received))
+for sig in early:
+    child.send_signal(sig)
 status = child.wait()
 sys.exit(128 - status if status < 0 else status)

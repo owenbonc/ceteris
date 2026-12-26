@@ -37,10 +37,11 @@ def test_every_number_passes_and_every_fixture_made_to_stop_does(pack):
     assert int(stata.globals["ceteris_pass"]) == sum(counts) + len(fixtures())
     assert [name for name, (_, code) in fixtures().items() if code] == [
         "edge-stop",
+        "edge-stop-size",
         "edge-stop-label",
         "edge-stop-error",
     ]
-    assert counts.count(0) == 3
+    assert counts.count(0) == 4
 
 
 def test_the_checked_do_file_is_the_apps_with_nothing_but_comparisons_added(pack):
@@ -129,6 +130,19 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
             "effect at the averages, p",
         ),
         ("edge-readings", "ceteris_effect x 1 x_d 1", "ceteris_effect x 1 x_d 0", "effect at 1, estimate"),
+        (
+            "edge-readings",
+            "scalar ceteris_exact_se = 100 * exp(ceteris_effect) * ceteris_effect_se",
+            "scalar ceteris_exact_se = 100 * ceteris_effect_se",
+            "exact percentage, se",
+        ),
+        (
+            "edge-readings",
+            "scalar ceteris_smallest = (invttail(e(df_r), 0.025) + invttail(e(df_r), 0.2)) * ceteris_effect_se",
+            "scalar ceteris_smallest = (invttail(e(df_r), 0.025) + invttail(e(df_r), 0.1)) * ceteris_effect_se",
+            "smallest detectable effect",
+        ),
+        ("edge-identified", "if r(N) == 0 {", "if 1 == 0 {", "clusters that identify it"),
         ("edge-panel", "scalar ceteris_own_chi2 = r(chi2)", "scalar ceteris_own_chi2 = .", "hausman command, chi2"),
     ],
 )
