@@ -129,9 +129,10 @@ export const channels = {
   'settings:get': { input: none, output: settings },
   'settings:set': { input: settings, output: done },
   // Checks a pasted Anthropic key with Anthropic, then saves it encrypted; any answer but saved kept nothing (P3.1).
-  // noKeychain: the system offers no keychain encryption, and the app never stores a key as plain text.
+  // noKeychain: the system offers no keychain encryption, and the app never stores a key as plain text. key: printable
+  // ASCII, because a header refuses anything else with an error that quotes it.
   'key:save': {
-    input: z.strictObject({ key: z.string().trim().min(1).max(300) }),
+    input: z.strictObject({ key: z.string().trim().min(20).max(300).regex(/^[!-~]+$/) }),
     output: z.discriminatedUnion('result', [
       z.strictObject({ result: z.literal('saved'), lastFour }),
       z.strictObject({ result: z.enum(['notRecognised', 'unreachable', 'noKeychain']) }),
@@ -139,12 +140,11 @@ export const channels = {
   },
   // Removes the key, turns AI autofill off, ends the ask under way and drops those waiting (P3.1, P3.10).
   'key:forget': { input: none, output: done },
-  // lastFour null: no key is saved.
   'key:status': { input: none, output: z.strictObject({ lastFour: lastFour.nullable() }) },
   // Sends an ask of the open project once its turn comes, with the model in settings, and answers how it ended (P3.10). id:
   // the renderer's, as a run's is, so it can stop the ask while this waits. A request outside its job's schema is refused.
   'ask:send': {
-    input: projectId.extend({ id, automatic: z.boolean(), ...askPlace, request: askRequest }).refine((input) => askedFrom(input.request, input), 'asked from where its job is'),
+    input: projectId.extend({ id, automatic: z.boolean(), ...askPlace, request: askRequest }).refine((input) => askedFrom(input.request, input), 'asked as its job is'),
     output: askOutcome,
   },
   // Stops one ask, under way or waiting its turn; one that has ended is left as it is.

@@ -1,6 +1,6 @@
 // Engine messages (SPEC §8). This module carries the full results rule 5 hides, so renderer code imports it only through the bridge.
 import { z } from 'zod';
-import { ASK_LIMITS, columnNumbers, duplicateRows, percent } from './ask';
+import { ASK_LIMITS, columnNumbers, duplicateRows, momentsFit, percent } from './ask';
 import {
   cell,
   cleanBlock,
@@ -87,7 +87,7 @@ export const agentSummary = z.discriminatedUnion('level', [
   z.strictObject({ level: z.literal('meaning'), columns: z.array(z.strictObject(agentColumn)) }),
   z.strictObject({
     level: z.literal('summaries'),
-    columns: z.array(z.strictObject({ ...agentColumn, ...columnNumbers })),
+    columns: z.array(z.strictObject({ ...agentColumn, ...columnNumbers }).refine(momentsFit, 'a mean only of 3 values or more')),
     codes: z.array(z.strictObject({ column: name, value: cell, share: percent })),
     duplicates: duplicateRows.nullable(),
   }),

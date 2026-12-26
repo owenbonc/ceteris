@@ -1,13 +1,20 @@
-// The asks of Claude (P3.0 to P3.11). A job's request schema is a guard: it has no field for a row, a result or free-form
-// data (rules 1 and 5), and outside `columns` and `findings` none for a number from the data but the row count (rule 4).
+// The asks of Claude (P3.0 to P3.11). A request's schema is the last check on what leaves the device: it has no field for a
+// row or a result (rules 1 and 5), nor, outside `columns` and `findings`, for a number from the data but the row count (rule
+// 4). It can't read what a name, a label or a question says: whoever builds the ask answers for that.
 import { z } from 'zod';
 import { columnKind, columnRecipe, dropDuplicates, estimand, estimatorKind, isoTime, markMissing, seType, sha256 } from './model';
 
 const id = z.string().min(1);
 const count = z.int().nonnegative();
 
-/** P3.2's lengths, in characters (code points) and items, and the codes one ask carries. The builder cuts to them; the schemas refuse what is over. */
-export const ASK_LIMITS = { name: 80, description: 300, question: 500, columns: 500, labels: 50, codes: 500 } as const;
+/**
+ * P3.2's lengths, in characters (code points) and items, and the most of each other list one ask carries. inputs: the
+ * columns one term names, through every recipe inside it; terms: the equation's, the bad-control card's rows and one row's;
+ * questions: one card's. The builder cuts to them; the schemas refuse what is over.
+ */
+export const ASK_LIMITS = { name: 80, description: 300, question: 500, columns: 500, labels: 50, codes: 500, terms: 200, inputs: 10, instruments: 50, cards: 16, questions: 400 } as const;
+/** The fewest rows a count, a share or a mean may stand for (rule 1). */
+const MIN_ROWS = 10;
 
 const text = (most: number) => z.string().refine((value) => Array.from(value).length <= most, `at most ${String(most)} characters`);
 const label = text(ASK_LIMITS.name);
@@ -46,19 +53,20 @@ const pointsCard = askCard.extract(['mlr2', 'mlr4-measurement', 'mlr4-proxy', 'f
 export const ASK_CARDS = { omitted: omittedCard, badControls: badControlsCard, points: pointsCard } as const;
 export type CardOf<Job extends keyof typeof ASK_CARDS> = z.infer<(typeof ASK_CARDS)[Job]>;
 
-// An ask's own numbering: its columns, health findings, controls and card questions.
 const numbered = (letter: 'c' | 'f' | 't' | 'q') => z.string().regex(new RegExp(`^${letter}[1-9][0-9]{0,2}$`), `an id such as ${letter}1`);
 const columnId = numbered('c');
 const inOrder = (items: { id: string }[]) => items.every(({ id }, i) => id.slice(1) === String(i + 1));
 const IN_ORDER = 'ids that count up from 1';
+const noRepeats = (items: unknown[]) => new Set(items.map((item) => JSON.stringify(item))).size === items.length;
+const NO_REPEATS = 'nothing twice';
 
-// is: the category a dummy is 1 for, null when fewer than 10 rows hold it. A rescale's factor can come from the data, so
-// it isn't sent.
+// is: the category a dummy is 1 for, null when its column's labels don't carry it. A rescale's factor can come from the
+// data, so it isn't sent.
 const forms = <Part extends z.ZodType>(part: Part) =>
   [
     z.strictObject({ kind: z.enum(['log', 'square', 'cube', 'rescale']), of: z.tuple([part]) }),
     z.strictObject({ kind: z.literal('interaction'), of: z.tuple([part, part]) }),
-    z.strictObject({ kind: z.literal('dummy'), where: z.array(z.strictObject({ of: part, is: label.nullable() })).min(1) }),
+    z.strictObject({ kind: z.literal('dummy'), where: z.array(z.strictObject({ of: part, is: label.nullable() })).min(1).max(ASK_LIMITS.inputs) }),
   ] as const;
 
 /** A variable of the model: a carried column by its id, or its recipe. dummies: a whole set, one item of the equation. */
@@ -69,17 +77,19 @@ export type AskTerm =
   | { kind: 'dummy'; where: { of: AskTerm; is: string | null }[] }
   | { kind: 'dummies'; of: AskTerm[] };
 const askTerm: z.ZodType<AskTerm> = z.lazy(() =>
-  z.union([columnId, z.discriminatedUnion('kind', [...forms(askTerm), z.strictObject({ kind: z.literal('dummies'), of: z.array(askTerm).min(1) })])]),
+  z.union([columnId, z.discriminatedUnion('kind', [...forms(askTerm), z.strictObject({ kind: z.literal('dummies'), of: z.array(askTerm).min(1).max(ASK_LIMITS.inputs) })])]),
 );
+// A term twice could spell out rows, category by category; the builder drops a repeat.
+const askTerms = z.array(askTerm).max(ASK_LIMITS.terms).refine(noRepeats, NO_REPEATS);
 
 const carried = z.strictObject({
   id: columnId,
   name: shortName,
   type: columnKind,
   description: text(ASK_LIMITS.description).optional(),
-  builtFrom: z.discriminatedUnion('kind', [...forms(columnId), z.strictObject({ kind: z.literal('other'), of: z.array(columnId).min(1) })]).optional(),
+  builtFrom: z.discriminatedUnion('kind', [...forms(columnId), z.strictObject({ kind: z.literal('other'), of: z.array(columnId).min(1).max(ASK_LIMITS.columns) })]).optional(),
   // Categories held by 10 rows or more, the most common first.
-  labels: z.array(label).max(ASK_LIMITS.labels).optional(),
+  labels: z.array(label).max(ASK_LIMITS.labels).refine(noRepeats, NO_REPEATS).optional(),
 });
 
 /** A share of rows to the nearest whole percent. */
@@ -89,8 +99,12 @@ const missingShare = z.union([z.enum(['none', 'fewer than 10 rows']), percent]);
 const rounded = z.number().refine((value) => Number(value.toPrecision(3)) === value, 'at most 3 significant figures');
 /** What a summary says of a column (P3.2). */
 export const columnNumbers = { missing: missingShare, distinct: count, mean: rounded.optional(), sd: rounded.optional() };
+type Moments = { distinct?: number | undefined; mean?: number | undefined; sd?: number | undefined };
+const hasMoments = ({ mean, sd }: Moments) => mean !== undefined || sd !== undefined;
+/** Two values and their mean give away how many rows hold each. */
+export const momentsFit = (column: Moments) => !hasMoments(column) || (column.distinct ?? 0) >= 3;
 /** rows: how many rows are duplicates; tellsApart: whether any column holds a different value on every row. */
-export const duplicateRows = z.strictObject({ rows: z.int().positive(), tellsApart: z.boolean() });
+export const duplicateRows = z.strictObject({ rows: z.int().min(MIN_ROWS), tellsApart: z.boolean() });
 
 const columnList = <Column extends z.ZodType<{ id: string }>>(column: Column) => z.array(column).min(1).max(ASK_LIMITS.columns).refine(inOrder, IN_ORDER);
 
@@ -103,7 +117,11 @@ const meaning = { dataset, columns: columnList(carried) };
 const summaries = {
   dataset,
   columns: columnList(carried.extend(columnNumbers)),
-  codes: z.array(z.strictObject({ id: numbered('f'), column: columnId, code: label, share: percent })).max(ASK_LIMITS.codes).refine(inOrder, IN_ORDER),
+  codes: z
+    .array(z.strictObject({ id: numbered('f'), column: columnId, code: label, share: percent }))
+    .max(ASK_LIMITS.codes)
+    .refine(inOrder, IN_ORDER)
+    .refine((codes) => noRepeats(codes.map(({ column, code }) => [column, code])), NO_REPEATS),
   duplicates: duplicateRows.nullable(),
 };
 
@@ -116,10 +134,9 @@ const asked = z.strictObject({
 });
 const estimator = z.discriminatedUnion('kind', [
   z.strictObject({ kind: estimatorKind.exclude(['2sls']) }),
-  z.strictObject({ kind: estimatorKind.extract(['2sls']), endogenous: askTerm, instruments: z.array(askTerm).min(1) }),
+  z.strictObject({ kind: estimatorKind.extract(['2sls']), endogenous: askTerm, instruments: askTerms.min(1).max(ASK_LIMITS.instruments) }),
 ]);
-// terms: the equation's right-hand side, in its order.
-const equation = z.strictObject({ estimator, terms: z.array(askTerm) });
+const equation = z.strictObject({ estimator, terms: askTerms });
 const design = { ...meaning, estimand: asked, model: equation };
 
 const cardQuestion = { id: numbered('q'), question: text(ASK_LIMITS.description) };
@@ -128,8 +145,68 @@ const reviewedCard = z.strictObject({
   name: shortName,
   questions: z
     .array(z.strictObject({ ...cardQuestion, answer: text(ASK_LIMITS.question).nullable(), why: text(ASK_LIMITS.question).optional() }))
+    .max(ASK_LIMITS.questions)
     .refine(inOrder, IN_ORDER),
 });
+
+type Carrier = {
+  dataset: z.infer<typeof dataset>;
+  columns: (z.infer<typeof carried> & Moments & { missing?: z.infer<typeof missingShare> })[];
+  codes?: z.infer<typeof summaries.codes>;
+  estimand?: { outcome: AskTerm | null; focus: AskTerm | null };
+  model?: { estimator: z.infer<typeof estimator> | null; terms: AskTerm[] };
+  controls?: { terms: AskTerm[] }[];
+  se?: { type: string; by?: string };
+};
+type BuiltFrom = NonNullable<z.infer<typeof carried>['builtFrom']>;
+
+/**
+ * What no field shows alone, checked over a whole request: it names only columns it carries, and a category only by a
+ * label its column carries; labels, a mean and a share stand only where P3.2 allows them.
+ */
+function holdsTogether({ dataset: { rows, panel }, columns, codes = [], estimand: about, model, controls = [], se }: Carrier, ctx: z.RefinementCtx): void {
+  const refuse = (path: PropertyKey[], message: string) => {
+    ctx.addIssue({ code: 'custom', path, message });
+  };
+  const labels = new Map(columns.map((column) => [column.id, column.labels ?? []]));
+  // Whether a share, rounded to the nearest percent, could be 10 rows'.
+  const enoughRows = (share: number) => (share + 0.5) * rows >= MIN_ROWS * 100;
+  /** Checks each column and category a term names, and counts the columns. */
+  const named = (path: PropertyKey[], term: AskTerm | BuiltFrom): number => {
+    if (typeof term === 'string') {
+      if (!labels.has(term)) refuse(path, 'a column the request carries');
+      return 1;
+    }
+    if (term.kind === 'dummy' && term.where.some(({ of, is }) => is !== null && !(typeof of === 'string' && labels.get(of)?.includes(is)))) refuse(path, 'a category among its column’s labels');
+    const parts: AskTerm[] = term.kind === 'dummy' ? term.where.map(({ of }) => of) : term.of;
+    return parts.reduce((total, part) => total + named(path, part), 0);
+  };
+
+  columns.forEach((column, i) => {
+    const path = ['columns', i];
+    if (column.builtFrom) named([...path, 'builtFrom'], column.builtFrom);
+    if (column.labels && !['categorical', 'text', 'binary'].includes(column.type)) refuse([...path, 'labels'], 'labels only of categories');
+    if (column.labels && column.labels.length * MIN_ROWS > rows) refuse([...path, 'labels'], 'labels of 10 rows or more each');
+    const missing = typeof column.missing === 'number' ? column.missing : 0;
+    if (typeof column.missing === 'number' && !enoughRows(missing)) refuse([...path, 'missing'], 'a share of 10 rows or more');
+    if (hasMoments(column) && !(['numeric', 'log'].includes(column.type) && momentsFit(column) && enoughRows(100 - missing)))
+      refuse(path, 'a mean only of a number column with 3 values and 10 rows or more');
+  });
+  codes.forEach(({ column, share }, i) => {
+    named(['codes', i, 'column'], column);
+    if (!enoughRows(share)) refuse(['codes', i, 'share'], 'a share of 10 rows or more');
+  });
+  for (const [path, column] of [['unit', panel?.unit], ['time', panel?.time]] as const) if (typeof column === 'string') named(['dataset', 'panel', path], column);
+  if (se?.by !== undefined) named(['se', 'by'], se.by);
+
+  const iv = model?.estimator?.kind === '2sls' ? [model.estimator.endogenous, ...model.estimator.instruments] : [];
+  const terms: [PropertyKey, (AskTerm | null)[]][] = [
+    ['estimand', about ? [about.outcome, about.focus] : []],
+    ['model', [...iv, ...(model?.terms ?? [])]],
+    ['controls', controls.flatMap((control) => control.terms)],
+  ];
+  for (const [path, list] of terms) for (const term of list) if (term !== null && named([path], term) > ASK_LIMITS.inputs) refuse([path], `at most ${String(ASK_LIMITS.inputs)} columns in one term`);
+}
 
 const confidence = z.enum(['low', 'medium', 'high']);
 // Structured outputs take a limited JSON Schema: strict objects, arrays, strings, enums and null, with no lengths, counts
@@ -151,7 +228,7 @@ const step = z.enum(['model', 'estimand', 'clean']);
  */
 export const askJobs = {
   columns: {
-    request: z.strictObject({ job: z.literal('columns'), ...summaries }),
+    request: z.strictObject({ job: z.literal('columns'), ...summaries }).superRefine(holdsTogether),
     answer: z.strictObject({
       descriptions: z.array(z.strictObject({ column: z.string(), description: z.string(), ...because })),
       // A log is a builtFrom: its type always names its column (5.1).
@@ -161,14 +238,14 @@ export const askJobs = {
     }),
   },
   findings: {
-    request: z.strictObject({ job: z.literal('findings'), ...summaries }),
+    request: z.strictObject({ job: z.literal('findings'), ...summaries }).superRefine(holdsTogether),
     answer: z.strictObject({
       codes: z.array(z.strictObject({ code: z.string(), verdict: codeVerdict, ...because })),
       duplicates: z.strictObject({ verdict: duplicatesVerdict, ...because }).nullable(),
     }),
   },
   estimand: {
-    request: z.strictObject({ job: z.literal('estimand'), ...meaning, estimand: asked }),
+    request: z.strictObject({ job: z.literal('estimand'), ...meaning, estimand: asked }).superRefine(holdsTogether),
     answer: z.strictObject({
       outcome: z.strictObject({ column: z.string(), ...because }).nullable(),
       // One column, or the two whose interaction the question is about.
@@ -179,45 +256,51 @@ export const askJobs = {
     }),
   },
   questions: {
-    request: z.strictObject({ job: z.literal('questions'), ...meaning, estimand: asked.omit({ question: true }) }),
+    request: z.strictObject({ job: z.literal('questions'), ...meaning, estimand: asked.omit({ question: true }) }).superRefine(holdsTogether),
     answer: z.strictObject({ questions: z.array(z.strictObject({ question: z.string(), outcome: z.string(), focus: z.array(z.string()), ...because })) }),
   },
   terms: {
     // estimator null: a panel's model before the user has chosen one (P2.2).
-    request: z.strictObject({ job: z.literal('terms'), ...design, model: equation.extend({ estimator: estimator.nullable() }) }),
+    request: z.strictObject({ job: z.literal('terms'), ...design, model: equation.extend({ estimator: estimator.nullable() }) }).superRefine(holdsTogether),
     answer: z.strictObject({ terms: z.array(z.strictObject({ form: termForm, column: z.string(), ...because })) }),
   },
   omitted: {
-    request: z.strictObject({ job: z.literal('omitted'), ...design }),
+    request: z.strictObject({ job: z.literal('omitted'), ...design }).superRefine(holdsTogether),
     answer: z.strictObject({
-      // effect: the guessed sign of beta 2; moves: of Cov(x1, x2). column: the candidate itself, when loaded; proxy: a loaded stand-in.
-      candidates: z.array(z.strictObject({ name: z.string(), effect: signGuess, moves: signGuess, column: z.string().nullable(), proxy: z.string().nullable(), ...because })),
+      // The two signs are the bias formula's (5.6), of beta 2 and of Cov(x1, x2). column: the candidate itself, when loaded; proxy: a loaded stand-in.
+      candidates: z.array(z.strictObject({ name: z.string(), effectOnOutcome: signGuess, movesWithFocus: signGuess, column: z.string().nullable(), proxy: z.string().nullable(), ...because })),
     }),
   },
   badControls: {
     // controls: the card's rows, a variable with its powers and logs or a set of dummies.
-    request: z.strictObject({
-      job: z.literal('badControls'),
-      ...design,
-      controls: z.array(z.strictObject({ id: numbered('t'), terms: z.array(askTerm).min(1) })).min(1).refine(inOrder, IN_ORDER),
-    }),
+    request: z
+      .strictObject({
+        job: z.literal('badControls'),
+        ...design,
+        controls: z.array(z.strictObject({ id: numbered('t'), terms: askTerms.min(1) })).min(1).max(ASK_LIMITS.terms).refine(inOrder, IN_ORDER),
+      })
+      .superRefine(holdsTogether),
     answer: z.strictObject({ controls: z.array(z.strictObject({ control: z.string(), verdict: controlVerdict, ...because })) }),
   },
   points: {
-    request: z.strictObject({
-      job: z.literal('points'),
-      ...design,
-      card: z.strictObject({ card: pointsCard, name: shortName, questions: z.array(z.strictObject(cardQuestion)).min(1).refine(inOrder, IN_ORDER) }),
-    }),
+    request: z
+      .strictObject({
+        job: z.literal('points'),
+        ...design,
+        card: z.strictObject({ card: pointsCard, name: shortName, questions: z.array(z.strictObject(cardQuestion)).min(1).max(ASK_LIMITS.questions).refine(inOrder, IN_ORDER) }),
+      })
+      .superRefine(holdsTogether),
     answer: z.strictObject({ points: z.array(z.strictObject({ question: z.string(), point: z.string(), ...because })) }),
   },
   review: {
-    request: z.strictObject({
-      job: z.literal('review'),
-      ...design,
-      se: z.discriminatedUnion('type', [z.strictObject({ type: seType.exclude(['cluster']) }), z.strictObject({ type: z.literal('cluster'), by: columnId })]),
-      cards: z.array(reviewedCard),
-    }),
+    request: z
+      .strictObject({
+        job: z.literal('review'),
+        ...design,
+        se: z.discriminatedUnion('type', [z.strictObject({ type: seType.exclude(['cluster']) }), z.strictObject({ type: z.literal('cluster'), by: columnId })]),
+        cards: z.array(reviewedCard).max(ASK_LIMITS.cards),
+      })
+      .superRefine(holdsTogether),
     answer: z.strictObject({ concerns: z.array(z.strictObject({ concern: z.string(), about: z.enum([...askCard.options, ...step.options]), ...because })) }),
   },
 } satisfies Record<AskJob, { request: z.ZodType; answer: z.ZodType }>;
@@ -268,7 +351,7 @@ export const askEnd = z.discriminatedUnion('how', [
   z.strictObject({ ...ended, how: z.literal('stopped') }),
 ]);
 export type AskEnd = z.infer<typeof askEnd>;
-export const askEnding = z.enum(['answered', 'declined', 'unreadable', 'failed', 'stopped']) satisfies z.ZodType<AskEnd['how']>;
+export const askEnding = z.enum(askEnd.options.map((end) => end.shape.how.value));
 export type AskEnding = AskEnd['how'];
 
 /** What answers a request to ask. notSent: nothing left the device and nothing was recorded; stopped: while it waited its turn. */
@@ -280,9 +363,14 @@ export type AskOutcome = z.infer<typeof askOutcome>;
 
 /** Where an ask comes from: its dataset's hash, and the estimand and card, by the ids the project stores. */
 export const askPlace = { dataset: sha256, threadId: id.optional(), card: askCard.optional() };
-type Placed = { threadId?: string | undefined; card?: AskCard | undefined };
-/** Whether a job's ask comes from where that job is asked (P3.0): a dataset, an estimand, or one of the job's cards. */
-export function askedFrom(request: AskRequest, { threadId, card }: Placed): boolean {
+type Placed = { automatic: boolean; threadId?: string | undefined; card?: AskCard | undefined };
+const automaticJob = askJob.extract(['columns', 'findings', 'estimand']);
+/**
+ * Whether a job's ask comes from where that job is asked (P3.0): a dataset, an estimand, or one of the job's cards; and by
+ * itself only when the job is asked so.
+ */
+export function askedFrom(request: AskRequest, { automatic, threadId, card }: Placed): boolean {
+  if (automatic && !automaticJob.safeParse(request.job).success) return false;
   switch (request.job) {
     case 'columns':
     case 'findings':
@@ -302,17 +390,21 @@ export function askedFrom(request: AskRequest, { threadId, card }: Placed): bool
 
 const sent = { id, at: isoTime, job: askJob, automatic: z.boolean(), model: id, ...askPlace, sent: askRequest };
 const fits = (ask: Placed & { job: AskJob; sent: AskRequest }) => ask.job === ask.sent.job && askedFrom(ask.sent, ask);
-const FITS = 'the job of what was sent, asked from where that job is';
+const FITS = 'the job of what was sent, asked as that job is';
 
 /** The two lines asks.jsonl holds of an ask (P3.9): what is sent, written before it goes, and how it ended. */
 export const askLine = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('sent'), ...sent }).refine(fits, FITS),
+  // Alone it can't show that its answer is for its ask's job: whoever merges the two lines checks the result with `ask`.
   z.strictObject({ type: z.literal('ended'), id, ended: askEnd }),
 ]);
 export type AskLine = z.infer<typeof askLine>;
 
 /** An ask as its lines together tell it; without ended, it is under way or the app stopped before it ended. */
-export const ask = z.strictObject({ ...sent, ended: askEnd.optional() }).refine(fits, FITS);
+export const ask = z
+  .strictObject({ ...sent, ended: askEnd.optional() })
+  .refine(fits, FITS)
+  .refine(({ job, ended }) => ended?.how !== 'answered' || ended.answer.job === job, 'an answer to its own job');
 export type Ask = z.infer<typeof ask>;
 
 const suggested = { id, askId: id, ...because };
@@ -335,7 +427,8 @@ export const suggestion = z.union([
   z.strictObject({ ...suggested, target: target('description', { ...onDataset, column: id }), value: z.string() }),
   z.strictObject({ ...suggested, target: target('type', { ...onDataset, column: id }), value: typeGuess }),
   z.strictObject({ ...suggested, target: target('builtFrom', { ...onDataset, column: id }), value: columnRecipe }),
-  z.strictObject({ ...suggested, target: target('finding', { ...onDataset, finding: id }), value: z.enum([...codeVerdict.options, ...duplicatesVerdict.options]) }),
+  z.strictObject({ ...suggested, target: target('finding', { ...onDataset, finding: z.string().regex(/^code:.+:.+$/s) }), value: codeVerdict }),
+  z.strictObject({ ...suggested, target: target('finding', { ...onDataset, finding: z.literal('duplicates') }), value: duplicatesVerdict }),
   // Only these two: no answer can ready a Filter or a Drop missing block (rule 3).
   z.strictObject({ ...suggested, target: target('block', { ...onDataset, finding: id }), value: z.discriminatedUnion('kind', [markMissing, dropDuplicates]) }),
   field('outcome', loaded),
@@ -348,7 +441,7 @@ export const suggestion = z.union([
   z.strictObject({
     ...suggested,
     target: target('candidate', { ...inThread, card: omittedCard }),
-    value: z.strictObject({ name: id, effect: signGuess, moves: signGuess, column: id.nullable(), proxy: id.nullable() }),
+    value: z.strictObject({ name: id, effectOnOutcome: signGuess, movesWithFocus: signGuess, column: id.nullable(), proxy: id.nullable() }),
   }),
   z.strictObject({ ...suggested, target: target('point', { ...inThread, card: badControlsCard, control: id }), value: controlVerdict, kept }),
   z.strictObject({ ...suggested, target: target('point', { ...inThread, card: pointsCard, question: id }), value: z.string(), kept }),
@@ -362,5 +455,5 @@ export const suggestion = z.union([
 export type Suggestion = z.infer<typeof suggestion>;
 export type SuggestionTarget = Suggestion['target'];
 
-export const suggestionKind = z.enum(['description', 'type', 'builtFrom', 'finding', 'block', 'estimandField', 'question', 'term', 'candidate', 'point', 'concern']) satisfies z.ZodType<SuggestionTarget['kind']>;
+export const suggestionKind = z.enum(suggestion.options.map((one) => one.shape.target.shape.kind.value));
 export type SuggestionKind = SuggestionTarget['kind'];
