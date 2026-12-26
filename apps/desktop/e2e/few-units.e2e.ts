@@ -183,6 +183,9 @@ test.describe('25 workers', () => {
     await expect(rows.filter({ hasText: 'clustered by nr' })).toHaveCount(await page.locator('.rob-table .res-few').count());
     await expect(page.getByText('Clustered SEs tend to be too small with under 40 units.')).toBeVisible();
     await shoot('under-40-robustness', '.rob-table .res-few');
+    await page.setViewportSize({ width: 1024, height: 700 });
+    expect(await page.locator('.rob-scroll').evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    await page.setViewportSize({ width: 1280, height: 800 });
     await press('Next: Report');
     await expect(page.locator('.rep-robust .res-few').first()).toHaveText('only 25 units', { timeout: 120_000 });
     await shoot('under-40-report-robustness', '.rep-robust .res-few');
@@ -192,9 +195,9 @@ test.describe('25 workers', () => {
 
   test('a fixed effects model’s FE.5 card, which the clustered SEs handle, warns of the 25 workers too', async () => {
     await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
-    await press('Choose estimator');
+    await press('Estimator: pooled OLS. Change it');
+    // Robustness has estimated this one already.
     await page.getByRole('menuitemradio', { name: /^Fixed effects/ }).click();
-    await press('Estimate');
     await page.getByRole('button', { name: /Next: Check/ }).click({ timeout: 60_000 });
     await page.getByRole('button', { name: /FE\.5/ }).click();
     await expect(page.getByRole('dialog').locator('.res-few')).toHaveText(FEW_WORKERS);
