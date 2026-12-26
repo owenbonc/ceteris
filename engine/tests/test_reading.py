@@ -213,8 +213,8 @@ def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatev
 
 
 # Tables written with each separator, the other three standing in names and values with quotes around them and without,
-# and most of them then damaged: rows cut short, separators and blanks left at their ends, a line break in a name, and too
-# few separators in a row above the names.
+# and most of them then damaged: rows cut short, separators and blanks left at their ends, a line break in a name, and a
+# short row of separators above the names.
 # A generated file can make pandas take memory without end, so a process apart reads them and ends itself past 1.5 GB.
 TABLES = r"""
 import json, os, random, resource, sys, threading, time

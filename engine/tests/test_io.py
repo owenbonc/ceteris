@@ -306,6 +306,8 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ('wage, hourly;educ\n5;12\n6;13\nSource,"BLS; 2020"\n', "semicolons or at its commas"),
         ('pay, EUR;place\n5;"Paris; France",\n6;Rome\n', "semicolons or at its commas"),
         ('wage, hourly;place\n5;"Paris; France"\t\n6,5;Rome\n', "semicolons or at its commas"),
+        # Each fits every row and would cut a value the other quotes.
+        ('p, q, r;s\n"a;b",x;"c,d"\n', "semicolons or at its commas"),
         # One that would cut a value which another in the names quotes.
         ('id;"pay, x\n(EUR)"\n7\n8,5\n', "commas or at its semicolons"),
         ('a,b\nx;"1,2"\n', "semicolons or at its commas"),
