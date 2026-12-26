@@ -269,6 +269,13 @@ program ceteris_complete
     }
 end
 
+* Under 40 clusters, clustered standard errors tend to be too small.
+program ceteris_few_clusters
+    if e(N_clust) < 40 {
+        display "Only " e(N_clust) " clusters: clustered SEs tend to be too small with under 40."
+    }
+end
+
 * xtreg works from the units' averages, which lose digits when a column lies far from zero for its range.
 program ceteris_level
     syntax varlist
@@ -1652,6 +1659,9 @@ def _run(
             ]
         if clustered:
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
+    if clustered:
+        # Before the tables, which post estimates that no longer hold the number of clusters.
+        lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
     lines += [*averages, *reading]
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")

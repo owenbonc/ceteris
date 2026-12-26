@@ -696,7 +696,7 @@ def estimate(run, focus, unit, held, product=()):
     if gap:
         result["gap"] = gap
     if run.cluster:
-        result["clusterBy"] = run.cluster
+        result |= {"clusterBy": run.cluster, "clusters": int(run.groups.max()) + 1}
     if run.estimator == "ols":
         return {**result, "r2": run.model.r2, "adjR2": run.model.adjusted_r2}
     if run.estimator == "2sls":
@@ -957,6 +957,8 @@ def show(name, focus, unit, record, level=None):
         if "unavailable" in test:
             print(test["unavailable"])
     show_coefs(result["coefs"], result["seType"])
+    if result.get("clusters", 40) < 40:
+        print(f"Only {result['clusters']} clusters: clustered SEs tend to be too small with under 40.")
     if "gap" in result:
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"

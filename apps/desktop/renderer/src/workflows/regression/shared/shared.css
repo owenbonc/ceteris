@@ -136,6 +136,10 @@
 .res-compare td > span {
   display: block;
 }
+.res-compare td > .res-few {
+  display: flex;
+  justify-content: flex-end;
+}
 /* Past three runs the table scrolls sideways under its pinned Term column. */
 .res-compare :is(td, th):first-child {
   position: sticky;
@@ -374,12 +378,16 @@
   display: none;
 }
 .tl-few {
+  margin: var(--space-1) 0 0;
+}
+.tl-few,
+.res-few {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
-  margin: var(--space-1) 0 0;
 }
-.tl-few > .icon {
+.tl-few > .icon,
+.res-few > .icon {
   flex: none;
   align-self: center;
   color: var(--amber);

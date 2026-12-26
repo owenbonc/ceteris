@@ -54,6 +54,11 @@ describe('a coefficient before its look', () => {
   });
 });
 
+it('shows how many units or clusters the rows fall in, and what the SEs group them by, before the look (P2.2)', () => {
+  const clustered: EstimateResult = { estimator: '2sls', n: 200, df: 24, rowsLost: {}, coefs: [], binary: [], f: { kind: 'too-little-variation', unavailable: 'No F.' }, seType: 'cluster', clusterBy: 'firm', clusters: 25, mde: why };
+  for (const state of ['hidden', 'estimate', 'revealed'] as const) expect(runView(run, state, clustered, new Set())).toMatchObject({ clusterBy: 'firm', clusters: 25 });
+});
+
 describe('a helper before its look', () => {
   const marginal = { estimate: 1000, se: 0.01, t: 1001, p: 1002, ci: [1003, 1004] as [number, number], ownSignificant: false, conclusion: { significant: true, borderline: false } };
   const helpers: [name: string, result: HelperResult][] = [
