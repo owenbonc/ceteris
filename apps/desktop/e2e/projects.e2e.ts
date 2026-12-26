@@ -1,4 +1,4 @@
-import type { Channel, ChannelInput, LogEntry, Project } from '@ceteris/contracts';
+import type { AskLine, Channel, ChannelInput, LogEntry, Project } from '@ceteris/contracts';
 import type { RunResults } from '@ceteris/contracts/engine';
 import { addDataset, createProject, newEstimand, recordRun } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -6,7 +6,7 @@ import { unzipSync } from 'fflate';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import * as support from './support';
@@ -188,6 +188,39 @@ test('files asked to open back to back open one at a time: the last is open and 
     await expect.poll(() => readdir(path.join(dir, 'user-data', 'working')), { timeout: 30_000 }).toEqual([last]);
     expect(await invoke('project:recoverable')).toEqual([]);
   }
+});
+
+test('a project that asked Claude keeps asks.jsonl in its .ctrs, and has the line again when it is reopened (P3.9)', async () => {
+  const line: AskLine = {
+    type: 'sent',
+    id: 'ask1',
+    at: at(4),
+    job: 'columns',
+    automatic: true,
+    model: 'claude-sonnet-5-6',
+    dataset: hash,
+    sent: { job: 'columns', dataset: { rows: 4 }, columns: [{ id: 'c1', name: 'wage', type: 'numeric', missing: 'none', distinct: 3 }], codes: [], duplicates: null },
+  };
+  const written = `${JSON.stringify(line)}\n`;
+  const userData = path.join(dir, 'asked');
+  const working = path.join(userData, 'working', 'asked', 'asks.jsonl');
+  const file = path.join(dir, 'asked.ctrs');
+  await ceteris.close();
+  await launch(userData);
+  await invoke('project:create', { project: createProject({ id: 'asked', name: 'Asked', track: 'data-first', now: at(0) }), groupId: null });
+  await writeFile(working, written);
+  await saveTo(file);
+  await invoke('project:save', { projectId: 'asked', as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke('project:close', { projectId: 'asked', file: { analysis: { python: '', stata: '' }, versions }, place: null });
+  const files = unzipSync(await readFile(file));
+  expect(decode(files['asks.jsonl'])).toBe(written);
+  expect(decode(files['README.txt'])).toContain('asks.jsonl');
+  await expect(readFile(working)).rejects.toThrow('ENOENT');
+
+  await invoke('project:open', { path: file, groupId: null, versions });
+  expect(await readFile(working, 'utf8')).toBe(written);
+  // Closed here, as the window that would close it on quit doesn't know it is open.
+  await invoke('project:close', { projectId: 'asked', file: { analysis: { python: '', stata: '' }, versions }, place: null });
 });
 
 test.describe('autosave (5.11)', () => {
