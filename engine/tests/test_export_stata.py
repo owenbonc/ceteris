@@ -1504,7 +1504,7 @@ def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_s
     tmp_path, separator, other
 ):
     frame = synthetic()[["region", "wage", "age"]]
-    frame.insert(1, f"pay (EUR{other}gross)", [f"a{other}b" if i % 2 else "c" for i in range(len(frame))])
+    frame.insert(1, f"pay (EUR{other}gross)", ["c" if i % 3 else f"a{other}b" for i in range(len(frame))])
     _, stata = check(csv_run(tmp_path, frame.to_csv(index=False, sep=separator).encode()))
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
