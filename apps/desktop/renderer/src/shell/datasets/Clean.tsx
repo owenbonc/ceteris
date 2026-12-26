@@ -201,8 +201,8 @@ function Health({
   const checked = found !== null;
   useEffect(() => {
     if (!checked) return;
-    // Unless the user has moved the keyboard since.
-    if (document.activeElement === document.body) opened.current?.focus();
+    // Unless the user has moved the keyboard since: a step just opened has it on the step itself (section 10).
+    if ([document.body, opened.current?.closest('.work')].includes(document.activeElement)) opened.current?.focus();
     onArrived();
   }, [arriving, checked]);
   if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error.message} <TryAgain failure={error} /></p></Card>;

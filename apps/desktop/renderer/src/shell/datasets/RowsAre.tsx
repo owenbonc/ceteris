@@ -20,6 +20,9 @@ import { TryAgain } from './TryAgain';
 const NO_TERMS: never[] = [];
 const NO_TIME = '';
 
+/** Each dataset's last declaration still being saved, with its unit, while the line shows the one before it; kept here so that leaving the step doesn't lose it. */
+const saving = new Map<string, { unit: string | null }>();
+
 export function RowsAre({ dataset }: { dataset: Dataset }) {
   const { hash } = dataset.meta;
   const { panel } = dataset;
@@ -35,16 +38,22 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
   const over = panel !== null || choosing;
   const rowsAre = useRef<HTMLButtonElement>(null);
 
-  const declare = async (next: Panel | null): Promise<boolean> => {
+  const declare = async (unit: string | null, change: (now: Panel | null) => Panel | null): Promise<boolean> => {
+    const mine = { unit };
+    saving.set(hash, mine);
     setRefused(null);
     try {
-      await actions.setPanel(hash, next);
-      setChoosing(false);
-      setTime(null);
+      await actions.setPanel(hash, change);
+      if (saving.get(hash) === mine) {
+        setChoosing(false);
+        setTime(null);
+      }
       return true;
     } catch (error) {
       setRefused(plainMessage(error));
       return false;
+    } finally {
+      if (saving.get(hash) === mine) saving.delete(hash);
     }
   };
   const options = (except: string | null, kinds: ReadonlySet<string>) =>
@@ -73,7 +82,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
           onChange={(next) => {
             setRefused(null);
             if (next === 'panel') setChoosing(true);
-            else if (panel) void declare(null);
+            else if (panel || saving.has(hash)) void declare(null, () => null);
             else {
               setChoosing(false);
               setTime(null);
@@ -89,7 +98,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
                 value={panel?.unit ?? null}
                 placeholder="Choose a column"
                 options={options(chosenTime, UNITS)}
-                onChange={(unit) => void declare({ unit, time: chosenTime })}
+                onChange={(unit) => void declare(unit, (now) => ({ unit, time: now ? now.time : time }))}
               />
             </span>
             <span className="ds-rowspick">
@@ -100,8 +109,15 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
                 options={[{ value: NO_TIME, label: 'none' }, ...options(panel?.unit ?? null, TIMES)]}
                 onChange={(next) => {
                   const column = next === NO_TIME ? null : next;
-                  if (panel) void declare({ unit: panel.unit, time: column });
-                  else setTime(column);
+                  const pending = saving.get(hash);
+                  const unit = pending ? pending.unit : (panel?.unit ?? null);
+                  if (unit !== null) {
+                    void declare(unit, (now) => ({ unit: now?.unit ?? unit, time: column })).then((done) => {
+                      // An earlier time refused meanwhile is no longer the one asked for.
+                      if (done) setRefused(null);
+                    });
+                  }
+                  if (!panel) setTime(column);
                 }}
               />
             </span>
@@ -115,7 +131,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
             <Button
               onClick={({ currentTarget }) => {
                 // The button goes with the suggestion, so focus moves to what it set, unless the user has moved it on.
-                void declare(pair).then((done) => {
+                void declare(pair.unit, () => pair).then((done) => {
                   if (done && [currentTarget, document.body].includes(document.activeElement as HTMLElement)) rowsAre.current?.focus();
                 });
               }}
@@ -184,7 +200,7 @@ function ShapeNotes({ hash, panel: { unit, time }, shape: { rowsPerUnit, noUnit,
             <b>
               {counted(repeats, 'row')} {repeats === 1 ? 'repeats' : 'repeat'} {article(unit)} {unit} and {time}.
             </b>{' '}
-            Fixed and random effects wait until each {unit} has one row {article(time)} {time}.
+            Fixed and random effects wait until no two rows share {article(unit)} {unit} and {time}.
           </span>
           <Button
             onClick={() => {

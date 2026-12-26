@@ -13,6 +13,7 @@ import runpy
 import subprocess
 import sys
 import unicodedata
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -210,15 +211,21 @@ class Fixture:
         return script, json.loads(out.read_text())
 
 
-def few_identify(tests: list[dict]) -> list[str]:
-    """The warnings under these results of tests that fewer than 10 clusters decide, as both scripts print them."""
+def grouped(run: dict) -> str:
+    """What the app calls the groups of this run's clustered SEs: units when they are the panel's (P2.2)."""
+    unit = run["spec"]["estimator"].get("unit") or (run["panel"] or {}).get("unit")
+    return "units" if run["spec"].get("clusterBy") == unit else "clusters"
+
+
+def few_identify(run: dict, tests: list[dict]) -> list[str]:
+    """The warnings under these results of tests that fewer than 10 groups decide, as both scripts print them."""
     few = [
         (test["identifyingUnits"], "this term" if len(test["terms"]) == 1 else "these terms")
         for test in tests
         if (test.get("identifyingUnits") or 10) < 10
     ]
     return [
-        f"Only {count} clusters identify {tested}, so this clustered test tends to reject too often."
+        f"Only {count} {grouped(run)} identify {tested}, so this clustered test tends to reject too often."
         for count, tested in few
     ]
 
@@ -258,6 +265,7 @@ def identified_by_few(folder: Path) -> Fixture:
     frame = pd.concat([frame, unused, odd])
     f = Fixture(folder)
     data = f.dataset("few.csv", "csv", frame.to_csv(index=False).encode())
+    estimated = partial(f.run, panel={"unit": "firm", "time": None})
     product = {"id": "p", "name": "nine_even", "kind": "interaction", "inputs": ["nine", "even"], "params": {}}
     scaled = {"id": "r", "name": "w10", "kind": "rescale", "inputs": ["w"], "params": {"factor": 10}}
 
@@ -292,23 +300,23 @@ def identified_by_few(folder: Path) -> Fixture:
         thread = f.thread(data, {"column": "s"}, small_sample=False)
         for by in ("firm", "region") if panel else ("firm", "town"):
             own = spec | {"clusterBy": by, "regressors": ["s", "w10", *moving]}
-            smaller = f.run(thread, "s", own | {"regressors": ["s", "w10"]}, terms=[scaled])
+            smaller = estimated(thread, "s", own | {"regressors": ["s", "w10"]}, terms=[scaled])
             against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
-            f.run(thread, "s", own, terms=[scaled], tests=[*tests, {"kind": "nested", "against": against}])
+            estimated(thread, "s", own, terms=[scaled], tests=[*tests, {"kind": "nested", "against": against}])
             crossed = own | {"regressors": ["s", "nine", "even", "nine_even", "mover"]}
             asked = [joint("nine_even"), joint("nine", "nine_even"), joint("mover")]
-            f.run(thread, "s", crossed, terms=[product], tests=asked)
+            estimated(thread, "s", crossed, terms=[product], tests=asked)
             if estimator == "fe":
                 continue
             cancel = [linear(north=0.1, south=0.2, east=-0.3), linear(north=0.1, south=0.2, east=0.3)]
-            f.run(thread, "s", own | {"regressors": ["s", "north", "south", "east"]}, tests=cancel)
+            estimated(thread, "s", own | {"regressors": ["s", "north", "south", "east"]}, tests=cancel)
             split = ["left_part", "right_part", "left", "right"]
-            f.run(thread, "s", own | {"regressors": ["s", *split]}, tests=[joint(*split), joint(*split, "s")])
-            f.run(thread, "s", own | {"regressors": ["s", "early", "late"]}, tests=[joint("early", "late")])
+            estimated(thread, "s", own | {"regressors": ["s", *split]}, tests=[joint(*split), joint(*split, "s")])
+            estimated(thread, "s", own | {"regressors": ["s", "early", "late"]}, tests=[joint("early", "late")])
             for held in (["first", "second"], ["second", "third"], ["first", "third"]):
                 asked = [test for test in still if {*test["terms"]} <= {*held, "nine"}]
                 asked += [joint(*held), linear(**dict(zip(held, (1, -1), strict=True)))]
-                f.run(thread, "s", own | {"regressors": ["s", *held, "nine"]}, tests=asked)
+                estimated(thread, "s", own | {"regressors": ["s", *held, "nine"]}, tests=asked)
     return f
 
 
@@ -386,6 +394,8 @@ def check(fixture: Fixture) -> str:
     counters = {str(i) for i in range(len(fixture.project["runs"]) + len(fixture.project["threads"]) + 1)}
     # Hashes go first: their digit runs would vouch for any short number.
     known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
+    # The project holds left-out rows' positions, from 0, and the script their numbers, from 1.
+    counters |= {str(row + 1) for run in fixture.project["runs"] for row in run["spec"].get("excludeRows", [])}
     stray = set(NUMBER.findall(HASH.sub("", script))) - known - counters - GENERATOR
     assert not stray, stray
     return script
@@ -1601,13 +1611,19 @@ def test_the_script_warns_of_under_40_clusters_and_not_of_40(tmp_path, kind):
     f.run(thread, "x", model | {"se": "cluster", "clusterBy": "forty"})
     f.run(thread, "x", model | {"se": "classical"})
     f.run(thread, "x", model | {"se": "cluster", "clusterBy": "fewer"})
+    if not more.get("unit"):
+        f.run(thread, "x", model | {"se": "cluster", "clusterBy": "fewer"}, panel={"unit": "fewer", "time": None})
+        f.run(thread, "x", model | {"se": "cluster", "clusterBy": "fewer"}, panel={"unit": "firm", "time": None})
+    else:
+        few = more | {"unit": "fewer"}
+        f.run(thread, "x", model | {"estimator": {"kind": kind} | few, "se": "cluster", "clusterBy": "fewer"})
     _, rerun = f.rerun()
-    assert [rerun[run]["result"].get("clusters") for run in f.expected] == [40, None, 39]
+    groups = ["clusters", "units"] + ([] if more.get("unit") else ["clusters"])
+    assert [rerun[run]["result"].get("clusters") for run in f.expected] == [40, None, *[39] * len(groups)]
     for run, expected in f.expected.items():
         same(rerun[run], expected)
-    before, warned = printed(f).split("\nRun 3: ")
-    assert "Only 39 clusters: clustered SEs tend to be too small with under 40.\n" in warned
-    assert "clusters:" not in before
+    warned = [line for line in printed(f).splitlines() if line.startswith("Only ")]
+    assert warned == [f"Only 39 {word}: clustered SEs tend to be too small with under 40." for word in groups]
 
 
 def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
@@ -1616,14 +1632,17 @@ def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
     tests = [test for expected in f.expected.values() for test in expected["tests"]]
     assert {test["identifyingUnits"] for test in tests} >= {None, 2, 4, 6, 9, 10}
     warned = [line for line in printed(f).splitlines() if "reject too often" in line]
-    assert warned == few_identify(tests) and any("this term" in line for line in warned)
+    wanted = [few_identify(run, f.expected[run["id"]]["tests"]) for run in f.project["runs"]]
+    assert warned == [line for lines in wanted for line in lines] and any("this term" in line for line in warned)
+    assert {re.split(r" \d+ | identify", line)[1] for line in warned} == {"units", "clusters"}
 
 
 def test_the_script_counts_the_same_clusters_whichever_group_of_a_category_is_the_base(tmp_path):
     f = other_bases(tmp_path)
     check(f)
     assert [test["identifyingUnits"] for run in f.expected.values() for test in run["tests"]] == [3] * 7
-    assert printed(f).count("Only 3 clusters identify these terms, ") == 7
+    warned = [line.partition(" identify")[0] for line in printed(f).splitlines() if "reject too often" in line]
+    assert warned == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):

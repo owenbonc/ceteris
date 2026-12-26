@@ -50,10 +50,12 @@ export type ResultsTableProps = {
   focus: (string | null)[];
   /** Each run's unit column in its own frame for a fixed or random effects model, null for OLS (P2.2); left out when every run is OLS. */
   units?: (string | null)[];
-  /** What each run's clustered SEs group its rows by, which the warning that they are few names (P2.2). */
+  /** What each run's clustered SEs group its rows by, which the fit and the warning that they are few name (P2.2). */
   groups: RowGroups[];
   /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
   pooled?: boolean[];
+  /** Several runs: each 2SLS run's instruments and what they are for (P2.3). */
+  instruments?: ReactNode[];
   /** Column headings for runs side by side, such as "Run 2" with its looked-at mark: with them, one run is a column too. */
   titles?: ReactNode[];
   /** One run: the classical SEs for comparison. */
@@ -89,26 +91,47 @@ export function FewClusters({ run, groups }: { run: RunView; groups: RowGroups }
   );
 }
 
-/** The warning under a run's SE type in a table of several, which FewClustersNote explains once under the table. */
-export function FewClustersCell({ run, groups }: { run: RunView; groups: RowGroups }) {
+/** What a first-stage F under 10 means for the estimate and its SE (2SLS.3). */
+export const Weak = () => (
+  <>
+    <b>Weak instruments by the rule of thumb of 10:</b> the estimate leans toward OLS’s and its standard error can’t be trusted.
+  </>
+);
+
+/** Why a run's SEs can mislead, under its SE type in a table of several: few units, or weak instruments under those SEs. SeWarningsNote explains each once under the table. */
+export function SeWarningsCell({ run, groups }: { run: RunView; groups: RowGroups }) {
   const few = fewClusters(run);
   return (
-    few !== null && (
-      <span className="res-few">
-        <Icon name="alert" small /> only {few} {groups}
-      </span>
-    )
+    <>
+      {few !== null && (
+        <span className="res-few">
+          <Icon name="alert" small /> only {few} {groups}
+        </span>
+      )}
+      {run.firstStage?.weak && (
+        <span className="res-few">
+          <Icon name="alert" small /> weak instruments
+        </span>
+      )}
+    </>
   );
 }
 
-export function FewClustersNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
+export function SeWarningsNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
   const few = [...new Set(rows.filter(({ run }) => run && fewClusters(run) !== null).map(({ groups }) => groups))];
   return (
-    few.length > 0 && (
-      <p className="small">
-        Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
-      </p>
-    )
+    <>
+      {few.length > 0 && (
+        <p className="small">
+          Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
+        </p>
+      )}
+      {rows.some(({ run }) => run?.firstStage?.weak) && (
+        <p className="small">
+          <Weak />
+        </p>
+      )}
+    </>
   );
 }
 
@@ -164,7 +187,7 @@ type Pair = [string, string];
  * The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. A
  * fixed or random effects model's sits in two named groups, Sample, and Fit once rule 5 shows it (P2.2).
  */
-function Fit({ run, unit, precision }: { run: RunView; unit: string | null; precision?: Precision }) {
+function Fit({ run, unit, groups, precision }: { run: RunView; unit: string | null; groups: RowGroups; precision?: Precision }) {
   const f = formats(precision);
   const { panel } = run;
   const [fewest, average, most] = panel?.rowsPerUnit ?? [];
@@ -179,7 +202,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
+    [run.seType === 'cluster' ? (groups === 'units' ? 'Units − 1 (df for t)' : 'Clusters − 1 (df for t)') : run.estimator === 're' ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
   ];
   const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
@@ -406,7 +429,7 @@ function OneRun({ run, focus: [focus = null], units: [unit = null] = [], groups:
         <CoefTable run={run} focus={focus} unit={unit} classical={classical} precision={precision} />
       </div>
       <div className="res-foot small">
-        <Fit run={run} unit={unit} precision={precision} />
+        <Fit run={run} unit={unit} groups={groups} precision={precision} />
         {footer}
       </div>
     </div>
@@ -435,7 +458,7 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
   );
 }
 
-function Compared({ runs, focus, groups, pooled = [], titles, precision }: ResultsTableProps) {
+function Compared({ runs, focus, groups, pooled = [], instruments = [], titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focuses = [...new Set(focus.filter((name) => name !== null))];
   const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
@@ -463,7 +486,8 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
     </tr>
   );
   const f = formats(precision);
-  const r2 = (x: number | undefined) => x !== undefined && <Num x={x} format={f.r2} />;
+  /** One of the R-squared rows' cells: 2SLS has neither, and a run has only its own estimator's. */
+  const r2 = (run: RunView, own: boolean, x: number | undefined) => (run.estimator === '2sls' ? <span className="muted">none for 2SLS</span> : own && x !== undefined && <Num x={x} format={f.r2} />);
   return (
     <div className="res">
       <div className="res-scroll" role="group" aria-label="Results table">
@@ -492,21 +516,22 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
-            {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
+            {(runs.some((run) => run.estimator !== 'ols') || new Set(pooled).size > 1) && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
+            {instruments.some(Boolean) && summaryRow('Instruments', (_, i) => <span className="res-names">{instruments[i]}</span>)}
+            {runs.some((run) => !run.panel && run.estimator !== '2sls') && summaryRow('R-squared', (run) => r2(run, !run.panel, run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
-              summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
+              summaryRow('R-squared (within)', (run) => r2(run, run.panel !== undefined, run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
             {summaryRow('SE type', (run, i) => (
               <>
-                {run.seType === 'cluster' ? <span className="res-cluster">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
-                <FewClustersCell run={run} groups={groups[i] ?? 'clusters'} />
+                {run.seType === 'cluster' ? <span className="res-names">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
+                <SeWarningsCell run={run} groups={groups[i] ?? 'clusters'} />
               </>
             ))}
           </tfoot>
         </Table>
       </div>
       <div className="res-foot small">
-        <FewClustersNote rows={runs.map((run, i) => ({ run, groups: groups[i] ?? 'clusters' }))} />
+        <SeWarningsNote rows={runs.map((run, i) => ({ run, groups: groups[i] ?? 'clusters' }))} />
         <p className="res-stats">
           <span>Estimate (SE), the SE under each run&rsquo;s own type. Each run&rsquo;s own table has its t, p and interval.</span>
           <InfoLink entry="se" />

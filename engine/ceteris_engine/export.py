@@ -936,9 +936,10 @@ def show_coefs(coefs, se):
         print(f"{', '.join(terms)}: {reason}")
 
 
-def show(name, focus, unit, record, level=None):
+def show(name, focus, unit, record, level=None, groups="clusters"):
     """Prints a run's results to 4 significant figures; results holds them in full. level: the variable of interest
-    before its log, which a 1 percent change is of."""
+    before its log, which a 1 percent change is of. groups: what clustered SEs group the rows by, the panel's units or
+    clusters of another column."""
     result = record["result"]
     print(f"\\n{name}")
     if "panel" in result:
@@ -956,7 +957,7 @@ def show(name, focus, unit, record, level=None):
             print(test["unavailable"])
     show_coefs(result["coefs"], result["seType"])
     if result.get("clusters", 40) < 40:
-        print(f"Only {result['clusters']} clusters: clustered SEs tend to be too small with under 40.")
+        print(f"Only {result['clusters']} {groups}: clustered SEs tend to be too small with under 40.")
     if "gap" in result:
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
@@ -1016,7 +1017,7 @@ def show(name, focus, unit, record, level=None):
         if few is not None and few < 10:
             # At least 2, since what one cluster alone identifies has no test.
             tested = "this term" if len(test["terms"]) == 1 else "these terms"
-            print(f"Only {few} clusters identify {tested}, so this clustered test tends to reject too often.")
+            print(f"Only {few} {groups} identify {tested}, so this clustered test tends to reject too often.")
 ''')
 
 
@@ -1247,6 +1248,12 @@ def _estimator(run: dict[str, Any]) -> str:
     return f"{name} on the panel {panel['unit']}" + (f" over {panel['time']}" if panel["time"] is not None else "")
 
 
+def grouped_by(run: dict[str, Any]) -> str:
+    """What the run's clustered SEs group its rows by: the panel's units or clusters of another column (P2.2)."""
+    units = {run["spec"]["estimator"].get("unit"), (run["panel"] or {}).get("unit")}
+    return "units" if run["spec"]["clusterBy"] in units else "clusters"
+
+
 def _run(
     index: int,
     run: dict[str, Any],
@@ -1287,6 +1294,8 @@ def _run(
     reads = ", ".join(map(_literal, reading))
     pair = f", {_literal(product)}" if product else ""
     named = f", {_literal(level)}" if level else ""
+    if spec["se"] == "cluster":
+        named += f", groups={_literal(grouped_by(run))}"
     lines = [
         "\n" + _comment(title),
         f"run = {function}({', '.join([frame, *arguments])})",

@@ -226,6 +226,19 @@ test('the lock names the open cards, and Result shows the first stage and the re
   expect(onResult).toHaveLength(3);
 });
 
+test('a new test’s builder shows the whole of a test against a value, over cards shorter than it (5.7)', async () => {
+  for (const [width, height] of [[1280, 800], [1024, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    await press('New test');
+    const builder = page.getByRole('dialog', { name: 'New test' });
+    await expect(builder.getByRole('textbox', { name: 'Value' })).toBeInViewport({ ratio: 1 });
+    await expect(builder.getByRole('button', { name: 'Run test' })).toBeInViewport({ ratio: 1 });
+    expect(await builder.locator('.tb-body').evaluate((body: { scrollHeight: number; clientHeight: number }) => body.scrollHeight - body.clientHeight)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+});
+
 test('Robustness has the classical SEs and OLS beside 2SLS, and the report names the instruments (P2-11, P2-21)', async () => {
   await page.getByRole('button', { name: /Next: Robustness/ }).click();
   const rows = page.locator('.rob-table tbody tr');

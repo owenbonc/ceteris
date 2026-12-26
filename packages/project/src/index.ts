@@ -748,13 +748,17 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
 
+/** A model's terms, and a 2SLS one's instruments after them (P2.3). */
+export const termsLine = ({ regressors, estimator }: ModelSpec): string =>
+  `${regressors.join(', ')}${estimator.kind === '2sls' ? ` · instruments: ${estimator.instruments.join(', ')}` : ''}`;
+
 /**
  * Named by what changed from its parent, under its own names, for example "+ tenure, tenursq" or "SE: HC3" (5.10); a
- * first run by its terms. A new name for a name the parent reads, in Clean or of a built variable, is "Renamed", and a
+ * first run by its terms and instruments. A new name for a name the parent reads, in Clean or of a built variable, is "Renamed", and a
  * Rename of another column is none.
  */
 export function runName(project: Project, run: Run): string {
-  const terms = run.spec.regressors.join(', ');
+  const terms = termsLine(run.spec);
   const parent = project.runs.find((r) => r.id === run.parentId);
   if (!parent) return terms;
   const hash = threadOf(project, run.threadId).dataset;

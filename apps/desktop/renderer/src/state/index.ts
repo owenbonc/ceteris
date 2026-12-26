@@ -1129,9 +1129,9 @@ export const actions = {
         // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
         const landed = await queued(async () => {
           if (session !== sessions) return false;
-          const { datasets } = current().project;
-          // One read again since was compared on rows it no longer has.
-          if (datasets.some((d) => project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading !== d.meta.reading))) overlap = await overlapWith(meta, bytes, datasets);
+          const others = current().project.datasets.filter((d) => d.meta.hash !== meta.hash);
+          // One added since was compared with nothing, and one read again since on rows it no longer has.
+          if (others.some((d) => !project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading === d.meta.reading))) overlap = await overlapWith(meta, bytes, others);
           await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
             throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
           });
@@ -1210,11 +1210,14 @@ export const actions = {
 
   /**
    * The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. Fails with nothing
-   * stored when the engine can't read the time column as a time.
+   * stored when the engine can't read the time column as a time. A function runs on the panel as the queue reaches it, so
+   * it undoes no change queued earlier.
    */
-  setPanel: (dataset: string, panel: Panel | null): Promise<void> =>
+  setPanel: (dataset: string, next: Panel | null | ((panel: Panel | null) => Panel | null)): Promise<void> =>
     queuedHere(async () => {
-      const change = domain.setPanel(current().project, { dataset, panel, now: now() });
+      const { project } = current();
+      const panel = typeof next === 'function' ? next(domain.datasetOf(project, dataset).panel) : next;
+      const change = domain.setPanel(project, { dataset, panel, now: now() });
       const { meta, clean, terms } = domain.datasetOf(change.project, dataset);
       const declared = domain.panelNow({ clean, panel });
       if (declared?.time) {
@@ -1277,16 +1280,17 @@ export const actions = {
    * new run and no new look (5.10), except that one the app made for a robustness row becomes the user's, as a new
    * run would (5.10). A locked model whose data changed, or, with changes, that this estimate changes (4.3), is unlocked
    * in the one write that keeps the run, so nothing that ends the estimate after it leaves the old lock (5.5). warnings:
-   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back; number: the run's in the estimand's History.
    * Fails with DraftRefusedError when the draft makes no model.
    */
-  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
+  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes ? lockOf(domain.threadOf(current().project, threadId)) : null, async () => {
       const opened = sessions;
       const thread = domain.threadOf(current().project, threadId);
       const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
+      const numberOf = ({ id }: Run) => current().project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === id) + 1;
       const locked = current().project.runs.find((r) => r.id === thread.lockedRunId);
       const moved = locked && domain.changedSince(current().project, own, locked, wanted(threadId, draft));
       const lock = moved && (moved.data || (changes && moved.equation)) ? lockOf(thread) : null;
@@ -1334,7 +1338,7 @@ export const actions = {
           return run;
         }, { opened });
         answered(threadId, run.id);
-        return { run, view, warnings, reopened: true };
+        return { run, number: numberOf(run), view, warnings, reopened: true };
       }
 
       const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
@@ -1370,7 +1374,7 @@ export const actions = {
           }
         }
         answered(threadId, run.id);
-        return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
+        return { run, number: numberOf(run), view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
       }, { opened });
     })),
 

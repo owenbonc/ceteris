@@ -420,6 +420,8 @@ export async function setUp(): Promise<Kit> {
       disconnect() {}
     },
   );
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},

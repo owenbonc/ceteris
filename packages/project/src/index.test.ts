@@ -1048,6 +1048,11 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
     expect(nests(iv(['tenure'], { regressors: ['educ'] }), iv(['tenure', 'female']))).toBe(false);
   });
 
+  it('names a 2SLS run that came from no other by its terms and its instruments', () => {
+    const { project } = two();
+    expect(runName(project, run('C', [], { spec: iv(['tenure', 'female']) }))).toBe('educ, exper · instruments: tenure, female');
+  });
+
   it('names a run by the instruments it adds and leaves out', () => {
     const { project } = two();
     const named = (spec: ModelSpec, parentId = 'B') => runName(project, run('C', [], { spec, parentId }));
@@ -1348,7 +1353,7 @@ describe('a robustness row the app couldn’t add (5.8)', () => {
   const refused = (story: Story, change: Partial<ModelSpec>, reason: string, minute: number, lockedRunId = 'A') =>
     story.apply(refuseRow(story.project, { threadId: 't1', lockedRunId, spec: spec(['educ'], { se: 'HC2', ...change }), reason, now: at(minute), log: story.log }));
 
-  it('is logged under its locked model with its reason, once for each reason it is refused for', () => {
+  it('is logged under its locked model with its reason, again only when the reason changes, and named with its latest', () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3);
     const { project } = story;
     refused(story, {}, 'Too few clusters.', 4);
@@ -1358,6 +1363,10 @@ describe('a robustness row the app couldn’t add (5.8)', () => {
     refused(story, {}, 'You stopped it.', 7);
     refused(story, {}, 'Too few clusters.', 8, 'B');
     expect(refusedRows(story.log, 't1', 'A').map(({ spec: { se }, reason }) => [se, reason])).toEqual([['HC3', 'Too few clusters.'], ['HC2', 'You stopped it.']]);
+    refused(story, {}, 'Too few clusters.', 9);
+    refused(story, {}, 'Too few clusters.', 10);
+    expect(refusedRows(story.log, 't1', 'A').map(({ spec: { se }, reason }) => [se, reason])).toEqual([['HC3', 'Too few clusters.'], ['HC2', 'Too few clusters.']]);
+    expect(story.log.filter((e) => e.type === 'rowRefused' && e.lockedRunId === 'A' && e.spec.se === 'HC2')).toHaveLength(3);
     expect(refusedRows(story.log, 't2', 'A')).toEqual([]);
     expect(story.project).toBe(project);
   });

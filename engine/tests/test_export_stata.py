@@ -24,6 +24,7 @@ from test_export import (
     Fixture,
     asked_under,
     few_identify,
+    grouped,
     identified_by_few,
     named_again,
     other_bases,
@@ -203,9 +204,9 @@ def check(f: Fixture) -> tuple[str, Stata]:
     for number, run in enumerate(f.project["runs"], 1):
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result = expected["result"]
-        few = f"Only {result.get('clusters')} clusters: clustered SEs tend to be too small with under 40."
+        few = f"Only {result.get('clusters')} {grouped(run)}: clustered SEs tend to be too small with under 40."
         warned = [entry["says"] for entry in printed if entry.get("says", "").startswith("Only ")]
-        assert warned == [*([few] if result.get("clusters", 40) < 40 else []), *few_identify(expected["tests"])]
+        assert warned == [*([few] if result.get("clusters", 40) < 40 else []), *few_identify(run, expected["tests"])]
         panel = run["spec"]["estimator"]["kind"]
         same_effects(printed, run, expected["result"], expected.get("effects", [f.coefficient(run["id"])]))
         printed = [e for e in printed if not {"effect", "exact", "detectable"} & e.keys()]
@@ -1628,8 +1629,8 @@ def test_no_scalar_of_the_do_files_has_a_matrixs_name():
 def test_the_do_file_warns_under_a_test_that_few_clusters_identify(tmp_path):
     _, stata = check(identified_by_few(tmp_path))
     said = {entry.get("says", "") for printed in stata.runs.values() for entry in printed}
-    assert {"4 clusters identify this term", "9 clusters identify these terms"} <= {
-        line[5:].partition(",")[0] for line in said if line.startswith("Only ")
+    assert {f"{n} {word}" for n in ("4", "9") for word in ("clusters", "units")} <= {
+        line[5:].partition(" identify")[0] for line in said if line.startswith("Only ")
     }
 
 
@@ -1638,7 +1639,7 @@ def test_the_do_file_counts_the_same_clusters_whichever_group_of_a_category_is_t
     said = [
         entry["says"] for printed in stata.runs.values() for entry in printed if "identify" in entry.get("says", "")
     ]
-    assert [line.partition(" identify")[0] for line in said] == ["Only 3 clusters"] * 7
+    assert [line.partition(" identify")[0] for line in said] == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4
 
 
 @pytest.mark.parametrize("small", [False, True])
@@ -2825,7 +2826,7 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
         f"ceteris_level {model}",
         "ceteris_complete",
-        "ceteris_few_clusters",
+        "ceteris_few_clusters units",
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
         "ceteris_shown",

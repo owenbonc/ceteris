@@ -94,7 +94,7 @@ describe('Clean', () => {
     expect(findings(report, { clean: [], panel: { unit: 'nr', time: 'year' } }, newId).map((f) => f.kind)).not.toContain('repeats');
   });
 
-  it.each([['nr', 'an'], ['year', 'a'], ['id', 'an'], ['firm', 'a'], ['city', 'a'], ['bcd', 'a']])('writes %s after "%s"', (name, word) => {
+  it.each([['nr', 'an'], ['year', 'a'], ['id', 'an'], ['firm', 'a'], ['city', 'a'], ['bcd', 'a'], ['unit', 'a'], ['user', 'a'], ['us_state', 'a'], ['union', 'a'], ['uncle', 'an'], ['usher', 'an'], ['uninsured', 'an'], ['unimportant', 'an'], ['hours', 'an'], ['uid', 'a'], ['uk_firm', 'a']])('writes %s after "%s"', (name, word) => {
     expect(article(name)).toBe(word);
   });
 

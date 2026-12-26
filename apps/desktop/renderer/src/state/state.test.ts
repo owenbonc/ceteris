@@ -546,6 +546,14 @@ describe('starting a project', () => {
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
 
+  it('compares two datasets added at once with each other too (5.4)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    await Promise.all([store.actions.addDataset(wage1), store.actions.addDataset({ sample: 'wage1' })]);
+    const [first, second] = session().project.datasets;
+    expect(first?.overlap).toEqual([]);
+    expect(second?.overlap.map((o) => o.with)).toEqual([first?.meta.hash]);
+  });
+
   it('sets a first data row in turn: after a step added just before, not at all, and before a dataset is compared with it (5.1)', async () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);
@@ -806,6 +814,19 @@ describe('a dataset’s panel (P2.2)', () => {
     await store.actions.setPanel(file, panel);
     expect(declared()).toEqual(panel);
     expect(engine.of('panelShape').at(-1)?.panel).toEqual({ unit: 'exper', time: 'schooling' });
+  });
+
+  it('a change to the panel is made on the one before it, still being checked when it was asked for (P2.2)', async () => {
+    await ready();
+    await store.actions.setPanel(file, panel);
+    const held = holding('panelShape');
+    const first = store.actions.setPanel(file, (now) => now && { ...now, unit: 'lwage' });
+    await held.asked;
+    const second = store.actions.setPanel(file, (now) => now && { ...now, time: null });
+    held.answer();
+    await Promise.all([first, second]);
+    expect(session().project.datasets[0]?.panel).toEqual({ unit: 'lwage', time: null });
+    expect(session().log.flatMap((e) => (e.type === 'panelChange' ? [e.panel] : [])).slice(1)).toEqual([{ ...panel, unit: 'lwage' }, { unit: 'lwage', time: null }]);
   });
 
   it('asks the panel about repeats only for the estimators they stop, so 2SLS on a panel never waits for it (P2.3)', async () => {
