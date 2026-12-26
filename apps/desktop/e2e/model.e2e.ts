@@ -3,7 +3,7 @@
 // with the domain's own functions and opened as a double-click on its file would.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, Project, TermRecipe } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -95,7 +95,7 @@ async function seed(): Promise<string> {
     dataset: hash,
     now: at(4),
   });
-  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'w1', threadId: 't2', createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ_female', 'educ', 'female'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: recipesOf(columns), tests: [] };
   const ran = recordRun(editEstimand(women.project, { threadId: 't2', estimand: { ...estimand, text: 'Is the return to education higher for women?', focus: { term: 'ef' } }, now: at(0) }).project, {
     run,
     clean: [],

@@ -123,12 +123,12 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
   expect(screen.getByText('Run 1: No answer came.')).toBeTruthy();
   expect(document.querySelector('.res-focus')?.textContent).toMatch(/^schooling/);
-  expect(row(/^Estimator/)).toEqual(['OLS', '2SLS']);
+  expect(row(/^Estimator/)).toEqual(['Pooled OLS', '2SLS']);
   expect(row(/^SE type/)).toEqual(['clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
   expect(screen.queryByRole('row', { name: /^R-squared \(within\)/ })).toBeNull();
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Test the difference' }));
-  expect(screen.getByRole('dialog', { name: 'Test the difference' }).textContent).toContain('The runs use different estimators (OLS and 2SLS)');
+  expect(screen.getByRole('dialog', { name: 'Test the difference' }).textContent).toContain('The runs use different estimators (pooled OLS and 2SLS)');
   await user.keyboard('{Escape}');
 
   state.refuses = () => false;

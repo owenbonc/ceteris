@@ -209,7 +209,7 @@ function story(): { project: Project; entries: LogEntry[] } {
   }));
   project = setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) });
   project = reach(project, { threadId: 't1', step: 'model' });
-  const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(5), spec: { outcome: 'wage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 5, now: at(5) }));
   apply(lock(project, { threadId: 't1', runId: 'A', openCards: [], now: at(6), log: entries }));
   entries.push({ type: 'look', at: at(6), runId: 'A', threadId: 't1' });
@@ -332,7 +332,7 @@ test('releasing a nested control shows its result before the lock, through the e
     now: at(0),
   }).project;
   project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
-  const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
+  const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, panel: null, columnRecipes: {}, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));
   await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'schools', hash, name: 'schools.csv', bytes: schools });

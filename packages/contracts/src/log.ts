@@ -25,6 +25,8 @@ export const logEntry = z.discriminatedUnion('type', [
     spec: modelSpec,
     pipelineHash: sha256,
     recipeHash: sha256,
+    // The run's own (P2.2); the user estimating it again on a panel declared since logs it with that one.
+    panel: panel.nullable(),
     parentId: id.optional(),
     // standard: the app made the run for a standard robustness row (5.8). The user estimating it later logs it again
     // without the flag, and from then it is theirs, which the 5.10 label counts.

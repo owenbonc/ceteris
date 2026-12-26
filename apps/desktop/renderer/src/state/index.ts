@@ -616,9 +616,10 @@ const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
-  // A run's lookedAt and each estimand's lock, rows and small-sample rule are what the log says, so a project write that failed
-  // after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
-  const looked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  // A run's lookedAt and panel and each estimand's lock, rows and small-sample rule are what the log says, so a project
+  // write that failed after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
+  const marked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
+  const looked = { ...marked, runs: marked.runs.map((r) => domain.underLogged(saved.log, r)) };
   const held = new Set(looked.runs.map((r) => r.id));
   // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
   const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
@@ -1204,21 +1205,23 @@ export const actions = {
       const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
       stillOpen(opened);
       stillAsked();
-      const key = { threadId, spec, pipelineHash, recipeHash };
+      // As they stood when it was asked: a recipe may be named again before the answer comes.
+      const key = { threadId, spec, pipelineHash, recipeHash, panel: domain.panelNow(own), columnRecipes: domain.recipesOf(own.meta.columns) };
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
-        stillAsked();
-        // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
-        if (own.panel) {
-          await queuedHere(async () => {
-            stillAsked();
-            const { project, log } = current();
-            if (!domain.panelAt(log, dataset, existing.id)) await saveShown(domain.claimRun(project, { runId: existing.id, n: view.n, now: now() }));
-          }, { opened });
-        }
-        show(threadId, existing.id);
-        return { run: existing, view, warnings, reopened: true };
+        // Logged again under the panel, so the choice of pooled OLS on it is on record (P2.2).
+        const run = await queuedHere(async () => {
+          stillAsked();
+          const { project } = current();
+          const held = project.runs.find((r) => r.id === existing.id) ?? existing;
+          if (!own.panel || held.panel) return held;
+          const claimed = domain.claimRun(project, { runId: held.id, n: view.n, panel: own.panel, now: now() });
+          await saveShown(claimed);
+          return claimed.run;
+        }, { opened });
+        show(threadId, run.id);
+        return { run, view, warnings, reopened: true };
       }
 
       const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
@@ -1232,7 +1235,9 @@ export const actions = {
         const held = domain.findRunNow(latest, own, threadId, spec);
         const { run, ...change } = !held
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
-          : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
+          : domain.appMade(current().log, held.id) || (own.panel && !held.panel)
+            ? domain.claimRun(latest, { runId: held.id, n, panel: own.panel, now: now() })
+            : { project: latest, entries: [], run: held };
         await saveShown(change);
         const { project } = change;
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
@@ -1275,7 +1280,7 @@ export const actions = {
       if (panel && unit !== null && unit !== panel.unit) throw new domain.DraftRefusedError({ refused: 'other-unit' });
       // panelOf's names are the snapshots' own, so no Rename is left to apply.
       const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(asked));
-      const key = { threadId, spec, pipelineHash, recipeHash };
+      const key = { threadId, spec, pipelineHash, recipeHash, panel, columnRecipes: locked.columnRecipes };
       const existing = domain.findRun(current().project, key);
       if (existing) return existing;
       const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };

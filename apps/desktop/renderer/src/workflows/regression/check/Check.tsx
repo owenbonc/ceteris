@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, groupedBy, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -209,7 +209,7 @@ function CheckStep({
   const outcome = run.spec.outcome;
   const { estimator } = run.spec;
   // The run's data as declared now, or for a fixed or random effects model by its own unit.
-  const snapshot = { ...dataset, clean, terms: recipes };
+  const snapshot = frameOf(project, dataset, run);
   const declared = panelOf(snapshot, run.spec);
   const panel: PanelModel | null = declared && 'unit' in estimator ? { ...declared, kind: estimator.kind } : null;
   const iv = ivModel(run, snapshot);
@@ -309,7 +309,7 @@ function CheckStep({
     isPanelCard(card) ? panelContext && panelCardStatus(card, panelContext) : isIvCard(card) ? ivContext && ivCardStatus(card, ivContext) : cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
   const columns = dataset.meta.columns.map((c) => ({ value: c.name, label: columnName(c.name, clean) }));
-  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const loaded = columnRecipes(snapshot.meta.columns, clean);
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, viewFailed, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   // A column the data show is built from the variable of interest is no control either (5.1).
@@ -481,7 +481,7 @@ function CheckStep({
               setExpanded('list');
             }}
           >
-            <DataChanged project={project} log={log} dataset={dataset} run={run} />
+            <DataChanged project={project} dataset={dataset} run={run} />
             <div className="check-legend">
               <StatusLegend handled={estimator.kind !== 'ols'} />
               <InfoLink entry="status" />
@@ -689,7 +689,7 @@ function CheckStep({
                 columns={columns}
                 controls={controls}
                 unit={declared?.unit ?? null}
-                groups={groupedBy(project, run)}
+                groups={groupedBy(run)}
                 panel={panel}
                 left={left}
                 iv={iv}
@@ -752,7 +752,7 @@ function CheckStep({
               columns={columns}
               controls={controls}
               unit={declared?.unit ?? null}
-              groups={groupedBy(project, run)}
+              groups={groupedBy(run)}
               panel={panel}
               left={left}
               iv={iv}

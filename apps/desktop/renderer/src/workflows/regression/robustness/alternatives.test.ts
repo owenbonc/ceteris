@@ -51,7 +51,7 @@ describe('the rows the app fills in (5.8)', () => {
       params: { base: ['west'], dummies: [{ id: 'd1', name: 'north', values: ['north'] }, { id: 'd2', name: 'south', values: ['south'] }] },
     };
     const renamed: TermRecipe = { ...dummies, params: { base: ['west'], dummies: [{ id: 'd1', name: 'n', values: ['north'] }, { id: 'd2', name: 's', values: ['south'] }] } };
-    const locked: Run = { id: 'A', threadId: 't1', createdAt: '', spec: { ...main, regressors: ['educ', 'north', 'south'] }, pipelineHash: 'p', recipeHash: 'r', tests: [] };
+    const locked: Run = { id: 'A', threadId: 't1', createdAt: '', spec: { ...main, regressors: ['educ', 'north', 'south'] }, pipelineHash: 'p', recipeHash: 'r', panel: null, columnRecipes: {}, tests: [] };
     const read = rowInputs(
       { pipelines: { p: [] }, recipes: { r: [dummies] } } as unknown as Project,
       { cards: [{ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ term: 'r1' }] } }] } as unknown as Thread,
@@ -127,7 +127,7 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
         { pipelines: { p: [{ id: 'b', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }] }, recipes: { r: [] } } as unknown as Project,
         { cards: ['mlr2', 'iv2'].map((card) => ({ card, status: 'reasoned', answers: { groups: { column: 'industry' } } })) } as unknown as Thread,
         { meta: { columns: [] }, clean: [], terms: [], recipeHistory: [], panel } as unknown as Dataset,
-        { id: 'A', threadId: 't1', createdAt: '', spec: { ...equation, estimator, se: 'HC1' }, pipelineHash: 'p', recipeHash: 'r', tests: [] },
+        { id: 'A', threadId: 't1', createdAt: '', spec: { ...equation, estimator, se: 'HC1' }, pipelineHash: 'p', recipeHash: 'r', panel: null, columnRecipes: {}, tests: [] },
         'union', null,
       ).grouping;
     const estimators: ModelSpec['estimator'][] = [{ kind: 'ols' }, { kind: '2sls', endogenous: 'union', instruments: ['educ'] }];
