@@ -7,12 +7,39 @@ import { columnRecipes, frameOf } from '@ceteris/project';
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
   recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
 
-/** The variables a term multiplies together: its powers, products and rescales opened down (5.5, "At the average"). */
-function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, within: string[] = []): string[] {
+/** What a frame name is the log of, or null. */
+function insideLog(name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
+  const recipe = recipeIn(name, recipes, loaded);
+  return recipe?.kind === 'log' ? recipe.inputs[0] : null;
+}
+
+/** What a power, a product or a rescale is built from; nothing for any other name, or for one of ends. */
+function openedInto(name: string, ends: ReadonlySet<string>, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): readonly string[] {
+  const recipe = ends.has(name) ? undefined : recipeIn(name, recipes, loaded);
+  return recipe && ['power', 'interaction', 'rescale'].includes(recipe.kind) ? recipe.inputs : [];
+}
+
+/** The variable each loop of recipes is opened down to, as the engine's loop_ends gives it (5.5): name or its level, else the first regressor on it, else its first name. */
+function loopEnds(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): Set<string> {
+  const ends = new Set<string>();
+  const onLoop = (start: string) => {
+    const reached = new Set(openedInto(start, ends, recipes, loaded));
+    // A set's loop also visits what is added on the way.
+    for (const each of reached) for (const source of openedInto(each, ends, recipes, loaded)) reached.add(source);
+    return reached.has(start);
+  };
+  const built = [...recipes.map((r) => r.name), ...Object.keys(loaded)].sort();
+  for (const each of [name, insideLog(name, recipes, loaded) ?? name, ...regressors, ...built]) if (onLoop(each)) ends.add(each);
+  return ends;
+}
+
+/** The variables a term multiplies together: its powers, products and rescales opened down to ends and other variables (5.5, "At the average"). */
+function factorsOf(term: string, ends: ReadonlySet<string>, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
+  const inputs = openedInto(term, ends, recipes, loaded);
+  if (inputs.length === 0) return [term];
+  const factors = inputs.flatMap((input) => factorsOf(input, ends, recipes, loaded));
   const recipe = recipeIn(term, recipes, loaded);
-  if (!recipe || within.includes(term) || !['power', 'interaction', 'rescale'].includes(recipe.kind)) return [term];
-  const factors = recipe.inputs.flatMap((input) => factorsOf(input, recipes, loaded, [...within, term]));
-  return recipe.kind === 'power' ? Array.from({ length: recipe.params.power }, () => factors).flat() : factors;
+  return recipe?.kind === 'power' ? Array.from({ length: recipe.params.power }, () => factors).flat() : factors;
 }
 
 /** Whether a product of these factors holds every one of parts, as often as parts does. */
@@ -20,17 +47,13 @@ const holds = (factors: string[], parts: string[]) => parts.every((part) => fact
 
 /** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. */
 function builtOn(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
-  const insideLog = (term: string) => {
-    const recipe = recipeIn(term, recipes, loaded);
-    return recipe?.kind === 'log' ? recipe.inputs[0] : null;
-  };
-  const level = insideLog(name);
-  const made = factorsOf(level ?? name, recipes, loaded);
+  const ends = loopEnds(name, regressors, recipes, loaded);
+  const made = factorsOf(insideLog(name, recipes, loaded) ?? name, ends, recipes, loaded);
   const moves = (term: string, within: string[]): boolean => {
-    const factors = factorsOf(term, recipes, loaded);
+    const factors = factorsOf(term, ends, recipes, loaded);
     if (factors.includes(name) || holds(factors, made)) return true;
     return factors.some((factor) => {
-      const inside = within.includes(factor) ? null : insideLog(factor);
+      const inside = within.includes(factor) ? null : insideLog(factor, recipes, loaded);
       return inside !== null && moves(inside, [...within, factor]);
     });
   };
@@ -50,8 +73,9 @@ function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loa
   const recipe = recipeIn(only, recipes, loaded);
   if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only : null;
   if (recipe?.kind !== 'interaction' || !recipe.inputs.includes(name)) return null;
+  const ends = loopEnds(name, regressors, recipes, loaded);
   // A power's or a product's own mean isn't the one the means of what it is made of give, which the averages are read at.
-  return recipe.inputs.some((other) => other !== name && regressors.includes(other) && factorsOf(other, recipes, loaded).length === 1) ? only : null;
+  return recipe.inputs.some((other) => other !== name && regressors.includes(other) && factorsOf(other, ends, recipes, loaded).length === 1) ? only : null;
 }
 
 /**
@@ -83,7 +107,7 @@ export function helperRequests(
     }
   }
   // One more of a term means nothing while another moves with it, or for a square or a product that isn't of interest.
-  const compound = (name: string) => factorsOf(name, recipes, loaded).length > 1;
+  const compound = (name: string) => factorsOf(name, loopEnds(name, spec.regressors, recipes, loaded), recipes, loaded).length > 1;
   const logs = spec.regressors.filter(
     (term) => (isLog(term) || isLog(spec.outcome)) && builtOn(term, spec.regressors, recipes, loaded).length === 0 && (!compound(term) || term === focus) && term !== gap?.term,
   );

@@ -1,4 +1,4 @@
-import type { TermRecipe } from '@ceteris/contracts';
+import type { ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { expect, test } from 'vitest';
 import { atDummyValues, helperRequests } from './helperRequests';
 
@@ -59,6 +59,31 @@ test('loaded columns said to be built from each other end the search', () => {
   expect(helperRequests({ outcome: 'y', regressors: ['x', 'a'] }, [], loaded, 'x')).toEqual([]);
   const logs = { a: { kind: 'log' as const, inputs: ['b'] as [string], params: {} }, b: loaded.b };
   expect(helperRequests({ outcome: 'y', regressors: ['x', 'a'] }, [], logs, 'x')).toEqual([{ kind: 'logs', term: 'a' }]);
+});
+
+const times = (of: string, factor: number) => ({ kind: 'rescale' as const, inputs: [of] as [string], params: { factor } });
+const of = (a: string, b: string) => ({ kind: 'interaction' as const, inputs: [a, b] as [string, string], params: {} });
+const UNITS = { cm: times('m', 100), m: times('cm', 0.01) };
+const CURRENCIES = { euros: of('dollars', 'inverse'), dollars: of('euros', 'rate') };
+
+test.each<[string, string, string[], TermRecipe[], Record<string, ColumnRecipe>]>([
+  ['the square of its other unit', 'm', ['m', 'cm2'], [square('cm')], UNITS],
+  ['the square of its other unit, asked of that one', 'cm', ['cm', 'm2'], [square('m')], UNITS],
+  ['the log of its other unit', 'm', ['m', 'lcm'], [log('cm')], UNITS],
+  ['the square of its level in its other unit', 'lm', ['lm', 'cm2'], [log('m'), square('cm')], UNITS],
+  ['the square of a third unit', 'm', ['m', 'mm2'], [square('mm')], { ...UNITS, mm: times('cm', 10) }],
+  ['the square of a unit on the loop, itself beside it', 'mm', ['mm', 'm2'], [square('m')], { ...UNITS, mm: times('cm', 10) }],
+  ['a product of its amount in another currency', 'dollars', ['dollars', 'euros_z', 'z'], [product('euros', 'z')], CURRENCIES],
+  ['a product of its level in another currency', 'ldollars', ['ldollars', 'euros_z', 'z'], [log('dollars'), product('euros', 'z')], CURRENCIES],
+])('5.5: a variable on a loop of the file’s recipes, beside %s, is read at the averages', (_, focus, regressors, recipes, loaded) => {
+  expect(helperRequests({ outcome: 'y', regressors }, recipes, loaded, focus).filter((r) => r.term === focus)).toEqual([{ kind: 'average', term: focus }]);
+});
+
+test('a product with a variable in the model reads at that variable’s values, whatever the file builds it from', () => {
+  const regressors = ['z', 'dollars', 'z_dollars'];
+  expect(helperRequests({ outcome: 'y', regressors }, [product('z', 'dollars')], CURRENCIES, 'z')).toEqual([
+    { kind: 'interaction', term: 'z', by: 'dollars', interaction: 'z_dollars' },
+  ]);
 });
 
 test('a product reads the one of its variables nothing else is built from, whichever was picked first, and a rescaled square has no reading of one more', () => {

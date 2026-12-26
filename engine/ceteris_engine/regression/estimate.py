@@ -1,5 +1,6 @@
 """OLS with the model's SE type (5.5, rule 10): the estimation sample, the fits results need, and the results table."""
 
+from collections.abc import Collection
 from typing import NamedTuple
 
 import numpy as np
@@ -319,16 +320,20 @@ class Held(NamedTuple):
     powers: dict[str, int]  # under 0 where the effect divides by the mean, as a log's does
 
 
+_OPENED = {"power", "interaction", "rescale"}
+
+
 def opened(
-    name: str, built: dict[str, ColumnRecipe | TermRecipe], stop: str = "", inside: tuple[str, ...] = ()
+    name: str, built: dict[str, ColumnRecipe | TermRecipe], ends: Collection[str]
 ) -> tuple[list[float], dict[str, int]]:
-    """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to stop and other variables."""
+    """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to ends, which hold loop_ends,
+    and other variables."""
     recipe = built.get(name)
-    if name == stop or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
+    if name in ends or recipe is None or recipe["kind"] not in _OPENED:
         return [], {name: 1}
-    if name in inside:
+    if name in recipe["inputs"]:
         raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
-    parts = [opened(source, built, stop, (*inside, name)) for source in recipe["inputs"]]
+    parts = [opened(source, built, ends) for source in recipe["inputs"]]
     if recipe["kind"] == "power":
         factors, powers = parts[0]
         p = recipe["params"]["power"]
@@ -344,6 +349,35 @@ def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -
     return columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
 
 
+def _level(focus: str, built: dict[str, ColumnRecipe | TermRecipe]) -> str:
+    """What focus is the log of, or focus itself."""
+    return built[focus]["inputs"][0] if focus in built and built[focus]["kind"] == "log" else focus
+
+
+def loop_ends(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> set[str]:
+    """The variable each loop of recipes is opened down to (5.5), such as the one a file's column in two units makes,
+    each a multiple of the other: focus or its level, else the first regressor on it, else its first name."""
+    ends: set[str] = set()
+
+    def sources(name: str) -> list[str]:
+        opens = name in built and name not in ends and built[name]["kind"] in _OPENED
+        return built[name]["inputs"] if opens else []
+
+    def on_loop(name: str) -> bool:
+        reached, left = set(), [name]
+        while left:
+            fresh = set(sources(left.pop())) - reached
+            reached |= fresh
+            left += fresh
+        return name in reached
+
+    for name in [focus, _level(focus, built), *regressors, *sorted(built)]:
+        # A recipe that names itself is no loop but a mistake, which opened refuses.
+        if name not in sources(name) and on_loop(name):
+            ends.add(name)
+    return ends
+
+
 def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> list[Held]:
     """The derivative in focus of every other regressor built from it (5.5), by the product rule: one Held for each
     part of a term that moves with focus. Those are focus itself with all that it is made of, a log of either, a log of
@@ -356,7 +390,8 @@ def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe 
         return {v: k for v in powers | divisor if (k := powers.get(v, 0) - divisor.get(v, 0))}
 
     logged = is_log(focus)
-    scale, makings = opened(built[focus]["inputs"][0] if logged else focus, built)
+    ends = loop_ends(focus, regressors, built)
+    scale, makings = opened(_level(focus, built), built, ends)
 
     def holds(powers: dict[str, int]) -> int:
         """How many times over a product holds what focus, or its level, is made of."""
@@ -369,7 +404,7 @@ def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe 
             found.append((whole, {} if logged else {focus: 1}))
         for v, k in powers.items():
             if v != focus and v not in within and is_log(v):
-                inside = moves(opened(built[v]["inputs"][0], built, focus)[1], (*within, v))
+                inside = moves(opened(built[v]["inputs"][0], built, ends | {focus})[1], (*within, v))
                 found += [(k * times, {v: 1} | divisor) for times, divisor in inside]
         return found
 
@@ -377,7 +412,7 @@ def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe 
     for term in regressors:
         if term == focus:
             continue
-        factors, powers = opened(term, built, focus)
+        factors, powers = opened(term, built, ends | {focus})
         if not logged and (whole := holds(powers)):
             # What focus is made of, put back together: the term is read at focus's own mean and in its units.
             made = {v: k * whole for v, k in makings.items()}
@@ -409,7 +444,8 @@ def interaction_by(
     if recipe is None or recipe["kind"] != "interaction" or focus not in recipe["inputs"]:
         return None
     by = next((name for name in recipe["inputs"] if name != focus and name in spec["regressors"]), None)
-    return by if by is not None and sum(opened(by, built)[1].values()) == 1 else None
+    ends = loop_ends(focus, spec["regressors"], built)
+    return by if by is not None and sum(opened(by, built, ends)[1].values()) == 1 else None
 
 
 def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> tuple[str, str] | None:
