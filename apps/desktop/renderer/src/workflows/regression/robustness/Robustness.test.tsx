@@ -107,6 +107,8 @@ async function costsOnlyItself(threadId: string, rows: number, fails: (spec: Mod
   expect(screen.queryByText(/No answer came/)).toBeNull();
 }
 
+const unadded = () => screen.queryAllByText(/Couldn’t add/).map((line) => line.textContent);
+
 const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
 const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
 const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
@@ -830,17 +832,17 @@ describe('Robustness', () => {
     expect(await screen.findByRole('button', { name: 'Retry Without \u2068خبرة\u2069, \u2068عمر\u2069' })).toBeTruthy();
   });
 
-  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+  const unaddedLog = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
 
   test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
     state.refuses = (spec) => spec.se === 'HC2';
     const { threadId, main } = await locked();
     await filled(threadId, 4);
-    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    expect(unaddedLog()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
     await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
     await rowsIn(4);
-    expect(unadded()).toHaveLength(1);
+    expect(unaddedLog()).toHaveLength(1);
   });
 
   test('a row the log can’t take the refusal of keeps its line, the others are filled in, and a notice says the report won’t name it', async () => {
@@ -855,7 +857,7 @@ describe('Robustness', () => {
     await rowsIn(4);
     expect(refusals()).toEqual(['SE']);
     expect(notice()).toEqual('Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full');
-    expect(unadded()).toEqual([]);
+    expect(unaddedLog()).toEqual([]);
     state.refuses = () => false;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
     await rowsIn(5);
@@ -1190,7 +1192,6 @@ describe('Robustness', () => {
     await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
   });
 
-  const unaddedLines = () => screen.queryAllByText(/Couldn’t add/).map((line) => line.textContent);
   const estimatedRows = () => state.asked.flatMap(({ type, payload }) => {
     const { se, excludeRows } = (payload.spec ?? {}) as { se?: string; excludeRows?: number[] };
     return type === 'estimate' ? [excludeRows ? 'influential' : se] : [];
@@ -1213,8 +1214,8 @@ describe('Robustness', () => {
     expect(estimatedRows()).toEqual(['classical', 'HC0']);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical']);
     const left = ['SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points'];
-    expect(unaddedLines()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`));
-    expect(unadded().map((e) => e.reason)).toEqual(left.map(() => 'No answer came.'));
+    expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    expect(unaddedLog().map((e) => e.reason)).toEqual(left.map(() => 'No answer came.'));
 
     state.refuses = () => false;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
@@ -1229,10 +1230,10 @@ describe('Robustness', () => {
     diagnosing(() => Promise.reject(error));
     state.asked = [];
     showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     expect(estimatedRows()).toEqual([]);
     expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
-    expect(unaddedLines()).toEqual(['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'].map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    expect(unadded()).toEqual(['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'].map((label) => `Couldn’t add ${label}: No answer came. Retry`));
     vi.restoreAllMocks();
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
@@ -1258,7 +1259,7 @@ describe('Robustness', () => {
     const error = await failure('cancelled');
     diagnosing(() => Promise.reject(error));
     showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     vi.restoreAllMocks();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     await rowsIn(1);
@@ -1271,7 +1272,7 @@ describe('Robustness', () => {
     const error = await failure('cancelled');
     diagnosing(() => Promise.reject(error));
     const step = showRobustness(threadId);
-    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await waitFor(() => { expect(unadded()).toHaveLength(4); });
     await pickEarlier();
     await rowsIn(1);
     expect(cell(/^Without tenure/, 'Estimate')).not.toMatch(/^$|can’t be given/);
@@ -1343,7 +1344,7 @@ describe('Robustness', () => {
       throw error;
     });
     await filled(threadId, 5);
-    expect(unaddedLines()).toEqual([]);
+    expect(unadded()).toEqual([]);
     expect(cell(/^SE: HC0/, 'Estimate')).toBe('can’t be given');
   });
 
@@ -1479,7 +1480,7 @@ describe('Robustness', () => {
     await settle();
     await expect(refusing.mock.results[0]?.value).rejects.toThrow('The project was closed before this finished');
     expect(fail).not.toHaveBeenCalled();
-    expect(unadded()).toEqual([]);
+    expect(unaddedLog()).toEqual([]);
   });
 
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
@@ -1683,11 +1684,85 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     await filled(threadId, 2);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'Estimator: pooled OLS']);
     expect(page()).toContain('Couldn’t read what the panel allows, so the rows under other panel estimators are missing. The engine stopped.');
-    state.unheld = { neverChange: [], collinear: [] };
+    state.unheld = { neverChange: ['tenure'], collinear: [] };
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
     await rowsIn(3);
-    expect(rowNames()).toContain('Estimator: fixed effects');
+    expect(rowNames()).toContain('Estimator: fixed effects; Without tenure');
     expect(page()).not.toContain('Couldn’t read what the panel allows');
+  });
+
+  test.each([
+    ['ols', (spec: ModelSpec) => spec.estimator.kind === 'fe', 6, ['Estimator: fixed effects', 'Estimator: random effects']],
+    ['fe', (spec: ModelSpec) => spec.estimator.kind === 're', 1, ['Estimator: random effects', 'Estimator: pooled OLS']],
+    ['re', (spec: ModelSpec) => spec.se === 'classical', 0, ['SE: classical', 'Estimator: fixed effects', 'Estimator: pooled OLS']],
+  ] as const)('the user’s Stop under a locked %s model adds none of the rows left, each named with its own Retry (5.8, section 8)', async (kind, stops, before, left) => {
+    const { threadId } = await lockedOn(kind);
+    const error = await failure('cancelled');
+    state.refuses = (spec) => { if (stops(spec)) throw error; return false; };
+    showRobustness(threadId);
+    await waitFor(() => { expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`)); });
+    expect(state.log.flatMap((e) => (e.type === 'rowRefused' ? [e.reason] : []))).toEqual(left.map(() => 'No answer came.'));
+    const fits = () => state.asked.filter((a) => a.type === 'estimate').length;
+    const asked = fits();
+    await settle();
+    expect(fits()).toBe(asked);
+
+    state.refuses = () => false;
+    const last = left.at(-1) ?? '';
+    await userEvent.setup().click(screen.getByRole('button', { name: `Retry ${last}` }));
+    await rowsIn(before + 1);
+    expect(rowNames()).toContain(last);
+    expect(unadded()).toHaveLength(left.length - 1);
+  });
+
+  test('the user’s Stop while the step reads what the panel allows looks for no influential points and adds no row, until Retry (5.8, section 8)', async () => {
+    const { threadId } = await lockedOn('ols');
+    const error = await failure('cancelled');
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    const asked: string[] = [];
+    vi.spyOn(kit.store.engine, 'request').mockImplementation((type, payload) => {
+      asked.push(type);
+      return type === 'panelShape' ? Promise.reject(error) : request(type, payload);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(unadded()).toHaveLength(5); });
+    expect(asked).toEqual(['panelShape']);
+    expect(screen.getAllByRole('alert').map((note) => note.textContent)).toEqual([expect.stringContaining('Couldn’t find the influential points'), expect.stringContaining('Couldn’t read what the panel allows')]);
+    vi.restoreAllMocks();
+    const [, panelRetry] = screen.getAllByRole('button', { name: 'Retry' });
+    if (!panelRetry) throw new Error('no Retry for the panel');
+    await userEvent.setup().click(panelRetry);
+    await rowsIn(2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'Estimator: fixed effects', 'Estimator: random effects']);
+    expect(document.activeElement).toBe(table().closest('section'));
+  });
+
+  test('what the panel allows is read after the rows there and beside nothing else, the influential points after it (5.8, section 8)', async () => {
+    const { threadId } = await lockedOn('ols');
+    await filled(threadId, 8);
+    await reopen(kit.store.actions.closeProject());
+    const [reading, answering] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    const asked: string[] = [];
+    vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      asked.push(type);
+      if (type === 'panelShape') await answering.promise;
+      return request(type, payload);
+    });
+    showRobustness(threadId);
+    await settle();
+    expect(asked).toEqual([]);
+    reading.resolve(undefined);
+    await waitFor(() => { expect(asked).toEqual(['panelShape']); });
+    await settle();
+    expect(asked).toEqual(['panelShape']);
+    answering.resolve(undefined);
+    await waitFor(() => { expect(asked).toEqual(['panelShape', 'fixedEffectsTerms', 'diagnose']); });
   });
 
   test('a pooled OLS model under classical SEs has the row clustered by nr without the panel’s answer too, never one by a column a card named before (P2.2)', async () => {
@@ -1727,6 +1802,20 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: OLS']);
     expect(document.querySelector('.rob-refused')).toBeNull();
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test.each([null, { unit: 'nr', time: 'year' }])('the user’s Stop on its first row adds none of the rest and says nothing of a panel, which no 2SLS row asks about (5.8, section 8)', async (panel) => {
+    const threadId = await lockedIv(panel);
+    const error = await failure('cancelled');
+    state.refuses = (spec) => { if (spec.se === 'classical') throw error; return false; };
+    showRobustness(threadId);
+    const left = ['SE: classical', ...(panel ? ['SE: clustered by nr'] : []), 'Estimator: OLS'];
+    await waitFor(() => { expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`)); });
+    expect(screen.queryByRole('alert')).toBeNull();
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Estimator: OLS' }));
+    await rowsIn(1);
+    expect(rowNames()).toEqual(['Main result (locked)', 'Estimator: OLS']);
   });
 
   test('its row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)', async () => {

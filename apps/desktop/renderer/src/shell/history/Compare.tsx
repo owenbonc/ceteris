@@ -3,7 +3,7 @@
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { groupedBy, unitOf } from '@ceteris/project';
+import { groupedBy } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -86,7 +86,6 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     <ResultsTable
       runs={shown.map((s) => s.view)}
       focus={shown.map((s) => focusName(project, thread, s.run))}
-      units={shown.map((s) => unitOf(s.run.spec))}
       groups={shown.map((s) => groupedBy(project, s.run))}
       titles={shown.map((s) => title(s.run))}
       precision={precision}

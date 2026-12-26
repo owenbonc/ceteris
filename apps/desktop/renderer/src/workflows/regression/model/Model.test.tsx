@@ -1988,6 +1988,22 @@ describe('instruments (P2.3)', () => {
     await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
   });
 
+  test('one added while the first estimate runs keeps that model, under the instruments it was asked for, and the row waits for Estimate (5.4)', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await waitFor(() => { expect(specs()).toHaveLength(1); });
+    await instrument('female');
+    gate.resolve(undefined);
+    heldRequest = null;
+    expect(await screen.findByText(/^Equation changed since Run 1 \(\+ instrument: female\)\./)).toBeTruthy();
+    expect(written?.runs.map((r) => r.spec.estimator)).toEqual([{ kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }]);
+    expect(held()).toEqual(['tenure', 'female']);
+  });
+
   test('are one regressor’s: another card’s action is off with why, and its own stops using them', async () => {
     show(await ready());
     await add('exper');

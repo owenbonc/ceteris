@@ -1190,11 +1190,16 @@ export const actions = {
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
-      /** Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one (5.4). */
+      /**
+       * Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one
+       * (5.4). The panel can change at any time, and a run recorded after it would read as chosen on it (P2.2).
+       */
       const stillAsked = () => {
         const now = domain.threadOf(current().project, threadId);
         if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
           throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
+        if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
+          throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
       };
       const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
       stillOpen(opened);
@@ -1206,6 +1211,7 @@ export const actions = {
         // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
         if (own.panel) {
           await queuedHere(async () => {
+            stillAsked();
             const { project, log } = current();
             if (!domain.panelAt(log, dataset, existing.id)) await saveShown(domain.claimRun(project, { runId: existing.id, n: view.n, now: now() }));
           }, { opened });

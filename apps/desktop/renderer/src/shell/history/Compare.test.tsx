@@ -53,11 +53,11 @@ test('under clustered SEs the runs’ own few units show under their SE type, an
   await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent.trim()).toBe('Only 4 units identify this term, so this clustered test tends to reject too often.'); });
 });
 
-/** Three runs in a project opened again, so the engine has yet to give any of them. */
-async function reopened() {
+/** A project opened again, so the engine has yet to give any of its runs: these, or three made here. */
+async function reopened(made?: string) {
   const { actions } = kit.store;
-  const threadId = await ready(kit);
-  for (const regressors of [['educ'], ['educ', 'exper'], MAIN.regressors]) await actions.estimate(threadId, draftOf({ ...MAIN, regressors }));
+  const threadId = made ?? (await ready(kit));
+  if (!made) for (const regressors of [['educ'], ['educ', 'exper'], MAIN.regressors]) await actions.estimate(threadId, draftOf({ ...MAIN, regressors }));
   await actions.closeProject();
   if (!state.written) throw new Error('not written');
   state.opens = { project: state.written, path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
@@ -100,6 +100,38 @@ test('a run the engine gives no answer for costs its own column alone: its reaso
   expect(screen.queryByText(/No answer came/)).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('table').closest('section'));
   expect(asks).toHaveBeenCalledTimes(3);
+});
+
+test('a fixed effects run that gets no answer costs its own column alone: the pooled and 2SLS runs beside it keep their estimator, SE type and few units (5.10, P2.2, P2.3)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  state.clusters = 25;
+  const regressors = ['educ', 'exper'];
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: 'fe', unit: 'female' }, se: 'cluster', clusterBy: 'female' }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, se: 'cluster', clusterBy: 'numdep' }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }, se: 'cluster', clusterBy: 'female' }));
+  const { compare } = await reopened(threadId);
+  const error = await failure('internal');
+  state.refuses = (spec) => { if (spec.estimator.kind === 'fe') throw error; return false; };
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2', 'Run 3']); });
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  expect(screen.getByText('Run 1: No answer came.')).toBeTruthy();
+  expect(row(/^Estimator/)).toEqual(['OLS', '2SLS']);
+  expect(row(/^SE type/)).toEqual(['clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
+  expect(screen.queryByRole('row', { name: /^R-squared \(within\)/ })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+  expect(screen.getByRole('dialog', { name: 'Test the difference' }).textContent).toContain('The runs use different estimators (OLS and 2SLS)');
+  await user.keyboard('{Escape}');
+
+  state.refuses = () => false;
+  await user.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  expect(row(/^Estimator/)).toEqual(['Fixed effects', 'Pooled OLS', '2SLS']);
+  expect(row(/^SE type/)).toEqual(['clustered by female only 25 units', 'clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
+  expect(screen.getByRole('row', { name: /^R-squared \(within\)/ })).toBeTruthy();
 });
 
 test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {
