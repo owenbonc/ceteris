@@ -485,6 +485,14 @@ def test_diagnose_gives_check_the_plots_and_vifs_of_native_statsmodels(wage):
     json.dumps(result, allow_nan=False)
 
 
+def test_a_balanced_panels_unit_and_year_are_a_pair_with_no_correlation():
+    unit, year = np.repeat(np.arange(1.0, 546) * 1.7, 8), np.tile(np.arange(1980.0, 1988), 545)
+    frame = pd.DataFrame({"unit": unit, "year": year, "y": np.random.default_rng(3).normal(size=4360)})
+    assert np.corrcoef(unit, year)[0, 1] != 0
+    result = diagnose(frame, {"outcome": "y", "regressors": ["unit", "year"], "se": "HC1"})
+    assert result["pairs"] == [{"terms": ["unit", "year"], "correlation": 0}]
+
+
 @pytest.mark.parametrize("typo", [1e2, 1e6, 1e8])
 def test_a_far_out_rows_studentized_residual_is_the_t_of_a_dummy_for_it(typo):
     """Beside a row this far out the other rows' residuals are lost in a difference of two sums of squares."""

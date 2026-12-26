@@ -11,7 +11,9 @@ import { ExpandView } from '../../ui/overlays';
 import { exportAs, saveReport } from './exports';
 import { loadReport, type ReportData } from './load';
 import { ReportBody } from './ReportBody';
+import { stackedTables } from './stack';
 import './report.css';
+import './stack.css';
 
 export function Report({ threadId }: { threadId: string }) {
   const session = useSession();
@@ -135,7 +137,9 @@ export function Report({ threadId }: { threadId: string }) {
       </DecisionBar>
       {ready && (
         <ExpandView open={expanded} onOpenChange={setExpanded} title={`${question} · Report`}>
-          <ReportBody data={ready} precision="full" />
+          <div ref={stackedTables}>
+            <ReportBody data={ready} precision="full" />
+          </div>
         </ExpandView>
       )}
     </>

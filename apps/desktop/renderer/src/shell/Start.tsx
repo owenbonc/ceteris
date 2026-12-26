@@ -177,7 +177,7 @@ export function Start({ groupId }: { groupId: string | null }) {
           {file && (
             <div className="box-files">
               <Chip icon="file">
-                <span className="nm">{file.name}</span>
+                <span className="nm" title={file.name}>{file.name}</span>
                 <IconButton icon="x" size="sm" label={`Remove ${file.name}`} onClick={clearFile} disabled={busy} />
               </Chip>
             </div>
