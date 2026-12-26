@@ -93,14 +93,17 @@ type State = {
   failure: { message: string; attempt: string | undefined } | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
   shown: Record<string, string>;
+  /** The run an estimate gave while Model wasn't open, by thread id, until Model opens or the user puts a run on screen (5.6). */
+  ready: Record<string, string | undefined>;
   /** What each estimand's last estimate is doing, by thread id, until it gives its model; forgotten when the project closes. */
   estimates: Record<string, Estimating | undefined>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
   loading: LoadingDataset | null;
 };
 
-/** of: the question and data it was asked on; error: why it gave no model, null while it is under way; changed: the user has changed the equation since. */
-export type Estimating = { spec: ModelSpec; of: Asked | null; error: EngineError | null; changed: boolean };
+/** of: the question and data it was asked on; error: why it gave no model, null while it is under way; changed: the user has changed the equation since; replaces: the lock on the model it changes (4.3). */
+export type Estimating = { spec: ModelSpec; of: Asked | null; error: EngineError | null; changed: boolean; replaces: Lock | null };
+type Lock = Thread['lockLog'][number];
 type Asked = { estimand: Estimand; dataset: Dataset };
 
 /** bytes: the file's size, null for a bundled sample. */
@@ -125,6 +128,7 @@ let state: State = {
   engineWaiting: false,
   failure: null,
   shown: {},
+  ready: {},
   estimates: {},
   loading: null,
 };
@@ -137,6 +141,7 @@ const subscribe = (listener: () => void) => {
 function set(next: Partial<State>) {
   state = { ...state, ...next };
   state.route = opened(state.route, state.session);
+  readyOnModel(state);
   saidOnModel(state);
   for (const listener of listeners) listener();
 }
@@ -148,6 +153,14 @@ function opened(route: Route, session: Session | null): Route {
   return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
 }
 const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' && route.step === 'model' ? route.threadId : null);
+/** An estimate asked for on Model takes the screen there and nowhere else, so nothing the user reads or locks on Check changes under them (rule 5). */
+function readyOnModel(next: State): void {
+  const on = modelOnScreen(next);
+  const runId = on && next.ready[on];
+  if (!runId) return;
+  next.shown = { ...next.shown, [on]: runId };
+  next.ready = { ...next.ready, [on]: undefined };
+}
 function asksOn({ session }: State, threadId: string): Asked | null {
   const thread = session?.project.threads.find((t) => t.id === threadId);
   return session && thread?.dataset ? { estimand: thread.estimand, dataset: domain.datasetOf(session.project, thread.dataset) } : null;
@@ -200,9 +213,22 @@ function shownOf({ session, shown }: State, threadId: string): Run | null {
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
 export const useEstimating = (threadId: string) => useStore((s) => s.estimates[threadId] ?? null);
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
+/** The run estimated since, which Check offers beside the one it shows. */
+export const useReadyRun = (threadId: string) =>
+  useStore((s) => (s.ready[threadId] === shownOf(s, threadId)?.id ? null : (s.session?.project.runs.find((r) => r.id === s.ready[threadId]) ?? null)));
 
-function show(threadId: string, runId: string): void {
+/** The lock in force, which another on the same run made later is not. */
+export const lockOf = (thread: Thread): Lock | null => domain.lastLock(thread, thread.lockedRunId) ?? null;
+
+function pin(threadId: string, runId: string): void {
   set({ shown: { ...state.shown, [threadId]: runId } });
+}
+/** The user's own choice of run, which no estimate that answered before it takes back. */
+function show(threadId: string, runId: string): void {
+  set({ shown: { ...state.shown, [threadId]: runId }, ready: { ...state.ready, [threadId]: undefined } });
+}
+function answered(threadId: string, runId: string): void {
+  set({ ready: { ...state.ready, [threadId]: runId } });
 }
 
 /** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
@@ -228,14 +254,14 @@ export function askedFor({ outcome, regressors, estimator, ...se }: ModelSpec): 
 }
 
 /** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
-async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>): Promise<T> {
+async function kept<T>(threadId: string, spec: ModelSpec, replaces: Lock | null, job: () => Promise<T>): Promise<T> {
   const opened = sessions;
   const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
     set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
   };
   // Another asked for since has taken its place.
   const own = () => (state.estimates[threadId]?.spec === spec ? state.estimates[threadId] : undefined);
-  put({ spec, of: asksOn(state, threadId), error: null, changed: false });
+  put({ spec, of: asksOn(state, threadId), error: null, changed: false, replaces });
   try {
     const done = await job();
     if (own()) put(undefined);
@@ -417,9 +443,10 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
 
 /** save, for a change that shows all the same when only its save failed: that is said, and what follows goes on (5.11). */
 async function saveShown(next: domain.Change): Promise<void> {
+  const { log } = current();
   await save(next).catch((error: unknown) => {
-    const { project, log } = current();
-    if (project !== next.project || next.entries.some((entry) => !log.includes(entry))) throw error;
+    // Taking a change always makes a new log, though the project itself may stay the same.
+    if (current().log === log) throw error;
     actions.fail(error);
   });
 }
@@ -505,7 +532,7 @@ function boot(): NonNullable<typeof booted> {
       async dataset(hash) {
         const project = await settled();
         const { meta, bytes } = [...adding].find((a) => a.meta.hash === hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
-        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, bytes } };
+        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, saved: { csv: meta.reading.csv, rows: meta.rows, columns: meta.columns.map((c) => c.name) }, bytes } };
       },
       pipeline(key) {
         const { project } = current();
@@ -513,7 +540,8 @@ function boot(): NonNullable<typeof booted> {
         const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
         const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
         if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
-        return Promise.resolve({ firstRow: domain.datasetOf(project, key.dataset).meta.reading.firstRow, clean, terms });
+        const { firstRow, csv } = domain.datasetOf(project, key.dataset).meta.reading;
+        return Promise.resolve({ firstRow, csv, clean, terms });
       },
     },
     onWait: (engineWaiting) => {
@@ -577,7 +605,7 @@ const fileFormatOf = ({ format }: DatasetMeta) => (format === 'sample' ? 'csv' :
 
 /** The dataset's rows compared both ways with each of the others' (5.4). */
 async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
-  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: a.hash, b: b.hash, firstRows: [a.reading.firstRow, b.reading.firstRow] })).share;
+  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: domain.readAs(a), b: domain.readAs(b) })).share;
   const added = { meta, bytes };
   adding.add(added);
   return Promise.all(others.map(async ({ meta: other }) => ({ with: other.hash, share: await share(meta, other), reverse: await share(other, meta) }))).finally(() => adding.delete(added));
@@ -587,7 +615,7 @@ async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, ot
 async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer>; name: string }> {
   if ('file' in source) {
     const { name, format, bytes } = source.file;
-    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, bytes }), bytes, name };
+    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, saved: null, bytes }), bytes, name };
   }
   const { meta, bytes } = await engine.request('loadSample', { name: source.sample });
   return { meta, bytes, name: `${source.sample}.csv` };
@@ -722,7 +750,7 @@ async function close(): Promise<void> {
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     sessions++;
-    set({ session: null, shown: {}, estimates: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, shown: {}, ready: {}, estimates: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();
@@ -1125,7 +1153,7 @@ export const actions = {
         if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
         const { meta } = domain.datasetOf(project, hash);
         const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
-        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, bytes });
+        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, saved: null, bytes });
         const overlap = await overlapWith(read, bytes, project.datasets.filter((d) => d.meta.hash !== hash));
         await save(domain.rereadDataset(project, { meta: read, overlap, now: now() }));
       }),
@@ -1247,16 +1275,31 @@ export const actions = {
   /**
    * Runs, through the bridge: an existing run of this model whose data hasn't changed as 5.5 compares it reopens, with no
    * new run and no new look (5.10), except that one the app made for a robustness row becomes the user's, as a new
-   * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
+   * run would (5.10). A locked model whose data changed, or, with changes, that this estimate changes (4.3), is unlocked
+   * in the one write that keeps the run, so nothing that ends the estimate after it leaves the old lock (5.5). warnings:
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    * Fails with DraftRefusedError when the draft makes no model.
    */
-  estimate: (threadId: string, draft: domain.ModelDraft, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
-    trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), async () => {
+  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
+    trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes ? lockOf(domain.threadOf(current().project, threadId)) : null, async () => {
       const opened = sessions;
-      const { dataset, estimand } = domain.threadOf(current().project, threadId);
+      const thread = domain.threadOf(current().project, threadId);
+      const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
+      const locked = current().project.runs.find((r) => r.id === thread.lockedRunId);
+      const moved = locked && domain.changedSince(current().project, own, locked, wanted(threadId, draft));
+      const lock = moved && (moved.data || (changes && moved.equation)) ? lockOf(thread) : null;
+      /** Saves the change with the lock this estimate replaces taken off in the same write; one made since stays (5.5). */
+      const land = async (change: domain.Change): Promise<Project> => {
+        // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
+        const before = shownOf(state, threadId);
+        if (before) pin(threadId, before.id);
+        const unlocks = lock && domain.sameValue(lockOf(domain.threadOf(change.project, threadId)), lock);
+        const { project, entries } = unlocks ? domain.unlock(change.project, { threadId, now: now() }) : { project: change.project, entries: [] };
+        await saveShown({ project, entries: [...change.entries, ...entries] });
+        return project;
+      };
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
@@ -1279,17 +1322,18 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
-        // Logged again, so the choice of pooled OLS on the panel, or of a row's model, is on record (P2.2).
         const run = await queuedHere(async () => {
           stillAsked();
           const { project } = current();
           const held = project.runs.find((r) => r.id === existing.id) ?? existing;
-          if ((!own.panel || held.panel) && !domain.rowMade(current().log, held.id)) return held;
-          const claimed = domain.claimRun(project, { runId: held.id, n: view.n, panel: own.panel, now: now() });
-          await saveShown(claimed);
-          return claimed.run;
+          // Logged again, so the choice of pooled OLS on the panel, or of a row's model, is on record (P2.2).
+          const chosen = (own.panel !== null && !held.panel) || domain.rowMade(current().log, held.id);
+          if (!chosen && !lock) return held;
+          const { run, ...change } = chosen ? domain.claimRun(project, { runId: held.id, n: view.n, panel: own.panel, now: now() }) : { project, entries: [], run: held };
+          await land(change);
+          return run;
         }, { opened });
-        show(threadId, run.id);
+        answered(threadId, run.id);
         return { run, view, warnings, reopened: true };
       }
 
@@ -1307,8 +1351,7 @@ export const actions = {
           : domain.rowMade(current().log, held.id) || (own.panel && !held.panel)
             ? domain.claimRun(latest, { runId: held.id, n, panel: own.panel, now: now() })
             : { project: latest, entries: [], run: held };
-        await saveShown(change);
-        const { project } = change;
+        const project = await land(change);
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
         // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
         if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
@@ -1319,15 +1362,14 @@ export const actions = {
             if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
           }
           if (failed.length > 0) {
-            // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
-            show(threadId, run.id);
+            answered(threadId, run.id);
             const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
             // Its own attempt: a change to the equation leaves it true.
             attempts.set(unfitted, `refits ${threadId}`);
             throw unfitted;
           }
         }
-        show(threadId, run.id);
+        answered(threadId, run.id);
         return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
       }, { opened });
     })),
@@ -1421,14 +1463,16 @@ export const actions = {
     edit((project) => domain.setCard(project, { threadId, card: change(domain.threadOf(project, threadId).cards) })),
 
   /**
-   * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why
-   * switch (4.3).
+   * Lock and see result, which opens Result if the user is on Check with that run then (5.6). openCards:
+   * the cards still open, which the lock dialog listed; reason: the answer to Why switch (4.3).
    */
   lock: (threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> =>
     trying(`lock ${threadId}`, async () => {
       const at = now();
+      pin(threadId, runId);
       const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
-      show(threadId, runId);
+      const { route } = state;
+      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && shownOf(state, threadId)?.id === runId) actions.navigate({ ...route, step: 'result' });
       return view;
     }),
 
@@ -1436,15 +1480,11 @@ export const actions = {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
-  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. lockedAt: only a lock made then. */
-  async unlock(threadId: string, lockedAt?: string): Promise<void> {
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
+  async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
-    if (lockedRunId) show(threadId, lockedRunId);
-    const lockTime = (project: Project) => {
-      const thread = domain.threadOf(project, threadId);
-      return domain.lastLock(thread, thread.lockedRunId)?.at;
-    };
-    await persist((project) => (lockedAt && lockTime(project) !== lockedAt ? { project, entries: [] } : domain.unlock(project, { threadId, now: now() })));
+    if (lockedRunId) pin(threadId, lockedRunId);
+    await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 
   /**

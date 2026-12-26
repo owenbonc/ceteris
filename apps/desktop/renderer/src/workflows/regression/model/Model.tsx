@@ -2,20 +2,19 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, runName, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, askedFor, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
+import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
-import { focusPart } from '../../../ui/focus';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Name, Sentence, isolated } from '../../../ui/name';
+import { Cut, Name, Sentence } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
@@ -31,7 +30,10 @@ import {
   EstimatorChip,
   FirstStageCard,
   Helpers,
+  NoAnswer,
   ResultsTable,
+  Retry,
+  RunName,
   SeChip,
   TestBuilder,
   TestList,
@@ -45,6 +47,7 @@ import {
   testsUnderWideTable,
   useHidden,
   useRunTests,
+  useRunView,
   type Ask,
   type ClusterColumns,
   type PanelChoice,
@@ -85,9 +88,9 @@ type Kind = Exclude<Next['estimator'], object>;
  * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
  * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
  * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
- * changed the estimator meanwhile.
+ * changed the estimator meanwhile; replaces: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
  */
-type Grows = { from: string | null; chosen: Kind; before?: Grows };
+export type Grows = { from: string | null; chosen: Kind; before?: Grows; replaces?: Estimating['replaces'] };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
 const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
@@ -197,7 +200,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
-  const [view, setView] = useState<RunView | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const asked = useEstimating(thread.id);
   // While what a panel estimator can't take is being asked, so its line is the first the user reads of it.
@@ -241,7 +243,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(frame.meta.columns, frame.clean)) : name);
-  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
+  const { view: shown, failed: unread, retry: readAgain, take } = useRunView(run);
+  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms, shown);
   const [tests, runTest] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const { periods, focusNeverChanges } = usePanelFacts(dataset, focus);
@@ -249,6 +252,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
+  /** Whether a lock to be replaced is still the one there: one made since stays (5.5). */
+  const stillLocked = (lock: Grows['replaces']) => lock != null && sameValue(lock, lockOf(thread));
   /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
   const unitGone = (spec: ModelSpec) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
   const stillName = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) !== null;
@@ -272,12 +277,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const earlier = to.estimator === null && parent ? specNow(project, dataset, parent) : null;
     const draft = { outcome, ...to };
     const made = specToEstimate(dataset, earlier ? { ...draft, estimator: pooledWith(to.regressors, row), se: sameValue(to.se, seStart(dataset)) ? draftOf(earlier).se : to.se } : draft, 0);
-    if ('spec' in made) {
-      if (!followsUnit(project, dataset, r)) return changedSince(project, dataset, r, made.spec);
-      // A pooled model that only follows the panel's unit has the same equation.
-      const same = sameValue(draftOf(made.spec).se, seStart(dataset)) ? { ...made.spec, ...draftOf(specNow(project, dataset, r)).se } : made.spec;
-      return { equation: changedSince(project, dataset, r, same).equation, data: true };
-    }
+    if ('spec' in made) return changedSince(project, dataset, r, made.spec);
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
   // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
@@ -286,7 +286,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const from = run && changedFrom(run, next);
   const since = from && { ...from, equation: from.equation || nowChosen };
   const stale = !since || since.equation || since.data;
-  const shown = view?.runId === run?.id ? view : null;
   const seChip = useRef<HTMLButtonElement>(null);
   const estimatorChip = useRef<HTMLButtonElement>(null);
   // Set by a chip's change: the new run's card mounts new chips, and focus, dropped to the page meanwhile, goes back to its own.
@@ -303,17 +302,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 
+  // A test is asked on one run, so its builder closes when another comes on screen.
   useEffect(() => {
-    if (!run) return;
-    let live = true;
-    actions.runView(run.id).then((next) => {
-      if (live) setView(next);
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
-    return () => {
-      live = false;
-    };
+    setBuilder(null);
   }, [run?.id]);
 
   // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
@@ -392,7 +383,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (held === 'none') setToRow(false);
     const to = nextWith(held);
     // Another estimator than the one being estimated: what lands leaves this one as it is, until the row is as it was.
-    if (busy && kindOf(to.estimator) !== kindOf(estimator)) setGrows(grows !== askedAs && grows.before ? grows.before : { from: parent?.id ?? null, chosen: grows.chosen, before: grows });
+    if (busy && kindOf(to.estimator) !== kindOf(estimator)) setGrows(grows !== askedAs && grows.before ? grows.before : { ...grows, from: parent?.id ?? null, before: grows });
     changed(to);
   };
   const nextWith = (held: InstrumentDraft | 'none'): Next => {
@@ -532,9 +523,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed, or
-   * that this estimate itself changes (the SE chip, or an estimator that waited, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
-   * lock (5.5), and the new run stays on screen.
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: it changes the locked model
+   * (4.3), which another equation then unlocks too, not only changed data (5.5).
    */
   const estimate = async (to: Next, changes = false, started = grows): Promise<boolean> => {
     if (busy) return false;
@@ -543,15 +533,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setAskedAs(started);
     const heldRow = latestRow.current;
     try {
-      const result = await actions.estimate(thread.id, { outcome, ...to }, run?.id);
-      const moved = locked && changedFrom(locked, to);
-      if (moved && (moved.data || (changes && moved.equation))) {
-        // The estimate stands and shows even when the unlock can't be saved.
-        await actions.unlock(thread.id, lastLock(thread, locked.id)?.at).catch(actions.fail);
-        actions.showRun(thread.id, result.run.id);
-      }
+      const result = await actions.estimate(thread.id, { outcome, ...to }, { parentId: run?.id, changes });
       setReopened(result.reopened ? result.run.id : null);
-      setView(result.view);
+      take(result.run, result.view);
       setWarnings(result.warnings);
       setRefused(null);
       // The next model grows from this run, unless the user has moved on since or another estimator waits for Estimate.
@@ -574,7 +558,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       toRefusal.current = why !== null && [document.body, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
-        const asChosen = { ...started, chosen: withoutInstruments(to.estimator) };
+        const asChosen = { ...started, chosen: withoutInstruments(to.estimator), replaces: changes ? lockOf(thread) : null };
         setGrows((now) => (now === started ? asChosen : now));
         setAskedAs(asChosen);
       }
@@ -621,9 +605,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setRow('none');
     setToRow(false);
     if (!runNow || since?.equation) {
-      setGrows({ from: null, chosen: kind });
+      setGrows({ from: null, chosen: kind, replaces: lockOf(thread) });
       actions.equationChanged(thread.id);
-      changed({ regressors: terms, estimator: kind, se: to });
       return;
     }
     setGrows(FROM_SCREEN);
@@ -757,7 +740,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, grows.chosen !== null)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, stillLocked(grows.replaces))}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -852,7 +835,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             failure={failure}
             spec={asked.spec}
             why={noRetry(asked)}
-            onRetry={noRetry(asked) === null && stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), true, askedAs) : undefined}
+            onRetry={noRetry(asked) === null && stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), stillLocked(asked.replaces), askedAs) : undefined}
           />
         )}
       </div>
@@ -907,9 +890,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       title={
         <>
           Results{' '}
-          <span className="res-run muted nm" title={isolated(`Run ${String(number(run))}: ${runName(project, run)}`, namesOf(project))}>
-            Run {number(run)}: <Sentence text={runName(project, run)} names={namesOf(project)} />
-          </span>
+          <RunName project={project} run={run} />
           {run.lookedAt && (
             <span className="res-looked muted tn">
               <Icon name="eye" small /> {clock(run.lookedAt)}
@@ -973,6 +954,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             />
           }
         />
+      ) : unread !== null ? (
+        <NoAnswer reason={unread} onRetry={readAgain} />
       ) : (
         <div className="res-loading" aria-label="Loading results">
           {[70, 90, 80, 60].map((w) => (
@@ -1182,7 +1165,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           note={
             locked?.lookedAt && (
               <span className="muted">
-                <Icon name="lock" small /> Locked {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
+                <Icon name="lock" small /> {locked.id === run.id ? 'Locked' : `Run ${String(number(locked))} locked`} {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
               </span>
             )
           }
@@ -1336,22 +1319,7 @@ const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (
 function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {
   const names = [...specVariables(spec), unitOf(spec), spec.se === 'cluster' ? spec.clusterBy : null].filter((name) => name !== null);
   return (
-    <CardNote
-      tone="warn"
-      actions={
-        onRetry && (
-          <Button
-            variant="quiet"
-            onClick={(event) => {
-              focusPart(event.currentTarget);
-              onRetry();
-            }}
-          >
-            Retry
-          </Button>
-        )
-      }
-    >
+    <CardNote tone="warn" actions={onRetry && <Retry onRetry={onRetry} />}>
       <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={names} />
     </CardNote>
   );

@@ -64,10 +64,12 @@ export const firstRow = z.int().min(2).nullable();
 /** A column whose name the app changed, with the name the file gives, blank for none (5.1). */
 export const renamed = z.strictObject({ column: name, was: z.string() });
 
+/** How a CSV file was split and decoded, by Python's name for the encoding; null for any other format. */
+export const csvReading = z.strictObject({ separator: z.enum([',', ';', '\t', '|']), encoding: z.enum(['utf-8-sig', 'utf-16', 'cp1252']) }).nullable();
+
 /** What reading the file decided (5.1), by loaded-file names. */
 export const reading = z.strictObject({
-  // How a CSV file was split and decoded, by Python's name for the encoding; null for any other format.
-  csv: z.strictObject({ separator: z.enum([',', ';', '\t', '|']), encoding: z.enum(['utf-8-sig', 'utf-16', 'cp1252']) }).nullable(),
+  csv: csvReading,
   firstRow,
   textAbove: z.array(name),
   renamed: z.array(renamed),

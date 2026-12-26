@@ -929,7 +929,7 @@ describe('Robustness', () => {
     state.clusters = clusters;
     const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }))).run.id;
     await kit.store.actions.lock(threadId, main, []);
-    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }), main);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }), { parentId: main });
     await kit.store.actions.promote(threadId, main, run.id);
     showRobustness(threadId);
     await waitFor(() => { expect(rowText(/^SE: HC1/)).toContain('Holds'); });

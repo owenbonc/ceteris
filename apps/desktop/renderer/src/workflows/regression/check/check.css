@@ -700,6 +700,15 @@
 .dlg.lock-dlg {
   width: 560px;
 }
+.lock-run {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.lock-run .res-run {
+  margin-left: 0;
+}
 .lock-open {
   list-style: none;
   margin: 0;

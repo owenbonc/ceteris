@@ -167,11 +167,11 @@ describe('EngineClient', () => {
     logged.mockClear();
     const message = 'wages.csv can\'t be read as a CSV file.';
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'unreadable-file', message, fault: 'ParserError\n  File "io.py", line 50' } }));
-    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) });
+    const refused = engine.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, saved: null, bytes: new Uint8Array([1]) });
     expect(await outcomes([refused])).toEqual([{ kind: 'unreadable-file', message }]);
     expect(logged.mock.calls).toHaveLength(1);
     const { engine: other } = client((request) => fail(request, 'unreadable-file'));
-    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
+    await expect(other.request('loadDataset', { name: 'wages.csv', format: 'csv', firstRow: null, saved: null, bytes: new Uint8Array([1]) })).rejects.toThrow('happened');
     expect(logged.mock.calls).toHaveLength(1);
     expect(logged.mock.lastCall?.join(' ')).toContain('ParserError\n  File "io.py", line 50');
   });
@@ -362,8 +362,8 @@ describe('EngineClient', () => {
       if (!held.pipeline) return fail(request, 'missing-pipeline');
       return ok(request, health);
     };
-    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, firstRow: null, bytes: new Uint8Array([1]) } }));
-    const pipeline = vi.fn(() => Promise.resolve({ firstRow: 2, clean: [], terms: [] }));
+    const dataset = vi.fn(() => Promise.resolve({ type: 'loadDataset' as const, payload: { name: 'wage1.csv', format: 'csv' as const, firstRow: null, saved: null, bytes: new Uint8Array([1]) } }));
+    const pipeline = vi.fn(() => Promise.resolve({ firstRow: 2, csv: READING.csv, clean: [], terms: [] }));
     const { engine, workers } = client(answer, { dataset, pipeline });
     expect(await engine.request('healthCheck', { key, panel: null })).toEqual(health);
     expect(dataset).toHaveBeenCalledWith(hash('a'));

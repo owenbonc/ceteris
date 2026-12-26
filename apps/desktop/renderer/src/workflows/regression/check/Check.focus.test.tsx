@@ -18,6 +18,7 @@ const store = vi.hoisted(() => ({
 vi.mock('../../../state', () => ({
   useSession: () => store.session,
   useShownRun: () => store.run,
+  useReadyRun: () => null,
   useSettings: () => ({ explanations: 'concise', tipsDone: [] }),
   useTipsDone: () => [],
   onProjectClosed: () => undefined,
