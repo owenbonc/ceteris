@@ -369,7 +369,8 @@ const line = () =>
 const seChip = () => screen.getByRole('button', { name: /^Standard error type/ });
 async function pickSe(...path: string[]) {
   const user = userEvent.setup();
-  await user.click(seChip());
+  // A run's heading comes before its table, which carries the chip.
+  await user.click(await screen.findByRole('button', { name: /^Standard error type/ }));
   for (const name of path.slice(0, -1)) await user.click(await screen.findByRole('menuitem', { name }));
   fireEvent.click(await screen.findByRole(path.length > 1 ? 'menuitem' : 'menuitemradio', { name: new RegExp(`^${path.at(-1) ?? ''}`) }));
 }
