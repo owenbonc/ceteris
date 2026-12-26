@@ -10,7 +10,7 @@ export default defineConfig({
   testMatch: shard === undefined ? '*.e2e.ts' : shardFiles(shard, e2eFiles()),
   outputDir: '../out/e2e-results',
   timeout: 120_000,
-  // A hung suite ends with Playwright's list of what ran inside its CI job's 20 minutes, where it is one shard of five.
+  // A hung suite ends with Playwright's list of what ran inside its CI job's 20 minutes.
   globalTimeout: 15 * 60_000,
   workers: 1,
   reporter: 'list',

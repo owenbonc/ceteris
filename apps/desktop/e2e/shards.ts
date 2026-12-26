@@ -26,7 +26,8 @@ export const SECONDS: Record<string, number> = {
 };
 const UNMEASURED = 50;
 
-export const e2eFiles = () => readdirSync(import.meta.dirname).filter((file) => file.endsWith('.e2e.ts'));
+export const e2eFiles = (dir = import.meta.dirname) =>
+  readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.e2e.ts'));
 
 /**
  * The files of one shard, such as 2/5. Playwright's own shards hold equal numbers of tests, which take from 0.2 to 45

@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { e2eFiles, SECONDS, shardFiles } from './shards';
 
@@ -6,6 +9,17 @@ test('the shards together run every end-to-end file exactly once, one with no me
   const shards = ['1/5', '2/5', '3/5', '4/5', '5/5'].flatMap((shard) => shardFiles(shard, files));
   expect(files).toContain('check.e2e.ts');
   expect(shards.sort()).toEqual(files.sort());
+});
+
+test('a file in a subfolder is found, as Playwright finds it', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'shards-'));
+  try {
+    mkdirSync(path.join(dir, 'sub'));
+    writeFileSync(path.join(dir, 'sub', 'later.e2e.ts'), '');
+    expect(e2eFiles(dir)).toEqual([path.join('sub', 'later.e2e.ts')]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test('the slowest files go to different shards', () => {
