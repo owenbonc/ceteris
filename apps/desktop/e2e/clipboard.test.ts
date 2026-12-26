@@ -3,6 +3,8 @@ import { keepingClipboard } from './clipboard';
 
 type Forms = Record<string, Blob>;
 
+const FIND_TEXT = 'electron application/findtext';
+
 /** Electron's own rule: an item needs at least one type. */
 class ClipboardItem {
   readonly types: string[];
@@ -32,7 +34,8 @@ function fakeApp(start: Forms[], { unreadable = false, broken = '' } = {}) {
             })),
           ),
     write: (items: ClipboardItem[]) => {
-      held = items.map((item) => item.forms);
+      // On macOS the text last searched for has a pasteboard of its own: writing it alone leaves the clipboard as it was.
+      if (items.some((item) => item.types.some((type) => type !== FIND_TEXT))) held = items.map((item) => item.forms);
       return Promise.resolve();
     },
     clear: () => {
@@ -53,6 +56,7 @@ const page = { 'text/plain': new Blob(['mine']), 'text/html': new Blob(['<b>mine
 
 describe.each<[string, Parameters<typeof fakeApp>, Record<string, string>[]]>([
   ['an empty clipboard', [[]], []],
+  ['a clipboard with only the text last searched for', [[{ [FIND_TEXT]: new Blob(['wage']) }]], []],
   ['text', [[text]], [{ 'text/plain': 'mine' }]],
   ['an image', [[image]], [{ 'image/png': 'pixels' }]],
   ['several types', [[page]], [{ 'text/plain': 'mine', 'text/html': '<b>mine</b>' }]],
@@ -60,9 +64,10 @@ describe.each<[string, Parameters<typeof fakeApp>, Record<string, string>[]]>([
   ['a clipboard that cannot be read', [[text], { unreadable: true }], []],
   ['several types, one of them unreadable', [[page], { broken: 'text/html' }], [{ 'text/plain': 'mine' }]],
 ])('%s', (_name, app, after) => {
-  test('comes back after a copy', async () => {
+  test('is empty until the copy and comes back after it', async () => {
     const { ceteris, copy, held } = fakeApp(...app);
     const during = await keepingClipboard(ceteris, async () => {
+      expect(await held()).toEqual([]);
       await copy();
       return held();
     });
