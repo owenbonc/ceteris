@@ -2,6 +2,7 @@ import type { Dataset, Estimand } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
+  appMade,
   askOnAnotherDataset,
   chanceLines,
   changeClean,
@@ -13,6 +14,7 @@ import {
   modelLabel,
   pickDataset,
   promote,
+  rowMade,
   rowsOf,
   sampleChanges,
   threadOf,
@@ -109,6 +111,16 @@ describe('the model label (5.10)', () => {
     // The user can't estimate a run that leaves rows out, so a claim never makes it theirs.
     expect(modelLabel(app.log, 't1')).toEqual({ kind: 'chosen-after', looked: 1, of: 2 });
     expect(modelLabel(user.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
+  });
+
+  it('counts a row without a debatable control, which the user asked for, though the app made its run until the user estimates it (5.8, 5.10)', () => {
+    const story = standardRows().rowRun('t1', 'D', tenure, 7, 'HC1', { debatable: true }).promote('t1', 'D', 7);
+    expect(['A', 'S0', 'D'].map((id) => [appMade(story.log, id), rowMade(story.log, id)])).toEqual([[false, false], [true, true], [false, true]]);
+    story.claim('D', 8);
+    expect(rowMade(story.log, 'D')).toBe(false);
+    expect(rowMade(story.log, 'none')).toBe(false);
+    story.unlock('t1', 9).run('t1', 'B', female, 10).lock('t1', 'B', 11);
+    expect(modelLabel(story.log, 't1')).toEqual({ kind: 'chosen-after', looked: 2, of: 3 });
   });
 
   it('reads only its own estimand', () => {

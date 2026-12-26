@@ -34,9 +34,16 @@ export function copiedFrom(log: LogEntry[], threadId: string): { from: string; d
  * The app made the run for a standard robustness row (5.8): it leaves rows out, which only the app does (rule 3), or
  * the user hasn't estimated it since. Such a run is never the main model.
  */
-export const appMade = (log: LogEntry[], runId: string): boolean => {
+export const appMade = (log: LogEntry[], runId: string): boolean => everyRun(log, runId, forStandardRow);
+
+/** The app made the run for any robustness row, one without a debatable control included, and the user hasn't estimated it since. */
+export const rowMade = (log: LogEntry[], runId: string): boolean => everyRun(log, runId, (e) => e.debatable === true || forStandardRow(e));
+
+type RunEntry = Extract<LogEntry, { type: 'run' }>;
+const forStandardRow = ({ standard, spec }: RunEntry) => standard === true || (spec.excludeRows?.length ?? 0) > 0;
+const everyRun = (log: LogEntry[], runId: string, made: (entry: RunEntry) => boolean) => {
   const runs = log.filter((e) => e.type === 'run' && e.runId === runId);
-  return runs.length > 0 && runs.every((e) => e.type === 'run' && (e.standard || (e.spec.excludeRows?.length ?? 0) > 0));
+  return runs.length > 0 && runs.every((e) => e.type === 'run' && made(e));
 };
 
 /** The run with the panel its last entry has, which a save that failed after a claim left out of the project (5.11). */

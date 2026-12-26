@@ -4,9 +4,9 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, runName, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, askedFor, engine, useEstimating, useSession, useShownRun } from '../../../state';
+import { actions, askedFor, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -75,7 +75,7 @@ export function Model({ threadId }: { threadId: string }) {
   return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
-const seOff = ({ estimator }: ModelSpec) => `Off: this run was asked for under no panel. ${estimator.kind === '2sls' ? 'Choose Pooled OLS, then name its instruments again.' : 'Estimate it with an estimator first.'}`;
+const askedUnderNone = ({ estimator }: ModelSpec) => `Off: this run was asked for under no panel. ${estimator.kind === '2sls' ? 'Choose Pooled OLS, then name its instruments again.' : 'Estimate it with an estimator first.'}`;
 
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
@@ -173,8 +173,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // grows as the last model was asked for, which its Retry goes by.
   const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
   const grown = runs.find((r) => r.id === grows.from) ?? run;
-  // Pooled OLS is chosen where the model a standard row was made under chose it: the row's own panel is no such choice (P2.2).
-  const parent = grown && appMade(log, grown.id) ? { ...grown, panel: runs.find((r) => r.id === grown.parentId)?.panel ?? null } : grown;
+  // Pooled OLS is chosen where the model a row was made under chose it: the row's own panel is no such choice (P2.2).
+  const parent = grown && rowMade(log, grown.id) ? { ...grown, panel: runs.find((r) => r.id === grown.parentId)?.panel ?? null } : grown;
   const start = startingModel(project, dataset, parent);
   const panel = panelNow(dataset);
   const base = panel ? (grows.chosen ?? withoutInstruments(start.estimator)) : 'ols';
@@ -249,11 +249,19 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
+  /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
+  const unitGone = (spec: ModelSpec) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
+  const stillName = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) !== null;
+  /** Why the model an estimate was asked for can't be asked for again as the panel stands (P2.2), or null. */
+  const noRetry = ({ spec, of }: Estimating) => {
+    const unit = unitGone(spec);
+    if (unit !== null && stillName(unit)) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
+    return panel && !of?.dataset.panel ? `It has no Retry, since it was asked for under no panel.${estimator === null ? ' Choose an estimator first.' : ''}` : null;
+  };
   const stillNamed = (spec: ModelSpec) =>
     spec.outcome === outcome &&
     spec.regressors.includes(focus) &&
-    (unitOf(spec) === null || unitOf(spec) === panel?.unit) &&
-    [...specVariables(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : [])].every((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms));
+    [...specVariables(spec), unitOf(spec) ?? [], spec.se === 'cluster' ? spec.clusterBy : []].flat().every(stillName);
   const estimated = runs.length > 0 && run !== null;
   const next: Next = { regressors: terms, estimator, se };
   /**
@@ -272,7 +280,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     }
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
-  const since = run && changedFrom(run, next);
+  // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
+  const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
+  const nowChosen = unchosen && estimator !== null;
+  const from = run && changedFrom(run, next);
+  const since = from && { ...from, equation: from.equation || nowChosen };
   const stale = !since || since.equation || since.data;
   const shown = view?.runId === run?.id ? view : null;
   const seChip = useRef<HTMLButtonElement>(null);
@@ -476,7 +488,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const add = (item: TrayItem, at?: number) => {
     const current = latestTerms.current;
-    const instruments = instrumentsNow(latestRow.current, current, dataset)?.instruments ?? [];
+    const instruments = (base === 'ols' && instrumentsNow(latestRow.current, current, dataset)?.instruments) || [];
     const fresh = item.terms.filter((t) => !current.includes(t) && !instruments.includes(t));
     if (fresh.length === 0) return;
     const where = at ?? current.length;
@@ -521,7 +533,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   /**
    * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed, or
-   * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
+   * that this estimate itself changes (the SE chip, or an estimator that waited, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
    * lock (5.5), and the new run stays on screen.
    */
   const estimate = async (to: Next, changes = false, started = grows): Promise<boolean> => {
@@ -561,7 +573,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       // Only from the control that asked: the user may be typing elsewhere by now.
       toRefusal.current = why !== null && [document.body, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (panel && kindOf(to.estimator) !== runNow?.estimator.kind) {
+      if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
         const asChosen = { ...started, chosen: withoutInstruments(to.estimator) };
         setGrows((now) => (now === started ? asChosen : now));
         setAskedAs(asChosen);
@@ -579,7 +591,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * itself, so it never becomes the main model (5.6, 5.8).
    */
   const startFrom = (from: Run) => {
-    const shown = appMade(log, from.id) ? from.parentId : from.id;
+    const shown = rowMade(log, from.id) ? from.parentId : from.id;
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
     const spec = specNow(project, dataset, from);
@@ -718,7 +730,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = runNow ? describeChange(next, runNow, panel !== null) : '';
+  const change = runNow ? describeChange(next, runNow, panel !== null, nowChosen) : '';
   const chipFor = (shown: ReturnType<typeof kindOf>, onPanel: boolean) =>
     panel && (
       <EstimatorChip
@@ -733,6 +745,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
     );
 
+  const gone = runNow && unitGone(runNow);
+  const seOff = runNow && (unchosen ? askedUnderNone(runNow) : gone === null ? null : `Off: ${gone} is no longer the panel’s unit. Estimate the equation again first.`);
+
   // The unit the shown model's SEs could be clustered by: its own, or the declared panel's.
   const unit = (runNow && unitOf(runNow)) ?? panel?.unit;
 
@@ -742,7 +757,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, grows.chosen !== null)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -836,7 +851,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           <UnansweredNotice
             failure={failure}
             spec={asked.spec}
-            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), true, askedAs) : undefined}
+            why={noRetry(asked)}
+            onRetry={noRetry(asked) === null && stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), true, askedAs) : undefined}
           />
         )}
       </div>
@@ -936,7 +952,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             <>
               {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
               {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={startingModel(project, dataset, run).estimator === null ? seOff(runNow) : null} busy={busy} onChange={(to) => void changeSe(to)} />
+              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
           }
           footer={
@@ -1267,8 +1283,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 }
 
-/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. */
-function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean): string {
+/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. nowChosen: its estimator is a choice the run didn't make. */
+function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): string {
   const kind = kindOf(estimator);
   const then = before.estimator;
   const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
@@ -1280,7 +1296,7 @@ function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPa
   return [
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `without ${removed.join(', ')}`,
-    kind && kind !== then.kind && `estimator: ${estimatorName(kind, onPanel)}`,
+    kind && (nowChosen || kind !== then.kind) && `estimator: ${estimatorName(kind, onPanel)}`,
     now && was && now.endogenous !== was.endogenous && `instruments for ${now.endogenous}`,
     gained.length > 0 && `+ ${instruments(gained)}`,
     lost.length > 0 && `without ${instruments(lost)}`,
@@ -1316,8 +1332,8 @@ function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: stri
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
-/** The model an estimate gave no answer for, and why (5.5). onRetry: none once a name it had is gone. */
-function UnansweredNotice({ failure, spec, onRetry }: { failure: EngineFailure; spec: ModelSpec; onRetry?: () => void }) {
+/** The model an estimate gave no answer for, and why (5.5). onRetry: none once a name it had is gone, or for the reason in why. */
+function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {
   const names = [...specVariables(spec), unitOf(spec), spec.se === 'cluster' ? spec.clusterBy : null].filter((name) => name !== null);
   return (
     <CardNote
@@ -1336,7 +1352,7 @@ function UnansweredNotice({ failure, spec, onRetry }: { failure: EngineFailure; 
         )
       }
     >
-      <Sentence text={`${askedFor(spec)}: ${failure.message}`} names={names} />
+      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={names} />
     </CardNote>
   );
 }
