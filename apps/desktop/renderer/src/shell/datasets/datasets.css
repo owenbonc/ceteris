@@ -100,6 +100,7 @@
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
+  max-width: 100%;
 }
 .ds-rowsline > b {
   font-weight: 600;
@@ -113,8 +114,10 @@
   flex: none;
   color: var(--amber);
 }
-.ds-perunit th:first-child {
+.tbl.ds-perunit th:first-child {
   font-weight: 400;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .ds-source .ds-firstrow {
   flex: none;
@@ -281,9 +284,6 @@
 }
 .ds-loading .ds-preview {
   flex: 1;
-}
-.ds-loading .card-actions .icon {
-  vertical-align: -2px;
 }
 
 /* ---------- the rows grid ---------- */

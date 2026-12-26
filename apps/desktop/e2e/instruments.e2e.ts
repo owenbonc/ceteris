@@ -23,6 +23,8 @@ async function shoot(name: string) {
       const edge = stage.getBoundingClientRect().right - 17;
       return [...stage.querySelectorAll('table')].filter((table) => table.getBoundingClientRect().right > edge).map((table) => table.textContent);
     })`)).toEqual([]);
+    // Beside a first stage the table shows whole, and the step scrolls (P2.3).
+    expect(await page.evaluate<number>(`document.querySelector('.stage') ? Math.max(0, ...[...document.querySelectorAll('.model-results .res-scroll')].map((table) => table.scrollHeight - table.clientHeight)) : 0`)).toBe(0);
     expect(await page.evaluate<boolean>(`(() => {
       const [results, side] = document.querySelector('.model-results')?.children ?? [];
       return !side || side.offsetTop === results.offsetTop || side.offsetWidth === results.offsetWidth;
