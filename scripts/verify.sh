@@ -108,10 +108,10 @@ for part in ${*:-$all}; do
       engine=''
       ;;
     e2e) step e2e pnpm e2e ;;
-    e2e:*) step "$part" pnpm e2e --shard="${part#e2e:}" ;;
+    e2e:*) step "$part" env CETERIS_E2E_SHARD="${part#e2e:}" pnpm e2e ;;
     secrets) step secrets scan_secrets ;;
     *)
-      echo "verify.sh has no part $part: name any of $all, or e2e:1/4 for a quarter of the end-to-end suite" >&2
+      echo "verify.sh has no part $part: name any of $all, or e2e:1/5 for a fifth of the end-to-end suite" >&2
       exit 64
       ;;
   esac
