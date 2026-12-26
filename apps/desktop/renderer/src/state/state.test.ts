@@ -1368,6 +1368,18 @@ describe('log first', () => {
     expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
   });
 
+  it('an estimate the engine gives no answer, its project closed meanwhile, says it was closed (5.11)', async () => {
+    const threadId = await ready();
+    const gate = Promise.withResolvers<undefined>();
+    const asked = vi.fn(() => gate.promise);
+    engine.intercept((type) => type === 'estimate', asked);
+    const estimating = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
+    await store.actions.closeProject();
+    gate.reject(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    expect(await estimating).toBe('The project was closed before this finished, so nothing was changed.');
+  });
+
   it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s to open next, keeps the model and waits for the refits it asks for (5.11, rule 10)', async (then) => {
     const threadId = await ready();
     const { id } = session().project;

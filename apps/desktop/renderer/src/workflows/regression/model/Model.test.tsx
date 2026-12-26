@@ -229,6 +229,7 @@ function fakeMain() {
   return {
     invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
+      if (channel === 'project:open') return Promise.resolve({ project: written, path: null, log: [], warnings: [], place: null });
       // The project as the store last wrote it, read here because the store's hooks need a component.
       if (channel === 'project:write' && unwritable) return Promise.reject(new Error('the disk is full'));
       if (channel === 'project:create' || channel === 'project:write') {
@@ -1266,6 +1267,73 @@ describe('Model', () => {
     await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
   });
 
+  test('an SE type picked after starting from another run is the next estimate’s too (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'classical' });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' });
+    show(threadId);
+    await onScreen('Run 2:');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await waitFor(() => { expect(seChip()).toBeTruthy(); });
+    await pickSe('HC0');
+    await onScreen('Run 3:');
+    const { se } = written?.runs[2]?.spec ?? {};
+    await add('female');
+    await estimate();
+    await onScreen('Run 4:');
+    expect([se, written?.runs[3]?.spec.se]).toEqual(['HC0', 'HC0']);
+  });
+
+  test('why an estimate gave no model goes when the user starts from another run or closes the project (5.5)', async () => {
+    const threadId = await ready();
+    const run = (regressors: string[]) => store.actions.estimate(threadId, { outcome: 'lwage', regressors, se: 'HC1' });
+    await run(['educ', 'exper']);
+    await run(['educ', 'tenure']);
+    const step = show(threadId);
+    await onScreen('Run 2:');
+    const retry = () => screen.queryByRole('button', { name: 'Retry' });
+    const lose = async () => {
+      held = { type: 'estimate', until: failing(await lost()) };
+      await act(() => run(['educ', 'exper', 'tenure']).catch(() => undefined));
+      held = null;
+      expect(retry()).not.toBeNull();
+    };
+    await lose();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    expect(retry()).toBeNull();
+    await lose();
+    step.unmount();
+    await act(() => store.actions.openProject('wages.ctrs'));
+    show(threadId);
+    await onScreen('Run ');
+    expect(retry()).toBeNull();
+  });
+
+  test.each([{ outcome: { column: 'wage' } }, { focus: { column: 'tenure' } }])('a first estimate with no answer has no Retry under another question (%j) (5.5)', async (question) => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    held = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    await act(() => store.actions.editEstimand(threadId, question));
+    const thread = written?.threads[0];
+    if (thread) await act(() => store.actions.setCard(threadId, confirmCard(thread)));
+    expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+  });
+
+  test('an estimate the log could not take can be asked for again (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    const main = fakeMain();
+    vi.stubGlobal('ceteris', { ...main, invoke: (channel: Channel, input?: unknown) => (channel === 'project:appendLog' ? Promise.reject(new Error('the disk is full')) : main.invoke(channel, input)) });
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await settle();
+    expect(written?.runs).toEqual([]);
+    expect(screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
   test('the note on squares names a helper only where the equation has one', async () => {
     explanations = 'detailed';
     const threadId = await ready();
@@ -1577,6 +1645,51 @@ describe('Model', () => {
     const expanded = await screen.findByRole('dialog', { name: 'Specification tests' });
     await user.click(within(expanded).getByRole('button', { name: 'Retry: Does tenure matter?' }));
     expect(document.activeElement).toBe(expanded);
+  });
+
+  test('a kept test with no answer once its run’s look has it asked for again waits for that answer (rule 5)', async () => {
+    const { threadId, waiting, cards } = await kept();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await waiting[0]?.fail(await lost());
+    expect(waiting.map((w) => w.term)).toEqual(['exper', 'exper']);
+    expect(cards()[0]).toBe('Does exper matter? Waiting for the engine…');
+  });
+
+  test('a kept test of the variable of interest is not on Model, whether it has its answer or not (rule 5, 5.7)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' });
+    for (const terms of [['educ', 'exper'], ['educ', 'tenure'], ['exper']]) await store.actions.runTest(run.id, { kind: 'joint', terms });
+    await store.actions.lock(threadId, run.id, []);
+    const runTest = store.actions.runTest.bind(store.actions);
+    const error = await lost();
+    vi.spyOn(store.actions, 'runTest').mockImplementation((id, test) => ((test as { terms: string[] }).terms.includes('tenure') ? Promise.reject(error) : runTest(id, test)));
+    show(threadId);
+    await waitFor(() => { expect(document.querySelector('.spec-card .tl-stats')).not.toBeNull(); });
+    await settle();
+    expect([...document.querySelectorAll('.spec-card .tl-item b')].map((b) => b.textContent)).toEqual(['Does exper matter?']);
+  });
+
+  test('a test answered under another run leaves the tests of the run on screen listed (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'HC1' });
+    await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' });
+    show(threadId);
+    await onScreen('Run 2:');
+    const answer = Promise.withResolvers<undefined>();
+    held = { type: 'runTest', until: answer.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'New test' }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'tenure' }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    held = null;
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await onScreen('Run 1:');
+    const listed = () => [...document.querySelectorAll('.spec-card .tl-item b')].map((b) => b.textContent);
+    await waitFor(() => { expect(listed()).toEqual(['Does exper matter?']); });
+    await act(async () => { answer.resolve(undefined); await new Promise((r) => setTimeout(r, 20)); });
+    expect(listed()).toEqual(['Does exper matter?']);
   });
 
   test('after the user’s Stop none of the kept tests left is asked for until its Retry, and none is once Model is left (5.5, section 8)', async () => {

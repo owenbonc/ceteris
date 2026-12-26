@@ -1179,9 +1179,12 @@ describe('Report', () => {
     const id = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, id, []);
     const row = await run(threadId, ['educ', 'exper'], id, 'HC0');
-    for (const test of ['reset', 'white', 'jarqueBera'] as const) await store.actions.runTest(row, { kind: test });
+    for (const test of ['reset', 'white', 'breuschPagan', 'jarqueBera'] as const) await store.actions.runTest(row, { kind: test });
     const real = store.actions.runTest.bind(store.actions);
-    vi.spyOn(store.actions, 'runTest').mockImplementation((of, test) => (test.kind === 'white' ? Promise.reject(new EngineError({ kind, message: 'No answer came.' })) : real(of, test)));
+    vi.spyOn(store.actions, 'runTest').mockImplementation((of, test) => {
+      const message = { white: 'No answer came.', breuschPagan: 'None came for this either.' }[test.kind as string];
+      return message ? Promise.reject(new EngineError({ kind, message })) : real(of, test);
+    });
     await report(threadId);
     const box = every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run');
     expect(box?.querySelectorAll('.tl-item')).toHaveLength(2);
