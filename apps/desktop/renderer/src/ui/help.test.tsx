@@ -93,6 +93,15 @@ describe('Help', () => {
     expect(text('endogeneity')).not.toMatch(/not by how much|give the result away/);
   });
 
+  test('P2-27: what can be an instrument, the first stage, the rule of thumb of 10 and exclusion each have an entry', () => {
+    const text = (id: string) => Object.values(WHY.find((entry) => entry.id === id) ?? {}).join(' ');
+    expect(text('instruments')).toMatch(/can't be an instrument when it is in the equation, when it is the outcome, is built from it/);
+    expect(text('firststage')).toMatch(/first stage .* shows before the lock\. The reduced form .* shows with the result/);
+    expect(text('firststage')).toMatch(/The reduced form gives the effect away/);
+    expect(text('weak')).toMatch(/F of the instruments of 10 or more counts as strong enough\. Under 10 .* reads violated/);
+    expect(text('exclusion')).toMatch(/No test shows that an instrument is valid, so 2SLS\.4 never reads looks fine\..* the best status is reasoned through/);
+  });
+
   test('the standard errors entry offers fixed and random effects a cluster column above the unit (P2-6)', () => {
     const se = WHY.find((entry) => entry.id === 'se');
     expect(se?.rule).toMatch(/fixed and random effects offer those, classical ones, and SEs clustered by a column that never changes within the unit/);

@@ -154,14 +154,26 @@ describe('ResultsTable, one run', () => {
 
   test('a panel model’s t tests count its units, or its clusters where the SEs cluster above them', () => {
     const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0, singletons: 0 };
-    const label = (se: Pick<RunView, 'seType' | 'clusterBy'>) => {
+    const label = (run: Partial<RunView>, groups: 'units' | 'clusters' = 'units') => {
       cleanup();
-      table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', ...se, panel }], focus: ['educ'], units: ['nr'] });
+      table({ runs: [{ ...revealed('r1', 'educ'), estimator: 'fe', panel, ...run }], focus: ['educ'], units: ['nr'], groups: [groups] });
       return screen.getByRole('group', { name: 'Sample' }).querySelector('dl > div:last-child')?.textContent;
     };
     expect(label({ seType: 'cluster', clusterBy: 'nr' })).toMatch(/^Units − 1 \(df for t\)/);
-    expect(label({ seType: 'cluster', clusterBy: 'region' })).toMatch(/^Clusters − 1 \(df for t\)/);
+    expect(label({ seType: 'cluster', clusterBy: 'region' }, 'clusters')).toMatch(/^Clusters − 1 \(df for t\)/);
     expect(label({ seType: 'classical' })).toMatch(/^Residual df/);
+    expect(label({ seType: 'classical', estimator: 're' })).toMatch(/^Units − 1 \(df for t\)/);
+  });
+
+  test('a pooled model’s t tests count units where its SEs cluster by the panel’s unit, as its warning does (P2.2)', () => {
+    const run: RunView = { ...revealed('r1', 'educ'), estimator: 'ols', seType: 'cluster', clusterBy: 'nr', clusters: 25 };
+    const said = (groups: 'units' | 'clusters') => {
+      cleanup();
+      table({ runs: [run], focus: ['educ'], groups: [groups] });
+      return [Object.keys(fit()).filter((name) => name.endsWith('(df for t)')), document.querySelector('.res-few')?.textContent];
+    };
+    expect(said('units')).toEqual([['Units − 1 (df for t)'], 'Only 25 units: clustered SEs tend to be too small with under 40.']);
+    expect(said('clusters')).toEqual([['Clusters − 1 (df for t)'], 'Only 25 clusters: clustered SEs tend to be too small with under 40.']);
   });
 
   // The bridge's views have no field for a hidden number; these carry one anyway, so the table is shown to render by state.
@@ -273,7 +285,7 @@ describe('ResultsTable, one run', () => {
 
   test('a clustered model’s F and the classical one have their own degrees of freedom', () => {
     const f = { stat: 28.78, p: 0.00001, df: [3, 59] as [number, number], robust: true, classical: { statistic: 31.94, df: [3, 272], p: 0.00001 } };
-    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'] });
+    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'firm', fit: { state: 'shown', r2: 0.6543, adjR2: 0.6432, f } }], focus: ['educ'], groups: ['clusters'] });
     expect(cellsOf('F')).toEqual(['28.78', '31.94']);
     expect(cellsOf('Degrees of freedom')).toEqual(['3, 59', '3, 272']);
     expect(Object.keys(fit())).toContain('Clusters − 1 (df for t)');

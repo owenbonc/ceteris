@@ -3,7 +3,7 @@
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { EngineError } from '@ceteris/engine-bridge';
-import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Project, Thread } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Panel, Project, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -16,7 +16,7 @@ const store = vi.hoisted(() => ({
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
     setColumnRecipe: vi.fn(() => Promise.resolve()),
-    setPanel: vi.fn((_dataset: string, _panel: { unit: string; time: string | null } | null) => Promise.resolve()),
+    setPanel: vi.fn((_dataset: string, _panel: Panel | null | ((panel: Panel | null) => Panel | null)) => Promise.resolve()),
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
     reach: vi.fn((_route: { screen: string; dataset: string; step: string }) => Promise.resolve()),
     navigate: vi.fn(),
@@ -1230,6 +1230,9 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
   };
   const UNIT = 'Unit: the person, firm or country each row belongs to';
   const TIME = 'Time: the period of each row';
+  /** The declaration once every change asked for so far has landed in turn on the one before it. */
+  const landed = (start: Panel | null) =>
+    store.actions.setPanel.mock.calls.reduce<Panel | null>((panel, [, change]) => (typeof change === 'function' ? change(panel) : change), start);
 
   test('names the pair the engine suggests, sets nothing by itself, and declares it on a press', async () => {
     const user = userEvent.setup();
@@ -1240,7 +1243,8 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(line()).toContain('nr and year together identify every row');
     expect(store.actions.setPanel).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Set as panel' }));
-    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Rows are' }));
     });
@@ -1287,7 +1291,129 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(screen.getByRole('combobox', { name: 'Rows are' }).textContent).toBe('the same units over time');
     expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
     await pick(user, UNIT, 'nr');
-    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+  });
+
+  /** Each save waits for its turn to be settled; what lands is the line's panel from then on. */
+  const savingInTurn = () => {
+    const settles: ((error?: Error) => Promise<void>)[] = [];
+    store.actions.setPanel.mockImplementation((_dataset, change) => {
+      const { promise, resolve, reject } = Promise.withResolvers<undefined>();
+      settles.push(async (error) => {
+        const [dataset] = store.session?.project.datasets ?? [];
+        if (!error && dataset) dataset.panel = typeof change === 'function' ? change(dataset.panel) : change;
+        await act(async () => {
+          if (error) reject(error);
+          else resolve(undefined);
+          await promise.catch(() => undefined);
+        });
+      });
+      return promise;
+    });
+    return settles;
+  };
+
+  test.each([
+    ['unit then time', [[UNIT, 'educ'], [TIME, 'none']]],
+    ['time then unit', [[TIME, 'none'], [UNIT, 'educ']]],
+  ] as const)('a unit and a time chosen while the first is still being saved both stand (%s)', async (_order, picks) => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    for (const [picker, choice] of picks) await pick(user, picker, choice);
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'educ', time: null });
+    for (const settle of settles) await settle();
+  });
+
+  test('a time chosen while the first unit is still being saved joins it, and one per unit chosen then removes both', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+    await pick(user, 'Rows are', 'one per unit');
+    expect(landed(null)).toBeNull();
+    for (const settle of settles) await settle();
+  });
+
+  const panelIs = () => store.session?.project.datasets[0]?.panel;
+
+  test('a time chosen while one per unit is being saved brings no panel back', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    await pick(user, UNIT, 'educ');
+    await pick(user, 'Rows are', 'one per unit');
+    await pick(user, TIME, 'none');
+    expect(landed({ unit: 'nr', time: 'year' })).toBeNull();
+    for (const settle of settles) await settle();
+  });
+
+  test.each([['time', TIME, 'year', { unit: 'nr', time: 'year' }], ['one per unit', 'Rows are', 'one per unit', null]] as const)('%s chosen after leaving Data and coming back while the first unit is saved stands', async (_what, picker, choice, wanted) => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    cleanup();
+    show(<Data dataset={hash} />);
+    await pick(user, picker, choice);
+    expect(settles).toHaveLength(2);
+    for (const settle of settles) await settle();
+    expect(panelIs()).toEqual(wanted);
+  });
+
+  test('a first save landing keeps the time chosen since on the line, and once all have landed a time alone changes the panel saved', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    const { rerender } = show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    await settles[0]?.();
+    expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
+    await settles[1]?.();
+    expect(panelIs()).toEqual({ unit: 'nr', time: 'year' });
+    // Declared elsewhere since, so the unit of the last save says nothing any more.
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (dataset) dataset.panel = null;
+    rerender(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'year');
+    expect(settles).toHaveLength(2);
+  });
+
+  test('a refused time’s reason goes once another time is saved, and stays when only the unit is', async () => {
+    const user = userEvent.setup();
+    const settles = savingInTurn();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, TIME, 'educ');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    await settles[0]?.(new Error('educ can’t be the time column.'));
+    expect(screen.getByRole('alert').textContent).toBe('educ can’t be the time column.');
+    await settles[1]?.();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(panelIs()).toEqual({ unit: 'nr', time: 'year' });
+    cleanup();
+    settles.length = 0;
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    await pick(user, TIME, 'none');
+    await pick(user, UNIT, 'educ');
+    await settles[0]?.(new Error('The disk is full.'));
+    await settles[1]?.();
+    expect(screen.getByRole('alert').textContent).toBe('The disk is full.');
   });
 
   test('changes and removes a declaration, and says why the engine refused a time', async () => {
@@ -1297,12 +1423,12 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     show(<Data dataset={hash} />);
     expect(await screen.findByText('545 units · 8 periods · balanced')).toBeTruthy();
     await pick(user, TIME, 'none');
-    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, { unit: 'nr', time: null });
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'nr', time: null });
     store.actions.setPanel.mockRejectedValueOnce(new Error('educ can’t be the time column.'));
     await pick(user, TIME, 'educ');
     expect((await screen.findByRole('alert')).textContent).toBe('educ can’t be the time column.');
     await pick(user, 'Rows are', 'one per unit');
-    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, null);
+    expect(landed({ unit: 'nr', time: 'year' })).toBeNull();
   });
 
   test('an unbalanced panel shows its fewest, average and most rows per unit', async () => {

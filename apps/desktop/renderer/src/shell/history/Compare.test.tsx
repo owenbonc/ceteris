@@ -53,6 +53,39 @@ test('under clustered SEs the runs’ own few units show under their SE type, an
   await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent.trim()).toBe('Only 4 units identify this term, so this clustered test tends to reject too often.'); });
 });
 
+test('an OLS run asked for under no panel and a pooled OLS one are told apart (P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  const { run: alone } = await actions.estimate(threadId, draftOf(MAIN));
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const { run: pooled } = await actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }));
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[alone.id, pooled.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  expect([...(screen.queryByRole('row', { name: /^Estimator/ })?.querySelectorAll('td') ?? [])].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS']);
+});
+
+test.each(['fe', 're'] as const)('rule 5: a hidden %s run beside one looked at shows no estimate of the variable of interest and no R-squared (P2-8)', async (kind) => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const model = (regressors: string[]) => draftOf({ ...MAIN, regressors, estimator: { kind, unit: 'female' }, se: 'cluster', clusterBy: 'female' });
+  const { run: looked } = await actions.estimate(threadId, model(['educ', 'exper']));
+  await actions.lock(threadId, looked.id, []);
+  const { run: hidden } = await actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[looked.id, hidden.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  const [shownFit, hiddenFit] = row(/^R-squared \(within\)/);
+  expect(shownFit).toMatch(/^0\.\d{4}$/);
+  expect(hiddenFit).toBe('');
+  const [shownEstimate, hiddenEstimate] = row(/^educ/);
+  expect(shownEstimate).toMatch(/^\S+ ?\(\S+\)$/);
+  // The standard error alone, as before any look.
+  expect(hiddenEstimate).toMatch(/^\(\S+\)$/);
+});
+
 /** A project opened again, so the engine has yet to give any of its runs: these, or three made here. */
 async function reopened(made?: string) {
   const { actions } = kit.store;

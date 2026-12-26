@@ -1090,6 +1090,30 @@ describe('Report', () => {
       expect(page()).not.toMatch(/reduced form/i);
     });
 
+    test.each(['fe', 're'] as const)('rule 5: the report and its file hold no estimate, R-squared or F of a %s run not looked at (P2-8)', async (kind) => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      const three = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'south' }));
+      const two = await under(threadId, { kind, unit: 'south' });
+      await store.actions.lock(threadId, three.run.id, []);
+      const forms = async () => {
+        await report(threadId);
+        const onScreen = page();
+        await exportAs('report', session(), threadId);
+        cleanup();
+        return [onScreen, saved.at(-1)?.content ?? ''];
+      };
+      // Its p is left out, since the shown run's interval has the same digits.
+      const secrets = [formatValue(secretsOf(2).estimate), formatStat(secretsOf(2).t), formatR2(secretsOf(2).r2), '130.86'];
+      for (const held of await forms()) {
+        expect(held).toContain(kind === 'fe' ? 'Fixed effects' : 'Random effects');
+        for (const secret of secrets) expect(held).not.toContain(secret);
+      }
+      // Looked at, the same run prints them, so the numbers above are what it would have shown.
+      await store.actions.lock(threadId, two, []);
+      for (const held of await forms()) for (const secret of secrets) expect(held).toContain(secret);
+    });
+
     test('rule 5: under a locked OLS model, the report and its file hold no reduced form of a 2SLS run not looked at', async () => {
       const threadId = await ready();
       const main = await run(threadId, ['educ', 'tenure']);

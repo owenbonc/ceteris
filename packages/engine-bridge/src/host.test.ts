@@ -1332,7 +1332,7 @@ refine.restriction_test = broken
   });
 });
 
-describe('a 100,000 by 50 file (criterion 2)', () => {
+describe('a 100,000 by 50 file (criterion 2, P2-1)', () => {
   let file: ReturnType<typeof largeFile>;
   beforeAll(() => {
     file = largeFile(py);
