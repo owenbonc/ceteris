@@ -330,6 +330,10 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ('y,z,x|y\n"|a|",a|\n"|a|",a|,2\n', "vertical bars or at its commas"),
         ('educ|"\t"\ny\t5|"\t"|" "\nb\t5|"\t"|" "\nb\tc|"\t"|" "\n', "tabs or at its vertical bars"),
         ('|,b,",c",d\n|1,"22\n",1|,"|""22"\n|1,""\n', "vertical bars or at its commas"),
+        # A row of semicolons above the names, over names and a quoted value that show no more.
+        (';\n\ta\n";\n"\n', "semicolons or at its tabs"),
+        # Semicolons fit every row but stand only in quoted values, which settles nothing between the other two.
+        ('aab,";",";ab""","1a"\n1a|,";;a|"\n', "vertical bars or at its commas"),
         # One that would cut a value which another in the names quotes.
         ('id;"pay, x\n(EUR)"\n7\n8,5\n', "commas or at its semicolons"),
         ('a,b\nx;"1,2"\n', "semicolons or at its commas"),
@@ -406,10 +410,21 @@ def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under
         io.read_file(data, "csv", first_row=3)
 
 
-def test_a_quoted_title_that_ends_on_another_line_for_each_separator_settles_nothing():
-    data = b'"T,u","\n;","\n;"\na,b\n""""\n"""",""","""\n'
-    with pytest.raises(EngineError, match="could be split at its semicolons or at its commas"):
+@pytest.mark.parametrize(
+    ("data", "separators"),
+    [
+        (b'"T,u","\n;","\n;"\na,b\n""""\n"""",""","""\n', "semicolons or at its commas"),
+        (b'1\t"\n,bb"\nb\t;\n', "tabs or at its commas"),
+    ],
+)
+def test_a_quoted_title_that_ends_on_another_line_for_each_separator_settles_nothing(data, separators):
+    with pytest.raises(EngineError, match=f"could be split at its {separators}, and nothing"):
         io.read_file(data, "csv", first_row=3)
+
+
+def test_a_separator_that_only_a_quoted_title_holds_settles_nothing_and_refuses_nothing():
+    frame = io.read_file(b'x,"T;\ny"\na,b\n1,2\n', "csv", first_row=3).frame
+    assert frame.to_dict("list") == {"a": [1], "b": [2]}
 
 
 @pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
