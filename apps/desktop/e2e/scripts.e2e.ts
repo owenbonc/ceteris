@@ -1,10 +1,11 @@
 // Both exported scripts hold what the report prints (P2-12): a project with every kind of model Phase 2 adds, built from
-// the app's own reading of WAGEPAN and MROZ, exported as a replication package. Every number the report prints for a run is
+// the app's own reading of WAGEPAN, MROZ and CARD, exported as a replication package. Every number the report prints for a run is
 // among that run's in analysis.py's rerun, and every test it prints under one is in both scripts. Of the interpretation
 // readings only the variable of interest's exact percentage change is asked for. analysis.do runs in the engine tests'
 // imitation of Stata and gives the reading's own size, that percentage and the smallest detectable effect as analysis.py does.
+// CARD's instrument for education, whose MROZ twin is instruments.e2e.ts, reads in the report as it does on Result (P2-30).
 import type { LogEntry, ModelSpec, Project, TestRequest } from '@ceteris/contracts';
-import { addRun, addTest, datasetOf, editEstimand, lock, markLooked, newEstimand, panelNow, promote, recipesOf, setPanel, threadOf, type Change } from '@ceteris/project';
+import { addRun, addTest, datasetOf, editEstimand, lock, markLooked, newEstimand, panelNow, promote, recipesOf, setCard, setPanel, threadOf, type Change } from '@ceteris/project';
 import { expect, test } from '@playwright/test';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
@@ -80,9 +81,17 @@ const MROZ: Model[] = [
   { spec: { outcome: 'lwage', regressors: MINCER, estimator: { kind: 'ols' }, se: 'HC1' } },
 ];
 
+const CARD_CONTROLS = ['exper', 'expersq', 'black', 'smsa', 'south', 'smsa66', ...[2, 3, 4, 5, 6, 7, 8, 9].map((region) => `reg66${String(region)}`)];
+// Wooldridge's Table 15.1, column 2, then the same model with a second instrument.
+const CARD: Model[] = [
+  { spec: { outcome: 'lwage', regressors: ['educ', ...CARD_CONTROLS], estimator: iv('nearc4'), se: 'classical' }, tests: [{ kind: 'endogeneity' }] },
+  { spec: { outcome: 'lwage', regressors: ['educ', ...CARD_CONTROLS], estimator: iv('nearc2', 'nearc4'), se: 'HC1' }, tests: [{ kind: 'overid' }] },
+];
+const WHY = { only: 'A nearby college pays <b>no one</b> & hires few.', unrelated: 'Families near one differ, “perhaps”.' };
+
 // A focus read at its own mean, since its square is in the model, which has no percentage.
 const SQUARED: Model[] = [{ spec: SMALLER }, { spec: { ...SMALLER, ...cluster('nr') } }];
-const ESTIMANDS = [['p', 'union', 'wagepan', WAGEPAN], ['m', 'educ', 'mroz', MROZ], ['x', 'exper', 'wagepan', SQUARED]] as const;
+const ESTIMANDS = [['p', 'union', 'wagepan', WAGEPAN], ['m', 'educ', 'mroz', MROZ], ['c', 'educ', 'card', CARD], ['x', 'exper', 'wagepan', SQUARED]] as const;
 
 /** What the report prints each kind of test under, and what the do-file runs or says for it. */
 const PRINTED: Record<TestRequest['kind'], { asked: RegExp; stata: RegExp }> = {
@@ -112,7 +121,7 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
   const hashOf = (name: string) => now.datasets.find((d) => d.meta.name.toLowerCase() === name)?.meta.hash ?? '';
   make(setPanel(now, { dataset: hashOf('wagepan'), panel: { unit: 'nr', time: 'year' }, now: at(0) }));
   for (const [threadId, focus, name, models] of ESTIMANDS) {
-    const text = `What does ${focus} do to pay?`;
+    const text = `What does ${focus} do to pay in ${name.toUpperCase()}?`;
     make(newEstimand(now, { threadId, text, dataset: hashOf(name), now: at(1) }));
     make(editEstimand(now, { threadId, estimand: { ...threadOf(now, threadId).estimand, outcome: { column: 'lwage' }, focus: { column: focus }, unit: 'person', reading: 'causal' }, now: at(2) }));
     const dataset = datasetOf(now, hashOf(name));
@@ -130,6 +139,8 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
       entries.push({ type: 'look', at: at(5), runId, threadId });
     });
   }
+  const instruments = [{ instrument: { column: 'nearc4' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes', onlyWhy: WHY.only, unrelated: 'unsure', unrelatedWhy: WHY.unrelated }];
+  now = setCard(now, { threadId: 'c', card: { card: 'iv4', status: 'cant-test', answers: { instruments } } });
   return { project: now, log: entries };
 }
 
@@ -170,10 +181,13 @@ const numbersOf = (value: unknown): number[] => (typeof value === 'number' ? [va
 const alike = (a: number[][], b: number[][], within: number) =>
   a.length === b.length && b.every((row, i) => a[i]?.length === row.length && row.every((x, j) => Math.abs(x - (a[i]?.[j] ?? NaN)) <= within * Math.abs(x)));
 
+test.describe.configure({ mode: 'serial' });
+
 test('every number and test the report prints under each kind of Phase 2 model is in both scripts (P2-12)', async () => {
   test.setTimeout(420_000);
   await openSample(app, 'wagepan');
   await openSample(app, 'mroz');
+  await openSample(app, 'card');
   const loaded = path.join(dir, 'loaded.ctrs');
   await saveTo(app.ceteris, loaded);
   await fileMenu('Save');
@@ -229,13 +243,43 @@ test('every number and test the report prints under each kind of Phase 2 model i
     if (!alike(sizes[i] ?? [], [...wanted, [model.result.mde.value]], 1e-6)) lacks.push(`analysis.do, ${id}: ${JSON.stringify(sizes[i])}`);
   });
   expect(lacks).toEqual([]);
-  // Every model of MROZ has a percentage, whose outcome the app reads as a log, and exper's effect is read at its mean.
-  expect(ids.filter((id) => rerun[id]?.effects.some(({ exact }) => exact))).toEqual(['m1', 'm2', 'm3', 'm4']);
+  // Every model of MROZ and CARD has a percentage, whose outcome the app reads as a log, and exper's effect is read at its mean.
+  expect(ids.filter((id) => rerun[id]?.effects.some(({ exact }) => exact))).toEqual(['m1', 'm2', 'm3', 'm4', 'c1', 'c2']);
   const percents = printed.flatMap(({ run, percents: cells = [] }) => (cells.length > 0 ? [{ run, numbers: cells.flatMap(numbersIn) }] : []));
-  expect(percents.map(({ run }) => run)).toEqual(['m1']);
-  const exact = rerun.m1?.effects[0]?.exact;
-  expect(alike(percents.map(({ numbers }) => numbers), exact ? [[exact.estimate, exact.se, ...exact.ci]] : [], 1e-8)).toBe(true);
+  expect(percents.map(({ run }) => run)).toEqual(['m1', 'c1']);
+  const exacts = percents.flatMap(({ run }) => rerun[run]?.effects.flatMap(({ exact }) => (exact ? [[exact.estimate, exact.se, ...exact.ci]] : [])) ?? []);
+  expect(alike(percents.map(({ numbers }) => numbers), exacts, 1e-8)).toBe(true);
   for (const id of ['x1', 'x2']) expect(rerun[id]?.effects.map(({ at = {} }) => Object.keys(at)), id).toEqual([['exper']]);
   // The Hausman tests of the four fixed and random effects models whose Check never opened are there because the report asks for them itself.
   expect(printed.flatMap(({ run, tests }) => (tests.some((question) => PRINTED.hausman.asked.test(question)) ? [run] : [])).sort()).toEqual(['p1', 'p4', 'p5', 'p6', 'p7']);
+});
+
+test('the report of CARD’s 2SLS model prints the first stage, the reduced form and both questions of its instrument, as Result does, on screen and in the file (P2-30)', async () => {
+  test.setTimeout(240_000);
+  const { page } = app;
+  const stages = (inside: string, root = 'document') =>
+    page.evaluate<string[][][]>(`[...${root}.querySelectorAll('${inside} :is(.stage-table, .stage-strength) table')].map((table) => [...table.rows].map((row) => [...row.cells].map((cell) => cell.textContent)))`);
+  await page.locator('.side').getByText('What does educ do to pay in CARD?').click();
+  await page.locator('.side').getByText('Result', { exact: true }).click();
+  await expect(page.locator('.result-spec')).toContainText('instruments: nearc4', { timeout: 120_000 });
+  await expect(page.getByRole('region', { name: /^First stage · F = / })).toBeVisible({ timeout: 60_000 });
+  // The book's estimate and its SE.
+  await expect(page.locator('.res-table').first().getByRole('row', { name: /^educ\b/ })).toContainText('0.1320.055');
+  const onResult = await stages('.stage');
+  expect(onResult).toHaveLength(3);
+  expect(onResult[0]?.[1]?.[0]).toBe('nearc4');
+
+  await page.locator('.side').getByText('Report', { exact: true }).click();
+  const section = (heading: RegExp) => page.locator('.rep-sec').filter({ has: page.getByRole('heading', { name: heading }) });
+  await expect(section(/^First stage · F = /)).toBeVisible({ timeout: 120_000 });
+  await expect(section(/^Reduced form · F\(1, 2,994\) = /)).toBeVisible();
+  expect(await stages('.rep-col')).toEqual(onResult);
+  const questions = [`Does nearc4 affect lwage only through educ? Yes · “${WHY.only}”`, `Is nearc4 unrelated to what the model leaves out, such as ability? Unsure · “${WHY.unrelated}”`];
+  await expect(section(/^Reasoning for the instruments/).locator('li p')).toHaveText(questions);
+
+  // The package's report, whose every number the first test finds in analysis.py's rerun.
+  const file = await readFile(path.join(dir, 'unzipped', 'report.html'), 'utf8');
+  const inFile = `[...new DOMParser().parseFromString(${JSON.stringify(file)}, 'text/html').querySelectorAll('main.display .rep-estimand')].find((estimand) => estimand.textContent.includes('in CARD?'))`;
+  expect(await stages('.rep-sec', inFile)).toEqual(onResult);
+  expect(await page.evaluate<string[]>(`[...${inFile}.querySelectorAll('li p')].map((p) => p.textContent)`)).toEqual(expect.arrayContaining(questions));
 });
