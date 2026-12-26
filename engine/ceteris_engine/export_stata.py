@@ -1427,11 +1427,12 @@ def _recode(data: _Data, params: dict[str, Any]) -> list[str]:
         if isinstance(old, str)
     ]
     numbers = []
-    for old, new in ((old, new) for old, new in pairs if None not in (_stored(data, x, old), _stored(data, x, new))):
-        # True and false are numbers only in a column of nothing but 1 and 0.
-        truth = " & `truth' == 1" if old in BOOLS else ""
-        was = f"ceteris_was == {_stored(data, x, old)} & !missing(ceteris_was){truth}"
-        numbers.append(f"replace {x} = {_stored(data, x, new)} if {was}")
+    for old, new in pairs:
+        before, after = _stored(data, x, old), _stored(data, x, new)
+        if before is not None and after is not None:
+            # True and false are numbers only in a column of nothing but 1 and 0.
+            only = " & `truth' == 1" if old in BOOLS else ""
+            numbers.append(f"replace {x} = {after} if ceteris_was == {before} & !missing(ceteris_was){only}")
     typed = [f"assert !{_is_date(x)}"] if data.format in _TYPED else []
     truth = ["quietly count if !inlist(ceteris_was, 0, 1) & !missing(ceteris_was)", "local truth = r(N) == 0"]
     numeric = [

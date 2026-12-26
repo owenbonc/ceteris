@@ -3,6 +3,7 @@ absent."""
 
 import json
 from datetime import date
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -147,6 +148,26 @@ def test_values_of_mixed_types_dates_infinities_and_long_whole_numbers_come_as_j
         {"column": "id", "values": [{"value": f"900719925474099{i}", "count": 10} for i in (2, 3)]},
         {"column": "ratio", "values": [{"value": 1, "count": 10}, {"value": "inf", "count": 10}]},
     ]
+
+
+def test_a_recode_finds_every_row_of_each_value_the_list_gives():
+    """Read values builds its blocks from these values, as JSON carries them."""
+    typed = pd.DataFrame({"share": np.array([0.1, 0.7, np.nan], "float32")[np.arange(60) % 3]})
+    typed["town"] = [["Malmö", " x ", "NA", ""][i % 4] for i in range(60)]
+    typed["day"] = [[pd.Timestamp(2020, 1, 5), pd.Timestamp(2020, 1, 5, 10, 30)][i % 2] for i in range(60)]
+    stored = BytesIO()
+    typed.to_stata(stored, write_index=False, version=118)
+    long = "id,ratio\n" + "9007199254740993,inf\n9007199254740992,1.1\n5,-inf\n" * 20
+    new = {"share": 3, "town": "new", "day": "1999-01-01", "id": 3, "ratio": 3}
+    for dataset, columns in ((load(stored.getvalue(), "dta"), list(typed)), (load(long.encode()), ["id", "ratio"])):
+        for listed in values(dataset, *columns)["columns"]:
+            assert len(listed["values"]) >= 2
+            for row in listed["values"]:
+                step = block(
+                    "recode", column=listed["column"], map=[{"from": row["value"], "to": new[listed["column"]]}]
+                )
+                built = ask("applyPipeline", {"dataset": dataset, "clean": [step], "terms": []})
+                assert built["effects"][0]["changed"] == row["count"], (listed["column"], row)
 
 
 @pytest.mark.parametrize("columns", [None, "region", [], [7], [""], ["nothing"]])

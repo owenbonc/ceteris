@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -1030,6 +1031,23 @@ def test_a_recode_block_reruns_to_the_same_data(tmp_path, name):
     pd.testing.assert_frame_equal(pd.read_pickle(tmp_path / "frame.pkl"), held)
     loaded = protocol._datasets[data].table.frame
     assert held[column].equals(loaded[column]) == (name == "a value that isn't there")
+
+
+def test_a_recode_past_single_precision_reruns(tmp_path):
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"wage": np.random.default_rng(1).normal(10, 2, 60), "n": np.arange(60) % 11})
+    frame["share"] = np.array([0.1, 0.2, 0.3], "float32")[np.arange(60) % 3]
+    buffer = BytesIO()
+    frame.to_stata(buffer, write_index=False)
+    share = {"column": "share", "map": [{"from": 0.1, "to": 1e300}, {"from": 0.2, "to": 0.3}]}
+    clean = [{"id": "r", "enabled": True, "kind": "recode", "params": share}]
+    kept = {"column": "share", "op": "<", "value": 1}
+    clean.append({"id": "f", "enabled": True, "kind": "filter", "params": kept})
+    spec = {"outcome": "wage", "regressors": ["n"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    thread = f.thread(f.dataset("d.dta", "dta", buffer.getvalue()), {"column": "n"}, small_sample=False)
+    run = f.run(thread, "n", spec, clean=clean)
+    check(f)
+    assert f.expected[run["id"]]["result"]["n"] == 40
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):

@@ -580,8 +580,11 @@ def test_recode_values_keeps_a_date_column_dates_an_infinity_reachable_and_long_
     ratio, _ = clean.apply_pipeline(io_read("ratio\n1.5\ninf\n-inf\n"), [recode("ratio", {"inf": 9, "-inf": -9})])
     assert ratio["ratio"].tolist() == [1.5, 9, -9]
     ids = io_read("id\n9007199254740992\n9007199254740993\n5\n")
-    kept_apart, _ = clean.apply_pipeline(ids, [recode("id", {"9007199254740993": "9007199254740995"})])
-    assert kept_apart["id"].tolist() == [9007199254740992, 9007199254740995, 5]
+    for new, left in (("9007199254740995", 9007199254740995), ("7", 7), (7.0, 7)):
+        kept_apart, _ = clean.apply_pipeline(ids, [recode("id", {5: new})])
+        assert kept_apart["id"].tolist() == [9007199254740992, 9007199254740993, left]
+    kept_apart, _ = clean.apply_pipeline(ids, [recode("id", {"9007199254740993": 7})])
+    assert kept_apart["id"].tolist() == [9007199254740992, 7, 5]
 
 
 def test_recode_values_takes_a_number_too_long_or_large_for_the_column_that_holds_it():

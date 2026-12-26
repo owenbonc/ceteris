@@ -122,8 +122,9 @@ def recoded(values: pd.Series, pairs: list[dict[str, Any]]) -> pd.Series:
         if not hit.any():
             continue
         if pd.api.types.is_integer_dtype(values):
+            # Whole numbers stay whole, since doubles would merge long ones.
             room = np.iinfo(f"{values.dtype.kind}8")
-            new = new if room.min <= new <= room.max else float(new)
+            new = int(new) if float(new).is_integer() and room.min <= new <= room.max else float(new)
         # pandas refuses a number past the column's own type, or makes it infinite, so such a column takes doubles.
         result = (result.astype(float) if isinstance(new, float) else result).mask(hit, new)
     return result
@@ -143,8 +144,9 @@ def stored(values: pd.Series, value: Any) -> Any:
     value = meant(values, value)
     if isinstance(value, str) or not pd.api.types.is_float_dtype(values):
         return value
+    value = float(value)
     fits = np.isinf(value) or abs(value) <= float(np.finfo(values.dtype).max)
-    return values.dtype.type(value) if fits else float(value)
+    return values.dtype.type(value) if fits else value
 
 
 def numbers_if_all(values: pd.Series) -> pd.Series:
