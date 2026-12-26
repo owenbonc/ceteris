@@ -37,6 +37,7 @@ type PanelShape = dict[str, Any]
 type FixedEffectsTerms = dict[str, Any]  # {neverChange, collinear: [{terms, leaveOut}]}, leaveOut None: no one choice
 type RowsResult = dict[str, Any]
 type SummaryResult = dict[str, Any]
+type AgentSummary = dict[str, Any]  # {level, columns, codes?, duplicates?}, the last two with level "summaries" (P3.2)
 # coefs: [{term, estimate, se, t, p, ci, ownSignificant, classicalSe, hc3?: {se, t, p, ci}, conclusion}]. Where the data
 # can't give an SE (section 8), {unavailable} replaces classicalSe or hc3, and unavailable replaces the model's own se,
 # t, p, ci and ownSignificant; without the model's or a present hc3's there is no conclusion ({significant, borderline},
