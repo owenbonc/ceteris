@@ -992,6 +992,14 @@ def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
     assert built(frame, ["x"]) == []
 
 
+def test_a_dummy_of_the_first_period_is_not_built_from_a_change_that_is_missing_in_it():
+    first = np.arange(ROWS) % 3 == 0
+    change = np.where(first, np.nan, rng(52).normal(size=ROWS))
+    assert (
+        built(pd.DataFrame({"change": change, "first": first * 1, "d": rng(53).integers(0, 2, ROWS)}), ["change"]) == []
+    )
+
+
 def test_a_total_is_not_built_from_what_it_is_a_rate_of_unless_asked_in_any_units():
     """R&D beside sales, with R&D as a percentage of sales in the file."""
     sales, rate = np.exp(rng(44).normal(8, 1, ROWS)), rng(45).uniform(1, 9, ROWS)

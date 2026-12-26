@@ -279,7 +279,7 @@ class _Columns:
     def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
         """Per column of f, whether it is c in other units on these rows."""
         scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
-        return _matches(f, f_error, scaled_c, spread, evidence=False) & multiple
+        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
