@@ -162,7 +162,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
+        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} groups={[groupedBy(data.project, locked.run)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
       {reads.some(({ where }) => where !== '') && (
         <div className="rep-table">
@@ -513,7 +513,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               </h4>
               {row.view && <CopyTableButton />}
             </div>
-            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} precision={precision} />}
+            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} groups={[groupedBy(data.project, row.run)]} precision={precision} />}
             {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} groups={groupedBy(data.project, row.run)} precision={precision} />}
             {row.failed !== undefined && (
               <p className="small muted">

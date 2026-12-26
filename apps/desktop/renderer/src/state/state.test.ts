@@ -66,7 +66,7 @@ function fakeEngine() {
           re: { r2: 1000, panel: { units: 25, rowsPerUnit: [7, 8, 9], belowMost: 12, singletons: 1, unitShare: 0.5, r2: { within: 0.1, between: 0.1, overall: 0.1 } } },
           '2sls': { firstStage: { ...stage, partialR2: 0.2, weak: false }, reducedForm: stage },
         }[spec.estimator.kind];
-        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], ...own, f: { ...f, robust: true }, seType: spec.se, mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
+        return { estimator: spec.estimator.kind, n, df: n - coefs.length, rowsLost: {}, coefs, binary: [], ...own, f: { ...f, robust: true }, seType: spec.se, ...(spec.se === 'cluster' && { clusters: 545 }), mde: { value: payload.smallSample ? 0.03 : 0.02, se: 0.0074, unit: 'level' } };
       }
       case 'panelShape': {
         const { time } = payload.panel as Panel;

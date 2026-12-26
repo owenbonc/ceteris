@@ -385,17 +385,21 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (fresh.length === 0) return null;
     return { fresh, endogenous: now.endogenous, row: { ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] } };
   };
-  /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
-  const judge = async (item: TrayItem): Promise<RefusedInstrument | null> => {
+  /** The model with the item among its instruments and the data it stands on; null when there is none to judge. */
+  const modelWith = (item: TrayItem) => {
     const to = rowWith(item);
     const made = to && specToEstimate(dataset, { outcome, ...nextWith(to.row) }, 0);
-    if (!made || !('spec' in made)) return null;
-    const { spec } = made;
+    return made && 'spec' in made ? { spec: made.spec, fresh: to.fresh, clean: dataset.clean, terms: dataset.terms } : null;
+  };
+  /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
+  const judge = async (item: TrayItem, model: ReturnType<typeof modelWith>): Promise<RefusedInstrument | null> => {
+    if (!model) return null;
+    const { spec, fresh } = model;
     const columns = datasetColumns(dataset, dataset.clean).map(({ name, inputs }) => ({ name, inputs: [...inputs] }));
     const recorded = findRunNow(project, dataset, thread.id, spec)?.lookedAt === undefined ? columns : null;
     try {
       const { key } = await currentFrame(dataset);
-      for (const instrument of to.fresh) await engine.request('judgeInstrument', { key, spec, instrument, recipes: columnRecipes(dataset.meta.columns, dataset.clean), recorded });
+      for (const instrument of fresh) await engine.request('judgeInstrument', { key, spec, instrument, recipes: columnRecipes(dataset.meta.columns, dataset.clean), recorded });
     } catch (error) {
       if (!(error instanceof EngineError)) return null;
       const { failure } = error;
@@ -419,8 +423,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     announce(`Added ${item.name} to the instruments for ${to.endogenous}.`);
   };
   // As last drawn, since the model can change while the engine judges.
-  const latest = useRef({ judge, land });
-  latest.current = { judge, land };
+  const latest = useRef({ modelWith, judge, land });
+  latest.current = { modelWith, judge, land };
   const addInstruments = (item: TrayItem) => {
     const to = rowWith(item);
     if (!to || judging.some((i) => i.key === item.key)) return;
@@ -428,8 +432,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
     announce(`Checking ${item.name}.`);
     judged.current = judged.current.then(async () => {
-      const why = await latest.current.judge(item);
-      if (!here.current) return;
+      let model, why;
+      do {
+        model = latest.current.modelWith(item);
+        why = await latest.current.judge(item, model);
+        if (!here.current) return;
+      } while (!sameValue(model, latest.current.modelWith(item)));
       setJudging((items) => items.filter((i) => i.key !== item.key));
       latest.current.land(item, to.endogenous, drop, why);
     });
@@ -879,6 +887,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           units={[unitOf(run.spec)]}
+          groups={[groupedBy(project, run)]}
           classical={classical}
           controls={
             <>
@@ -1196,7 +1205,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} groups={[groupedBy(project, run)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (

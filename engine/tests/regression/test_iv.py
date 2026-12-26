@@ -980,11 +980,61 @@ def test_the_outcomes_order_counts_from_ten_tosses_of_a_coin(c, refuses):
         assert allowed(frame, spec, "x", {}, [])["n"] == n
 
 
-def test_a_number_that_splits_a_value_of_the_outcome_is_not_judged_by_its_order():
-    """A score that rises with whole hours and tells the two people at each apart, in a file sorted by it."""
-    z, noise = np.random.default_rng(14).normal(size=(2, 12))
-    frame = pd.DataFrame({"y": np.arange(12) // 2 * 10.0, "score": np.arange(12.0), "z": z, "x": z + noise})
-    assert allowed(frame, iv_spec(["x", "score"], ["z"], endogenous="x", outcome="y"), "x", {}, [])["n"] == 12
+def test_a_column_the_outcome_is_a_function_of_is_refused_though_it_splits_the_outcomes_ties(mroz):
+    """Whether someone works at all or part time, beside hours; income cut off at a top or put in brackets, beside
+    income; and a term built from such a column. A few hours that break the rule are enough to stay."""
+    frame = mroz.assign(part=mroz.hours.between(1, 999) * 1.0, top=mroz.faminc.clip(upper=60_000))
+    frame = frame.assign(bracket=np.sqrt(mroz.faminc // 10_000), hours_age=mroz.hours * mroz.age)
+    recipe = {"id": "p", "name": "hours_age", "kind": "interaction", "inputs": ["hours", "age"], "params": {}}
+    sources = [("inlf", "hours"), ("part", "hours"), ("top", "faminc"), ("bracket", "faminc"), ("inlf", "hours_age")]
+    for outcome, name in sources:
+        for spec in (iv_spec(["educ"], ["motheduc", name]), iv_spec(["educ", name], ["motheduc"])):
+            error = refused(estimated, frame, spec | {"outcome": outcome}, columns={}, recipes=[recipe], recorded=[])
+            assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+            assert "the first stage would show the result that waits for the lock" in error.message
+        spec = iv_spec(["educ"], ["motheduc", name], outcome=outcome)
+        error = refused(judged, frame, spec, name, columns={}, recipes=[recipe], recorded=[])
+        assert (error.kind, error.fields) == ("bad-instrument", {"terms": [name]})
+    broken = frame.assign(hours=frame.hours.where(frame.index >= 3, 0.5))
+    broken.loc[broken.index[-3:], "hours"] = 0.5
+    spec = iv_spec(["educ", "hours"], ["motheduc"], outcome="inlf")
+    assert allowed(broken, spec, columns={}, recorded=[])["n"] == 753
+
+
+@pytest.mark.parametrize(
+    ("y", "refuses"),
+    [
+        ([0] * 7 + [1] * 7, True),
+        ([0] * 7 + [1] * 6, False),
+        ([1] * 7 + [0] * 7, True),
+        ([0] * 5 + [1] * 8 + [0] * 5, True),
+        ([1] * 4 + [0] * 8 + [1] * 5, True),
+        ([0] * 4 + [1] * 7 + [0] * 5, False),
+        ([1] * 5 + [0] * 5 + [1] * 5 + [0] * 5, False),
+        ([1, 1, 1, 1, 2, 2, 2, 3, 3, 3], True),
+        ([1, 1, 1, 2, 2, 2, 3, 3, 3], False),
+        ([1, 1, 1, 1, 3, 3, 3, 3, 2, 2, 2, 2], False),
+    ],
+)
+def test_an_outcome_that_is_a_function_of_a_column_counts_from_ten_tosses_of_a_coin(y, refuses):
+    """7 rows and 7 fall so by chance 2 times in 3,432, and 7 and 6 2 in 1,716. A stretch of 8 rows in 18 lies whole 18
+    times in 43,758, one of 8 in 17 17 in 24,310 and one of 7 in 16 16 in 11,440. Groups of 4, 3 and 3 are in order 2
+    times in 4,200, and three of 3 2 in 1,680. Two stretches, or three groups out of order, are what a city's or a
+    school's outcome has beside any other number of theirs."""
+    n = len(y)
+    z, noise = np.random.default_rng(14).normal(size=(2, n))
+    frame = pd.DataFrame({"y": np.array(y, float), "score": np.arange(n) ** 1.5 + 0.5, "z": z, "x": z + noise})
+    spec = iv_spec(["x", "score"], ["z"], endogenous="x", outcome="y")
+    if refuses:
+        assert refused(estimated, frame, spec, "x", {}, []).fields == {"terms": ["score"]}
+    else:
+        assert allowed(frame, spec, "x", {}, [])["n"] == n
+
+
+def test_a_citys_outcome_stays_beside_another_number_of_its_city(wooldridge_data):
+    """mlb1's share of whites in a city, which its income tells but in no order."""
+    spec = iv_spec(["years", "pcinc"], ["runsyr"], endogenous="years", outcome="percwhte")
+    assert allowed(wooldridge_data("mlb1"), spec, "years", {}, [])["n"] == 330
 
 
 def test_text_has_no_order_to_share_with_the_outcome():
@@ -994,6 +1044,8 @@ def test_text_has_no_order_to_share_with_the_outcome():
     frame = pd.DataFrame({"y": y, "x": z + noise, "z": z, "code": code, "term": z * noise})
     recorded = [{"name": "term", "inputs": ["code"]}]
     spec = iv_spec(["x", "term"], ["z"], endogenous="x", outcome="y")
+    assert allowed(frame, spec, "x", {}, recorded)["n"] == 40
+    frame["y"] = (y > 0) * 1.0
     assert allowed(frame, spec, "x", {}, recorded)["n"] == 40
 
 

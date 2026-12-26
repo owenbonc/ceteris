@@ -59,6 +59,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       runs={shown.map((s) => s.view)}
       focus={shown.map((s) => focusName(project, thread, s.run))}
       units={shown.map((s) => unitOf(s.run.spec))}
+      groups={shown.map((s) => groupedBy(project, s.run))}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />

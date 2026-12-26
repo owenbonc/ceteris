@@ -150,6 +150,46 @@ describe('Result', () => {
     });
   });
 
+  test('under 40 units the reading and the table warn, each in its own words; at 40, or with no p value to doubt, the reading doesn’t (P2-6)', async () => {
+    const WARNING = 'Only 25 units: clustered SEs tend to be too small with under 40.';
+    const READING = 'Few units: with only 25, the clustered SEs tend to be too small, so the p value and interval may look surer than they are';
+    const open = async () => {
+      const threadId = await ready(kit);
+      await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+      const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
+      await kit.store.actions.lock(threadId, run.id, []);
+      showResult(threadId);
+      await waitFor(() => { expect(document.querySelector('.result-headline')).not.toBeNull(); });
+    };
+    const warned = () => [...document.querySelectorAll('.result-warn, .res-few')].map((e) => e.textContent.trim());
+    state.clusters = 25;
+    await open();
+    expect(warned()).toEqual([READING, WARNING]);
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Full table' }));
+    expect(warned()).toEqual([READING, WARNING, WARNING]);
+    cleanup();
+    state.clusters = 40;
+    await open();
+    expect(warned()).toEqual([]);
+    cleanup();
+    state.clusters = 25;
+    state.identifyingUnits = 4;
+    const threadId = await ready(kit);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }));
+    await kit.store.actions.runTest(run.id, { kind: 'joint', terms: ['educ'] });
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent).toContain('Only 4 clusters identify this term'); });
+    await waitFor(() => { expect(warned()).toEqual([READING.replace('units', 'clusters'), WARNING.replace('units', 'clusters')]); });
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Full table' }));
+    expect(warned().at(-1)).toBe(WARNING.replace('units', 'clusters'));
+    cleanup();
+    state.noSe = () => ({ own: 'The data can’t give it.' });
+    state.helps = () => ({ kind: 'logs', form: 'log-level', effect: { estimate: 43.21, unavailable: 'The data can’t give it.' } });
+    await open();
+    expect(warned()).toEqual([WARNING]);
+  });
+
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
     const { threadId } = await locked();
     showResult(threadId);
@@ -200,6 +240,21 @@ describe('Result', () => {
     expect(document.querySelector('.result-warn')?.textContent).toContain('Borderline at female = 1: HC1 and HC3 disagree');
     expect(page()).toContain('The data reject that educ has no effect at female = 0');
     expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
+  });
+
+  test('the few-units flag stays when only one of the effects read has a p value to doubt (P2-6)', async () => {
+    state.clusters = 25;
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} }]);
+    state.helps = ({ term }) =>
+      term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [{ at: 0, estimate: 0.0912, se: 0.02, t: 4.56, p: 0.0001, ci: [0.05, 0.13], conclusion: { significant: true, borderline: false } }, { at: 1, estimate: 0.0401, unavailable: 'The data can’t give it.' }] }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'female', 'educ_female'], se: 'cluster', clusterBy: 'numdep' }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => { expect(document.querySelector('.result-warn')?.textContent).toContain('Few clusters: with only 25'); });
+    expect(page()).toContain('The data can’t give it.');
   });
 
   test('5.7: an extra gap read at the averages is one in the reading and in the readings table', async () => {

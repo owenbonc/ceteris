@@ -203,6 +203,75 @@ def test_in_any_decimal_units_every_coefficient_and_se_is_the_exact_one(answer, 
             assert float((Fraction(coef["estimate"]) - estimate) ** 2 / variance) ** 0.5 < TOLERANCE, (seed, se, term)
 
 
+def test_the_hausman_tests_average_a_unit_whose_rows_add_up_past_the_largest_double(answer):
+    rng = np.random.default_rng(35)
+    units = np.repeat(np.arange(12), 40)
+    x = 4 + rng.uniform(size=(12, 3))[units] + rng.uniform(size=(480, 3))
+    y = x[:, 0] + rng.normal(size=12)[units] + rng.normal(size=480)
+    frame = framed(Design("long", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0))[0].assign(region=units // 2)
+    kept = numbers(answer("re", frame, "unit")[1]["hausman"])
+    try:
+        found = numbers(answer("re", moved(frame, 0, [1020]), "unit")[1]["hausman"])
+    except np.linalg.LinAlgError:  # what an infinite average comes to
+        found = {}
+    assert found == pytest.approx(kept, rel=1e-9)
+
+
+# A column's level over its spread, up to where a double holds three digits of what is left.
+LEVELS = [1e6, 1e10, 1e13]
+
+
+def risen(frame: pd.DataFrame, level: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """The outcome, the regressors and the instruments at this level, every other one below zero, and the same numbers
+    less that level, exactly."""
+    names = [name for name in frame if name[0] in "xyz"]
+    levels = pd.Series(level * np.resize([1.0, -0.7], len(names)), names)
+    high = frame[names] + levels
+    return frame.assign(**high), frame.assign(**high - levels)
+
+
+def without_constants(result: dict) -> dict:
+    """An estimate less the intercepts, the only numbers a level belongs in."""
+    stages = {part: without_constants(result[part]) for part in ("firstStage", "reducedForm") if part in result}
+    return result | stages | {"coefs": [coef for coef in result["coefs"] if coef["term"] != "const"]}
+
+
+@pytest.mark.parametrize(("kind", "se"), [(kind, se) for kind, ses in SES.items() for se in ses])
+def test_a_models_numbers_and_its_tests_are_the_same_at_any_level(answer, kind, se):
+    # Past these, data read as single precision can't tell an instrument from the outcome (P2.3).
+    for seed, level in enumerate(LEVELS[:1] if kind == "2sls" else LEVELS):
+        # Near copies would lose at the level what sets them apart.
+        base = data(kind, seed).assign(x2=np.random.default_rng([33, seed]).normal(size=len(data(kind, seed))))
+        for power in (-980, 0, 970):
+            frame, near = risen(moved(base, power, [power]), np.ldexp(level, power))
+            (high, high_tests), (low, low_tests) = answer(kind, frame, se), answer(kind, near, se)
+            kept = numbers(without_constants(low)) | numbers(low_tests)
+            assert len(kept) > 25
+            found = numbers(without_constants(high)) | numbers(high_tests)
+            assert found == pytest.approx(kept, rel=1e-9, abs=1e-13), (level, power)
+
+
+@pytest.mark.parametrize("unit", [1e-300, 1, 1e286])
+@pytest.mark.parametrize("level", LEVELS)
+def test_random_effects_at_any_level_are_the_exact_ones(answer, level, unit):
+    base = panels(4)
+    x = base.x.copy()
+    x[:, 2] = np.random.default_rng(34).normal(size=len(x))
+    design = base._replace(y=(base.y + level) * unit, x=(x - level) * unit, clusters=None)
+    # The two variances are floats, so the same digits near 1 give them.
+    power = -int(np.log2(unit))
+    row, own = components(design._replace(y=np.ldexp(design.y, power), x=np.ldexp(design.x, power)))
+    exact = Exact(design._replace(keep=np.sqrt(row / (row + np.bincount(base.groups)[base.groups] * own))))
+    result, _ = answer("re", framed(design)[0].assign(region=base.clusters), "classical")
+    assert result["panel"]["unitShare"] == pytest.approx(own / (own + row), rel=1e-9)
+    found = {coef["term"]: coef for coef in result["coefs"]}
+    for term, estimate, variance in zip(
+        ("x0", "x1", "x2"), exact.estimates(), exact.variances("classical"), strict=True
+    ):
+        assert found[term]["estimate"] == pytest.approx(float(estimate), rel=1e-9), term
+        assert not off(1, Fraction(found[term]["se"]) ** 2 / variance), term
+
+
 @pytest.mark.parametrize("unit", [1e-300, 1e-20, 1, 1e300])
 def test_a_multiple_of_the_outcome_is_refused_as_an_instrument_in_any_units(unit):
     frame = data("2sls", 0)
