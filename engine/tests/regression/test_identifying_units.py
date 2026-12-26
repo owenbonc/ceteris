@@ -1,6 +1,8 @@
 """How many units a model has under clustered SEs, and how many identify a test's 0/1 terms (P2.2), on seeded designs
 whose counts are known by construction."""
 
+from itertools import product
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -133,6 +135,99 @@ def test_a_test_that_two_dummies_are_equal_does_not_count_the_group_they_leave_o
     assert ran(split, spec(kind, ["b", "c", "d"]), kind="restrictions", restrictions=rows)["identifyingUnits"] == 4
     both = [{"term": "b", "weight": 1}, {"term": "c", "weight": 1}]
     assert ran(frame, model, kind="linear", combination=both, value=0)["identifyingUnits"] == 4
+
+
+def dummies(**categories: np.ndarray) -> dict[str, np.ndarray]:
+    """A dummy for every group of each category, the bases' included."""
+    return {f"{name}{group}": (of == group) * 1.0 for name, of in categories.items() for group in np.unique(of)}
+
+
+def by_base(columns: dict[str, np.ndarray]) -> list[list[str]]:
+    """The columns' names without a base group of each category, for every choice of them."""
+    names = list(columns)
+    return [[x for x in names if x not in bases] for bases in product(*[[x for x in names if x[0] == c] for c in "ab"])]
+
+
+@pytest.mark.parametrize("kind", ["ols", "re", "2sls"])
+def test_two_categories_in_one_test_have_one_count_whichever_group_of_each_is_the_base(kind):
+    # a0 is firms 0 to 2. b1 never occurs in a1 nor b2 in a2, and each is commoner than the group it does occur in. A
+    # row of nine firms of that group has neither, so 12 firms are in neither a1 nor b1 on some row.
+    firm, row = np.repeat(np.arange(UNITS), ROWS), np.tile(np.arange(ROWS), UNITS)
+    a = np.where(firm < 3, 0, 1 + firm % 2)
+    most = (row > 0) | (firm > 20)
+    b1, b2 = ((a == 0) & (row < 4)) | ((a == 2) & most), ((a == 0) & (row > 1)) | ((a == 1) & most)
+    columns = dummies(a=a)
+    frame = design(**columns, b1=b1 * 1.0, b2=b2 * 1.0)
+    for base in columns:
+        assert joint(frame, kind, *[x for x in columns if x != base], "b1", "b2") == 3, base
+
+
+@pytest.mark.parametrize("kind", ["ols", "re", "2sls"])
+def test_a_group_of_one_dummy_beyond_another_counts_as_the_group_two_leave_out_does(kind):
+    # Of 60 firms, a0 is 20 and b1 is 37 of the others, so three are neither.
+    frame = design(**dummies(a=np.repeat(np.arange(UNITS), ROWS) >= 20), b1=firms(*range(20, 57)))
+    frame = frame.rename(columns={"aFalse": "a0", "aTrue": "a1"})
+    assert joint(frame, kind, "a0", "b1") == joint(frame, kind, "a1", "b1") == 3
+
+
+def test_under_fixed_effects_two_groups_together_count_where_fewer_units_move_between_them():
+    # Firms 0 to 29 move between groups 0 and 1, 30 to 56 between 2 and 3, and three from group 1 to group 2.
+    firm, late = np.repeat(np.arange(UNITS), ROWS), np.tile(np.arange(ROWS), UNITS) >= ROWS // 2
+    columns = dummies(a=np.select([firm < 30, firm < 57], [late, 2 + late], 1 + late))
+    for base in columns:
+        assert joint(design(**columns), "fe", *[x for x in columns if x != base]) == 3, base
+
+
+def fewest(tested: np.ndarray, clusters: np.ndarray, units: np.ndarray | None) -> int:
+    """The fewest clusters behind any 0/1 column that is a sum of the constant and tested, each of them tried."""
+    rows, at = np.unique(np.c_[np.ones(len(tested)), tested], axis=0, return_inverse=True)
+    basis = []
+    for i in range(len(rows)):
+        if np.linalg.matrix_rank(rows[[*basis, i]]) > len(basis):
+            basis.append(i)
+    sums = rows @ np.linalg.solve(rows[basis], np.array(list(product([0, 1], repeat=len(basis)))).T)
+    counts = []
+    for column in sums.T[(np.isclose(sums, 0) | np.isclose(sums, 1)).all(axis=0)]:
+        ones = pd.Series(column.round()[at.ravel()] == 1)
+        if ones.nunique() == 2:
+            counted = ones if units is None else ones.groupby(units).transform("nunique") > 1
+            counts.append(len(np.unique(clusters[counted])))
+    return min(counts)
+
+
+@pytest.mark.parametrize("within", [False, True])
+@pytest.mark.parametrize("products", [False, True])
+def test_no_choice_of_bases_changes_the_count_which_is_the_fewest_there_are(within, products):
+    rng, tried = np.random.default_rng(8), 0
+    while tried < 150:
+        firm = np.repeat(np.arange(rng.integers(12, 40)), rng.integers(2, 7))
+        # Most firms keep one group of each category, some of which few or no rows share.
+        a, b = (
+            np.where(
+                rng.random(len(firm)) < rng.choice([0.05, 0.3]),
+                rng.integers(0, groups, len(firm)),
+                rng.choice(groups, len(firm), p=rng.dirichlet(np.full(groups, 0.5)))[firm],
+            )
+            for groups in ((3, 2) if products else rng.integers(2, 5, 2))
+        )
+        b = np.where((a == 0) & (b == 0), 1, b)
+        columns, regions = dummies(a=a, b=b), firm // rng.integers(1, 3)
+        models = []
+        for held in by_base(columns):
+            crossed = [columns[x] * columns[z] for x in held for z in held if x[0] < z[0]] if products else []
+            models.append(np.array([*(columns[x] for x in held), *crossed]).T)
+        # A dummy that repeats others, as a product of two groups that never meet does, is in no model.
+        whole = [np.c_[np.ones(len(firm)), x] for x in models if x.size]
+        if len(whole) < 2 or any(np.linalg.matrix_rank(x) < x.shape[1] for x in whole):
+            continue
+        units = firm if within else None
+        least = fewest(models[0], regions, units)
+        # Fixed effects estimate no term that never changes within a firm.
+        if least == 0:
+            continue
+        tried += 1
+        counts = {estimate.identifying_units(pd.DataFrame(x), np.eye(x.shape[1]), regions, units) for x in models}
+        assert counts == {least}, (tried, counts)
 
 
 def test_dummies_that_overlap_have_no_group_they_leave_out():

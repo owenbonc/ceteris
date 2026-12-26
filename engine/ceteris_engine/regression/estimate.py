@@ -611,26 +611,57 @@ def identifying_units(
     x: pd.DataFrame, weights: np.ndarray, groups: np.ndarray, units: np.ndarray | None = None
 ) -> int | None:
     """How many of groups, each row's cluster, identify the 0/1 terms of x that the tested weights, a row a restriction,
-    weigh, or None when none is 0/1. units: each row's, under fixed effects, whose effects leave a term only
+    weigh, or None when none is 0/1: the fewest behind any set of rows those terms set apart between them, so the same
+    whichever group of a category is its base. units: each row's, under fixed effects, whose effects leave a term only
     what changes within them."""
     dummies = zero_one(x.loc[:, weights.any(axis=0)])
     if not dummies:
         return None
-    held, weighed = x[dummies], weights[:, x.columns.isin(dummies)]
-    tested = [x[name] for name in dummies]
-    # A category's dummies are never 1 together: each dummy's set takes in the others, the most common first.
-    apart, sets = (held.T @ held).to_numpy() == 0, np.eye(len(dummies), dtype=bool)
-    for own in sets:
-        for other in np.argsort(-held.sum().to_numpy(), kind="stable"):
-            own[other] |= apart[other, own].all()
-    for own in np.unique(sets, axis=0):
-        base = 1 - held.loc[:, own].sum(axis=1)
-        # Weighing one category's dummies against each other alone says nothing of the group they leave out.
-        if base.min() >= 0 and not np.allclose(weighed[:, own].sum(axis=1), 0):
-            tested.append(base)
-    if units is None:
-        return min(len(np.unique(groups[term == side])) for term in tested for side in (0, 1))
-    return min(len(np.unique(groups[term.groupby(units).transform("nunique") > 1])) for term in tested)
+    # The most common first, one row for each cluster, unit and combination.
+    held = x[dummies].to_numpy() == 1
+    order = np.argsort(-held.sum(axis=0), kind="stable")
+    own = pd.DataFrame(held[:, order]).assign(cluster=groups, unit=groups if units is None else units).drop_duplicates()
+    cluster, unit = (pd.factorize(own.pop(name))[0] for name in ("cluster", "unit"))
+    weighed = weights[:, x.columns.isin(dummies)][:, order]
+
+    def count(rows: np.ndarray) -> int:
+        if units is not None:
+            ones = np.bincount(unit, rows)
+            rows = ((ones > 0) & (ones < np.bincount(unit)))[unit]
+        return len(np.unique(cluster[rows]))
+
+    sets = list(own.to_numpy().T)
+    # What a set's rows weigh in each restriction, and its weights' size, beside which that is 0 or not.
+    sums, sizes, counts = list(weighed.T), list(np.abs(weighed).T), [count(rows) for rows in sets]
+
+    def add(rows: np.ndarray, total: np.ndarray, size: np.ndarray) -> None:
+        if rows.any() and not rows.all() and not any(np.array_equal(rows, known) for known in sets):
+            for kept, new in ((sets, rows), (sums, total), (sizes, size), (counts, count(rows))):
+                kept.append(new)
+
+    # Sets that share no row leave out a set of their own, as a category's dummies do their base. Each two such sets
+    # start a family of them, unless an earlier family has both, and take in every other that fits.
+    together = set()
+    for i, first in enumerate(sets):
+        for j, second in enumerate(sets[: i + 1]):
+            if i != j and (first & second).any():
+                continue
+            family = {i, j}
+            rest = ~(first | second)
+            # Under fixed effects fewer clusters may change between two sets and the rest than between the two.
+            if i != j and count(rest) < min(counts[i], counts[j]):
+                add(~rest, sums[i] + sums[j], sizes[i] + sizes[j])
+            if (i, j) in together:
+                continue
+            for k, other in enumerate(sets):
+                if not (other & ~rest).any():
+                    family.add(k)
+                    rest = rest & ~other
+            together |= {(a, b) for a in family for b in family}
+            members = list(family)
+            add(rest, -sum(sums[k] for k in members), sum(sizes[k] for k in members))
+    # A set the test puts no weight on isn't tested, as the base when it weighs a category's dummies against others.
+    return min(n for n, total, size in zip(counts, sums, sizes, strict=True) if (np.abs(total) > 1e-8 * size).any())
 
 
 def extra_gap(
