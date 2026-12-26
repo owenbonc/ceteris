@@ -168,7 +168,7 @@ Clean opens with a data health check, run on the device: missing values per colu
 
 In a window 1,024 px wide the pipeline still shows each block's name, what it does and the rows kept, inside its card with nothing overlapping: the bars that draw those counts show only where the card has room for them.
 
-At estimation, rows missing any variable in the model are left out. The results show how many rows each variable's missing values cost, the dummies of one set once, under the column or columns they were built from ("Rows lost to missing values: year 2"), since the same rows lack them all, and the MLR.2 card asks whether those rows are missing for a reason related to the outcome.
+At estimation, rows missing any variable in the model are left out. The results show how many rows each variable's missing values cost, the dummies of a set built in the app once, under the column or columns they were built from ("Rows lost to missing values: year 2"), since the same rows lack them all, and the MLR.2 card asks whether those rows are missing for a reason related to the outcome.
 
 ### 5.3 Summary
 
@@ -798,7 +798,7 @@ Slice 2a:
 - P2-9. The cards of P2.2 show for each estimator, in their groups, and a pooled OLS model on a panel keeps the MLR cards. FE.1, FE.4 and RE.4 never show looks fine.
 - P2-10. A locked panel model's standard rows are there when Robustness first opens, a row that can't exist is left out with its reason, and no row changes the locked result.
 - P2-11. A fixed effects reading names "for the same nr over time" in its headline, and the report names each model's estimator and the panel as declared.
-- P2-12. `analysis.py` reproduces every pooled, fixed effects and random effects run natively to a relative $10^{-8}$ with pandas, numpy and statsmodels alone. For a project with every kind of model this phase adds, a test finds every number the exported report prints for a run, the interpretation readings (5.5) aside, among that run's in `analysis.py`'s results, and every test printed under it in both scripts.
+- P2-12. `analysis.py` reproduces every pooled, fixed effects and random effects run natively to a relative $10^{-8}$ with pandas, numpy and statsmodels alone. For a project with every kind of model this phase adds, a test finds every number in the exported report's tables and headings for a run, the interpretation readings (5.5) aside, among that run's in `analysis.py`'s results, and every test printed under it in both scripts, or the do-file's comment saying why it has none.
 - P2-13. Owen ran slice 2a's hand-written do-file in Stata, and the fixed and random effects coefficients and SEs match the app's to a relative $10^{-6}$ (recorded in the PR).
 
 Slice 2b:
