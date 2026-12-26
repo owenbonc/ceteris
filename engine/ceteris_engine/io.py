@@ -721,13 +721,12 @@ def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.
     stepped = steps and step * _STEPS <= span and (rounded_counts or abs(step - 1) > 1e-9)
     if step and (stepped or (step == finest and distinct >= _CODES)):
         half = max(half, step / 2)
-    # Within what nine printed digits leave, and no two values made one. Numbers in steps as wide as single's own lost
-    # no more to it.
+    worked = 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean())
+    # Stored in single precision: within what nine printed digits leave, and no two values made one. Numbers in steps as
+    # wide as single's own lost no more to it.
     stored = step < finest and (np.abs(here - single) <= 2.0**-27 * np.abs(here)).all()
     if stored and np.unique(single).size == distinct:
-        worked = _SINGLE * size
-    else:
-        worked = np.minimum(_SINGLE * size, 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean()))
+        worked = np.maximum(worked, _SINGLE * size)
     return half + worked + _DOUBLE * size
 
 

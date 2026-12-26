@@ -961,10 +961,14 @@ def test_numbers_worked_out_or_stored_in_single_precision_are_built_from_the_foc
     for level in (0, 1e4, 5e6, 9e6, 1.5e7, 2e7):
         frame = pd.DataFrame({"x": x, "stored": (x + level).astype(np.float32).astype(float)})
         assert built(frame, ["x"]) == ["stored"], level
-    lifted = (rng(39).normal(size=ROWS) + 12).astype(np.float32)
-    assert built(pd.DataFrame({"x": lifted.astype(float), "less": lifted.astype(float) * 1.1 - 13.2}), ["x"]) == [
-        "less"
-    ]
+    x, z = rng(39).normal(size=(2, ROWS))
+    frame = pd.DataFrame({"x": x, "z": z, "worked": (x * z + 6).astype(np.float32).astype(float) - 6})
+    assert built(frame, ["x"]) == ["worked"]
+
+
+def test_a_near_copy_within_what_storage_in_single_precision_loses_is_not_built_from_a_focus_in_double():
+    x, noise = rng(49).normal(size=(2, 60))
+    assert built(pd.DataFrame({"x": x + 1000, "near": x + 3e-5 * noise}), ["x"]) == []
 
 
 def test_a_log_is_built_from_a_focus_in_steps_wider_than_its_least_value():
