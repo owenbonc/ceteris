@@ -189,6 +189,15 @@ describe('Ask on another dataset matches recipes by what they make, never by id 
     }).project;
   };
 
+  it.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('finds a column named %s, and builds a term on it', (name) => {
+    const columns = [...wage1.meta.columns, { name, kind: 'numeric' as const }];
+    const square: TermRecipe = { id: 'sq', name: 'sq', kind: 'power', inputs: [name], params: { power: 2 } };
+    const s = new Story().dataset({ ...wage1, meta: { ...wage1.meta, columns }, terms: [square] }).estimand('t1', 2).set('t1', 2, { outcome: { column: name }, focus: { term: 'sq' } });
+    s.dataset({ ...cps([]), meta: { ...cps([]).meta, columns } }, 3);
+    const { project } = askOnAnotherDataset(s.project, { from: 't1', threadId: 't2', dataset: hash('d'), rename: {}, now: at(5), newId: () => 'new' });
+    expect(project.threads[1]?.estimand).toMatchObject({ outcome: { column: name }, focus: { term: 'new' } });
+  });
+
   it('uses the target’s recipe that makes the same thing', () => {
     const same = ask([educsq, { ...educsqFemale, id: 'theirs', name: 'sqf' }]);
     expect(same.threads[1]?.estimand.focus).toEqual({ term: 'theirs' });
