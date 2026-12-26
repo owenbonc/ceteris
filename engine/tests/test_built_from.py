@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 import ceteris_engine.built_from as check
-from ceteris_engine.built_from import built_from
+from ceteris_engine.built_from import built_from, relations
 
 ROWS = 2000
 # A row the first pass on a few rows doesn't read, so only the check on every row sees it.
@@ -954,6 +954,47 @@ def test_a_rounded_form_of_the_focus_is_built_from_it_in_any_units(unit):
         {"x": x, "cents": (2 * x).round(2) * unit, "single": (3 * x).astype(np.float32).astype(float) * unit}
     )
     assert built(frame, ["x"]) == ["cents", "single"]
+
+
+def test_numbers_worked_out_or_stored_in_single_precision_are_built_from_the_focus_at_any_level():
+    x = rng(38).normal(0, 50, ROWS)
+    for level in (0, 1e4, 5e6, 9e6, 1.5e7, 2e7):
+        frame = pd.DataFrame({"x": x, "stored": (x + level).astype(np.float32).astype(float)})
+        assert built(frame, ["x"]) == ["stored"], level
+    lifted = (rng(39).normal(size=ROWS) + 12).astype(np.float32)
+    assert built(pd.DataFrame({"x": lifted.astype(float), "less": lifted.astype(float) * 1.1 - 13.2}), ["x"]) == [
+        "less"
+    ]
+
+
+def test_a_log_is_built_from_a_focus_in_steps_wider_than_its_least_value():
+    income = 100.0 * rng(40).integers(0, 300, ROWS) + 1
+    frame = pd.DataFrame(
+        {"income": income, "ln": np.log(income), "log10": np.log10(income), "cut": np.log(income).round(3)}
+    )
+    assert built(frame, ["income"]) == ["ln", "log10", "cut"]
+
+
+def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
+    d = rng(41).integers(0, 2, ROWS)
+    with np.errstate(divide="ignore"):
+        frame = pd.DataFrame({"x": rng(42).normal(size=ROWS), "ld": np.log(d), "z": rng(43).normal(size=ROWS)})
+    assert built(frame, ["x"]) == []
+
+
+def test_a_total_is_not_built_from_what_it_is_a_rate_of_unless_asked_in_any_units():
+    """R&D beside sales, with R&D as a percentage of sales in the file."""
+    sales, rate = np.exp(rng(44).normal(8, 1, ROWS)), rng(45).uniform(1, 9, ROWS)
+    frame = pd.DataFrame({"sales": sales, "rate": rate, "rd": sales * rate / 100})
+    assert built(frame, ["sales"]) == []
+    assert relations(frame)(["sales"], any_units=True)["built"] == ["rd"]
+
+
+def test_another_column_in_other_units_is_not_a_product_with_a_focus_that_is_constant_beside_it():
+    z = np.where(rng(46).random(ROWS) < 0.5, 0, rng(47).uniform(1, 9, ROWS))
+    focus = np.where(z > 0, 5, rng(48).normal(5, 2, ROWS))
+    frame = pd.DataFrame({"focus": focus, "z": z, "tripled": 3 * z})
+    assert relations(frame)(["focus"], any_units=True)["built"] == []
 
 
 @pytest.mark.parametrize("unit", [1e-3, 0.45359237, 1e300])

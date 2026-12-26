@@ -46,6 +46,8 @@ _SINGLE = 2.0**-22
 _DOUBLE = 2.0**-52
 # A column spans this many steps before the step between its values says what they were rounded to.
 _STEPS = 100
+# With fewer values than this, or a span of fewer last decimal places, a column is codes, which nothing rounded.
+_CODES = 10
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
 BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
@@ -695,60 +697,69 @@ def _screen(rows: int) -> np.ndarray:
     return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
 
 
-def _errors(values: np.ndarray, *, steps: bool = False) -> np.ndarray:
+def _errors(values: np.ndarray, *, steps: bool = False, rounded_counts: bool = False) -> np.ndarray:
     """How far each stored value can be from the one computed (5.1), read from the digits its column holds and not from
-    how far from zero they lie: half its last decimal place, storage in single precision, and what working in single
-    precision leaves of its spread. steps: also half the step its values are whole multiples of, in any units."""
+    how far from zero they lie. steps: read from the step between a column's values too, so that it is the same in any
+    units. rounded_counts: whole numbers in steps of 1 may be rounded too."""
     errors = np.empty(values.shape)
     for i, half in enumerate(_half_unit(_decimal_places(values), whole=0.0)):
-        errors[:, i] = _error(values[:, i], half, steps)
+        errors[:, i] = _error(values[:, i], half, steps, rounded_counts)
     return errors
 
 
-def _error(x: np.ndarray, half: float, steps: bool) -> np.ndarray:
+def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.ndarray:
     here = x[np.isfinite(x)]
     if not here.size:
         return np.zeros(x.size)
-    size, middle = np.abs(x), np.median(here)
-    apart, step = np.abs(x - middle), _step(here)
+    size, middle, span = np.abs(x), np.median(here), np.ptp(here)
     with np.errstate(over="ignore"):
         single = here.astype(np.float32)
-    finest, distinct = np.spacing(np.abs(single).max()), np.unique(here).size
-    # Whole numbers in steps of 1 are exact, and so is a count in other units, whose steps are few.
-    counted = distinct >= 10 if step == finest else steps and step * _STEPS <= np.ptp(here)
-    if counted and abs(step - 1) > 1e-9:
+    step, finest = _step(here), float(np.spacing(np.abs(single).max()))
+    if steps and span < 2 * half * _CODES:
+        half = 0.0
+    distinct = np.unique(here).size
+    stepped = steps and step * _STEPS <= span and (rounded_counts or abs(step - 1) > 1e-9)
+    if step and (stepped or (step == finest and distinct >= _CODES)):
         half = max(half, step / 2)
-    # Within what nine printed digits leave, and no two values made one. Numbers in steps as wide as single's own
-    # lost no more to it.
+    # Within what nine printed digits leave, and no two values made one. Numbers in steps as wide as single's own lost
+    # no more to it.
     stored = step < finest and (np.abs(here - single) <= 2.0**-27 * np.abs(here)).all()
     if stored and np.unique(single).size == distinct:
         worked = _SINGLE * size
     else:
-        worked = np.minimum(_SINGLE * size, 4 * _SINGLE * (apart + np.abs(here - middle).mean()))
+        worked = np.minimum(_SINGLE * size, 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean()))
     return half + worked + _DOUBLE * size
 
 
 def _step(here: np.ndarray) -> float:
-    """The largest number that every difference between the values is a whole multiple of, in any units; 0 when it is
-    too small for a double's rounding to show."""
-    apart = np.abs(here - here[0])
-    farthest, rounding = apart.max(), 4 * _DOUBLE * np.abs(here).max()
-
-    def left(step: float) -> np.ndarray:
-        return np.abs(apart - step * np.round(apart / step))
-
-    step, least = farthest, math.sqrt(8 * rounding) * math.sqrt(farthest)
-    while step > least:
-        # The farthest is a whole multiple too, which gives the step to more digits than a remainder does.
-        whole = farthest / round(farthest / step)
-        if (left(whole) <= rounding).all():
-            return float(whole)
-        rest = left(step)
-        # A step's own rounding counts as often as the step does.
-        step = rest.min(where=rest > rounding * (farthest / step), initial=np.inf)
-        if step == np.inf:
+    """The largest number that every difference between the values is a whole multiple of, in any units; 0 when there is
+    none that a double's rounding shows. Euclid's algorithm on the gaps between neighbours, whose remainders rounding
+    reaches least, then the differences that number divides surely, each farther than the last, for its digits."""
+    values = np.unique(here)
+    rounding = 4 * _DOUBLE * np.abs(values).max()
+    gaps = np.diff(values)
+    apart = np.concatenate([gaps, values - values[0]])
+    left = gaps[gaps > rounding]
+    errors = np.full(left.size, rounding)
+    if not left.size:
+        return 0.0
+    while True:
+        step, error = left[left.argmin()], errors[left.argmin()]
+        if step <= 8 * error:
+            return 0.0
+        times = np.round(left / step)
+        rest, errors = np.abs(left - times * step), errors + times * error
+        more = rest > errors
+        if not more.any():
             break
-    return 0.0
+        left, errors = np.append(rest[more], step), np.append(errors[more], error)
+    while True:
+        far = apart[apart * error < step**2 / 4].max()
+        times = np.round(far / step)
+        if not times or rounding / times >= error:
+            break
+        step, error = far / times, rounding / times
+    return float(step) if (np.abs(apart - step * np.round(apart / step)) <= rounding).all() else 0.0
 
 
 def _matches(

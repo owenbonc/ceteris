@@ -1070,6 +1070,15 @@ def test_unrelated_columns_far_from_zero_carry_no_recipe(level):
     assert recipes(pd.DataFrame(draws + level * np.array([1, -0.7, 1.3, 0.2]), columns=list("abcd"))) == {}
 
 
+def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
+    """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
+    x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)
+    single = {"x": x, "z": z, "xz": x * z, "xsq": x**2}
+    stored = pd.DataFrame({name: values.astype(np.float32) for name, values in single.items()})
+    for frame in (stored.astype(float), stored.map(lambda value: float(f"{value:.9g}"))):
+        assert {name: kind for name, (kind, *_) in recipes(frame).items()} == {"xz": "interaction", "xsq": "power"}
+
+
 def test_a_constant_column_or_one_equal_to_another_carries_no_recipe(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "female_sq": wage1.female**2, "copy": wage1.educ, "educ": wage1.educ, "ones": 1.0}

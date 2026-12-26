@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from .contracts import BuiltFromFocusResult
-from .io import _DOUBLE, _errors, _matches, _power, _screen
+from .io import _DOUBLE, _errors, _matches, _power, _rescale, _screen
 from .regression.wald import scaled
 
 type _Rows = np.ndarray | slice
@@ -32,10 +32,11 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
     return relations(frame)(focus, released)
 
 
-def relations(frame: pd.DataFrame) -> Callable[..., BuiltFromFocusResult]:
-    """built_from on one frame, whose columns are read once however many times it is asked. any_units, of an answer:
-    whether a product counts whatever units its columns are in."""
-    read = _Columns(frame)
+def relations(frame: pd.DataFrame, *, rounded_counts: bool = False) -> Callable[..., BuiltFromFocusResult]:
+    """built_from on one frame, whose columns are read once however many times it is asked. rounded_counts: whether
+    whole numbers may be rounded ones, as they are in other units. any_units, of an answer: whether a product counts
+    whatever units its columns are in."""
+    read = _Columns(frame, rounded_counts)
     return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
@@ -62,11 +63,10 @@ def _same(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _log(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    # log moves most, by -log(1 - e/x), when x was rounded up by e.
+    # log moves most, by -log(1 - e/x), when x was rounded up by e, and without limit when x may have been 0.
     with np.errstate(divide="ignore", invalid="ignore"):
-        inside = x > error
-        logs = np.log(np.where(inside, x, np.nan))
-        return logs, np.where(inside, -np.log1p(-error / x) + _DOUBLE * np.abs(logs), np.nan)
+        logs = np.log(np.where(x > 0, x, np.nan))
+        return logs, np.where(x > error, -np.log1p(-error / x) + _DOUBLE * np.abs(logs), np.inf)
 
 
 def _square(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -124,24 +124,6 @@ def _scaled(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     return bool((b[a == 0] >= 0).all() and low <= high and 0 < high < np.inf)
 
 
-def _times(y: np.ndarray, y_error: np.ndarray, f: np.ndarray, f_error: np.ndarray, *, every: bool = True) -> np.ndarray:
-    """Per column of f, whether y is one number other than 0 times it, within both roundings, on every row where both
-    are present. That number is read where f is largest. every: whether these are all the rows; on some of them, what
-    can't be told passes."""
-    both = np.isfinite(y)[:, None] & np.isfinite(f)
-    row = np.where(both, np.abs(f), -1).argmax(axis=0)
-    at = row, np.arange(f.shape[1])
-    with np.errstate(divide="ignore", invalid="ignore"):
-        c = y[row] / f[at]
-        c_error = (y_error[row] + np.abs(c) * f_error[at]) / (np.abs(f[at]) - f_error[at])
-        allowed = y_error[:, None] + np.abs(c) * f_error + c_error * (np.abs(f) + f_error)
-        fits = ((np.abs(y[:, None] - c * f) <= allowed) | ~both).all(axis=0)
-    seen, small = both.any(axis=0), np.abs(f[at]) <= f_error[at]
-    if every:
-        return fits & seen & ~small & (np.abs(c) > c_error)
-    return fits | ~seen | (small & (f_error[at] > 0))
-
-
 def _bits(flags: np.ndarray) -> np.ndarray:
     """Each row's flags packed into 64-bit words, so a set of columns is a mask."""
     packed = np.packbits(flags, axis=1, bitorder="little")
@@ -159,17 +141,17 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame) -> None:
+    def __init__(self, frame: pd.DataFrame, rounded_counts: bool) -> None:
         self.frame = frame
-        counts = self.counts = frame.nunique()
-        self.varying = [name for name in frame.columns if counts[name] > 1]
+        self.counts = frame.nunique()
+        self.varying = [name for name in frame.columns if self.counts[name] > 1]
         numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
         self.index = {name: i for i, name in enumerate(numbers)}
         values = frame[numbers].to_numpy(dtype=float, na_value=np.nan)
         # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
         # double's range.
         self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
-        self.errors = _errors(self.values, steps=True)
+        self.errors = _errors(self.values, steps=True, rounded_counts=rounded_counts)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
@@ -269,10 +251,12 @@ class _Columns:
         return any(on(self.probe, form) and on(_ALL, form) for form in _FORMS)
 
     def _product(self, c: str, h: str) -> bool:
-        """c is h times another column, in any units, and isn't only a multiple of that column (as when h is 1 wherever
-        it isn't 0)."""
+        """c is h times another column, in any units if that one takes two values or any_units, and isn't that column
+        alone (as when h is 1 wherever it isn't 0)."""
         others = np.array([self.index[z] for z in self.varying if z in self.index and z != c], dtype=int)
         support, two_valued = self._support(c), np.array([name in self.flags for name in self.index])
+        if not support.size:
+            return False
         for rows in (support[::_QUICK], support, _ALL):
             (y, y_error), (x, x_error) = self._column(c, rows), self._column(h, rows)
             z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
@@ -280,17 +264,24 @@ class _Columns:
             spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(xz)
             fits = _matches(y[:, None], y_error[:, None], xz, spread, evidence=False)
             other = np.flatnonzero(~fits & (two_valued[others] | self.any_units))
-            fits[other] = _times(y, y_error, xz[:, other], spread[:, other], every=rows is _ALL)
+            if other.size:
+                fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other])
             if rows is _ALL:
                 defined = np.isfinite(xz)
                 fits &= (np.isfinite(y)[:, None] & defined).sum(axis=0) >= _ROWS
                 fits &= ~(np.isfinite(y)[:, None] & self.seen[:, None] & ~defined).any(axis=0)
                 fits &= ~_matches(y[:, None], y_error[:, None], z, z_error)
-                fits[other] &= ~_times(y, y_error, z[:, other], z_error[:, other])
+                if other.size:
+                    fits[other] &= ~self._multiples(c, rows, z[:, other], z_error[:, other])
             others = others[fits]
             if not others.size:
                 return False
         return True
+
+    def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
+        """Per column of f, whether it is c in other units on these rows."""
+        scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
+        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""

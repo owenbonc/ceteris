@@ -286,6 +286,7 @@ MADE: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
     "its own numbers": (lambda f: f.own, ALLOWED),
     "whole numbers": (lambda f: (4 * f.own).round(), ALLOWED),
     "a dummy": (lambda f: (f.own > 0) * 1.0, ALLOWED),
+    "three codes": (lambda f: f.own.round().clip(-1, 1), ALLOWED),
     "a noisy copy of the outcome": (lambda f: f.y + f.noise / 8, ALLOWED),
     "a noisy copy of the endogenous": (lambda f: f.x + f.noise / 8, ALLOWED),
     "a line of the outcome": (lambda f: 3 - 2 * f.y, OUTCOME),
@@ -294,8 +295,9 @@ MADE: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
     "a rising function of the outcome": (lambda f: np.round(512 * np.arctan(f.y)) / 512, OUTCOME),
     "a line of the endogenous": (lambda f: 3 - 2 * f.x, ENDOGENOUS),
 }
-# Forms of the numbers themselves, which are others of the numbers plus a level.
+# Forms of the numbers themselves, which are others of the numbers plus a level, and tenths, which binary can't hold.
 OF_THE_LEVEL: dict[str, tuple[Callable[[pd.DataFrame], pd.Series], str | None]] = {
+    "three codes in tenths": (lambda f: f.own.round().clip(-1, 1) / 10, ALLOWED),
     "the outcome's square": (lambda f: f.y**2, OUTCOME),
     "the endogenous one's square": (lambda f: f.x**2, ENDOGENOUS),
     "the outcome times a control": (lambda f: f.y * f.w, OUTCOME),
@@ -341,3 +343,17 @@ def test_an_instruments_verdict_is_the_same_in_any_units_and_at_any_level(kind):
                 moves[f"all + {level}"] = frame + level
         changed += [(seed, move, found) for move, there in moves.items() if (found := verdict(there)) != kept]
     assert not changed
+
+
+@pytest.mark.parametrize("level", [0, 5e6, 9e6, 1.5e7, 2e7, 1e10])
+def test_a_rounded_copy_is_refused_in_any_units_and_at_any_level(level):
+    """An outcome in whole dollars, an endogenous regressor in cents, and each one's source rounded in other units."""
+    for seed in range(5):
+        rng = np.random.default_rng([37, seed])
+        dollars, cents, w = rng.uniform(0, 3000, 200), rng.uniform(0, 400, 200), rng.normal(size=200)
+        frame = pd.DataFrame({"y": dollars.round() + level, "x": cents.round(2) + level, "w": w})
+        for made, reason in (((0.79 * dollars).round(), OUTCOME), ((0.79 * cents).round(2), ENDOGENOUS)):
+            # Ten billion leaves a double too few digits to show steps of a cent once they are in other units.
+            for unit in [1] if level == 1e10 else [1, *UNITS]:
+                found = [verdict(frame.assign(z=(made + level) * unit)), verdict((frame * unit).assign(z=made + level))]
+                assert all(reason in (each or "") for each in found), (seed, unit, found)

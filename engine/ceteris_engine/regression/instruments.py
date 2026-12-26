@@ -136,7 +136,7 @@ def refuse_bad_instruments(
     rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
     # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
     one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
-    shown_by = relations(frame.drop(columns=list(one_row)))
+    shown_by = relations(frame.drop(columns=list(one_row)), rounded_counts=True)
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
@@ -193,13 +193,14 @@ def refuse_bad_instruments(
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
             return f"It is the outcome, {_HIDDEN}"
-        if name in holding or shows_outcome(name):
-            why = related(name, outcome)
-            return f"{why}, {_HIDDEN}{unless(name, name) if why.startswith(_READS) else ''}"
+        shows = name in holding or shows_outcome(name)
+        why = related(name, outcome)
+        if shows and not why.startswith(_READS):
+            return f"{why}, {_HIDDEN}"
         for source in frame.columns.intersection(list(_ancestors(name, inputs))):
             if shows_outcome(source):
                 return f"{made(name, source)}, which reads as a form of {outcome}, {_HIDDEN}{unless(source, name)}"
-        return None
+        return f"{why}, {_HIDDEN}{unless(name, name)}" if shows else None
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
     for name in instruments if only is None else [only]:
