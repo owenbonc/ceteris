@@ -825,8 +825,7 @@ def _decimal_places(values: np.ndarray) -> np.ndarray:
             scaled = values * 10.0**p
             off, rounding = np.abs(scaled - np.round(scaled)), _DOUBLE * np.abs(scaled)
             some = (np.abs(np.round(scaled)) > 0).any(axis=0)
-            # Past the digits a double holds, every number looks whole.
-            stored = some & (((off <= 1e-9 + rounding) & (rounding < 0.25)) | ~np.isfinite(off)).all(axis=0)
+            stored = some & ((off <= 1e-9 + rounding) | ~np.isfinite(off)).all(axis=0)
             places = np.where(stored, p, places)
     return places
 
