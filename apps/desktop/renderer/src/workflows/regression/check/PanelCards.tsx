@@ -8,7 +8,7 @@ import { InfoLink } from '../../../ui/help';
 import { Name, type Words } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { names } from '../model/Refusal';
-import { NO_TEXTBOOK, decidingP, formats, pText, type Precision } from '../shared';
+import { FewClusters, NO_TEXTBOOK, decidingP, formats, pText, type Precision, type RowGroups } from '../shared';
 import { hausmanVerdict, withoutNumbers, type PanelKind, type PanelReasoningId } from './cards';
 import { Question, unsure, Verdict, type Saved } from './Reasoning';
 import { answered, NoView, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
@@ -180,7 +180,7 @@ const ASSUMED: Record<'fe5' | 're5' | 'fe6', { what: string; lets: Words }> = {
 };
 
 /** FE.5, RE.5 and FE.6, which no test here checks: clustered SEs allow for a failure, classical ones assume there is none. */
-export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSUMED; evidence: Evidence; unit: string }) {
+export function HandledBySes({ card, evidence, unit, groups }: { card: keyof typeof ASSUMED; evidence: Evidence; unit: string; groups: RowGroups }) {
   const { view } = evidence;
   if (!view) return <NoView evidence={evidence} />;
   const { what, lets } = ASSUMED[card];
@@ -190,6 +190,7 @@ export function HandledBySes({ card, evidence, unit }: { card: keyof typeof ASSU
         Handled by the SEs clustered by <Name>{view.clusterBy ?? unit}</Name>.
       </b>{' '}
       They let <Sentence words={lets} />, so the t and F tests don’t rest on this. Nothing here has tested it. <InfoLink entry="se" />
+      <FewClusters run={view} groups={groups} />
     </p>
   ) : (
     <p className="read">

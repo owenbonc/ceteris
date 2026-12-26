@@ -8,7 +8,7 @@ import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
-import { Weak, formats, listed, oncePerSe, seName, type Precision } from '../shared';
+import { FewClusters, Weak, formats, listed, oncePerSe, seName, type Precision, type RowGroups } from '../shared';
 import { INSTRUMENT_QUESTIONS, answerFor, answersFor, instrumentAnswers, type InstrumentAnswer, type IvModel } from './answers';
 import { reasonedLine, withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
@@ -123,19 +123,21 @@ function Ask({ id, label, saved, about }: { id: string; label: string; saved: In
   return (
     <div className="field">
       <span className="field-label">{label}</span>
-      <ChoiceGroup label={label} value={saved.answer[about] ?? null} options={[...ANSWERS]} onChange={(next) => { saved.save({ [about]: next }); }} />
-      <input
-        className="field-input"
-        placeholder="Why?"
-        aria-label={`Why? ${label}`}
-        value={why}
-        onChange={(event) => {
-          setWhy(event.target.value);
-        }}
-        onBlur={() => {
-          if (why.trim() !== kept) saved.save({ [`${about}Why`]: why.trim() });
-        }}
-      />
+      <div className="iv-answer">
+        <ChoiceGroup label={label} value={saved.answer[about] ?? null} options={[...ANSWERS]} onChange={(next) => { saved.save({ [about]: next }); }} />
+        <input
+          className="field-input"
+          placeholder="Why?"
+          aria-label={`Why? ${label}`}
+          value={why}
+          onChange={(event) => {
+            setWhy(event.target.value);
+          }}
+          onBlur={() => {
+            if (why.trim() !== kept) saved.save({ [`${about}Why`]: why.trim() });
+          }}
+        />
+      </div>
     </div>
   );
 }
@@ -193,15 +195,18 @@ export function Exclusion({ evidence, model, each, se, precision }: { evidence: 
     <>
       <Overidentification evidence={evidence} model={model} se={se} precision={precision} />
       <InstrumentDiagram instruments={instruments.map((i) => i.name)} endogenous={endogenous.name} outcome={evidence.outcome} />
-      <div className="iv-asks">
-        {each.map((saved) => (
-          <section key={saved.name} className="iv-ask" aria-label={saved.name}>
-            <h3 className="check-lab">{saved.name}</h3>
-            <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
-            <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
-          </section>
-        ))}
-      </div>
+      {/* The expanded view opens over the panel, whose Why? would keep the words it had before one was written there. */}
+      {precision === 'display' && (
+        <div className="iv-asks">
+          {each.map((saved) => (
+            <section key={saved.name} className="iv-ask" aria-label={saved.name}>
+              <h3 className="check-lab">{saved.name}</h3>
+              <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
+              <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
+            </section>
+          ))}
+        </div>
+      )}
       {wrong.length > 0 ? (
         <p className="read">
           <b>
@@ -225,7 +230,7 @@ export const exclusionFinding = (rejects: boolean, reasoned: boolean[]) =>
   rejects ? 'Rejects: the instruments don’t agree' : reasonedLine(reasoned);
 
 /** 2SLS.5, which no test here checks. */
-export function ErrorSpread({ evidence }: { evidence: Evidence }) {
+export function ErrorSpread({ evidence, groups }: { evidence: Evidence; groups: RowGroups }) {
   const { view } = evidence;
   if (!view) return <NoView evidence={evidence} />;
   return (
@@ -240,6 +245,7 @@ export function ErrorSpread({ evidence }: { evidence: Evidence }) {
         </>
       )}{' '}
       <InfoLink entry="se" />
+      <FewClusters run={view} groups={groups} />
     </p>
   );
 }

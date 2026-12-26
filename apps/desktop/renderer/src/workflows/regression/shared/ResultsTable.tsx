@@ -8,7 +8,7 @@ import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Sentence, isolated } from '../../../ui/name';
+import { Cut, Name, Sentence, isolated } from '../../../ui/name';
 import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { estimatorLabel } from './EstimatorChip';
@@ -72,6 +72,44 @@ const FEW_CLUSTERS = 40;
 /** How many units or clusters the run's rows fall in, when that is too few for its clustered SEs; null otherwise. */
 export const fewClusters = ({ clusters }: RunView) => (clusters !== undefined && clusters < FEW_CLUSTERS ? clusters : null);
 
+/** The warning beside a run whose clustered SEs rest on few units or clusters; nothing for another. */
+export function FewClusters({ run, groups }: { run: RunView; groups: RowGroups }) {
+  const few = fewClusters(run);
+  return (
+    few !== null && (
+      <span className="res-few">
+        <Icon name="alert" small />
+        <span>
+          Only {few} {groups}: clustered SEs tend to be too small with under {FEW_CLUSTERS}.
+        </span>
+      </span>
+    )
+  );
+}
+
+/** The warning under a run's SE type in a table of several, which FewClustersNote explains once under the table. */
+export function FewClustersCell({ run, groups }: { run: RunView; groups: RowGroups }) {
+  const few = fewClusters(run);
+  return (
+    few !== null && (
+      <span className="res-few">
+        <Icon name="alert" small /> only {few} {groups}
+      </span>
+    )
+  );
+}
+
+export function FewClustersNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
+  const few = [...new Set(rows.filter(({ run }) => run && fewClusters(run) !== null).map(({ groups }) => groups))];
+  return (
+    few.length > 0 && (
+      <p className="small">
+        Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
+      </p>
+    )
+  );
+}
+
 /** Why the run has its SE type and columns, in a few words (rule 10). */
 export function seReason(run: RunView): string {
   const why = run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType === 'HC1' ? 'default' : 'your choice';
@@ -103,7 +141,6 @@ export function ResultsTable(props: ResultsTableProps) {
 const constLast = <T,>(items: T[], term: (item: T) => string) => [...items.filter((x) => term(x) !== 'const'), ...items.filter((x) => term(x) === 'const')];
 
 function Sample({ run, groups, controls }: { run: RunView; groups: RowGroups; controls?: ReactNode }) {
-  const few = fewClusters(run);
   return (
     <p className="res-sample small">
       <span className="tn">
@@ -114,14 +151,7 @@ function Sample({ run, groups, controls }: { run: RunView; groups: RowGroups; co
         <span className="muted">{seReason(run)}</span>
         <InfoLink entry="se" />
       </span>
-      {few !== null && (
-        <span className="res-few">
-          <Icon name="alert" small />
-          <span>
-            Only {few} {groups}: clustered SEs tend to be too small with under {FEW_CLUSTERS}.
-          </span>
-        </span>
-      )}
+      <FewClusters run={run} groups={groups} />
     </p>
   );
 }
@@ -351,8 +381,8 @@ export function CoefTable({ run, focus, unit = null, only, brief = false, classi
           {only ? only.map(({ effect, label }) => row({ state: 'shown', term: focus ?? '', ...effect }, label)) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map((c) => row(c))}
           {!only && run.panel?.absorbed !== undefined && (
             <tr>
-              <th scope="row" className="muted">
-                unit effects (<Cut name={unit ?? ''} among={names} />)
+              <th scope="row" className="muted res-absorbed">
+                unit effects (<Name>{unit ?? ''}</Name>)
               </th>
               <Td num className="muted" colSpan={heads.reduce((columns, { span = 1 }) => columns + span, 0)}>
                 {formatCount(run.panel.absorbed)} absorbed, no constant
@@ -404,7 +434,6 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
 }
 
 function Compared({ runs, focus, groups, titles, precision }: ResultsTableProps) {
-  const few = [...new Set(groups.filter((_, i) => runs[i] && fewClusters(runs[i]) !== null))];
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focuses = [...new Set(focus.filter((name) => name !== null))];
   const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
@@ -465,28 +494,17 @@ function Compared({ runs, focus, groups, titles, precision }: ResultsTableProps)
             {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
-            {summaryRow('SE type', (run, i) => {
-              const count = fewClusters(run);
-              return (
-                <>
-                  {run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType}
-                  {count !== null && (
-                    <span className="res-few">
-                      <Icon name="alert" small /> only {count} {groups[i]}
-                    </span>
-                  )}
-                </>
-              );
-            })}
+            {summaryRow('SE type', (run, i) => (
+              <>
+                {run.seType === 'cluster' ? <span className="res-cluster">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
+                <FewClustersCell run={run} groups={groups[i] ?? 'clusters'} />
+              </>
+            ))}
           </tfoot>
         </Table>
       </div>
       <div className="res-foot small">
-        {few.length > 0 && (
-          <p>
-            Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
-          </p>
-        )}
+        <FewClustersNote rows={runs.map((run, i) => ({ run, groups: groups[i] ?? 'clusters' }))} />
         <p className="res-stats">
           <span>Estimate (SE), the SE under each run&rsquo;s own type. Each run&rsquo;s own table has its t, p and interval.</span>
           <InfoLink entry="se" />

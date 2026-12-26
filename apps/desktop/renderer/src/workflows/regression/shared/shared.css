@@ -1,12 +1,12 @@
 /* The shared regression pieces: the results table, the test builder and list, the helpers. */
 
 /* The table fills its card: the rows scroll under the pinned headings and the variable of interest's row, and the
-   footer stays put, so the card keeps one size whatever the number of terms (5.5). */
+   footer stays put, so the card keeps one size whatever the number of terms; it grows only where four rows and the
+   footer don't fit (5.5). */
 .res {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-  flex: 1;
+  flex: 1 0 auto;
 }
 .res-sample {
   display: flex;
@@ -16,18 +16,34 @@
   padding: 9px 18px;
   border-bottom: 1px solid var(--line);
   flex: none;
+  overflow-wrap: anywhere;
+}
+.res-sample > .chip {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
 }
 .res-why {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  white-space: nowrap;
+  min-width: 0;
 }
 .res-scroll {
-  flex: 1;
-  min-height: 0;
   overflow: auto;
   padding: 0 18px;
+}
+/* On a step the card holds the table to its room. From 0px, since the 0% of "flex: 1" would count the whole table in
+   the card's own height. */
+:is(.res-card, .result-table) .res-scroll {
+  flex: 1 1 0px;
+  min-height: calc-size(max-content, min(size, 11.5rem));
+}
+/* At 200% zoom the step is too short to hold a table that scrolls inside it, so the table shows whole. */
+@container work (max-width: 560px) {
+  :is(.res-card, .result-table) .res-scroll {
+    flex: none;
+  }
 }
 .res-table thead {
   position: sticky;
@@ -46,6 +62,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* The unit's name is nowhere else in the table, so it wraps rather than being cut. */
+.res-table .res-absorbed[scope='row'] {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* The numbers take their own width and the Term column the rest, so a long name has the room the numbers don't use;
    max-width: 0 keeps a name from widening the table, and it ends in an ellipsis with its full text in its tooltip. */
@@ -76,8 +97,13 @@
   .res-table :is(td, th):first-child {
     min-width: 120px;
   }
+  /* Room for half its words, so it takes two lines and not three. */
   .res-table .res-waits {
     white-space: normal;
+    min-width: 4.5em;
+  }
+  .res-table .res-waits:has(.info) {
+    min-width: calc(4.5em + 24px);
   }
 }
 /* The card in a window 1,024 px wide: the HC3 and classical columns both fit (5.5). */
@@ -140,6 +166,12 @@
   display: flex;
   justify-content: flex-end;
 }
+/* A long cluster column wraps, so the numbers beside it stay in the card. */
+.res-compare .res-cluster {
+  min-width: calc-size(max-content, min(size, 14em));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 /* Past three runs the table scrolls sideways under its pinned Term column. */
 .res-compare :is(td, th):first-child {
   position: sticky;
@@ -147,18 +179,16 @@
   z-index: 1;
   background: var(--surface);
 }
-.res-compare tfoot > tr:first-child > * {
+.res-table.res-compare tfoot > tr:first-child > * {
   border-top: 1px solid var(--line);
 }
-.res-compare tfoot > tr > * {
+.res-table.res-compare tfoot > tr > * {
   border-bottom: 0;
 }
 .res-foot {
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  max-height: 40%;
-  overflow: auto;
   padding: 10px 18px;
   border-top: 1px solid var(--line);
   flex: none;
@@ -187,7 +217,7 @@
 }
 .res-pairs {
   display: grid;
-  grid-template-columns: repeat(2, max-content max-content);
+  grid-template-columns: repeat(2, minmax(0, max-content) max-content);
   gap: 2px var(--space-3);
   margin: 0;
 }
@@ -195,6 +225,7 @@
   display: contents;
 }
 .res-pairs dt {
+  overflow-wrap: anywhere;
   color: var(--ink-2);
 }
 .res-pairs dd {
@@ -203,7 +234,7 @@
 }
 /* A panel estimator's fit in named groups, one pair to a row (P2.2). */
 .res-group .res-pairs {
-  grid-template-columns: repeat(1, max-content max-content);
+  grid-template-columns: minmax(0, max-content) max-content;
 }
 .res-ftable {
   width: auto;
@@ -426,7 +457,7 @@
 }
 
 /* The readings: a small table with the results table's columns, the words first. More than two fold behind
-   "Readings · N"; open, the table scrolls inside the footer's 40 percent, so the results table keeps its rows. */
+   "Readings · N". */
 .readings th[scope='row'] {
   font-size: inherit;
   font-weight: 400;
@@ -439,11 +470,6 @@
 .readings-fold {
   display: flex;
   flex-direction: column;
-  min-height: 0;
-}
-.readings-fold > .panel-body {
-  min-height: 0;
-  overflow: auto;
 }
 .readings-toggle {
   align-self: flex-start;
@@ -506,8 +532,8 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-/* Fixes go under the words, so a long list never squeezes the explanation. */
-.card-note-warn .card-note-actions {
+/* Fixes go under the words, so a long list never squeezes the explanation. An information button alone stays beside them. */
+.card-note-warn .card-note-actions:has(.btn) {
   flex-basis: 100%;
   padding-left: calc(var(--space-2) + 15px);
 }

@@ -214,6 +214,32 @@ def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_fi
     assert frame.to_dict("list") == {"wage": [3.5], "note;x": ["a;b;c"]}
 
 
+def test_rows_of_separators_above_the_names_never_change_how_a_file_reads_once_its_first_data_row_is_kept():
+    data = b",,,\na;b\n1;2\n"
+    table = io.read_file(data, "csv")
+    assert table.frame.to_dict("list") == {"a": [1], "b": [2]}
+    assert table.reading["firstRow"] == 3
+    again = io.read_file(data, "csv", first_row=3)
+    assert again.frame.equals(table.frame)
+    assert again.reading == table.reading
+
+
+# Rows can have a comma to spare at their end.
+@pytest.mark.parametrize("end", [b"", b","])
+def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_names_and_values_hold(end):
+    rows = (b",,", b"name,pay (EUR; gross),educ", b"Ann; Bob,12.5,16" + end, b"Cy; Di,9.5,12" + end)
+    data = b"\n".join(rows)
+    for first_row in (None, 3):
+        frame = io.read_file(data, "csv", first_row=first_row).frame
+        assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
+        assert frame["educ"].tolist() == [16, 12]
+
+
+def test_a_first_data_row_the_user_sets_decides_the_separator_whatever_a_title_holds():
+    frame = io.read_file(b"Survey, 2020\nBonn, Koeln\nwage;educ\n3.5;12\n4;13\n", "csv", first_row=4).frame
+    assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
+
+
 def test_a_cell_too_long_for_the_separator_check_still_loads():
     frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
     assert frame["note"].str.len().tolist() == [200_000]
@@ -1054,6 +1080,43 @@ def test_two_columns_each_built_from_the_other_both_carry_their_recipe(wage1):
         "male": ("dummies", ["female"], {"values": [0]}),
         "exper": ("rescale", ["months"], {"factor": pytest.approx(1 / 12, rel=1e-6)}),
         "months": ("rescale", ["exper"], {"factor": 12.0}),
+    }
+
+
+def test_a_product_or_a_power_held_in_two_units_reads_as_that_and_the_other_unit_as_its_multiple(wage1):
+    pay, power = wage1.wage * wage1.exper, wage1.exper**2
+    frame = pd.DataFrame({"cents": 100 * pay, "k": power / 1000, "wage": wage1.wage, "exper": wage1.exper})
+    assert recipes(frame.assign(pay=pay, square=power)) == {
+        "cents": ("rescale", ["pay"], {"factor": 100.0}),
+        "k": ("rescale", ["square"], {"factor": 0.001}),
+        "pay": ("interaction", ["wage", "exper"], {}),
+        "square": ("power", ["exper"], {"power": 2}),
+    }
+
+
+@pytest.mark.parametrize("last", ["doubled", "x"])
+def test_a_column_of_two_values_and_its_multiple_read_as_multiples_and_not_as_a_square(last):
+    x = np.tile([0.0, 2.0, 2.0], 20)
+    frame = pd.DataFrame({"x": x, "doubled": 2 * x})
+    assert recipes(frame[["doubled", "x"] if last == "x" else ["x", "doubled"]]) == {
+        "x": ("rescale", ["doubled"], {"factor": 0.5}),
+        "doubled": ("rescale", ["x"], {"factor": 2.0}),
+    }
+
+
+def test_a_column_is_never_read_as_made_of_its_own_square():
+    x, k = np.random.default_rng(2).uniform(1, 5, (2, 60))
+    square = {"square": ("power", ["x"], {"power": 2}), "thousandths": ("rescale", ["square"], {"factor": 0.001})}
+    forms = {"x": x, "square": x**2, "inverse": 1 / x, "thousandths": x**2 / 1000}
+    assert recipes(pd.DataFrame(forms)) == square
+    # The column's other unit is still read.
+    units = {"x": ("rescale", ["cents"], {"factor": 0.01}), "cents": ("rescale", ["x"], {"factor": 100.0})}
+    assert recipes(pd.DataFrame({**forms, "cents": 100 * x})) == square | units
+    # x is also the square of its product with k, times v.
+    forms = {"xk": x * k, "x": x, "k": k, "square": (x * k) ** 2, "v": x / (x * k) ** 2}
+    assert recipes(pd.DataFrame(forms)) == {
+        "xk": ("interaction", ["x", "k"], {}),
+        "square": ("power", ["xk"], {"power": 2}),
     }
 
 

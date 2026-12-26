@@ -1,11 +1,11 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
-// rows: the other SE types, cluster-robust once the MLR.2 card names a grouping column, and without the influential
-// points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
-// those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own
-// choice, without each control marked debatable in the Bad controls card.
+// rows: the other SE types, cluster-robust by a declared panel's unit or the grouping column the random sampling card names, and
+// without the influential points the engine names; on a panel, the other estimators, and for a fixed or random effects
+// model its other SEs and those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3).
+// Then, the user's own choice, without each control marked debatable in the Bad controls card.
 import type { CoefView, Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { builtFrom, datasetColumns, frameOf, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
+import { builtFrom, datasetColumns, frameOf, panelNow, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import { debatableControls, groupingColumn } from '../check/answers';
 import { listed } from '../shared/hypothesis';
@@ -19,6 +19,7 @@ type Inputs = {
   main: ModelSpec;
   /** HC3's column already sits beside the main model (rule 10). */
   hc3Shown: boolean;
+  /** The declared panel's unit, which answers the grouping question (P2.2), or the column the card names. */
   grouping: string | null;
   /** The rows the engine's diagnose names as influential. */
   influential: number[];
@@ -42,13 +43,14 @@ function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Datase
 
 /** What the rows under the locked model are made from; focus: its variable of interest, whose shown coefficient is coef. */
 export function rowInputs(project: Project, thread: Thread, dataset: Dataset, locked: Run, focus: string, coef: Extract<CoefView, { state: 'shown' }> | null): Omit<Inputs, 'influential' | 'panel'> {
-  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const frame = frameOf(project, dataset, locked);
+  const { clean, terms: recipes } = frame;
   const built = datasetColumns(dataset, clean);
   const { kind } = locked.spec.estimator;
   return {
     main: locked.spec,
     hc3Shown: coef?.hc3 !== undefined,
-    grouping: groupingColumn(thread.cards, kind, clean),
+    grouping: panelNow(frame)?.unit ?? groupingColumn(thread.cards, kind, clean),
     debatable: debatableControls(thread.cards, kind).map((ref) => controlTerms(ref, clean, recipes)),
     focusTerms: builtFrom(focus, recipes, built),
     builtFrom: (term) => builtFrom(term, recipes, built),
@@ -75,7 +77,7 @@ type Engine = {
   request(type: 'fixedEffectsTerms', payload: { key: FrameKey; spec: ModelSpec; time: string | null }): Promise<FixedEffectsTerms>;
 };
 
-/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one, and for 2SLS, which has no panel rows. */
+/** declared: the dataset's panel in the model's frame, which key names; undefined for an OLS model without one, and for 2SLS, which has no fixed or random effects row. */
 export async function askPanel(engine: Engine, key: FrameKey, main: ModelSpec, declared: Panel | null): Promise<PanelAnswer | undefined> {
   const panel = panelOf({ panel: declared, clean: [] }, main);
   if (!panel || main.estimator.kind === '2sls') return undefined;
@@ -107,7 +109,7 @@ export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[]
 }
 
 function standardRows(inputs: Inputs): Alternative[] {
-  const { main, hc3Shown, grouping, influential, panel } = inputs;
+  const { main, hc3Shown, grouping, influential } = inputs;
   const estimators = estimatorRows(inputs).rows;
   const unit = unitOf(main);
   if (unit !== null) return [...otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
@@ -115,9 +117,7 @@ function standardRows(inputs: Inputs): Alternative[] {
   const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
   const iv = estimator.kind === '2sls';
   const types: ModelSpec[] = (iv ? IV_SE_TYPES : SE_TYPES).filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
-  // The declared unit answers the grouping question (P2.2).
-  const clusterBy = panel?.unit ?? grouping;
-  if (clusterBy !== null && !(main.se === 'cluster' && main.clusterBy === clusterBy)) types.push({ ...base, se: 'cluster', clusterBy });
+  if (grouping !== null && !(main.se === 'cluster' && main.clusterBy === grouping)) types.push({ ...base, se: 'cluster', clusterBy: grouping });
   const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);
   const points = influential.length > 0 ? [{ ...main, excludeRows }] : [];
   const ols: ModelSpec[] = iv ? [{ ...main, estimator: { kind: 'ols' } }] : [];
