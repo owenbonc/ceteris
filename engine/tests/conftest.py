@@ -9,6 +9,9 @@ from ceteris_engine import protocol
 from ceteris_engine.export import export_python
 from ceteris_engine.regression import estimate
 
+# How the tests' CSV files are split and decoded, as a request says it.
+COMMAS = {"separator": ",", "encoding": "utf-8-sig"}
+
 
 def _read(name: str) -> pd.DataFrame:
     """A wooldridge dataset parsed as the app reads its bundled samples: round-trip floats, the same bits everywhere."""

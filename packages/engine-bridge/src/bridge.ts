@@ -92,7 +92,7 @@ export class Bridge {
   readonly #revealed = new Map<string, Run>();
   // One fit in flight per run: a second caller waits for it, so a run is never fitted twice at once.
   readonly #holding = new Map<string, Promise<Held>>();
-  // By frame key, hidden set and releases: a built frame's content never changes.
+  // By frame key, hidden set and releases: a built frame's content never changes while its project is open.
   readonly #builtFromFocus = new Map<string, string[]>();
   // Withheld views that stand for a refused request, kept apart because the views themselves can't say so (rule 5).
   readonly #refused = new WeakSet<TestView>();
@@ -119,6 +119,9 @@ export class Bridge {
     this.#held.clear();
     this.#revealed.clear();
     this.#holding.clear();
+    this.#builtFromFocus.clear();
+    // A replaced engine holds no frames either, and any other failure meets the next request too.
+    this.#options.engine.request('forgetFrames', {}).catch(() => undefined);
     const looked = new Set(log.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
     for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
   }

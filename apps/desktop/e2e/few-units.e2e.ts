@@ -198,7 +198,9 @@ test.describe('25 workers', () => {
     await press('Estimator: pooled OLS. Change it');
     // Robustness has estimated this one already.
     await page.getByRole('menuitemradio', { name: /^Fixed effects/ }).click();
-    await page.getByRole('button', { name: /Next: Check/ }).click({ timeout: 60_000 });
+    // Check opens on the run Model shows, so its answer comes first.
+    await expect(page.getByRole('button', { name: /^Estimator: fixed effects/ })).toBeVisible({ timeout: 60_000 });
+    await page.getByRole('button', { name: /Next: Check/ }).click();
     await page.getByRole('button', { name: /FE\.5/ }).click();
     await expect(page.getByRole('dialog').locator('.res-few')).toHaveText(FEW_WORKERS);
     await shoot('under-40-check', '[role=dialog] .res-few');

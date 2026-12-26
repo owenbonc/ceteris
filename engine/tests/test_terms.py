@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, protocol, terms
 
@@ -162,7 +163,9 @@ def test_a_refused_log_reaches_the_app_as_a_typed_error_naming_the_column_and_ro
 
     dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, b"wage\n3.1\n0\n")["result"]["hash"]
     log = recipe("log", "lwage", ["wage"], {"dropNonPositive": False})
-    error = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": [log]})["error"]
+    error = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": [log]})[
+        "error"
+    ]
     assert (error["kind"], error["column"], error["rows"]) == ("log-nonpositive", "wage", 1)
 
 

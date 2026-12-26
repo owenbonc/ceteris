@@ -15,4 +15,6 @@ export { ASKS, NO_TEXTBOOK, TEST_NAMES, decidingP, isRestrictionTest, listed, nu
 export { judgedIn, readings, readsIn, type Readings } from './readings';
 export { against, asTable, equationLine, judgingHc3, namesOf, robustnessSummary, rowName, unread, type Judged, type RobustnessSummary, type ShownCoef } from './robustness';
 export { conclusionOf, leading, readsOf, saidOf, whereAt, whereOf, type Conclusion, type Read } from './verdict';
-export { useHidden, useRunTests, type ListedTest } from './hooks';
+export { useHidden, useRunTests, useRunView, type ListedTest } from './hooks';
+export { NoAnswer, Retry } from './NoAnswer';
+export { RunName } from './RunName';

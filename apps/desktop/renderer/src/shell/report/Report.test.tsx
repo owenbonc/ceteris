@@ -301,7 +301,7 @@ async function ready(): Promise<string> {
 }
 
 const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' | 'HC3' = 'HC1') =>
-  (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }), parentId)).run.id;
+  (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se }), { parentId })).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -379,12 +379,12 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    const again = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }), r2);
+    const again = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }), { parentId: r2 });
     expect(again.run.id).toBe(r1);
     view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
     expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
-    const r3 = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }), r1);
+    const r3 = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }), { parentId: r1 });
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();
@@ -772,7 +772,7 @@ describe('Report', () => {
   test('beside a 2SLS model, which has no HC3, its OLS row alone shows HC3’s p, and the line under the table is true of both (5.8)', async () => {
     small = true;
     const threadId = await ready();
-    const estimate = async (estimator: ModelSpec['estimator'], parent?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'HC1' }), parent)).run.id;
+    const estimate = async (estimator: ModelSpec['estimator'], parent?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'HC1' }), { parentId: parent })).run.id;
     const main = await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['south'] });
     await store.actions.lock(threadId, main, []);
     await store.actions.promote(threadId, main, await estimate({ kind: 'ols' }, main));
@@ -788,7 +788,7 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), main);
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
     await store.actions.promote(threadId, main, clustered.id);
     await report(threadId);
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
@@ -803,7 +803,7 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), main);
+    const { run: clustered } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
     await store.actions.promote(threadId, main, clustered.id);
     const WHY = 'Clustered SEs tend to be too small with under 40 clusters.';
     const section = () => screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
@@ -815,7 +815,7 @@ describe('Report', () => {
     expect(saved.at(-1)?.content).toContain(WHY);
     cleanup();
     clusters = 40;
-    const { run: enough } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), main);
+    const { run: enough } = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'female' }), { parentId: main });
     await store.actions.promote(threadId, main, enough.id);
     await report(threadId);
     expect(types()).toEqual(['HC1', 'clustered by female only 39 clusters', 'clustered by female']);
@@ -1093,7 +1093,7 @@ describe('Report', () => {
     test('rule 5: under a locked OLS model, the report and its file hold no reduced form of a 2SLS run not looked at', async () => {
       const threadId = await ready();
       const main = await run(threadId, ['educ', 'tenure']);
-      await store.actions.estimate(threadId, twoStage(['south']), main);
+      await store.actions.estimate(threadId, twoStage(['south']), { parentId: main });
       await store.actions.lock(threadId, main, []);
       await report(threadId);
       const onScreen = page();
@@ -1197,11 +1197,10 @@ describe('Report', () => {
         answers: { instruments: [{ instrument: { column: 'south' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes' }] },
       }));
       await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'region' } }]);
-      const rename = await store.actions.estimate(threadId, twoStage(['region']));
       await report(threadId);
       expect(section(/^Reasoning for the instruments/).textContent).toContain('Does south affect lwage only through educ? Yes');
       cleanup();
-      await store.actions.unlock(threadId);
+      const rename = await store.actions.estimate(threadId, twoStage(['region']));
       await store.actions.lock(threadId, rename.run.id, []);
       await report(threadId);
       cleanup();

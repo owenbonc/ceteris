@@ -7,6 +7,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import protocol
 
@@ -42,7 +43,9 @@ def ask(kind: str, frame: pd.DataFrame, se: str, *, regressors=REGIONS, small_sa
 
     file = frame.to_csv(index=False).encode()
     dataset = send("loadDataset", {"name": "groups.csv", "format": "csv"}, file)["result"]["hash"]
-    built = send("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})["result"]
+    built = send("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": []})[
+        "result"
+    ]
     key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     spec = {"outcome": "y", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se} | (
         {"clusterBy": "unit"} if se == "cluster" else {}
