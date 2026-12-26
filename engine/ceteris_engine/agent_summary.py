@@ -87,6 +87,7 @@ def _holds_numbers_or_dates(values: pd.Series) -> bool:
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return len(distinct) > 0
     present = pd.Series([value for value in distinct if not _is_missing(value)], dtype="str")
+    # dates_of reads a whole column of dates at once; one by one, 100,000 take over 10 seconds.
     return len(present) > 0 and (dates_of(present) is not None or all(map(_reads_as_data, present)))
 
 
