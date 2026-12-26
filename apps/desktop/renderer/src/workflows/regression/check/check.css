@@ -73,6 +73,7 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .check-item > .icon-sm {
   color: var(--ink-2);
@@ -138,6 +139,22 @@
 }
 .check-mde-rows dd {
   font-weight: 600;
+}
+/* At 200% zoom each value goes under its label, so its number shows and only the names after it are cut. */
+@container work (max-width: 560px) {
+  .check-mde-rows {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .check-mde-rows dt {
+    max-width: none;
+  }
+  .check-item {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+  }
+  .check-found {
+    grid-column: 2;
+    grid-row: 2;
+  }
 }
 .check-mde-full :is(dt, dd) {
   white-space: normal;
@@ -721,7 +738,7 @@
 /* 2SLS.4's instruments side by side, one under the other where the peek is narrow (P2.3). */
 .iv-asks {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
   gap: var(--space-5);
 }
 .iv-ask,
@@ -732,6 +749,16 @@
 }
 .iv-ask {
   gap: var(--space-3);
+  min-width: 0;
+}
+.iv-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.iv-answer > .field-input {
+  flex: 1 1 9ch;
   min-width: 0;
 }
 .iv-ask h3 {

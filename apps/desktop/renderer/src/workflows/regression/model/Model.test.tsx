@@ -373,6 +373,8 @@ beforeEach(async () => {
       disconnect() {}
     },
   );
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener() {},
@@ -1229,6 +1231,32 @@ describe('Model', () => {
     await waitFor(() => {
       expect(document.activeElement).toBe(seChip());
     });
+  });
+
+  test('Estimate takes focus to its results and says its run once; estimating with Compare open closes it, and History alone says a run reopened', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    const results = () => screen.getByRole('region', { name: 'Results' });
+    expect(document.activeElement).toBe(results());
+    expect(said()).toBe('Estimated Run 1.');
+    await add('tenure');
+    await estimate();
+    expect(said()).toBe('Estimated Run 2.');
+    const user = userEvent.setup();
+    for (const n of ['1', '2']) await user.click(screen.getByRole('checkbox', { name: `Compare Run ${n}` }));
+    await user.click(screen.getByRole('button', { name: 'Compare' }));
+    expect(screen.queryByRole('region', { name: 'Results' })).toBeNull();
+    act(() => {
+      within(equation()).getByRole('button', { name: /^tenure/ }).focus();
+    });
+    await user.keyboard('{Delete}');
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => {
+      expect(document.activeElement).toBe(results());
+    });
+    expect(screen.getByText(/^Reopened Run 1/)).toBeTruthy();
+    expect(said()).toBe('');
   });
 
   test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {

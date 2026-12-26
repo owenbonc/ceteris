@@ -629,7 +629,7 @@ function CheckStep({
         }
         actions={
           <>
-            {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence', 'fe3', 're3', 'fe7', 'hausman', 'iv3', 'endogeneity'].includes(open) && (
+            {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence', 'fe3', 're3', 'fe7', 'hausman', 'iv3', 'iv4', 'endogeneity'].includes(open) && (
               <IconButton
                 icon="expand"
                 label={`Expand ${cardOf(open).name}`}

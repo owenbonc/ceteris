@@ -8,7 +8,7 @@ import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Sentence, isolated } from '../../../ui/name';
+import { Cut, Name, Sentence, isolated } from '../../../ui/name';
 import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { estimatorLabel } from './EstimatorChip';
@@ -383,8 +383,8 @@ export function CoefTable({ run, focus, unit = null, only, brief = false, classi
           {only ? only.map(({ effect, label }) => row({ state: 'shown', term: focus ?? '', ...effect }, label)) : constLast(run.coefs.filter((c) => c.term !== focus), (c) => c.term).map((c) => row(c))}
           {!only && run.panel?.absorbed !== undefined && (
             <tr>
-              <th scope="row" className="muted">
-                unit effects (<Cut name={unit ?? ''} among={names} />)
+              <th scope="row" className="muted res-absorbed">
+                unit effects (<Name>{unit ?? ''}</Name>)
               </th>
               <Td num className="muted" colSpan={heads.reduce((columns, { span = 1 }) => columns + span, 0)}>
                 {formatCount(run.panel.absorbed)} absorbed, no constant
@@ -498,7 +498,7 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
             {summaryRow('SE type', (run, i) => (
               <>
-                {run.seType === 'cluster' ? `clustered by ${run.clusterBy ?? ''}` : run.seType}
+                {run.seType === 'cluster' ? <span className="res-cluster">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
                 <FewClustersCell run={run} groups={groups[i] ?? 'clusters'} />
               </>
             ))}

@@ -305,7 +305,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         <th scope="row">
           <Sentence text={label} names={names} />
         </th>
-        <Td>
+        <Td className="rep-names">
           {runSe(row)}
           {row.view && <FewClustersCell run={row.view} groups={groupedBy(row.run)} />}
         </Td>
@@ -461,45 +461,47 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Every model estimated</h3>
         <CopyTableButton />
       </div>
-      <Table className="rep-models-table">
-        <thead>
-          <tr>
-            <Th scope="col">Run</Th>
-            <Th scope="col">What changed</Th>
-            {named && <Th scope="col">Estimator</Th>}
-            <Th scope="col">SE</Th>
-            <Th scope="col">Tests run</Th>
-            <Th scope="col">Looked at</Th>
-            <Th scope="col">Role</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {runs.map((row) => (
-            <tr key={row.run.id}>
-              <th scope="row">Run {row.number}</th>
-              <Td className="rep-names">
-                <Sentence text={runName(data.project, row.run)} names={names} />
-                {row.run.note && <span className="muted"> · {row.run.note}</span>}
-              </Td>
-              {named && <Td>{estimatorOf(row.run)}</Td>}
-              <Td>{runSe(row)}</Td>
-              <Td className="rep-names">
-                <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
-              </Td>
-              <Td className="tn">
-                {row.run.lookedAt ? (
-                  <>
-                    <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
-                  </>
-                ) : (
-                  'Not looked at'
-                )}
-              </Td>
-              <Td>{roleOf(row.run.id, thread, number)}</Td>
+      <div className="rep-table">
+        <Table className="rep-models-table">
+          <thead>
+            <tr>
+              <Th scope="col">Run</Th>
+              <Th scope="col">What changed</Th>
+              {named && <Th scope="col">Estimator</Th>}
+              <Th scope="col">SE</Th>
+              <Th scope="col">Tests run</Th>
+              <Th scope="col">Looked at</Th>
+              <Th scope="col">Role</Th>
             </tr>
-          ))}
-        </tbody>
-      </Table>
+          </thead>
+          <tbody>
+            {runs.map((row) => (
+              <tr key={row.run.id}>
+                <th scope="row">Run {row.number}</th>
+                <Td className="rep-names">
+                  <Sentence text={runName(data.project, row.run)} names={names} />
+                  {row.run.note && <span className="muted"> · {row.run.note}</span>}
+                </Td>
+                {named && <Td>{estimatorOf(row.run)}</Td>}
+                <Td className="rep-names">{runSe(row)}</Td>
+                <Td className="rep-names">
+                  <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
+                </Td>
+                <Td className="tn">
+                  {row.run.lookedAt ? (
+                    <>
+                      <Icon name="eye" small /> {dateAndTime(row.run.lookedAt)}
+                    </>
+                  ) : (
+                    'Not looked at'
+                  )}
+                </Td>
+                <Td>{roleOf(row.run.id, thread, number)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      </div>
       {runs
         .filter((row) => row.run.id !== thread.lockedRunId)
         .map((row) => (

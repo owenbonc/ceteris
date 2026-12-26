@@ -85,7 +85,34 @@ test('a long question keeps its full text for screen readers and may shrink, whi
 
 test('a long question’s full text is reachable from the keyboard: Tab lands on it and its tooltip shows the whole', async () => {
   show({ screen: 'estimand', threadId: 't1', step: 'check' }, LONG);
-  await userEvent.setup().tab();
+  const user = userEvent.setup();
+  // Back from the step, which takes focus as it opens: past the coin, onto the question.
+  await user.tab({ shift: true });
+  await user.tab({ shift: true });
   expect(document.activeElement).toBe(document.querySelector('.crumb'));
   await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe(LONG); });
+});
+
+test('a step takes the focus its press dropped, under its name, and leaves focus that is somewhere', () => {
+  show({ screen: 'estimand', threadId: 't1', step: 'check' });
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Check' }));
+  cleanup();
+  const elsewhere = document.body.appendChild(document.createElement('button'));
+  elsewhere.focus();
+  show({ screen: 'estimand', threadId: 't1', step: 'result' });
+  expect(document.activeElement).toBe(elsewhere);
+  elsewhere.remove();
+});
+
+test('the next step takes focus when its button goes with the step before', () => {
+  store.session = { project: { ...createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-12-13T00:00:00.000Z' }), datasets: [dataset], threads: [thread('Why?')] }, log: [], path: null, warnings: [] };
+  const at = (step: 'check' | 'result') => (
+    <TipProvider>
+      <StepFrame route={{ screen: 'estimand', threadId: 't1', step }} />
+    </TipProvider>
+  );
+  const { rerender } = render(at('check'));
+  (document.activeElement as HTMLElement).blur();
+  rerender(at('result'));
+  expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Result' }));
 });
