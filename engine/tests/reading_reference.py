@@ -94,7 +94,8 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         # As Clean leaves it once the text that stands for missing is marked so.
         marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
         plain = marked.dropna().str.fullmatch(PLAIN).all()
-        if why := why_text(marked):
+        # A whole number past what a number column holds keeps a CSV's column text beside a fraction too.
+        if why := why_text(marked) or ("longWhole" if fmt == "csv" and plain and not marked.hasnans else None):
             reading["keptText"].append({"column": name, "why": why})
         # Read as number takes no exponent.
         elif not plain and not marked.str.contains("e", case=False, na=False).any():
@@ -169,6 +170,8 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 raise pd.errors.ParserError(message) from error
             text = cells(dtype=str)
             for name in names:
+                # A column of text can change how pandas reads the one after it, so each is read with no other typed.
+                frame[name] = cells(dtype={other: str for other in names if other != name})[name]
                 if why_text(text[name]):
                     frame[name] = text[name]
                 elif pd.api.types.is_float_dtype(frame[name]) and text[name].str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():

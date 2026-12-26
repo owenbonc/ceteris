@@ -134,6 +134,21 @@ def test_a_column_s_kind_and_recipe_come_from_every_row_not_the_first_ones():
     assert meta["is_ten"]["recipe"] == {"kind": "dummies", "inputs": ["code"], "params": {"values": [10.0]}}
 
 
+def test_a_dummy_is_named_for_a_code_of_up_to_50_values_on_every_row_and_never_for_a_date():
+    def recipe(source: list) -> dict | None:
+        frame = pd.DataFrame({"code": source, "hit": [float(value == source[0]) for value in source]})
+        return io.column_meta(Table(frame, {}, {}))[1].get("recipe")
+
+    assert recipe([float(i % 50) for i in range(2_000)])["inputs"] == ["code"]
+    # The first 1,000 rows hold 50 values and those below one more.
+    assert recipe([*(float(i % 50) for i in range(1_000)), *[60.0] * 1_000]) is None
+    assert recipe([pd.Timestamp(2020, 1, 1 + i % 5) for i in range(100)]) is None
+
+
+def test_a_column_with_no_values_is_no_binary_one():
+    assert kinds(read("a,b\n1,\n2,\n"))["b"] == "numeric"
+
+
 def test_true_and_false_read_as_a_binary_zero_one_column():
     frame = io.read_file(b"union,wage\nTRUE,1\nFALSE,2\n,3\n", "csv").frame
     assert frame["union"].tolist()[:2] == [1.0, 0.0]
@@ -487,12 +502,59 @@ def test_the_least_whole_number_a_column_holds_never_becomes_missing_beside_an_e
     assert alone.notna().all()
 
 
+@pytest.mark.parametrize("id_", ["7e400ab", "-12E4567z", "1" * 400 + "x"])
+@pytest.mark.parametrize(
+    ("cells", "values"),
+    [
+        (["", "3", "4"], [None, 3, 4]),
+        (["-5", "", "4"], [-5, None, 4]),
+        (["-5", "3", "4"], [-5, 3, 4]),
+        (["", "07", "4"], [None, "07", "4"]),
+        (["", "9007199254740993", "4"], [None, "9007199254740993", "4"]),
+    ],
+)
+def test_text_that_starts_as_a_number_past_every_double_never_changes_the_column_after_it(id_, cells, values):
+    for last in ("", ",x"):
+        header = "id,wage" + (",y" if last else "")
+        rows = "".join(f"{i},{cell}{last}\n" for i, cell in zip([id_, "ab12", "cd34"], cells, strict=True))
+        table = read(f"{header}\n{rows}")
+        assert table.frame["id"].tolist() == [id_, "ab12", "cd34"]
+        pd.testing.assert_series_equal(table.frame["wage"], pd.Series(values, name="wage"), check_exact=True)
+    # The last column, which most rows don't reach, is read again in pieces with none that does.
+    table = read(f"zip,id,wage\n07,{id_},5\n08,a,6\n" + "09,b\n" * 100_000)
+    assert table.frame["zip"].tolist()[:3] == ["07", "08", "09"]
+    assert table.frame["wage"].tolist()[:2] == [5, 6]
+    assert table.frame["wage"].isna().sum() == 100_000
+
+
+def test_a_cell_of_thousands_of_digits_is_text_kept_whole():
+    for table in both([["id"], ["1" * 5_000], ["5"]]):
+        assert table.frame["id"].tolist() == ["1" * 5_000, "5"]
+        assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
+    signed = io.read_file(xlsx([["id"], ["+18446744073709551615"], ["5"]]), "xlsx").frame
+    assert signed["id"].tolist() == [2**64 - 1, 5]
+
+
+def test_a_number_past_2_to_the_64_that_keeps_a_csv_s_column_text_is_said_to_beside_a_fraction_too():
+    table = read("a,b\n18446744073709551616,1\n1.5,2\n")
+    assert table.frame["a"].tolist() == ["18446744073709551616", "1.5"]
+    assert table.reading["keptText"] == [{"column": "a", "why": "longWhole"}]
+
+
+def test_a_stata_text_column_of_short_whole_numbers_is_not_said_to_hold_long_ones():
+    file = BytesIO()
+    pd.DataFrame({"code": ["1", "2"]}).to_stata(file, write_index=False, version=118)
+    table = io.read_file(file.getvalue(), "dta")
+    assert table.frame["code"].tolist() == ["1", "2"]
+    assert table.reading["keptText"] == []
+
+
 def test_a_space_after_a_long_whole_number_never_rounds_it():
     ids = ["18446744073709551616", "18446744073709551617"]
     table = read(f"id,n\n{ids[0]} ,1\n{ids[1]} ,2\n")
     assert table.frame["id"].tolist() == [f"{i} " for i in ids]
     assert table.reading["keptText"] == [{"column": "id", "why": "longWhole"}]
-    assert read("id,n\n18446744073709551615 ,1\n 5,2\n").frame["id"].tolist() == [2**64 - 1, 5]
+    assert read("id,n\n18446744073709551615 ,1\n+5,2\n").frame["id"].tolist() == [2**64 - 1, 5]
     assert read("id,n\n9223372036854775809 ,1\n0.5,2\n").frame["id"].tolist() == [2.0**63, 0.5]
 
 
@@ -524,7 +586,9 @@ def test_a_last_column_no_row_reaches_is_empty_and_the_file_loads(text, kept):
     assert frame.iloc[:2, 2].isna().all()
 
 
-@pytest.mark.parametrize(("cell", "code"), [('"0"7', "07"), ('"0"1.5', "01.5"), ('"-0"7', "-07"), ('""07', "07")])
+@pytest.mark.parametrize(
+    ("cell", "code"), [("07.", "07."), ('"0"7', "07"), ('"0"1.5', "01.5"), ('"-0"7', "-07"), ('""07', "07")]
+)
 def test_a_quote_inside_a_number_never_hides_its_leading_zero(cell, code):
     assert read(f"x\n{cell}\n1\n").frame["x"].tolist() == [code, "1"]
 
@@ -539,7 +603,6 @@ def test_a_workbook_s_times_and_lengths_of_time_are_text_with_the_hours_first():
     mixed = [timedelta(hours=26), time(8, 30), 5, "late", timedelta(hours=-1), timedelta(milliseconds=500)]
     frame = io.read_file(xlsx([["at"], *([cell] for cell in mixed)]), "xlsx").frame
     assert frame["at"].tolist() == ["26:00:00", "08:30:00", "5", "late", "-01:00:00", "00:00:00.500000"]
-    # As names, too.
     assert io.read_file(xlsx([[timedelta(hours=26)], [1]]), "xlsx").frame.columns.tolist() == ["26:00:00"]
 
 

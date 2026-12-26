@@ -120,7 +120,8 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         # As Clean leaves it once the text that stands for missing is marked so.
         marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
         plain = marked.dropna().str.fullmatch(PLAIN).all()
-        if why := why_text(marked):
+        # A whole number past what a number column holds keeps a CSV's column text beside a fraction too.
+        if why := why_text(marked) or ("longWhole" if fmt == "csv" and plain and not marked.hasnans else None):
             reading["keptText"].append({"column": name, "why": why})
         # Read as number takes no exponent.
         elif not plain and not marked.str.contains("e", case=False, na=False).any():
@@ -189,8 +190,8 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             )
 
         def as_written(columns: list[str], **options: Any) -> Any:
-            # pandas refuses usecols where no row it reads reaches the last column.
-            alone = {} if frame[names[-1]].hasnans else {"usecols": columns}
+            # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
+            alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
             return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
 
         with warnings.catch_warnings():
@@ -205,17 +206,20 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
                 raise pd.errors.ParserError(message) from error
             numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces.
+            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
+            # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
+            # unsigned, with 0 for an empty cell, or as if text.
             suspects = [
                 name
                 for name in names
-                if frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer"
+                if frame[name].dtype == "uint64"
+                or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
             ]
             written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
             # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
             # and rounds one of 2**63 or more with a space after it.
             least = str(2**63).encode() in written
-            for name in numeric:
+            for name in (name for name in numeric if name not in suspects):
                 if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
                     suspects.append(name)
             # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
@@ -231,10 +235,11 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                     suspects += [name for name in coded if name not in suspects and padded(piece[name])]
             text = as_written(suspects) if suspects else frame
             for name in suspects:
-                if frame[name].dtype == object or why_text(text[name]):
+                present = text[name].dropna()
+                if why_text(text[name]):
                     frame[name] = text[name]
-                elif not text[name].hasnans and text[name].str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
-                    frame[name] = text[name].map(int)
+                elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                    frame[name] = present.map(int).reindex(frame.index)
         return frame, reading
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -358,7 +363,8 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
             # Adding 0 makes a cell's -0 a plain 0.
             present = present.astype(float) + 0
             if not values.hasnans and (present == present.round()).all() and (present.abs() < 2**63).all():
-                present = present.astype(int)
+                # Python's own int, in Pyodide, is too short for some.
+                present = present.astype("int64")
             frame[name] = present.reindex(values.index)
             continue
         if kinds != {str}:
@@ -420,7 +426,7 @@ def unify(column: pd.Series) -> pd.Series:
     if isinstance(column.dtype, pd.CategoricalDtype):
         column = column.astype(column.cat.categories.dtype)
     if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
-        return column.astype(float if column.hasnans else int)
+        return column.astype(float if column.hasnans else "int64")
     if pd.api.types.is_string_dtype(column) or column.dtype == object:
         column = column.mask(column == "")
     return column.map(as_text, na_action="ignore").astype("str") if column.dtype == object else column
@@ -733,7 +739,6 @@ def _kind(column: pd.Series) -> ColumnKind:
         return "date"
     values = column.dropna()
     if pd.api.types.is_numeric_dtype(column):
-        # A few values settle most number columns at a fraction of the cost.
         return "binary" if len(values) and all(v.isin([0, 1]).all() for v in (values.head(100), values)) else "numeric"
     distinct = values.unique()
     sample = pd.Series(distinct[:100]).astype(str)
