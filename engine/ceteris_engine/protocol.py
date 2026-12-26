@@ -2,8 +2,8 @@
 
 The engine keeps no state that matters. It caches datasets by the SHA-256 of their bytes and built frames by
 (dataset, pipeline, recipe) hashes; a request naming something it no longer holds gets missing-dataset or
-missing-pipeline, and the client re-sends it. Every request is idempotent. Cached frames are shared, so the
-modules this dispatches to never mutate the frames they are given.
+missing-pipeline, and the client re-sends it. It holds the last model's fit too (estimate.sample). Every request is
+idempotent. Cached frames are shared, so the modules this dispatches to never mutate the frames they are given.
 """
 
 import base64
@@ -166,6 +166,7 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     fmt = _choice(p, "format", FORMATS)
     first_row = _first_row(p.get("firstRow"))
     digest = ""
+    estimate.forget()
     try:
         data = _bytes(p, "bytes")
         digest = hashlib.sha256(data).hexdigest()
@@ -185,6 +186,7 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
 
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
     name = _choice(p, "name", SAMPLES)
+    estimate.forget()
     data, table = io.read_sample(name)
     meta = _keep(hashlib.sha256(data).hexdigest(), _Dataset(table, name.upper(), "sample"))
     # JSON carries the file's bytes as base64, for the project to keep in data/ like any loaded file.
@@ -225,10 +227,12 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     digest = _hash(p, "dataset")
     first_row = _first_row(p.get("firstRow"))
     dataset = _read_from(digest, first_row)
-    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
-    built, warnings = terms.build_terms(cleaned, recipes)
     # The first data row goes into the hash, so a frame of one reading of a file never answers for another.
     key = (digest, content_hash(blocks if first_row in (None, 2) else [first_row, *blocks]), content_hash(recipes))
+    if key not in _frames:  # the app sends a held frame's pipeline again as a step opens
+        estimate.forget()
+    cleaned, effects = clean.apply_pipeline(dataset.table.frame, blocks)
+    built, warnings = terms.build_terms(cleaned, recipes)
     _frames[key] = _Frame(built, blocks, recipes)
     _frames.move_to_end(key)
     while len(_frames) > _FRAMES_KEPT:
