@@ -202,8 +202,12 @@ test('a project that asked Claude keeps asks.jsonl in its .ctrs, and has the lin
     sent: { job: 'columns', dataset: { rows: 4 }, columns: [{ id: 'c1', name: 'wage', type: 'numeric', missing: 'none', distinct: 3 }], codes: [], duplicates: null },
   };
   const written = `${JSON.stringify(line)}\n`;
-  const working = path.join(dir, 'user-data', 'working', 'asked', 'asks.jsonl');
+  const userData = path.join(dir, 'asked');
+  const working = path.join(userData, 'working', 'asked', 'asks.jsonl');
   const file = path.join(dir, 'asked.ctrs');
+  // An app of its own: the window holds no session for a project made through IPC, so it must have none of another's.
+  await ceteris.close();
+  await launch(userData);
   await invoke('project:create', { project: createProject({ id: 'asked', name: 'Asked', track: 'data-first', now: at(0) }), groupId: null });
   // Written where main's sender appends it: no channel appends a line on the renderer's word.
   await writeFile(working, written);
@@ -217,6 +221,8 @@ test('a project that asked Claude keeps asks.jsonl in its .ctrs, and has the lin
 
   await invoke('project:open', { path: file, groupId: null, versions });
   expect(await readFile(working, 'utf8')).toBe(written);
+  // Closed here, as the window that would close it on quit doesn't know it is open.
+  await invoke('project:close', { projectId: 'asked', file: { analysis: { python: '', stata: '' }, versions }, place: null });
 });
 
 test.describe('autosave (5.11)', () => {

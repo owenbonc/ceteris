@@ -105,11 +105,11 @@ export function workingCopies(userData: string) {
         await mkdir(path.join(dir(id), 'data', hash), { recursive: true });
         await writeAtomic(path.join(dir(id), 'data', hash, name), bytes);
       }
-      const ended = (lines: Uint8Array) => (lines.length === 0 || lines.at(-1) === 0x0a ? lines : Buffer.concat([lines, Buffer.from('\n')]));
-      await writeAtomic(file(id, 'log.jsonl'), ended(log));
+      const newlineEnded = (lines: Uint8Array) => (lines.length === 0 || lines.at(-1) === 0x0a ? lines : Buffer.concat([lines, Buffer.from('\n')]));
+      await writeAtomic(file(id, 'log.jsonl'), newlineEnded(log));
       // One an old copy left here would read as this project's.
       if (asks.length === 0) await rm(file(id, 'asks.jsonl'), { force: true });
-      else await writeAtomic(file(id, 'asks.jsonl'), ended(asks));
+      else await writeAtomic(file(id, 'asks.jsonl'), newlineEnded(asks));
       await writeAtomic(file(id, 'results.json'), kept);
       await writeAtomic(file(id, 'recipe.json'), JSON.stringify(opened));
       await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
