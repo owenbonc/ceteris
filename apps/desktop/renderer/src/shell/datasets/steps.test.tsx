@@ -302,6 +302,16 @@ describe('Data', () => {
     expect(store.actions.describeColumn).not.toHaveBeenCalled();
   });
 
+  test('lines pasted into a column’s description are saved as one paragraph', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('textbox', { name: 'Description of lwage' }));
+    await user.paste('log of the wage,\r\n  1976 dollars');
+    await user.tab();
+    expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'lwage', 'log of the wage, 1976 dollars');
+  });
+
   test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
     open([]);
     show(<Data dataset={hash} />);

@@ -12,6 +12,10 @@ import { TryAgain } from './TryAgain';
 const ROW = 35;
 /** A column's least width: the widest ending a cut heading keeps, twelve capitals, and the cell's padding. */
 const COLUMN = 124;
+/** A digit's width, and a cell's padding on both sides. */
+const [DIGIT, PADDING] = [8, 20];
+/** The grid's space at each side of its card. */
+const EDGE = 18;
 const PAGE = 200;
 const OVERSCAN = 10;
 
@@ -20,19 +24,25 @@ type Page = { positions: number[]; values: (Cell | null)[][] };
 /** positions: only these rows of the frame, such as a health finding's, total being their count. */
 export function RowsGrid({ frame, columns, total, positions, label }: { frame: FrameKey; columns: string[]; total: number; positions?: number[]; label: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 600 });
+  const [view, setView] = useState({ top: 0, height: 600, width: 0 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
+  // Each column's longest whole number so far, in characters.
+  const [longest, setLongest] = useState<number[]>([]);
   const [error, setError] = useState<Failure | null>(null);
   const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
   // Wide enough for the last row's number.
-  const rowWidth = 32 + formatCount(total).length * 8;
+  const rowWidth = 32 + formatCount(total).length * DIGIT;
+  const widths = columns.map((_, c) => Math.max(COLUMN, PADDING + (longest[c] ?? 0) * DIGIT));
+  const least = widths.reduce((sum, width) => sum + width, rowWidth);
+  const spare = Math.max(0, view.width - least) / columns.length;
 
   // A new frame starts from its first page; pages of the old one are dropped.
   useEffect(() => {
     asked.current = new Set();
     setPages(new Map());
+    setLongest([]);
     setError(null);
   }, [frameId]);
 
@@ -40,7 +50,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     const node = box.current;
     if (!node) return;
     const measure = () => {
-      setView({ top: node.scrollTop, height: node.clientHeight });
+      setView({ top: node.scrollTop, height: node.clientHeight, width: node.clientWidth - 2 * EDGE });
     };
     measure();
     const resized = new ResizeObserver(measure);
@@ -68,6 +78,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
           if (shownFrame.current !== asking) return;
           setError(null);
           setPages((held) => new Map(held).set(page, { positions, values }));
+          setLongest((held) => columns.map((_, c) => values.reduce((most, row) => Math.max(most, wholeLength(row[c] ?? null)), held[c] ?? 0)));
         },
         (failure: unknown) => {
           if (shownFrame.current !== asking) return;
@@ -104,11 +115,11 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
       {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
-      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * COLUMN }}>
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: least }}>
         <colgroup>
           <col style={{ width: rowWidth }} />
-          {columns.map((name) => (
-            <col key={name} />
+          {columns.map((name, c) => (
+            <col key={name} style={{ width: (widths[c] ?? COLUMN) + spare }} />
           ))}
         </colgroup>
         <thead>
@@ -142,6 +153,9 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     </div>
   );
 }
+
+/** A whole number's length as the grid writes it, one held as text for its digits included; 0 for any other value. */
+const wholeLength = (value: Cell | null) => (/^-?\d{1,21}$/.test(String(value)) ? String(value).length : 0);
 
 const digits = (value: number) => String(value).replace(/e.*$|[-.]/g, '').replace(/^0+/, '').length;
 
