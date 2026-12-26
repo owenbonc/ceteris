@@ -52,10 +52,10 @@ _LIKE_A_NUMBER = re.compile(
     rf"\s*+[+\u2212-]?\s*+[{SIGNS}]?\s*+[+\u2212-]?\s*+[0-9]++([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*+)?([eE][+-]?[0-9]++)?"
     rf"\s*+[{SIGNS}]?\s*+%?\s*+"
 )
-# A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell in a CSV's bytes.
+# A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell of what bare gives.
 PLAIN = re.compile(r"[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)")
 PADDED = re.compile(r"\s*[+-]?0[0-9]")
-PADDED_CELL = re.compile(rb'[,;"\s][+-]?"*0"*[0-9]')
+PADDED_CELL = re.compile(rb"\n([+-]?0[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)(?=[\n\0]|\Z)")
 
 
 def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
@@ -211,19 +211,17 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 for name in names
                 if frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer"
             ]
-            written = data.decode(encoding).encode() if encoding == "utf-16" else data
+            written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
             # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
             # in a column past the last name too, and rounds one of 2**63 or more with a space after it.
-            least = str(2**63).encode() in written.replace(b'"', b"")
+            least = str(2**63).encode() in written
             suspects += [
                 name
                 for name in numeric
                 if least or (pd.api.types.is_float_dtype(frame[name]) and frame[name].abs().max() > EXACT)
             ]
-            # Reading a column again as text is slow, so the file's bytes tell whether any cell has a leading zero, and
-            # only a column that holds such a cell's value is read again.
-            if PADDED_CELL.search(written):
-                codes = padded_values(written, separator)
+            # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
+            if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
                 coded = [
                     name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()
                 ]
@@ -256,14 +254,11 @@ def without_returns(text: str, separator: str) -> str:
     return re.sub(rf"\r(?!\n)|{quoted}", lambda found: "\n" if found[0] == "\r" else found[0], text)
 
 
-def padded_values(data: bytes, separator: str) -> set[float]:
-    """The values of the cells that are numbers with a leading zero. Quotes may stand anywhere in such a cell, and a NUL
-    ends it."""
-    edge, blank = rf"{separator}\r\n", '" \t\f\v'.replace(separator, "")
-    digits = '["0-9]*+'
-    number = rf'(?:[+-]"*+)?0"*+[0-9]{digits}(?:\.{digits})?(?:[eE]"*+[+-]?"*+[0-9]{digits})?'
-    cell = rf"[{edge}][{blank}]*+({number})(?=[{blank}]*+(?:[{edge}\0]|\Z))"
-    return {float(found.replace(b'"', b"")) for found in set(re.findall(cell.encode(), data))}
+def bare(data: bytes, separator: str) -> bytes:
+    """A CSV's bytes without quotes and blanks, which can stand anywhere in a cell that is a number, and with a line
+    feed at each edge of a cell."""
+    split = separator.encode()
+    return data.translate(bytes.maketrans(b"\r" + split, b"\n\n"), b'" \t\v\f'.replace(split, b""))
 
 
 def separator_of(data: bytes, encoding: str, first_row: int | None = None) -> str:
@@ -465,13 +460,20 @@ def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, Col
     """The recipe each column equals row by row, comparing columns only and never with an outcome (rule 4): a numeric
     column's log, power, rescale or product of others, a binary column's dummy for a category or a combination of two.
     Rows where an input is missing don't count; a constant column, or one only equal to another, gets none."""
-    numeric = [name for name, kind in kinds.items() if kind == "numeric" and frame[name].nunique() > 1]
-    binary = [name for name, kind in kinds.items() if kind == "binary" and frame[name].nunique() > 1]
+    distinct = {name: _distinct(frame[name]) for name, kind in kinds.items() if kind not in ("date", "text")}
+    numeric = [name for name, kind in kinds.items() if kind == "numeric" and distinct[name] > 1]
+    binary = [name for name, kind in kinds.items() if kind == "binary" and distinct[name] > 1]
     found: dict[str, ColumnRecipe] = {
         y: {"kind": "log", "inputs": [x], "params": {}} for y, x in _logs(frame[numeric]).items()
     }
     found |= _arithmetic(frame, [name for name in numeric if name not in found], numeric + binary)
-    return found | _dummies(frame, kinds, binary)
+    return found | _dummies(frame, kinds, distinct, binary)
+
+
+def _distinct(values: pd.Series) -> int:
+    """How many different values a column holds, or only its first rows when that is past _FEW_CATEGORIES."""
+    first = values.head(1000).nunique()
+    return first if first > _FEW_CATEGORIES else values.nunique()
 
 
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
@@ -506,15 +508,13 @@ def _log_fits(
     return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
 
 
-def _dummies(frame: pd.DataFrame, kinds: dict[str, ColumnKind], targets: list[str]) -> dict[str, ColumnRecipe]:
+def _dummies(
+    frame: pd.DataFrame, kinds: dict[str, ColumnKind], distinct: dict[str, int], targets: list[str]
+) -> dict[str, ColumnRecipe]:
     """Each binary target that is 1 exactly where one column takes one category, or two categorical or binary columns
     one combination, among the rows where they and it are present. One column may also be a numeric one with few
     values, such as a code."""
-    sources = [
-        name
-        for name, kind in kinds.items()
-        if kind in ("categorical", "binary", "numeric") and 1 < frame[name].nunique() <= _FEW_CATEGORIES
-    ]
+    sources = [name for name, count in distinct.items() if 1 < count <= _FEW_CATEGORIES]
     if not sources:
         return {}
     codes = {name: pd.factorize(frame[name]) for name in sources}
@@ -732,7 +732,8 @@ def _kind(column: pd.Series) -> ColumnKind:
         return "date"
     values = column.dropna()
     if pd.api.types.is_numeric_dtype(column):
-        return "binary" if len(values) and values.isin([0, 1]).all() else "numeric"
+        # A few values settle most number columns at a fraction of the cost.
+        return "binary" if len(values) and all(v.isin([0, 1]).all() for v in (values.head(100), values)) else "numeric"
     distinct = values.unique()
     sample = pd.Series(distinct[:100]).astype(str)
     if len(distinct) and iso_dates(sample).notna().all():

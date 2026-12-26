@@ -121,6 +121,19 @@ def test_column_kinds_are_inferred_from_the_values():
     }
 
 
+def test_a_column_s_kind_and_recipe_come_from_every_row_not_the_first_ones():
+    late = np.r_[np.zeros(2_000), np.arange(1, 1_001)]
+    frame = pd.DataFrame({"late": late, "nearly": late >= 999, "flag": late > 0, "code": np.minimum(late, 60)})
+    frame = frame.astype(float).assign(nearly=lambda d: d.nearly * 2, is_ten=lambda d: (d.code == 10).astype(float))
+    meta = {column["name"]: column for column in io.column_meta(Table(frame, {}, {}))}
+    assert [meta[name]["kind"] for name in frame] == ["numeric", "numeric", "binary", "numeric", "binary"]
+    # A code of more than 50 values is no category, so none of its values makes a dummy.
+    assert "recipe" not in meta["is_ten"]
+    few = frame.assign(code=np.minimum(late, 40))
+    meta = {column["name"]: column for column in io.column_meta(Table(few, {}, {}))}
+    assert meta["is_ten"]["recipe"] == {"kind": "dummies", "inputs": ["code"], "params": {"values": [10.0]}}
+
+
 def test_true_and_false_read_as_a_binary_zero_one_column():
     frame = io.read_file(b"union,wage\nTRUE,1\nFALSE,2\n,3\n", "csv").frame
     assert frame["union"].tolist()[:2] == [1.0, 0.0]
