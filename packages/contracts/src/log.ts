@@ -29,6 +29,8 @@ export const logEntry = z.discriminatedUnion('type', [
     // standard: the app made the run for a standard robustness row (5.8). The user estimating it later logs it again
     // without the flag, and from then it is theirs, which the 5.10 label counts.
     standard: z.literal(true).optional(),
+    // Its estimate switched the estimand's small-sample rule on (rule 10), so a project reopens under it whatever was saved.
+    smallSample: z.literal(true).optional(),
   }),
   // The first showing of a run's hidden result, appended with the lock or row that shows it before the bridge returns any hidden number.
   z.strictObject({ ...at, type: z.literal('look'), runId: id, threadId: id }),

@@ -1492,7 +1492,7 @@ describe('log first', () => {
     expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
   });
 
-  it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s open before the refits it asks for, says the model is kept (5.11, rule 10)', async (then) => {
+  it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s to open next, keeps the model and waits for the refits it asks for (5.11, rule 10)', async (then) => {
     const threadId = await ready();
     const { id } = session().project;
     await store.actions.estimate(threadId, draftOf(spec(['educ'])));
@@ -1505,8 +1505,9 @@ describe('log first', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     release();
     await leaving;
-    expect(await estimating).toBe('The project was closed before this finished, but the model is in it.');
-    expect(main.copies.get(id)?.project.runs).toHaveLength(2);
+    expect(await estimating).toBe('went through');
+    const { project, results } = main.copies.get(id) ?? {};
+    expect(project?.runs.map((r) => (results?.[r.id] as { smallSample?: true }).smallSample)).toEqual([true, true]);
   });
 
   it('a refused row whose project closes for another before it is logged is in neither log (5.8)', async () => {
@@ -1527,6 +1528,35 @@ describe('log first', () => {
     resolve(undefined);
     expect(await renaming).toBe('The project was closed before this finished, so nothing was changed.');
     expect(session()).toEqual(before);
+  });
+
+  it.each([
+    ['a Clean change', () => store.actions.changeClean(file, () => []), 'so nothing was changed'],
+    ['a first data row', () => store.actions.setFirstRow(file, 3), 'so nothing was changed'],
+    ['a save', () => store.actions.saveProject(false), 'and every change to it is kept'],
+  ])('%s asked for while its project closes says so (5.11)', async (_, ask, then) => {
+    await ready();
+    const closing = store.actions.closeProject();
+    const asked = ask();
+    await expect(asked).rejects.toThrow(`The project was closed before this finished, ${then}.`);
+    await closing;
+  });
+
+  it('a test whose save fails shows all the same, the failure said (5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.runTest(run.id, { kind: 'reset' })).resolves.toMatchObject({ test: 'reset' });
+    expect(session().project.runs[0]?.tests).toEqual([{ kind: 'reset' }]);
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
+  });
+
+  it('a dataset added whose save fails opens all the same, the failure said (5.11)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.addDataset(wage1)).resolves.toBe(file);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
   });
 
   it('a dataset added while its project is closing for another goes into neither (5.11)', async () => {
@@ -1873,6 +1903,16 @@ describe('log first', () => {
     expect(threadOf(session().project, threadId)).toMatchObject(locks(session().log, threadId));
   });
 
+  it('an estimand the project has under the small-sample rule stays under it, though its log doesn’t say which run switched it on (rule 10)', async () => {
+    const threadId = await ready();
+    engine.observations(200);
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    for (const entry of main.copies.get(session().project.id)?.log ?? []) if (entry.type === 'run') delete entry.smallSample;
+    await crashAndRestore();
+    expect(session().log.some((e) => e.type === 'run' && e.smallSample)).toBe(false);
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+  });
+
   it('a row whose own project write failed restores after a crash with the others, as the log says (rule 2, 5.8)', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
@@ -1934,7 +1974,7 @@ describe('log first', () => {
     const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
     await store.actions.lock(threadId, a, []);
     main.writesFail(new Error('disk full'));
-    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow('disk full');
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
     const b = session().log.findLast((e) => e.type === 'run')?.runId ?? '';
     await store.actions.lock(threadId, b, [], 'exper drives wages');
     expect(store.useFailure()).toBe(UNSAVED);
@@ -1953,7 +1993,7 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
-    const warning = 'The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.';
+    const warning = 'The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate the model again on Model to have it back.';
     expect(session().warnings).toEqual([warning]);
     await crashAndRestore();
     expect(session().warnings).toEqual([warning]);
@@ -1994,7 +2034,7 @@ describe('log first', () => {
     main.writesFail(null);
     await crashAndRestore();
     expect(lockOf(threadId)).toBe(a);
-    expect(session().warnings).toEqual([expect.stringContaining('1 model estimated then is in its log but not in the project')]);
+    expect(session().warnings).toEqual(['The last changes before Ceteris failed to save this project weren’t kept: 1 standard robustness row is in its log but not in the project. Robustness fills the row in again when you open it.']);
     await store.actions.unlock(threadId);
     await crashAndRestore();
     expect(session().warnings).toEqual([]);
@@ -2666,7 +2706,8 @@ describe('quitting', () => {
         expect(main.sent('project:write').some((input) => (input.project as Project).runs.length > 0)).toBe(true);
       });
       release(new Error('disk full'));
-      await expect(estimating).rejects.toThrow('disk full');
+      await estimating;
+      expect(store.useFailure()).toContain('disk full');
       const runId = session().log.findLast((e) => e.type === 'run')?.runId;
       await closeIt();
       await store.actions.openProject(path);
@@ -3628,6 +3669,8 @@ describe('on main’s own project handlers', () => {
     engine.observations(200);
     await expect(store.actions.estimate(threadId, draftOf(spec(['exper'])))).rejects.toThrow('The engine stopped.');
     underRule((await working())[second.id]);
+    // The model is in the project, so it shows, not the earlier one as it was before the rule.
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
   it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {
@@ -3652,7 +3695,77 @@ describe('on main’s own project handlers', () => {
     await new Promise((settle) => setTimeout(settle, 20));
     resolve(undefined);
     await Promise.all([estimating, closing]);
-    const results = JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['results.json'])) as Recorded;
-    underRule(results[first.id]);
+    underRule((await resultsIn(saved) as Recorded)[first.id]);
+  });
+
+  /** A project saved to a file, with a model of enough rows and a test of it, then too few rows for the next. */
+  async function beforeTheRule() {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.runTest(run.id, { kind: 'reset' });
+    const saved = path.join(userData, 'returns.ctrs');
+    dialog.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: saved });
+    await store.actions.saveProject(false);
+    engine.observations(200);
+    return { threadId, first: run.id, saved };
+  }
+  const writesFail = () => {
+    before = (channel) => (channel === 'project:write' ? Promise.reject(new Error('the disk is full')) : Promise.resolve());
+  };
+  const isRun = (channel: Channel, input: unknown) => channel === 'project:appendLog' && (input as { entries: LogEntry[] }).entries.some((e) => e.type === 'run');
+
+  it('an estimate that switches the rule on but can’t be saved shows its model, and the file saved later holds no test from before the rule (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    store.actions.showRun(threadId, first);
+    writesFail();
+    const { run, view } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    expect(store.useFailure()).toBe('Ceteris couldn’t save the project: the disk is full. Your change is still here, and Ceteris tries again with your next change and when the project closes.');
+    before = () => Promise.resolve();
+    await store.actions.closeProject();
+    const results = (await resultsIn(saved)) as Recorded;
+    expect(Object.keys(results)).toEqual([first, run.id]);
+    underRule(results[first]);
+  });
+
+  it('a close asked for as the estimate that switches the rule on is recorded waits for the refits (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const held = vi.fn(() => promise);
+    before = (channel, input) => (isRun(channel, input) ? held() : Promise.resolve());
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await vi.waitFor(() => { expect(held).toHaveBeenCalled(); });
+    const closing = store.actions.closeProject();
+    resolve(undefined);
+    await expect(estimating).resolves.toMatchObject({ reopened: false });
+    await closing;
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
+  });
+
+  it('a crash before the rule is saved reopens with it from the log, shows every model under it, and saves no test from before it (5.11, rule 10)', async () => {
+    const { threadId, first, saved } = await beforeTheRule();
+    writesFail();
+    engine.intercept(isRefit, () => Promise.reject(new Error('The engine stopped.')));
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow('The engine stopped.');
+    before = () => Promise.resolve();
+    engine.intercept(() => false, () => Promise.resolve());
+
+    const reopen = async () => {
+      vi.resetModules();
+      store = await import('./index');
+      const { handlers } = projectFiles({ userData, window: () => null, version: '0.1.0' });
+      vi.stubGlobal('window', { ceteris: { ...main.api, invoke: (channel: Channel, input?: unknown) => (channel in handlers ? call(handlers as never, channel, input) : main.api.invoke(channel, input as never)) } });
+      await store.actions.openProject(saved);
+    };
+    await reopen();
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    // Saved at once, with nothing fitted: the stale entry stays out, and the recipe has the rule.
+    await store.actions.saveProject(false);
+    expect(((await resultsIn(saved)) as Recorded)[first]).toBeUndefined();
+    expect((JSON.parse(new TextDecoder().decode(unzipSync(await readFile(saved))['recipe.json'])) as Project).threads[0]?.smallSample).toBe(true);
+    expect((await store.actions.runView(first)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    await store.actions.closeProject();
+    underRule(((await resultsIn(saved)) as Recorded)[first]);
   });
 });
