@@ -1826,6 +1826,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
     expect(seChip().getAttribute('aria-disabled')).toBe('true');
     expect(seChip().getAttribute('aria-description')).toBe('Off: this run was asked for under no panel. Estimate it with an estimator first.');
+    expect(seChip().getAttribute('aria-label')).toBe('Standard error type: HC1');
     await userEvent.setup().click(seChip());
     expect(screen.queryByRole('menu')).toBeNull();
     // Off for the run on screen, whatever is chosen for the next.

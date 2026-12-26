@@ -65,7 +65,7 @@ export function SeChip({
   );
   const shown = seChoiceLabel(value);
   const chip = (
-    <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy || off !== null} aria-description={off ?? undefined} aria-label={`Standard error type: ${shown}. Change it`}>
+    <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy || off !== null} aria-description={off ?? undefined} aria-label={`Standard error type: ${shown}${off === null ? '. Change it' : ''}`}>
       SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
       <Icon name="chevd" small />
     </button>
