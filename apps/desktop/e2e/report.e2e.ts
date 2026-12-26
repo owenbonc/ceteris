@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { formatExact } from '../renderer/src/ui/format';
+import { keepingClipboard } from './clipboard';
 import * as support from './support';
 
 let dir: string;
@@ -152,26 +153,17 @@ async function copyCaptured(): Promise<{ html: string; text: string }> {
   return written.evaluate(async ([item]) => ({ html: item ? await (await item.getType('text/html')).text() : '', text: item ? await (await item.getType('text/plain')).text() : '' }));
 }
 
-/** Copy table through the real system clipboard, putting back what the person at the machine had on it afterwards. */
-async function copyThroughClipboard(): Promise<{ html: string; text: string }> {
-  // Read each form now: the items clipboard.read() returns fetch their data lazily, after the copy has replaced it.
-  const saved = await ceteris.evaluateHandle(async ({ clipboard, ClipboardItem }) => {
-    const items = await clipboard.read();
-    return Promise.all(items.map(async (item) => new ClipboardItem(Object.fromEntries(await Promise.all(item.types.map(async (type) => [type, await item.getType(type)] as const))))));
-  });
-  try {
+/** Copy table through the real system clipboard. */
+const copyThroughClipboard = () =>
+  keepingClipboard(ceteris, async () => {
     await page.locator('.cmp-card').getByRole('button', { name: 'Copy table' }).click();
-    return await ceteris.evaluate(async ({ clipboard }) => {
+    // Until main has written the table: a write after the old clipboard is back would replace it.
+    await expect.poll(() => ceteris.evaluate(({ clipboard }) => clipboard.readText())).toMatch(/^Term\t/);
+    return ceteris.evaluate(async ({ clipboard }) => {
       const [item] = await clipboard.read();
       return { html: item ? await (await item.getType('text/html')).text() : '', text: await clipboard.readText() };
     });
-  } finally {
-    await ceteris.evaluate(async ({ clipboard }, items) => {
-      if (items.length) await clipboard.write(items);
-      else clipboard.clear();
-    }, saved);
-  }
-}
+  });
 
 test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-report-'));
