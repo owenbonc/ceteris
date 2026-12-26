@@ -1070,29 +1070,29 @@ describe('Robustness', () => {
   });
 
   test.each(['failure', 'answer'])('of two loads of a row, the answer stands though the %s comes last (5.8)', async (last) => {
-    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
-    const threadId = await lockedWith([educsq]);
-    await filled(threadId, 5);
-    await reopen(kit.store.actions.closeProject());
-    const { runHelper } = kit.store.actions;
-    const added = Promise.withResolvers<undefined>();
+    const { threadId } = await locked();
+    const { estimateAlternative, runView } = kit.store.actions;
+    const row = Promise.withResolvers<undefined>();
+    const adding = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      if (args[2].se === 'HC2') await row.promise;
+      return estimateAlternative(...args);
+    });
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(adding).toHaveBeenCalledTimes(3); });
+    step.unmount();
     const error = await failure('internal');
     const loads = last === 'failure' ? ['answer', 'failure'] : ['failure', 'answer'];
-    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation(async (id, helper) => {
-      const se = state.written?.runs.find((r) => r.id === id)?.spec.se;
-      if (se === 'HC2') await added.promise;
-      if (se === 'HC3' && loads.shift() === 'failure') throw error;
-      return runHelper(id, helper);
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC0' && loads.shift() === 'failure') throw error;
+      return runView(id);
     });
+    // Back on the step, the rows there are loaded once the row being added is in, which loads them again.
     showRobustness(threadId);
-    await waitFor(() => { expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.091'); });
-    // A row added before HC3 is read starts a second load of it.
-    await addEarlier();
-    added.resolve(undefined);
-    await rowsIn(6);
-    await waitFor(() => { expect(loads).toHaveLength(0); });
     await settle();
-    expect(cell(/^SE: HC3/, 'Estimate')).toBe('0.091');
+    row.resolve(undefined);
+    await rowsIn(5);
+    expect(loads).toHaveLength(0);
+    expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.432');
   });
 
   test('a row that stops the engine takes no other row with it (5.8, section 8)', async () => {
@@ -1313,7 +1313,7 @@ describe('Robustness', () => {
     const step = showRobustness(threadId);
     await waitFor(() => { expect(rows).toHaveBeenCalledTimes(3); });
     step.unmount();
-    const asked = diagnosing(() => {
+    diagnosing(() => {
       row.reject(error);
       return Promise.reject(error);
     });
@@ -1324,7 +1324,30 @@ describe('Robustness', () => {
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points'); });
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
     expect(refusals()).toEqual([]);
-    expect(asked.mock.calls.filter(([type]) => type === 'diagnose')).toHaveLength(1);
+  });
+
+  test('back on the step, the influential points wait for every row being added, though the rows there have their answers (5.8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('internal');
+    const rows: Record<string, PromiseWithResolvers<undefined>> = { HC2: Promise.withResolvers(), HC3: Promise.withResolvers() };
+    const { estimateAlternative } = kit.store.actions;
+    const adding = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      await rows[args[2].se]?.promise;
+      return estimateAlternative(...args);
+    });
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(adding).toHaveBeenCalledTimes(3); });
+    step.unmount();
+    const asked = diagnosing(() => Promise.resolve());
+    const looks = () => asked.mock.calls.filter(([type]) => type === 'diagnose').length;
+    showRobustness(threadId);
+    await settle();
+    rows.HC2?.reject(error);
+    await waitFor(() => { expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.432'); });
+    await settle();
+    rows.HC3?.resolve(undefined);
+    await rowsIn(4);
+    expect(looks()).toBe(1);
   });
 
   test('an engine that stops on the influential points takes no run being added from History with it (5.8, section 8)', async () => {

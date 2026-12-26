@@ -173,23 +173,19 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    const ask = async () => {
-      for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
-        let view: RunView | undefined;
-        let answer: Answer;
-        try {
-          answer = await inTurn(stopsBefore.current, async () => {
-            view = await actions.runView(run.id);
-            return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
-          });
-        } catch (error) {
-          answer = { view, judged: unread(run, plainMessage(error)), failed: true };
-        }
-        // An answer is kept though a row was added since, so the rows show as they are filled in.
-        setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
-      }
-    };
-    void ask();
+    // All in line at once, so the rows there show before another is added.
+    for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
+      let view: RunView | undefined;
+      void inTurn(stopsBefore.current, async (): Promise<Answer> => {
+        view = await actions.runView(run.id);
+        return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+      })
+        .catch((error: unknown): Answer => ({ view, judged: unread(run, plainMessage(error)), failed: true }))
+        .then((answer) => {
+          // An answer is kept though a row was added since, so the rows show as they are filled in.
+          setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
+        });
+    }
   }, [looked, asks]);
 
   const rowOf = (run: Run, label: string): Row => ({ run, label, judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
