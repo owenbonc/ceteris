@@ -313,22 +313,22 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
         # Without its quoted cells, each line is a row and each separator splits it, as the reader does.
         kept = titles.sub("", re.sub(quoted(separator), '""', text))
-        rows, lines = set(), TextIOWrapper(BytesIO(kept.encode()), "utf-8")
+        rows, lines = [], TextIOWrapper(BytesIO(kept.encode()), "utf-8")
         next(lines, None)
         for line in filter(str.strip, lines):
             cells = line.count(separator) + 1
-            rows.add(cells - (cells == names + 1 > 2 and line.rstrip("\n").endswith(separator)))
-        least, most = min(rows, default=1), max(rows, default=1)
-        if (most > 1 and (names > 1 or least == most)) or max(empty, default=1) > 1:
+            rows.append(cells - (cells == names + 1 > 2 and line.rstrip("\n").endswith(separator)))
+        some = max(rows, default=names) > 1
+        if (some and (names > 1 or len(set(rows)) == 1)) or max(empty, default=1) > 1:
             could.append(separator)
-        if 1 < least <= most <= names and empty <= {names}:
+        if names > 1 and empty <= {names} and rows.count(names) * 2 >= len(rows):
             rivals.append(separator)
-            if least == names:
+            if rows.count(names) == len(rows):
                 fits.append(separator)
     if len(could) > 1:
 
         def outside(separators: str) -> str:
-            cells = rf"{quoted(separators)}(?=[{separators}\r\n]|\Z)"
+            cells = rf'{quoted(separators)}(?<=")(?=[{separators}\r\n]|\Z)'
             return titles.sub("", re.sub(cells, '""', text))
 
         # One that stands in a quoted cell between others gives way to one that doesn't.

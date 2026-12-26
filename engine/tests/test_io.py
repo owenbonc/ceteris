@@ -206,15 +206,16 @@ def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
 
 
 def test_a_semicolon_file_whose_names_and_numbers_hold_commas_keeps_its_columns():
-    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n3;4\n", "csv").frame
-    assert frame.to_dict("list") == {"Income, EUR": ["1,5", "3"], "Age, years": ["2,5", "4"]}
+    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n3;4\n5;6\n", "csv").frame
+    assert frame.to_dict("list") == {"Income, EUR": ["1,5", "3", "5"], "Age, years": ["2,5", "4", "6"]}
 
 
 @pytest.mark.parametrize("first_row", [None, 2])
 def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_hold(first_row):
-    data = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\n"
+    data = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\n"
     frame = io.read_file(data, "csv", first_row=first_row).frame
-    assert frame.to_dict("list") == {"name": ["Ann; Bob", "Cy"], "pay (EUR; gross)": [12.5, 9.5], "educ": [16, 12]}
+    assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
+    assert frame.to_numpy().tolist() == [["Ann; Bob", 12.5, 16], ["Cy", 9.5, 12], ["Di", 8, 11]]
 
 
 @pytest.mark.parametrize(
@@ -239,8 +240,10 @@ def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_h
         ('name,"pay; gross"\nAnn,"1; 2"\nBob\n', {"name": ["Ann", "Bob"], "pay; gross": ["1; 2", None]}),
         ('n,"a;b",c\nAnn,"1;2"\nBob,"3;4"\n', {"n": ["Ann", "Bob"], "a;b": ["1;2", "3;4"], "c": [None, None]}),
         # A blank line is no row, and a separator left at the end of a row adds no value.
-        ("name;pay, EUR\nAnn;1,5\n\nBob;2\n", {"name": ["Ann", "Bob"], "pay, EUR": ["1,5", "2"]}),
-        ("a;b;c, d\n1;2;\n3;4;5,6\n", {"a": [1, 3], "b": [2, 4], "c, d": [None, "5,6"]}),
+        ("name;pay, EUR\nAnn;1,5\n\nBob;2\nCy;3\n", {"name": ["Ann", "Bob", "Cy"], "pay, EUR": ["1,5", "2", "3"]}),
+        ("a;b;c, d\n1;2;\n3;4;5,6\n5;6;\n", {"a": [1, 3, 5], "b": [2, 4, 6], "c, d": [None, "5,6", None]}),
+        # One that opens inside a value and never closes settles nothing either.
+        ('a;b\n1;x,"y\n2;z\n3;w\n', {"a": [1, 2, 3], "b": ['x,"y', "z", "w"]}),
         ('"Name, first";pay, EUR\n"Smith, J";12,5\n', {"Name, first": ["Smith, J"], "pay, EUR": ["12,5"]}),
         ("a\n1;\n2;\n", {"a": [1, 2]}),
         ("note\nx; y\nz\n", {"note": ["x; y", "z"]}),
@@ -261,9 +264,11 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ("Income, EUR;Age, years\n1,5;2,5\n", "semicolons or at its commas"),
         ("a;x,b;y\n1;2,3;4\n", "semicolons or at its commas"),
         ("a;b|c\td,e\n1;2|3\t4,5\n", "tabs, at its semicolons, at its vertical bars or at its commas"),
-        # Semicolons fit and commas leave no row unsplit, and the other way round where one row is short.
+        # One fits every row, and the other half of them or more: the rest may be short, long or a note.
         ("Income, EUR;Age, years\n1,5;2,5\n3;4,5\n", "semicolons or at its commas"),
         ("id;city, st;n\n1;Boston, MA;3\n2;Paris, TX\n", "semicolons or at its commas"),
+        ("a;b, c\n1;2,5\n3;4,5\nSource: BLS, 2020\n", "semicolons or at its commas"),
+        ("a, x;b\n1,5;2\n3,1;4;9\n", "semicolons or at its commas"),
         # Quotation marks inside a value settle nothing.
         ('id\ta, b\n1\t{"a":1,"b":2}\n', "tabs or at its commas"),
         ('id\ta, b\n1\tTom,"x\n2\tAnn,"y\n', "tabs or at its commas"),
@@ -291,6 +296,11 @@ def test_a_file_that_two_separators_could_split_is_refused_naming_them(text, sep
 def test_a_file_of_nothing_but_separators_is_empty(data):
     with pytest.raises(EngineError, match=r"^The CSV file is empty\.$"):
         io.read_file(data, "csv")
+
+
+def test_names_with_a_line_break_and_no_rows_under_them_are_refused():
+    with pytest.raises(EngineError, match="has column names but no rows"):
+        io.read_file(b'id;"pay\n(EUR)"\n', "csv")
 
 
 def test_a_first_data_row_with_nothing_above_it_is_refused_whatever_the_rows_hold():
@@ -831,7 +841,7 @@ READINGS = [
     (("id\n" + "".join(f"{i}\n" for i in LONG)).encode(), "csv", 2),
     (b"wage,,wage,wage.1\r1,2,3,4\r,0,00,x\r", "csv", None),
     (b"\n\nwage;educ\n;0.5\n", "csv", None),
-    (b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,007,1\n", "csv", None),
+    (b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,007,1\nDi,8,2\n", "csv", None),
     (b'"","  "\n"a;b",c|d\n"1;2",3|4\n5,6\n', "csv", 3),
     (b"a|b\n007|2,5\n5|6,5\n", "csv", None),
     ("".join(",".join(c or "" for c in row) + "\n" for row in TITLED).encode(), "csv", 3),
