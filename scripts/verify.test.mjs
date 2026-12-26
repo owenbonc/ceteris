@@ -34,22 +34,23 @@ it('a part verify.sh doesn’t have is an error, never a pass', () => {
   expect(spawnSync('scripts/verify.sh', ['lnit'], { cwd: root }).status).toBe(64);
 });
 
-it('Ctrl-C stops both halves of the engine tests, and the parts after them', async () => {
+it('Ctrl-C stops every part of the engine tests, which run side by side, and the parts after them', async () => {
   const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
-  const pidFiles = ['fit', 'rest'].map((half) => path.join(bin, half));
-  // Stands in for uv: each half of the tests notes its pid and runs until it is stopped.
+  const pidFiles = ['fit', 'regression', 'rest'].map((part) => path.join(bin, part));
+  // Stands in for uv: each part of the tests notes its pid and runs until it is stopped.
   const uv = `#!/bin/sh
 case "$*" in
-  *--ignore=*) half=rest ;;
-  *pytest*) half=fit ;;
+  *--ignore=tests/regression) part=rest ;;
+  *--ignore=*) part=regression ;;
+  *pytest*) part=fit ;;
   *) exit 0 ;;
 esac
-echo $$ >"${bin}/$half.tmp" && mv "${bin}/$half.tmp" "${bin}/$half"
+echo $$ >"${bin}/$part.tmp" && mv "${bin}/$part.tmp" "${bin}/$part"
 exec sleep 60
 `;
   writeFileSync(path.join(bin, 'uv'), uv, { mode: 0o755 });
   // Its own process group, which is what Ctrl-C signals.
-  const verify = spawn('scripts/verify.sh', ['engine', 'lnit'], {
+  const verify = spawn('scripts/verify.sh', ['engine', 'engine:regression', 'engine:fit', 'lnit'], {
     cwd: root,
     detached: true,
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
