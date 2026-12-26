@@ -1069,36 +1069,48 @@ describe('Robustness', () => {
     expect(screen.getByRole('button', { name: 'Retry the rows that got no answer' })).toBeTruthy();
   });
 
-  test.each(['failure', 'answer'])('of two overlapping loads of a row, the answer stands though the %s comes last (5.8)', async (last) => {
-    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
-    const threadId = await lockedWith([educsq]);
-    await filled(threadId, 5);
-    await reopen(kit.store.actions.closeProject());
-    const { runHelper } = kit.store.actions;
-    const [first, second] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
-    const loads = [first, second];
-    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation(async (id, helper) => {
-      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC2') await loads.shift()?.promise;
-      return runHelper(id, helper);
+  test('back on the step while a row is added, a row there whose reading stops the engine is asked for once, until Retry (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const { estimateAlternative, runView } = kit.store.actions;
+    const row = Promise.withResolvers<undefined>();
+    const adding = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      if (args[2].se === 'HC2') await row.promise;
+      return estimateAlternative(...args);
+    });
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(adding).toHaveBeenCalledTimes(3); });
+    step.unmount();
+    const error = await failure('stopped');
+    let reads = 0;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC0' && ++reads) throw error;
+      return runView(id);
     });
     showRobustness(threadId);
-    await waitFor(() => { expect(loads).toHaveLength(1); });
-    // A row added meanwhile starts the second load.
-    await addEarlier();
-    await waitFor(() => { expect(loads).toHaveLength(0); });
-    const estimate = (text: string) => waitFor(() => { expect(cell(/^SE: HC2/, 'Estimate')).toBe(text); });
-    const error = await failure('internal');
-    if (last === 'failure') {
-      second.resolve(undefined);
-      await estimate('0.091');
-      first.reject(error);
-    } else {
-      first.reject(error);
-      await estimate('can’t be given');
-      second.resolve(undefined);
-    }
-    await rowsIn(6);
-    await estimate('0.091');
+    await settle();
+    row.resolve(undefined);
+    await rowsIn(5);
+    expect(screen.getByText('SE: HC0: No answer came.')).toBeTruthy();
+    expect(cell(/^SE: classical/, 'Estimate')).toBe('0.432');
+    expect(reads).toBe(1);
+  });
+
+  test('a step the user has left asks for none of its rows still in line, so another estimand’s don’t wait for them (5.8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const { runView } = kit.store.actions;
+    const reading = Promise.withResolvers<undefined>();
+    const reads = vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    const step = showRobustness(threadId);
+    await settle();
+    step.unmount();
+    reading.resolve(undefined);
+    await settle();
+    expect(reads).toHaveBeenCalledOnce();
   });
 
   test('a row that stops the engine takes no other row with it (5.8, section 8)', async () => {
@@ -1126,6 +1138,275 @@ describe('Robustness', () => {
     vi.restoreAllMocks();
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry the rows that got no answer' }));
     await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
+  });
+
+  const unaddedLines = () => screen.queryAllByText(/Couldn’t add/).map((line) => line.textContent);
+  const estimatedRows = () => state.asked.flatMap(({ type, payload }) => {
+    const { se, excludeRows } = (payload.spec ?? {}) as { se?: string; excludeRows?: number[] };
+    return type === 'estimate' ? [excludeRows ? 'influential' : se] : [];
+  });
+  /** What the engine is asked for the influential points, in place of its answer. */
+  function diagnosing(answer: () => Promise<unknown>) {
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    return vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      if (type === 'diagnose') await answer();
+      return request(type, payload);
+    });
+  }
+
+  test('the user’s Stop while rows are being filled in adds none of the rest; each is named, logged and has its own Retry (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('cancelled');
+    state.refuses = (spec) => { if (spec.se === 'HC0') throw error; return false; };
+    state.asked = [];
+    await filled(threadId, 1);
+    expect(estimatedRows()).toEqual(['classical', 'HC0']);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical']);
+    const left = ['SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points'];
+    expect(unaddedLines()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    expect(unadded().map((e) => e.reason)).toEqual(left.map(() => 'No answer came.'));
+
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await rowsIn(2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC2']);
+    expect(refusals()).toHaveLength(3);
+  });
+
+  test('the user’s Stop while the influential points are looked for adds no row either, until Retry (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('cancelled');
+    diagnosing(() => Promise.reject(error));
+    state.asked = [];
+    showRobustness(threadId);
+    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    expect(estimatedRows()).toEqual([]);
+    expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points');
+    expect(unaddedLines()).toEqual(['SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3'].map((label) => `Couldn’t add ${label}: No answer came. Retry`));
+    vi.restoreAllMocks();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await rowsIn(1);
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+    await rowsIn(2);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: HC2', 'Without 2 influential points']);
+  });
+
+  test('the user’s Stop while the rows there are being read again asks for no influential points either (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    ending('HC1', await failure('cancelled'));
+    const asked = diagnosing(() => Promise.resolve());
+    showRobustness(threadId);
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points'); });
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  test('after a Stop on the influential points their own Retry looks for them again, its focus on the card', async () => {
+    const { threadId } = await locked();
+    const error = await failure('cancelled');
+    diagnosing(() => Promise.reject(error));
+    showRobustness(threadId);
+    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    vi.restoreAllMocks();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await rowsIn(1);
+    expect(rowNames()).toEqual(['Main result (locked)', 'Without 2 influential points']);
+    expect(document.activeElement).toBe(table().closest('section'));
+  });
+
+  test('a Stop ends what was asked for before it alone: a run picked since is added and read, and so is the step on coming back (5.8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('cancelled');
+    diagnosing(() => Promise.reject(error));
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(unaddedLines()).toHaveLength(4); });
+    await pickEarlier();
+    await rowsIn(1);
+    expect(cell(/^Without tenure/, 'Estimate')).not.toMatch(/^$|can’t be given/);
+    step.unmount();
+    vi.restoreAllMocks();
+    showRobustness(threadId);
+    await rowsIn(2);
+    expect(cell(/^Main result/, 'Estimate')).toBe('0.432');
+    expect(rowNames()).toContain('Without 2 influential points');
+  });
+
+  test('a run picked from History and the rows the app adds are fitted one at a time (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const [looking, picked] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    const asked = diagnosing(() => looking.promise);
+    const { promote } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'promote').mockImplementationOnce(async (...args) => {
+      await picked.promise;
+      return promote(...args);
+    });
+    const alternatives = vi.spyOn(kit.store.actions, 'estimateAlternative');
+    showRobustness(threadId);
+    await waitFor(() => { expect(asked.mock.calls.some(([type]) => type === 'diagnose')).toBe(true); });
+    await pickEarlier();
+    looking.resolve(undefined);
+    await settle();
+    expect(alternatives).not.toHaveBeenCalled();
+    picked.resolve(undefined);
+    await rowsIn(6);
+    expect(asked.mock.calls.filter(([type]) => type === 'diagnose')).toHaveLength(1);
+  });
+
+  test('a run picked while the rows there are being read again waits for the one being read (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const reading = Promise.withResolvers<undefined>();
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se === 'HC0') await reading.promise;
+      return runView(id);
+    });
+    const promote = vi.spyOn(kit.store.actions, 'promote');
+    showRobustness(threadId);
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await pickEarlier();
+    await settle();
+    expect(promote).not.toHaveBeenCalled();
+    reading.resolve(undefined);
+    await rowsIn(6);
+  });
+
+  test('the reading of a row just added that stops the engine takes no row being added with it (5.8, section 8)', async () => {
+    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
+    const threadId = await lockedWith([educsq]);
+    const error = await failure('stopped');
+    const { estimateAlternative, runHelper } = kit.store.actions;
+    let adding: ((reason: Error) => void) | undefined;
+    vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation((...args) => new Promise((resolve, reject) => {
+      adding = reject;
+      setTimeout(() => {
+        adding = undefined;
+        resolve(estimateAlternative(...args));
+      }, 5);
+    }));
+    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation(async (id, helper) => {
+      if (state.written?.runs.find((r) => r.id === id)?.spec.se !== 'HC0') return runHelper(id, helper);
+      adding?.(error);
+      throw error;
+    });
+    await filled(threadId, 5);
+    expect(unaddedLines()).toEqual([]);
+    expect(cell(/^SE: HC0/, 'Estimate')).toBe('can’t be given');
+  });
+
+  test('an engine that stops on the influential points takes no row being read with it (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const error = await failure('stopped');
+    const { runView } = kit.store.actions;
+    const waiting = new Set<(reason: Error) => void>();
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation((id) => new Promise((resolve, reject) => {
+      waiting.add(reject);
+      setTimeout(() => { if (waiting.delete(reject)) resolve(runView(id)); }, 0);
+    }));
+    diagnosing(() => {
+      for (const end of waiting) end(error);
+      waiting.clear();
+      return Promise.reject(error);
+    });
+    await filled(threadId, 5);
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points'); });
+    expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy();
+    expect(screen.queryByText(/No answer came/, { selector: '.rob-refusals *, .rob-scroll *' })).toBeNull();
+  });
+
+  test('an engine that stops on the influential points, looked for as the user comes back, takes no row being added with it (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('stopped');
+    const estimateAlternative = kit.store.actions.estimateAlternative.bind(kit.store.actions);
+    const row = Promise.withResolvers<undefined>();
+    const rows = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      if (args[2].se === 'HC2') await row.promise;
+      return estimateAlternative(...args);
+    });
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(rows).toHaveBeenCalledTimes(3); });
+    step.unmount();
+    diagnosing(() => {
+      row.reject(error);
+      return Promise.reject(error);
+    });
+    showRobustness(threadId);
+    await settle();
+    row.resolve(undefined);
+    await rowsIn(5);
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points'); });
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
+    expect(refusals()).toEqual([]);
+  });
+
+  test('back on the step, the influential points wait for every row being added, though the rows there have their answers (5.8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('internal');
+    const rows: Record<string, PromiseWithResolvers<undefined>> = { HC2: Promise.withResolvers(), HC3: Promise.withResolvers() };
+    const { estimateAlternative } = kit.store.actions;
+    const adding = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      await rows[args[2].se]?.promise;
+      return estimateAlternative(...args);
+    });
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(adding).toHaveBeenCalledTimes(3); });
+    step.unmount();
+    const asked = diagnosing(() => Promise.resolve());
+    const looks = () => asked.mock.calls.filter(([type]) => type === 'diagnose').length;
+    showRobustness(threadId);
+    await settle();
+    rows.HC2?.reject(error);
+    await waitFor(() => { expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.432'); });
+    await settle();
+    rows.HC3?.resolve(undefined);
+    await rowsIn(4);
+    expect(looks()).toBe(1);
+  });
+
+  test('an engine that stops on the influential points takes no run being added from History with it (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    const error = await failure('stopped');
+    const { promote } = kit.store.actions;
+    const looking = Promise.withResolvers<undefined>();
+    const fitted = Promise.withResolvers<undefined>();
+    let adding: ((reason: Error) => void) | undefined;
+    vi.spyOn(kit.store.actions, 'promote').mockImplementation((...args) => new Promise((resolve, reject) => {
+      adding = reject;
+      void fitted.promise.then(() => { resolve(promote(...args)); });
+    }));
+    diagnosing(async () => {
+      await looking.promise;
+      adding?.(error);
+      throw error;
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await pickEarlier();
+    looking.resolve(undefined);
+    await settle();
+    fitted.resolve(undefined);
+    await rowsIn(5);
+    expect(rowNames()).toContain('Without tenure');
+    expect(refusals()).toEqual([]);
+  });
+
+  test('a run picked while the influential points are looked for is not added once its project has closed, though it is open again (5.8)', async () => {
+    const { threadId } = await locked();
+    const looking = Promise.withResolvers<undefined>();
+    const asked = diagnosing(() => looking.promise);
+    const promote = vi.spyOn(kit.store.actions, 'promote');
+    showRobustness(threadId);
+    await waitFor(() => { expect(asked.mock.calls.some(([type]) => type === 'diagnose')).toBe(true); });
+    await pickEarlier();
+    await reopen(kit.store.actions.closeProject());
+    looking.resolve(undefined);
+    await settle();
+    expect(promote).not.toHaveBeenCalled();
   });
 
   test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
