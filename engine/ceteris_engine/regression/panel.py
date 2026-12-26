@@ -331,10 +331,9 @@ def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
     return _model(frame, spec).fit
 
 
-def _squared_correlation(a: pd.Series, b: pd.Series) -> float:
-    """0 where either is constant, within rounding."""
-    a, b = scaled(np.column_stack([a, b]))[0].T
-    if min(np.ptp(x) - 1e-12 * np.abs(x).max() for x in (a, b)) <= 0:
+def _squared_correlation(a: pd.Series, b: pd.Series, sizes: tuple[float, float]) -> float:
+    """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
+    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
         return 0.0
     return float(np.corrcoef(a, b)[0, 1] ** 2)
 
@@ -347,10 +346,12 @@ def _r_squareds(s: Sample, fit: Ols) -> dict[str, float]:
     # A regressor that never changes adds only rounding to the changes within a unit.
     within, predicted = slopes.loc[:, changes].sum(axis=1), slopes.sum(axis=1)
     endog = pd.Series(scaled(s.endog.to_numpy())[0], s.endog.index)
+    endog = endog - endog.mean()
+    sizes = slopes.abs().sum(axis=1).max(), endog.abs().max()
     return {
-        "within": _squared_correlation(within - _averages(within, s.units), endog - _averages(endog, s.units)),
-        "between": _squared_correlation(predicted.groupby(s.units).mean(), endog.groupby(s.units).mean()),
-        "overall": _squared_correlation(predicted, endog),
+        "within": _squared_correlation(within - _averages(within, s.units), endog - _averages(endog, s.units), sizes),
+        "between": _squared_correlation(predicted.groupby(s.units).mean(), endog.groupby(s.units).mean(), sizes),
+        "overall": _squared_correlation(predicted, endog, sizes),
     }
 
 
@@ -475,6 +476,9 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
+    # An average is rounded at its column's level, so those tested are of the columns less their means.
+    tested = _averages(regressors[compared] - regressors[compared].mean(), s.units).add_suffix(" average")
+    exog = pd.concat([regressors, tested], axis=1)
     robust = _results(s._replace(exog=exog), shares_kept(s.units, model.spread))._replace(se="cluster", groups=clusters)
     test = wald(robust, np.eye(slopes + 1)[-q:])
     verdict = conclusion(test["p"], None, "cluster")

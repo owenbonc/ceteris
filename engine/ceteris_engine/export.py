@@ -404,9 +404,9 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
     return run
 
 
-def squared_correlation(a, b):
-    a, b = scaled(np.column_stack([a, b]))[0].T
-    if min(np.ptp(x) - 1e-12 * np.abs(x).max() for x in (a, b)) <= 0:
+def squared_correlation(a, b, sizes):
+    """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
+    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
         return 0
     return float(np.corrcoef(a, b)[0, 1] ** 2)
 
@@ -427,10 +427,12 @@ def panel_numbers(run):
     parts = pd.DataFrame(by_term(run.model, run.x.to_numpy()), run.x.index, run.x.columns)[slopes.columns]
     within, fitted = parts[changing(slopes, run.units)].sum(axis=1), parts.sum(axis=1)
     y = pd.Series(scaled(run.y.to_numpy())[0], run.y.index)
+    y = y - y.mean()
+    sizes = parts.abs().sum(axis=1).max(), y.abs().max()
     r2 = {
-        "within": squared_correlation(within - averages(within, run.units), y - averages(y, run.units)),
-        "between": squared_correlation(fitted.groupby(run.units).mean(), y.groupby(run.units).mean()),
-        "overall": squared_correlation(fitted, y),
+        "within": squared_correlation(within - averages(within, run.units), y - averages(y, run.units), sizes),
+        "between": squared_correlation(fitted.groupby(run.units).mean(), y.groupby(run.units).mean(), sizes),
+        "overall": squared_correlation(fitted, y, sizes),
     }
     return {"r2": r2["overall"], "panel": {**numbers, "r2": r2}}
 
@@ -870,8 +872,8 @@ def hausman(run, time=None):
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
-    both, compared = scaled_frame(x), []  # whose units no F depends on
-    means = averages(both[own], units)
+    data, compared = scaled_frame(x), []  # whose units no F depends on
+    both, means = data, averages(data[own], units)
     for name in own:
         added = pd.concat([both, means[name]], axis=1)
         if not collinear_sets(added):
@@ -888,6 +890,8 @@ def hausman(run, time=None):
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
+    # An average is rounded at its column's level, so those tested are of the columns less their means.
+    both = pd.concat([data, averages(data[compared] - data[compared].mean(), units)], axis=1)
     robust = panel_ols(random.y, both, units, shares_kept(units, random.spread))
     robust = robust._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}

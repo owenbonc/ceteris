@@ -55,7 +55,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped", "effect", "effect_clustered"]
+PROGRAMS += ["clustered", "basis", "grouped", "level", "effect", "effect_clustered"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -2283,13 +2283,14 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:13] == [
+    assert body(script, 3)[:14] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
         "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
         "quietly xtset ceteris_unit",
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
+        f"ceteris_level {model}",
         "ceteris_complete",
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
@@ -2561,6 +2562,32 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
     assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
     _, stata = check(f)
     assert any("may give no standard error for late" in e.get("says", "") for e in stata.runs[1])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("se", ["cluster", "classical"])
+@pytest.mark.parametrize(("name", "level"), [("y", -2e7), ("z", 2e7)])
+def test_a_panel_column_ten_million_ranges_from_zero_stops_the_do_file(tmp_path, kind, se, name, level):
+    frame = small_panel(5)
+    far = frame.assign(**{name: frame[name] + level * np.ptp(frame[name])})
+    f = one_run(tmp_path, far, panel_spec(kind, ["x", "z"], se, "y"))
+    stata = Stata(f.folder)
+    with pytest.raises(StataError) as stopped:
+        stata.run(export_stata(f.project))
+    assert stopped.value.code == 459
+    said = [entry["error"] for run in stata.runs.values() for entry in run if "error" in entry]
+    assert any(f"{name} lies so far from zero" in line for line in said)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_panel_columns_range_is_that_of_the_rows_the_model_uses(tmp_path, kind):
+    """z is far from zero for its range only in the rows the model uses, then only in the one it leaves out."""
+    frame = small_panel(5)
+    at, spec = frame.index == 7, panel_spec(kind, ["x", "z"], "cluster", "y")
+    far = frame.assign(z=np.where(at, 0, frame.z + 2e7 * np.ptp(frame.z)), x=frame.x.mask(at))
+    stops(one_run(tmp_path / "far", far, spec), "459")
+    stata = Stata((f := one_run(tmp_path / "near", frame.assign(z=frame.z.mask(at, 1e12), x=far.x), spec)).folder)
+    stata.run(export_stata(f.project))
 
 
 def test_a_small_clustered_se_that_isnt_rounding_is_still_held_to_ceteris_factor(tmp_path):

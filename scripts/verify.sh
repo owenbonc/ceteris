@@ -64,22 +64,32 @@ scan_secrets() {
   return 1
 }
 
-# The exact-arithmetic tests of test_fit.py, the other regression tests and the rest take about as long as each other, so the three run side by side.
+# Four parts that take about as long as each other run side by side here and as a job each in CI: the exact-arithmetic tests
+# of test_fit.py, the slowest other regression tests, the rest of those, and every test outside tests/regression.
 engine_checks() (
   cd engine && uv sync --frozen || exit 1
   # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the parts starve each other.
   export OPENBLAS_NUM_THREADS=1
-  uv run --frozen pytest -q tests/regression/test_fit.py >"$tmp/fit" 2>&1 &
-  fit=$!
-  uv run --frozen pytest -q tests/regression --ignore=tests/regression/test_fit.py >"$tmp/regression" 2>&1 &
-  regression=$!
+  pids=''
+  regression=tests/regression
+  fit=$regression/test_fit.py
+  wald="$regression/test_wald.py $regression/test_units.py $regression/test_influence.py"
   # A script's background command ignores Ctrl-C, so these parts would run on to their end.
-  trap 'kill $fit $regression; exit 130' INT
-  uv run --frozen pytest -q --ignore=tests/regression
-  failed=$?
-  wait $fit || failed=1
-  wait $regression || failed=1
-  cat "$tmp/fit" "$tmp/regression"
+  trap 'kill $pids; exit 130' INT
+  for part in "$@"; do
+    case "$part" in
+      engine) set -- --ignore=$regression ;;
+      engine:regression) set -- $regression $(printf -- '--ignore=%s ' $fit $wald) ;;
+      engine:wald) set -- $wald ;;
+      engine:fit) set -- $fit ;;
+    esac
+    uv run --frozen pytest -q "$@" >"$tmp/$part" 2>&1 &
+    pids="$pids $!"
+    logs="${logs:-} $tmp/$part"
+  done
+  failed=0
+  for pid in $pids; do wait "$pid" || failed=1; done
+  cat $logs
   uv run --frozen ruff check && uv run --frozen ruff format --check && [ "$failed" -eq 0 ]
 )
 
@@ -87,11 +97,16 @@ engine_checks() (
 export VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-$(( ($(getconf _NPROCESSORS_ONLN) + 1) / 2 ))}"
 
 # In order: the build fetches Pyodide, which the bridge's tests load, and makes the app the end-to-end suite packages.
-all='typecheck lint engine build test e2e secrets'
+all='typecheck lint engine engine:regression engine:wald engine:fit build test e2e secrets'
+engine=$(printf '%s\n' ${*:-$all} | grep -xE 'engine(:regression|:wald|:fit)?')
 for part in ${*:-$all}; do
   case "$part" in
     typecheck | lint | build | test) step "$part" pnpm "$part" ;;
-    engine) step engine engine_checks ;;
+    # Every engine part asked for runs beside the first.
+    engine | engine:regression | engine:wald | engine:fit)
+      [ -n "$engine" ] && step "$part" engine_checks $engine
+      engine=''
+      ;;
     e2e) step e2e pnpm e2e ;;
     e2e:*) step "$part" pnpm e2e --shard="${part#e2e:}" ;;
     secrets) step secrets scan_secrets ;;
