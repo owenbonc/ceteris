@@ -112,7 +112,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
   entries.push({ type: 'look', at: at(6), runId: 'B', threadId: 't1' });
   project = markLooked(project, { runId: 'B', at: at(6) });
 
-  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:create', { project: created, groupId: null, entries: [] });
   await support.invoke(page, 'project:addData', { projectId: created.id, hash, name: 'survey.csv', bytes });
   await support.invoke(page, 'project:appendLog', { projectId: created.id, entries });
   await support.invoke(page, 'project:write', { project });
@@ -561,6 +561,22 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   await page.getByRole('button', { name: 'Add a block' }).click();
   await page.getByRole('menuitem', { name: /^Filter/ }).click();
   expect.soft((await page.locator('.cl-editor .grid-scroll').boundingBox())?.height, 'the block editor’s preview').toBeGreaterThan(200);
+});
+
+test('at 200% zoom Robustness never scrolls sideways as a whole: its numbers scroll beside what differs, and no title runs off its card (section 10)', async () => {
+  await zoomed();
+  await step('Robustness').click();
+  const table = page.locator('.rob-scroll');
+  await expect(table.getByRole('rowheader', { name: 'SE: HC2' })).toBeVisible({ timeout: 60_000 });
+  expect.soft(await beyond('.step-body', 'Width'), 'the step').toBeLessThanOrEqual(0);
+  expect.soft(await beyond('.rob-card .card-title', 'Width'), 'the card’s title').toBeLessThanOrEqual(0);
+  expect.soft(await beyond('.rob-scroll', 'Width'), 'the numbers scroll sideways').toBeGreaterThan(0);
+  await table.evaluate((el: { scrollLeft: number; scrollWidth: number }) => { el.scrollLeft = el.scrollWidth; });
+  const [box, differs] = [await table.boundingBox(), await table.getByRole('rowheader', { name: 'SE: HC2' }).boundingBox()];
+  expect.soft((differs?.x ?? 0) - (box?.x ?? 0), 'what differs stays beside the numbers').toBeGreaterThanOrEqual(0);
+  await page.locator('.rob-card').getByRole('button', { name: /^Expand/ }).click();
+  await expect(page.locator('.xcard')).toBeVisible();
+  expect.soft(await beyond('.xcard .card-title', 'Width'), 'the expanded view’s title').toBeLessThanOrEqual(0);
 });
 
 test('at 200% zoom an expanded Check card never cuts anything off', async () => {

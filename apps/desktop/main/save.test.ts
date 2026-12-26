@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ vi.mock('electron', () => ({ dialog }));
 // Lets a test fail a save between writing its temporary file and renaming it over the old one.
 vi.mock('node:fs/promises', async (original) => {
   const fs = await original<typeof import('node:fs/promises')>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  return { ...fs, open: vi.fn(fs.open), rename: vi.fn(fs.rename) };
 });
 
 let dir: string;
@@ -39,6 +39,12 @@ describe('file:save', () => {
     await expect(saveFile(null, { name: 'report.html', kind: 'html', content: 'the new report' })).rejects.toThrow('disk full');
     expect(await readFile(file, 'utf8')).toBe('the old report');
     expect(await readdir(dir)).toEqual(['report.html']);
+  });
+
+  it('names the file and says why in plain words when it can’t be written (5.11)', async () => {
+    saveTo(path.join(dir, 'report.html'));
+    vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error(`ENOSPC: no space left on device, open '${dir}'`), { code: 'ENOSPC', syscall: 'open' }));
+    await expect(saveFile(null, { name: 'report.html', kind: 'html', content: '' })).rejects.toThrow(new Error('Ceteris couldn’t write report.html: the disk is full'));
   });
 
   it('adds the extension the user left off, and only then', async () => {

@@ -6,11 +6,14 @@ import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readDataset, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
-const unchecked = (cause: unknown) => new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
+const unread = (cause: unknown): never => {
+  throw new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
+};
+const lines = (entries: LogEntry[]) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join('');
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
@@ -52,15 +55,13 @@ export function workingCopies(userData: string) {
   const dataName = async (projectId: string, hash: string) =>
     (await readdir(path.join(dir(projectId), 'data', hash)).catch(() => [])).find((name) => !isTemporary(name));
   const project = async (projectId: string) => {
-    const text = await readText(file(projectId, 'recipe.json'));
+    const text = await readText(file(projectId, 'recipe.json')).catch(unread);
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
   /** The copy's recipe, null when it is there but won't parse. A failed read is thrown: it says nothing of the recipe. */
   const readable = async (projectId: string): Promise<Project | null> => {
-    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch((error: unknown) => {
-      throw unchecked(error);
-    });
+    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch(unread);
     try {
       return parseJson(projectSchema, text, 'The working copy’s recipe.json');
     } catch {
@@ -71,18 +72,18 @@ export function workingCopies(userData: string) {
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
       if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
-      throw error;
+      return unread(error);
     });
-  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json')).catch(unread)) ?? '{"path":null}', 'where.json').path;
 
   /** A copy's content as bytes, its recipe with the id blanked. */
   const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
-    const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
+    const text = (await readText(file(projectId, 'log.jsonl')).catch(unread)) ?? '';
     const kept = whole(text);
-    parseJson(results, (await readText(file(projectId, 'results.json'))) ?? '{}', 'The working copy’s results.json');
+    parseJson(results, (await readText(file(projectId, 'results.json')).catch(unread)) ?? '{}', 'The working copy’s results.json');
     return { project: await project(projectId), path: await linked(projectId), log: parseLog(kept), kept: Buffer.byteLength(kept), cut: kept.length < text.length };
   };
 
@@ -101,13 +102,14 @@ export function workingCopies(userData: string) {
         () => true,
         (error: unknown) => {
           if (isMissing(error)) return false;
-          throw unchecked(error);
+          return unread(error);
         },
       ),
 
-    async create(created: Project, data?: DataFile): Promise<void> {
+    async create(created: Project, entries: LogEntry[], data?: DataFile): Promise<void> {
       await mkdir(path.join(dir(created.id), 'data'), { recursive: true });
       if (data) await this.addData(created.id, data);
+      await writeAtomic(file(created.id, 'log.jsonl'), lines(entries));
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
@@ -196,7 +198,7 @@ export function workingCopies(userData: string) {
       try {
         const { size } = await handle.stat();
         try {
-          await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+          await handle.writeFile(lines(entries));
           await handle.sync();
         } catch (error) {
           // By its path: Windows can't cut a file opened to append.
@@ -221,7 +223,7 @@ export function workingCopies(userData: string) {
     async readData(projectId: string, hash: string): Promise<DataFile & { bytes: Uint8Array<ArrayBuffer> }> {
       const name = await dataName(projectId, hash);
       if (!name) throw new Error(`The project has no data file for dataset ${hash}.`);
-      const bytes = await readFile(path.join(dir(projectId), 'data', hash, name));
+      const bytes = await readDataset(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
       if (sha256(bytes) !== hash) throw new Error(`${name} no longer matches its SHA-256 hash, so it was changed outside Ceteris.`);
       return { hash, name, bytes };
     },

@@ -263,7 +263,8 @@ function fakeMain() {
   return {
     async invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
-      if (channel === 'project:write') state.written = (parsed as { project: Project }).project;
+      if (channel === 'project:create' || channel === 'project:write') state.written = (parsed as { project: Project }).project;
+      if (channel === 'project:create') state.log.push(...channels['project:create'].input.parse(input).entries);
       if (channel === 'project:appendLog') {
         const { entries } = channels['project:appendLog'].input.parse(input);
         if (entries.some((e) => e.type === 'look')) {
