@@ -45,6 +45,15 @@ beforeAll(async () => {
 });
 
 const client = (restore: Restore) => new EngineClient({ restore, onWait: () => undefined, spawn: () => new InProcessWorker(engine) });
+/** The next copy of the file into the engine's memory throws. */
+function failToCross(file: Uint8Array, message: string): void {
+  const set = vi.spyOn(Uint8Array.prototype, 'set').mockImplementation(function (this: Uint8Array, source, offset) {
+    set.mockRestore();
+    if (source === file) throw new RangeError(message);
+    this.set(source, offset);
+    failToCross(file, message);
+  });
+}
 const looked = () => Promise.resolve();
 const noRestore: Restore = { dataset: () => Promise.reject(new Error('unused')), pipeline: () => Promise.reject(new Error('unused')) };
 
@@ -136,10 +145,9 @@ describe('the engine in Pyodide', () => {
   });
 
   it.each([
-    ['as it crosses to Python', () => { vi.spyOn(py, 'toPy').mockImplementationOnce(() => { throw new RangeError('Maximum call stack size exceeded'); }); }],
+    ['as it crosses to Python', (file: Uint8Array) => { failToCross(file, 'Array buffer allocation failed'); }],
     ['in Python', () => undefined],
   ])('blames the file whose reading stops the engine %s, too large or damaged, rather than offer the same try again, and starts afresh (5.1)', async (_, arrange) => {
-    arrange();
     const workers: InProcessWorker[] = [];
     const engineClient = new EngineClient({
       restore: noRestore,
@@ -152,6 +160,7 @@ describe('the engine in Pyodide', () => {
     });
     // 1 kB, but a cell in its last row and column makes a sheet of 17 billion cells.
     const stray = new Uint8Array(readFileSync(new URL('../../../engine/tests/fixtures/stray-cell.xlsx', import.meta.url)));
+    arrange(stray);
     const load = engineClient.request('loadDataset', { name: 'stray.xlsx', format: 'xlsx', firstRow: null, bytes: stray });
     const other = engineClient.request('init', {}).catch((error: unknown) => error);
     await expect(load).rejects.toMatchObject({
@@ -163,7 +172,7 @@ describe('the engine in Pyodide', () => {
   });
 
   it('ends on a file that stopped it with an error that holds none of Python’s words, which can quote the file', async () => {
-    vi.spyOn(py, 'toPy').mockImplementationOnce(() => { throw new RangeError('no room for Ana Secret'); });
+    failToCross(csv, 'no room for Ana Secret');
     const ended: unknown = await engine.handle({ id: '1', type: 'loadDataset', payload: { name: 'wages.csv', format: 'csv', firstRow: null, bytes: csv } }, () => undefined).catch((error: unknown) => error);
     expect(ended).toEqual(new Error('Reading a file stopped the engine: RangeError'));
     expect((ended as Error).cause).toBeUndefined();
@@ -1060,20 +1069,23 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
   // What lies where an answer is read from, given what the engine wrote; null reads it from the right place.
   let garble: Garble | null = null;
   let earlier: Uint8Array;
+  let held = 0;
   let misreading: Engine;
   beforeAll(async () => {
     const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (...asked: unknown[]) => PyBuffer };
     const { crc32 } = py.pyimport('zlib') as { crc32: (data: PyBuffer) => number };
     const modules: Record<string, unknown> = {
+      builtins: py.pyimport('builtins'),
       zlib: { crc32: ({ read }: Answer) => crc32(read) },
       'ceteris_engine.protocol': {
         respond: (...asked: unknown[]): Answer => {
           const read = respond(...asked);
+          held++;
           const written = new Uint8Array(read.getBuffer('u8').data);
           const data = garble?.(written.slice()) ?? written;
           if (garble) expect(data).not.toEqual(written);
           else earlier = written;
-          return { read, getBuffer: () => ({ data, release: () => undefined }), destroy: () => { read.destroy(); } };
+          return { read, getBuffer: () => ({ data, release: () => undefined }), destroy: () => { held--; read.destroy(); } };
         },
       },
     };
@@ -1088,7 +1100,7 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
     ['its own first half', (written) => written.slice(0, written.length / 2)],
     ['its own text a few bytes along', (written) => written.slice(8)],
     ['a whole answer to an earlier request', () => earlier],
-    ['its own beginning with an earlier answer’s end', (written) => {
+    ['its own text with one other digit', (written) => {
       const at = new TextDecoder().decode(written).indexOf('"r2":0.') + 7;
       return written.with(at, written[at] === 0x39 ? 0x38 : 0x39);
     }],
@@ -1104,10 +1116,19 @@ describe('an answer that did not arrive as the engine wrote it (section 8)', () 
     expect(record).not.toHaveBeenCalled();
     garble = null;
     expect(await bridge.estimate(project, 'A')).toMatchObject({ n: 209 });
+    expect(held).toBe(0);
+  });
+
+  it('is not blamed on the file it is about', async () => {
+    const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new InProcessWorker(misreading) });
+    garble = (written) => written.fill(0);
+    await expect(engineClient.request('loadDataset', { name: 'wage.csv', format: 'csv', firstRow: null, bytes: csv })).rejects.toMatchObject({
+      failure: { kind: 'stopped', message: expect.stringContaining('Try again') as unknown },
+    });
   });
 });
 
-describe('an answer above 2 GB of the engine’s memory (section 8)', () => {
+describe('above 2 GB of the engine’s memory (section 8)', () => {
   // The heap grows past 2 GB without a byte of it being written, so this costs address space and next to no memory.
   beforeAll(() => {
     py.runPython(`
@@ -1121,11 +1142,17 @@ while id(high[-1]) < 2**31:
     py.runPython('del high');
   });
 
-  it('reaches the client as the engine wrote it', async () => {
+  it('an answer reaches the client as the engine wrote it', async () => {
     const name = 'a'.repeat(2 ** 21);
     expect(py.runPython('id("b" * 2**21) >= 2**31')).toBe(true);
     const asked = client(noRestore).request('loadDataset', { name, format: 'dta', firstRow: null, bytes: new Uint8Array([1]) });
     const { kind, message } = await asked.then(() => { throw new Error('one byte is no file'); }, (error: unknown) => (error as EngineError).failure);
     expect({ kind, names: message.startsWith(`${name} can't be read`) }).toEqual({ kind: 'unreadable-file', names: true });
+  });
+
+  it('a file reaches the engine as it was sent', async () => {
+    const bytes = new TextEncoder().encode(`a,b\n${'1,2\n'.repeat(2 ** 19)}`);
+    const meta = await client(noRestore).request('loadDataset', { name: 'two.csv', format: 'csv', firstRow: null, bytes }).catch((error: unknown) => (error as EngineError).failure);
+    expect(meta).toMatchObject({ rows: 2 ** 19, hash: createHash('sha256').update(bytes).digest('hex') });
   });
 });

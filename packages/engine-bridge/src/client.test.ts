@@ -225,7 +225,7 @@ describe('EngineClient', () => {
     expect(await first).toEqual(health);
     const pending = [engine.request('healthCheck', { key }), engine.request('init', {})];
     workers[0]?.reply(answered);
-    const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer') as string };
+    const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer, so it shows none. Try again') as string };
     expect(await outcomes(pending)).toEqual([unread, unread]);
     expect(JSON.stringify(logged.mock.lastCall)).toContain('no request that waits');
     const again = engine.request('healthCheck', { key });

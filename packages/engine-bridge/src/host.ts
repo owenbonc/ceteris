@@ -1,7 +1,7 @@
 // The engine inside Pyodide: boots it and answers request envelopes. The worker and the Node tests share it.
 import { requests, type RequestEnvelope, type ResponseEnvelope } from '@ceteris/contracts/engine';
 import type { PyodideAPI } from 'pyodide';
-import type { PyBuffer, PyProxy } from 'pyodide/ffi';
+import type { PyBuffer } from 'pyodide/ffi';
 
 // The engine package as source, bundled at build time; the app loads it into Pyodide without building a wheel.
 const sources: Record<string, string> = import.meta.glob('../../../engine/ceteris_engine/**/*.{py,csv,json}', {
@@ -33,10 +33,12 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
     fs.writeFile(file, text);
   }
   py.runPython(`import sys; sys.path.insert(0, "${engineDir}")`);
-  const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (text: string, data?: PyProxy) => PyBuffer };
+  const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (text: string, data?: PyBuffer) => PyBuffer };
   const zlib = py.pyimport('zlib') as { crc32(data: PyBuffer): number };
+  const builtins = py.pyimport('builtins') as { bytearray(length: number): PyBuffer };
 
-  // Through a buffer: Pyodide reads a str kept above 2 GB of its memory, and a buffer's toJs(), from the wrong address.
+  // Bytes cross both ways through getBuffer(): above 2 GB of its memory Pyodide reads a str, and a buffer's toJs(), from
+  // the wrong address, and its toPy() fails.
   function read(answer: PyBuffer): string {
     const view = answer.getBuffer('u8');
     const bytes = new Uint8Array(view.data);
@@ -45,6 +47,14 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
     answer.destroy();
     if (crc32(bytes) !== written) throw new Error('An answer did not arrive as the engine wrote it.');
     return new TextDecoder().decode(bytes);
+  }
+
+  function write(bytes: Uint8Array): PyBuffer {
+    const data = builtins.bytearray(bytes.length);
+    const view = data.getBuffer('u8');
+    view.data.set(bytes);
+    view.release();
+    return data;
   }
 
   return {
@@ -61,7 +71,7 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
       // JSON carries the envelope; the file's bytes cross beside it as a buffer.
       let answer: PyBuffer;
       try {
-        const data = py.toPy(bytes) as PyProxy;
+        const data = write(bytes);
         answer = respond(JSON.stringify({ ...envelope, payload: rest }), data);
         data.destroy();
       } catch (error) {
