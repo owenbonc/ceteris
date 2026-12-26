@@ -7,7 +7,7 @@ export const SECONDS: Record<string, number> = {
   'engine.e2e.ts': 227,
   'estimand.e2e.ts': 39,
   'file-reading.e2e.ts': 25,
-  'long-names.e2e.ts': 310,
+  'long-names.e2e.ts': 90,
   'menu.e2e.ts': 33,
   'model.e2e.ts': 13,
   'projects.e2e.ts': 101,
