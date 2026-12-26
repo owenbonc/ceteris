@@ -4,16 +4,17 @@ const MINUS = '−';
 const SUPERSCRIPT: Record<string, string> = { '-': '⁻', 0: '⁰', 1: '¹', 2: '²', 3: '³', 4: '⁴', 5: '⁵', 6: '⁶', 7: '⁷', 8: '⁸', 9: '⁹' };
 const grouping = new Intl.NumberFormat('en-GB', { maximumFractionDigits: 0 });
 const decimals = (d: number) => new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+type Format = (x: number) => string;
 const DECIMALS = { 2: decimals(2), 3: decimals(3), 4: decimals(4) };
 
-/** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny and huge values. */
-function significant(x: number, digits: number): string {
+/** x to `digits` significant figures, digits grouped, with a true minus sign and "× 10ⁿ" for tiny values and from 10 to the power wholeBelow. */
+function significant(x: number, digits: number, wholeBelow = 21): string {
   if (!Number.isFinite(x)) return '—';
   const [mantissa = '', exponent] = Math.abs(x).toPrecision(digits).split('e');
   const power = Number(exponent ?? 0);
   let shown: string;
   // From 10²¹ up, JavaScript stops writing whole numbers in full, so huge values take the same form as tiny ones.
-  if (power < 0 || power >= 21) shown = `${mantissa} × 10${String(power).replace(/[-0-9]/g, (c) => SUPERSCRIPT[c] ?? c)}`;
+  if (power < 0 || power >= wholeBelow) shown = `${mantissa} × 10${String(power).replace(/[-0-9]/g, (c) => SUPERSCRIPT[c] ?? c)}`;
   else if (exponent !== undefined) shown = grouping.format(Number(`${mantissa}e${String(power)}`));
   else {
     const [whole = '', fraction] = mantissa.split('.');
@@ -59,6 +60,9 @@ export function formatCount(n: number): string {
   return (n < 0 ? MINUS : '') + grouping.format(Math.abs(n));
 }
 
+/** A chart axis's end, where a long number would run into its neighbours: from a million up, 4 significant digits and "× 10ⁿ". */
+export const formatTick = (x: number, format: Format): string => (Math.abs(x) < 1e6 ? format(x) : significant(x, 4, 6));
+
 /** Every digit the double carries (up to 17), from its shortest exact form: the exported report's Full precision. */
 export function formatExact(x: number): string {
   const [mantissa = ''] = String(Math.abs(x)).split('e');
@@ -67,8 +71,6 @@ export function formatExact(x: number): string {
 
 /** The expanded card: 8 significant digits, trailing zeros kept so a column's decimal points line up, and never a zero in place of a digit of the whole part. */
 export const formatFull = (x: number): string => significant(x, Math.abs(x) < 1e21 ? Math.max(8, String(Math.trunc(Math.abs(x))).length) : 8);
-
-type Format = (x: number) => string;
 
 /** How a column's numbers read on Summary: whole ones without decimals where all of its values are whole, years without a separator. */
 export function columnFormats(column: { whole: boolean; min: number | null; max: number | null }, format: Format): { value: Format; mean: Format } {

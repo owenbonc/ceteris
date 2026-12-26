@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clock, columnFormats, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatValue } from './format';
+import { clock, columnFormats, dateAndTime, formatCount, formatExact, formatFull, formatP, formatPercent, formatPercentage, formatPercentageValue, formatR2, formatStat, formatTick, formatValue } from './format';
 
 describe('formatValue: estimates, SEs, confidence limits and summary statistics at 3 decimals (section 10)', () => {
   it.each([
@@ -158,6 +158,19 @@ describe('formatFull: the expanded view at 8 significant digits, trailing zeros 
     [Number.NaN, '—'],
   ])('%d shows as %s', (value, shown) => {
     expect(formatFull(value)).toBe(shown);
+  });
+});
+
+describe('formatTick: a chart axis’s end stays short', () => {
+  it.each([
+    [999999, '999,999.000'],
+    [1000000, '1.000 × 10⁶'],
+    [-123456789012.5, '−1.235 × 10¹¹'],
+    [9999999, '1.000 × 10⁷'],
+    [1e300, '1.000 × 10³⁰⁰'],
+    [1e-300, '1.0 × 10⁻³⁰⁰'],
+  ])('%d shows as %s', (value, shown) => {
+    expect(formatTick(value, formatValue)).toBe(shown);
   });
 });
 

@@ -1,12 +1,14 @@
 // Summary's two charts, drawn from the engine's numbers (§10 chart rule): bars filled with the blue-to-lavender gradient
 // and edged in chart mark, points in chart mark. Every mark says its numbers on hover; the cards beside them hold the tables.
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { formatCount } from '../../ui/format';
+import { formatCount, formatTick } from '../../ui/format';
 
 /** A column's place on a chart: its minimum and maximum, from the engine's summary, and how its values read. */
 export type Axis = { range: [number, number]; format: (x: number) => string };
 
-const PAD = { left: 44, right: 12, top: 10, bottom: 34 };
+const PAD = { right: 12, top: 10, bottom: 34 };
+/** The plot's left edge: past the vertical axis's longest number, at the tick size's widest digit. */
+const leftOf = (...ticks: string[]) => Math.max(44, 8 + 6.5 * Math.max(...ticks.map((tick) => tick.length)));
 
 /** A histogram from the engine's bin edges and counts; one series, so no legend. */
 export function Histogram({ column, format, edges, counts }: { column: string; format: Axis['format']; edges: number[]; counts: number[] }) {
@@ -15,9 +17,10 @@ export function Histogram({ column, format, edges, counts }: { column: string; f
   const most = Math.max(1, ...counts);
   const lo = edges[0] ?? 0;
   const hi = edges.at(-1) ?? 1;
-  const width = Math.max(0, size.width - PAD.left - PAD.right);
+  const left = leftOf(formatCount(most));
+  const width = Math.max(0, size.width - left - PAD.right);
   const height = Math.max(0, size.height - PAD.top - PAD.bottom);
-  const x = (v: number) => PAD.left + (hi === lo ? 0 : ((v - lo) / (hi - lo)) * width);
+  const x = (v: number) => left + (hi === lo ? 0 : ((v - lo) / (hi - lo)) * width);
   const y = (n: number) => PAD.top + height - (n / most) * height;
   return (
     <div className="chart" ref={box}>
@@ -29,38 +32,38 @@ export function Histogram({ column, format, edges, counts }: { column: string; f
               <stop offset="1" stopColor="var(--lav)" />
             </linearGradient>
           </defs>
-          <line className="axis" x1={PAD.left} x2={PAD.left + width} y1={PAD.top + height} y2={PAD.top + height} />
-          <line className="axis" x1={PAD.left} x2={PAD.left} y1={PAD.top} y2={PAD.top + height} />
-          <text className="tick" x={PAD.left - 6} y={PAD.top + 4} textAnchor="end">
+          <line className="axis" x1={left} x2={left + width} y1={PAD.top + height} y2={PAD.top + height} />
+          <line className="axis" x1={left} x2={left} y1={PAD.top} y2={PAD.top + height} />
+          <text className="tick" x={left - 6} y={PAD.top + 4} textAnchor="end">
             {formatCount(most)}
           </text>
-          <text className="tick" x={PAD.left - 6} y={PAD.top + height} textAnchor="end">
+          <text className="tick" x={left - 6} y={PAD.top + height} textAnchor="end">
             0
           </text>
           {counts.map((n, i) => {
-            const left = x(edges[i] ?? lo) + 1;
+            const from = x(edges[i] ?? lo) + 1;
             const right = x(edges[i + 1] ?? hi) - 1;
             const top = y(n);
             const bottom = PAD.top + height;
-            const r = Math.min(4, (right - left) / 2, bottom - top);
+            const r = Math.min(4, (right - from) / 2, bottom - top);
             return (
               <path
                 key={i}
                 className="bar"
                 fill={`url(#${gradient})`}
-                d={n === 0 ? '' : `M${String(left)},${String(bottom)}V${String(top + r)}Q${String(left)},${String(top)} ${String(left + r)},${String(top)}H${String(right - r)}Q${String(right)},${String(top)} ${String(right)},${String(top + r)}V${String(bottom)}Z`}
+                d={n === 0 ? '' : `M${String(from)},${String(bottom)}V${String(top + r)}Q${String(from)},${String(top)} ${String(from + r)},${String(top)}H${String(right - r)}Q${String(right)},${String(top)} ${String(right)},${String(top + r)}V${String(bottom)}Z`}
               >
                 <title>{`${format(edges[i] ?? lo)} to ${format(edges[i + 1] ?? hi)}: ${formatCount(n)} rows`}</title>
               </path>
             );
           })}
-          <text className="tick" x={PAD.left} y={PAD.top + height + 16} textAnchor="start">
-            {format(lo)}
+          <text className="tick" x={left} y={PAD.top + height + 16} textAnchor="start">
+            {formatTick(lo, format)}
           </text>
-          <text className="tick" x={PAD.left + width} y={PAD.top + height + 16} textAnchor="end">
-            {format(hi)}
+          <text className="tick" x={left + width} y={PAD.top + height + 16} textAnchor="end">
+            {formatTick(hi, format)}
           </text>
-          <text className="axis-title" x={PAD.left + width / 2} y={size.height - 4} textAnchor="middle">
+          <text className="axis-title" x={left + width / 2} y={size.height - 4} textAnchor="middle">
             {column}
           </text>
         </svg>
@@ -76,9 +79,11 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
   const [box, size] = useSize();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<{ i: number; left: number; top: number } | null>(null);
-  const width = Math.max(0, size.width - PAD.left - PAD.right);
+  const [bottomTick, topTick] = [formatTick(ylo, formatY), formatTick(yhi, formatY)];
+  const left = leftOf(bottomTick, topTick);
+  const width = Math.max(0, size.width - left - PAD.right);
   const height = Math.max(0, size.height - PAD.top - PAD.bottom);
-  const px = (v: number) => PAD.left + (xhi === xlo ? width / 2 : ((v - xlo) / (xhi - xlo)) * width);
+  const px = (v: number) => left + (xhi === xlo ? width / 2 : ((v - xlo) / (xhi - xlo)) * width);
   const py = (v: number) => PAD.top + height - (yhi === ylo ? height / 2 : ((v - ylo) / (yhi - ylo)) * height);
 
   useEffect(() => {
@@ -93,9 +98,9 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
     const style = getComputedStyle(node);
     context.strokeStyle = style.getPropertyValue('--line-strong');
     context.beginPath();
-    context.moveTo(PAD.left, PAD.top);
-    context.lineTo(PAD.left, PAD.top + height);
-    context.lineTo(PAD.left + width, PAD.top + height);
+    context.moveTo(left, PAD.top);
+    context.lineTo(left, PAD.top + height);
+    context.lineTo(left + width, PAD.top + height);
     context.stroke();
     context.fillStyle = style.getPropertyValue('--mark');
     context.globalAlpha = xs.length > 2000 ? 0.25 : 0.7;
@@ -105,7 +110,7 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
       context.fill();
     }
     // Redrawn when the size or the points change; the scales follow from them.
-  }, [size.width, size.height, xs, ys]);
+  }, [size.width, size.height, left, xs, ys]);
 
   return (
     <div className="chart" ref={box}>
@@ -131,19 +136,19 @@ export function Scatter({ x: xName, y: yName, xs, ys, xAxis: { range: [xlo, xhi]
         }}
         onMouseLeave={() => { setHover(null); }}
       />
-      <span className="tick chart-label" style={{ left: PAD.left, top: PAD.top + height + 4 }}>
-        {formatX(xlo)}
+      <span className="tick chart-label" style={{ left, top: PAD.top + height + 4 }}>
+        {formatTick(xlo, formatX)}
       </span>
-      <span className="tick chart-label chart-end" style={{ left: PAD.left + width, top: PAD.top + height + 4 }}>
-        {formatX(xhi)}
+      <span className="tick chart-label chart-end" style={{ left: left + width, top: PAD.top + height + 4 }}>
+        {formatTick(xhi, formatX)}
       </span>
-      <span className="tick chart-label chart-ytick" style={{ top: PAD.top + height - 8 }}>
-        {formatY(ylo)}
+      <span className="tick chart-label chart-ytick" style={{ width: left - 6, top: PAD.top + height - 8 }}>
+        {bottomTick}
       </span>
-      <span className="tick chart-label chart-ytick" style={{ top: PAD.top - 2 }}>
-        {formatY(yhi)}
+      <span className="tick chart-label chart-ytick" style={{ width: left - 6, top: PAD.top - 2 }}>
+        {topTick}
       </span>
-      <span className="axis-title chart-label chart-xtitle" style={{ left: PAD.left + width / 2, top: size.height - 18 }}>
+      <span className="axis-title chart-label chart-xtitle" style={{ left: left + width / 2, top: size.height - 18 }}>
         {xName}
       </span>
       <span className="axis-title chart-label chart-ytitle" style={{ top: PAD.top + height / 2 }}>
