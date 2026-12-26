@@ -5,7 +5,7 @@
 // imitation of Stata and gives the reading's own size, that percentage and the smallest detectable effect as analysis.py does.
 // CARD's instrument for education, whose MROZ twin is instruments.e2e.ts, reads in the report as it does on Result (P2-30).
 import type { LogEntry, ModelSpec, Project, TestRequest } from '@ceteris/contracts';
-import { addRun, addTest, datasetOf, editEstimand, lock, markLooked, newEstimand, panelNow, promote, recipesOf, setCard, setPanel, threadOf, type Change } from '@ceteris/project';
+import { addRun, addTest, confirmCard, datasetOf, editEstimand, lock, markLooked, newEstimand, panelNow, promote, reach, recipesOf, setCard, setPanel, threadOf, type Change } from '@ceteris/project';
 import { expect, test } from '@playwright/test';
 import { unzipSync, zipSync } from 'fflate';
 import { createHash } from 'node:crypto';
@@ -123,7 +123,7 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
   for (const [threadId, focus, name, models] of ESTIMANDS) {
     const text = `What does ${focus} do to pay in ${name.toUpperCase()}?`;
     make(newEstimand(now, { threadId, text, dataset: hashOf(name), now: at(1) }));
-    make(editEstimand(now, { threadId, estimand: { ...threadOf(now, threadId).estimand, outcome: { column: 'lwage' }, focus: { column: focus }, unit: 'person', reading: 'causal' }, now: at(2) }));
+    make(editEstimand(now, { threadId, estimand: { ...threadOf(now, threadId).estimand, outcome: { column: 'lwage' }, focus: { column: focus }, unit: 'person', reading: 'causal', expected: { sign: '+', at: at(2) } }, now: at(2) }));
     const dataset = datasetOf(now, hashOf(name));
     const under = { panel: panelNow(dataset), columnRecipes: recipesOf(dataset.meta.columns) };
     models.forEach(({ spec, tests = [] }, i) => {
@@ -141,6 +141,9 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
   }
   const instruments = [{ instrument: { column: 'nearc4' }, endogenous: { column: 'educ' }, reasoned: true, only: 'yes', onlyWhy: WHY.only, unrelated: 'unsure', unrelatedWhy: WHY.unrelated }];
   now = setCard(now, { threadId: 'c', card: { card: 'iv4', status: 'cant-test', answers: { instruments } } });
+  // Its page is complete, No others pressed, so its steps open from the sidebar.
+  now = setCard(now, { threadId: 'c', card: confirmCard(threadOf(now, 'c')) });
+  for (const step of ['model', 'result', 'report'] as const) now = reach(now, { threadId: 'c', step });
   return { project: now, log: entries };
 }
 
@@ -259,7 +262,7 @@ test('the report of CARD’s 2SLS model prints the first stage, the reduced form
   const { page } = app;
   const stages = (inside: string, root = 'document') =>
     page.evaluate<string[][][]>(`[...${root}.querySelectorAll('${inside} :is(.stage-table, .stage-strength) table')].map((table) => [...table.rows].map((row) => [...row.cells].map((cell) => cell.textContent)))`);
-  await page.locator('.side').getByText('What does educ do to pay in CARD?').click();
+  await page.locator('.side').getByRole('button', { name: 'What does educ do to pay in CARD? On CARD.' }).click();
   await page.locator('.side').getByText('Result', { exact: true }).click();
   await expect(page.locator('.result-spec')).toContainText('instruments: nearc4', { timeout: 120_000 });
   await expect(page.getByRole('region', { name: /^First stage · F = / })).toBeVisible({ timeout: 60_000 });
