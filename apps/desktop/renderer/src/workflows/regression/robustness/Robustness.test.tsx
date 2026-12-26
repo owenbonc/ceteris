@@ -921,6 +921,119 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
   });
 
+  const failure = async (kind: 'internal' | 'stopped' | 'cancelled') => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    return new EngineError({ kind, message: 'No answer came.' });
+  };
+
+  test.each(['fit', 'reading'])('a row whose %s fails in the engine as the project reopens says why; every other row keeps its numbers and its place in the count, and Retry asks for it again (5.8)', async (what) => {
+    state.helps = (request) => (request.kind === 'quadratic' ? quadratic(12.56, effect(0.0912, 0.0011)) : undefined);
+    const threadId = await lockedWith([educsq]);
+    await filled(threadId, 5);
+    const error = await failure('internal');
+    const { helps } = state;
+    if (what === 'fit') state.refuses = (spec) => { if (spec.se === 'HC2') throw error; return false; };
+    else state.helps = (request, spec) => { if (spec.se === 'HC2') throw error; return helps(request, spec); };
+    await reopen(kit.store.actions.closeProject());
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    await filled(threadId, 5);
+    expect(rowNames()).toHaveLength(6);
+    for (const name of [/^Main result/, /^SE: classical/, /^SE: HC0/, /^SE: HC3/, /^Without 2/]) expect(cell(name, 'Estimate')).toBe('0.091');
+    expect([cell(/^SE: HC2/, 'Estimate'), cell(/^SE: HC2/, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
+    expect(screen.getByText('SE: HC2: No answer came.')).toBeTruthy();
+    expect(screen.getByText('Holds in 4 of 5 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
+    expect(fail).not.toHaveBeenCalled();
+
+    // A row added since takes neither the reason away nor another try at it.
+    const tries = () => state.asked.filter((a) => (a.payload.spec as { se?: string } | undefined)?.se === 'HC2').length;
+    const before = tries();
+    await addEarlier();
+    await rowsIn(6);
+    expect(cell(/, the same at every value/, 'Estimate')).toBe('0.432');
+    expect(tries()).toBe(before);
+
+    state.refuses = () => false;
+    state.helps = helps;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry the rows that got no answer' }));
+    await waitFor(() => { expect(cell(/^SE: HC2/, 'Estimate')).toBe('0.091'); });
+    expect(screen.queryByText(/No answer came/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
+    expect(screen.getByText('Holds in 6 of 6 alternatives:')).toBeTruthy();
+    expect(document.activeElement).toBe(table().closest('section'));
+  });
+
+  test('a main result that fails in the engine as the project reopens says why, with no count, and the rows keep their numbers (5.8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const error = await failure('internal');
+    state.refuses = (spec) => { if (spec.se === 'HC1' && !spec.excludeRows) throw error; return false; };
+    await reopen(kit.store.actions.closeProject());
+    await filled(threadId, 5);
+    expect(cell(/^Main result/, 'Estimate')).toBe('can’t be given');
+    expect(cell(/^SE: HC0/, 'Estimate')).toBe('0.432');
+    expect(screen.getByText('The main result can’t be tested,')).toBeTruthy();
+    expect(screen.getByText('Main result (locked): No answer came.')).toBeTruthy();
+  });
+
+  /** Runs' views as the engine gives them, one after another; one under se ends the engine, and with it all that waits. */
+  function ending(se: string, error: Error) {
+    const { runView } = kit.store.actions;
+    const waiting = new Set<(reason: Error) => void>();
+    const asked: string[] = [];
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation((id) => new Promise((resolve, reject) => {
+      const spec = state.written?.runs.find((r) => r.id === id)?.spec;
+      asked.push(spec?.excludeRows ? 'influential' : (spec?.se ?? ''));
+      waiting.add(reject);
+      setTimeout(() => {
+        if (!waiting.delete(reject)) return;
+        if (spec?.se !== se) { resolve(runView(id)); return; }
+        for (const end of [reject, ...waiting]) end(error);
+        waiting.clear();
+      }, 0);
+    }));
+    return asked;
+  }
+
+  test('a row that stops the engine takes no other row with it (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    ending('HC0', await failure('stopped'));
+    showRobustness(threadId);
+    await waitFor(() => { expect(screen.getByText('SE: HC0: No answer came.')).toBeTruthy(); });
+    for (const name of [/^Main result/, /^SE: classical/, /^SE: HC2/, /^SE: HC3/]) expect(cell(name, 'Estimate')).toBe('0.432');
+    expect(cell(/^Without 2/, 'Estimate')).toBe('0.222');
+  });
+
+  test('after the user’s Stop no other row is asked for until Retry (5.8, section 8)', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    await reopen(kit.store.actions.closeProject());
+    const asked = ending('HC0', await failure('cancelled'));
+    showRobustness(threadId);
+    await waitFor(() => { expect(screen.getByText('SE: HC0, SE: HC2, SE: HC3 and Without 2 influential points: No answer came.')).toBeTruthy(); });
+    expect(cell(/^SE: classical/, 'Estimate')).toBe('0.432');
+    await settle();
+    expect(asked).toEqual(['HC1', 'classical', 'HC0']);
+    vi.restoreAllMocks();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry the rows that got no answer' }));
+    await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
+  });
+
+  test('an earlier run the variable of interest isn’t in can’t be tested and says why, and the others are still counted (5.8)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['exper', 'tenure'] });
+    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    await addEarlier();
+    await rowsIn(6);
+    expect([cell(/^Without educ/, 'Estimate'), cell(/^Without educ/, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
+    expect(screen.getByText(/^Without educ: The variable of interest isn’t in this model/)).toBeTruthy();
+    expect(screen.getByText('Holds in 4 of 6 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
+    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
+  });
+
   test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
     state.refuses = (spec) => spec.se === 'classical';
     const { threadId } = await locked();

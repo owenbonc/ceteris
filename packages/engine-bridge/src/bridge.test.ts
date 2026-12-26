@@ -1286,6 +1286,19 @@ describe('a helper the engine refuses', () => {
     await expect(bridge.helper(project, 'B', square)).resolves.toStrictEqual(withheld);
   });
 
+  it('asked for twice at once goes to the engine once, and one that failed is asked for again', async () => {
+    let failing = true;
+    const { bridge, engine } = setup({ refuse: () => (failing ? { kind: 'internal', message: 'The engine failed.' } : null) });
+    const project = makeProject([makeRun('A')]);
+    const twice = () => Promise.allSettled([bridge.helper(project, 'A', square), bridge.helper(project, 'A', square)]);
+    const asked = () => engine.calls.filter((type) => type === 'helper').length;
+    expect((await twice()).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(asked()).toBe(1);
+    failing = false;
+    expect((await twice()).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(asked()).toBe(2);
+  });
+
   it('says why at once when its terms show', async () => {
     const { bridge } = setup({ refuse: () => ({ kind: 'bad-request', message: why }) });
     await expect(bridge.helper(makeProject([makeRun('A')]), 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).rejects.toThrow(why);
