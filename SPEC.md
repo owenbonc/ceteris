@@ -798,7 +798,7 @@ Slice 2a:
 - P2-9. The cards of P2.2 show for each estimator, in their groups, and a pooled OLS model on a panel keeps the MLR cards. FE.1, FE.4 and RE.4 never show looks fine.
 - P2-10. A locked panel model's standard rows are there when Robustness first opens, a row that can't exist is left out with its reason, and no row changes the locked result.
 - P2-11. A fixed effects reading names "for the same nr over time" in its headline, and the report names each model's estimator and the panel as declared.
-- P2-12. `analysis.py` reproduces every pooled, fixed effects and random effects run natively to a relative $10^{-8}$ with pandas, numpy and statsmodels alone. For a project with every kind of model this phase adds, a test finds every number the exported report prints for a run among that run's in `analysis.py`'s results, and every test printed under it in both scripts.
+- P2-12. `analysis.py` reproduces every pooled, fixed effects and random effects run natively to a relative $10^{-8}$ with pandas, numpy and statsmodels alone. For a project with every kind of model this phase adds, a test finds every number the exported report prints for a run, the interpretation readings (5.5) aside, among that run's in `analysis.py`'s results, and every test printed under it in both scripts.
 - P2-13. Owen ran slice 2a's hand-written do-file in Stata, and the fixed and random effects coefficients and SEs match the app's to a relative $10^{-6}$ (recorded in the PR).
 
 Slice 2b:
