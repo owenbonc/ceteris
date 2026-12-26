@@ -14,7 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Sentence, isolated } from '../../../ui/name';
+import { Cut, Sentence } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Compare } from '../../../shell/history/Compare';

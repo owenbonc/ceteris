@@ -141,3 +141,48 @@ test('with no run answered there is no table to copy or expand, and a comparison
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(asked).toHaveBeenCalledOnce();
 });
+
+test('Test the difference stays on the runs picked: when one gets no answer it asks for another, never testing a run the user didn’t pick (5.10)', async () => {
+  const { actions } = kit.store;
+  const { compare } = await reopened();
+  const [one, , three] = state.written?.runs ?? [];
+  compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  const user = userEvent.setup();
+  await user.click(screen.getByRole('button', { name: 'Test the difference' }));
+  const builder = screen.getByRole('dialog', { name: 'Test the difference' });
+  expect(within(builder).getByRole('button', { name: /^Test Run/ }).textContent).toBe('Test Run 2\'s extra terms');
+  const error = await failure('stopped');
+  const read = actions.runView;
+  vi.spyOn(actions, 'runView').mockImplementation((id) => (id === one?.id ? Promise.reject(error) : read(id)));
+  // A look on any of them reads them all again.
+  await act(() => actions.lock(state.written?.threads[0]?.id ?? '', three?.id ?? '', []));
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 2', 'Run 3']); });
+  expect(within(builder).queryByRole('button', { name: /^Test Run/ })).toBeNull();
+  expect(within(builder).getByText('Pick two of the runs shown.')).toBeTruthy();
+  expect(within(builder).getByRole('combobox', { name: 'The second run to test' }).textContent).toBe('Run 2');
+  await user.click(within(builder).getByRole('combobox', { name: 'The first run to test' }));
+  await user.click(await screen.findByRole('option', { name: 'Run 2' }));
+  await user.click(within(builder).getByRole('combobox', { name: 'The second run to test' }));
+  await user.click(await screen.findByRole('option', { name: 'Run 3' }));
+  expect(within(builder).getByRole('button', { name: /^Test Run/ }).textContent).toBe('Test Run 3\'s extra terms');
+});
+
+test('picking in one place of Test the difference the run in the other swaps them', async () => {
+  const { compare } = await reopened();
+  compare();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Test the difference' }));
+  const place = (which: string) => screen.getByRole('combobox', { name: `The ${which} run to test` });
+  await user.click(place('second'));
+  await user.click(await screen.findByRole('option', { name: 'Run 3' }));
+  await waitFor(() => { expect(place('second').textContent).toBe('Run 3'); });
+  await waitFor(() => { expect(screen.queryByRole('listbox')).toBeNull(); });
+  await user.click(place('first'));
+  await user.click(await screen.findByRole('option', { name: 'Run 3' }));
+  expect([place('first').textContent, place('second').textContent]).toEqual(['Run 3', 'Run 1']);
+  await waitFor(() => { expect(screen.queryByRole('listbox')).toBeNull(); });
+  await user.click(place('second'));
+  await user.click(await screen.findByRole('option', { name: 'Run 3' }));
+  expect([place('first').textContent, place('second').textContent]).toEqual(['Run 1', 'Run 3']);
+});
