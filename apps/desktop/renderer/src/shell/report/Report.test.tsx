@@ -1077,20 +1077,19 @@ describe('Report', () => {
     expect(robustness().getByText('Holds in 0 of 1 alternative:')).toBeTruthy();
   });
 
-  test('a row the variable of interest isn’t in can’t be tested and says why, and the others are still counted (5.8)', async () => {
+  test('with a row the variable of interest isn’t in, no row is counted or marked, so no verdict sits on another row (5.8)', async () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
     await store.actions.promote(threadId, main, await run(threadId, ['exper']));
     await store.actions.promote(threadId, main, await run(threadId, ['educ', 'exper'], main, 'HC0'));
     await report(threadId);
-    expect(line(/^Run 2/)).toEqual(expect.arrayContaining(['can’t be given', 'Can’t be tested']));
-    expect(robustness().getByText(/^Run 2.*: The variable of interest isn’t in this model/)).toBeTruthy();
-    expect(line(/^Run 3: SE: HC0/)).toEqual(expect.arrayContaining(['0.222', 'Holds']));
-    expect(robustness().getByText('Holds in 1 of 2 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
+    expect(line(/^Run 3: SE: HC0/)[1]).toBe('0.222');
+    expect(robustness().getByRole('table').textContent).not.toMatch(/Holds.*Holds|Doesn’t hold/);
+    expect(robustness().queryByText(/^Holds in/)).toBeNull();
   });
 
-  /** The reported model of educ, exper and their squares, with an HC0 and an HC2 row, and what the engine then fails on. */
+  /** A reported model of educ and its square with an HC0 and an HC2 row; the engine then fails at what, for the reported model or the HC0 row. */
   async function failing(kind: EngineFailure['kind'], what: 'runView' | 'runTest' | 'runHelper', of: 'main' | 'row') {
     const { EngineError } = await import('@ceteris/engine-bridge');
     helps = () => ({ kind: 'quadratic', form: 'level', at: 12.56, marginal: effect(0.0912, true), turningPoint: { unavailable: 'none' } });
@@ -1103,14 +1102,23 @@ describe('Report', () => {
     await store.actions.promote(threadId, main, await run(threadId, ['educ', 'educ_sq'], main, 'HC2'));
     for (const id of [main, row]) await store.actions.runTest(id, { kind: 'joint', terms: ['educ', 'educ_sq'] });
     const failed = of === 'main' ? main : row;
-    const real = store.actions[what] as (id: string, ...rest: unknown[]) => Promise<never>;
-    vi.spyOn(store.actions, what).mockImplementation((id: string, ...rest: unknown[]) => (id === failed ? Promise.reject(new EngineError({ kind, message: 'No answer came.' } as EngineFailure)) : real(id, ...rest)));
+    const real = store.actions[what].bind(store.actions) as (id: string, ...rest: unknown[]) => Promise<never>;
+    const waiting = new Set<(reason: Error) => void>();
+    vi.spyOn(store.actions, what).mockImplementation((id: string, ...rest: unknown[]) => new Promise<never>((resolve, reject) => {
+      waiting.add(reject);
+      setTimeout(() => {
+        if (!waiting.delete(reject)) return;
+        if (id !== failed) { resolve(real(id, ...rest)); return; }
+        // An engine that ends takes every request that waits with it.
+        for (const end of kind === 'stopped' ? [reject, ...waiting] : [reject]) end(new EngineError({ kind, message: 'No answer came.' } as EngineFailure));
+      }, 0);
+    }));
     return threadId;
   }
   const every = () => within(screen.getByRole('heading', { name: 'Every model estimated' }).closest('section') as HTMLElement);
 
-  test.each(['runView', 'runHelper'] as const)('a row the engine gives no answer for (%s) has why in place of its numbers, and the rest of the report stands (5.10)', async (what) => {
-    const threadId = await failing('internal', what, 'row');
+  test.each([['internal', 'runView'], ['stopped', 'runView'], ['internal', 'runHelper'], ['stopped', 'runHelper']] as const)('a row the engine gives no answer for (%s, %s) has why in place of its numbers, and the rest of the report stands (5.10)', async (kind, what) => {
+    const threadId = await failing(kind, what, 'row');
     await report(threadId);
     expect(line(/^Main result/)[1]).toBe('0.091');
     expect(line(/^Run 3: SE: HC2/)).toEqual(expect.arrayContaining(['0.091', 'Holds']));
@@ -1144,22 +1152,6 @@ describe('Report', () => {
     cleanup();
     await expect(exportAs('report', session(), threadId)).rejects.toThrow('No answer came.');
     expect(saved).toEqual([]);
-  });
-
-  test('a run that stops the engine takes no other run’s numbers with it (section 8)', async () => {
-    const threadId = await failing('stopped', 'runView', 'row');
-    let waiting = 0;
-    const most: number[] = [];
-    const { runView } = store.actions;
-    vi.spyOn(store.actions, 'runView').mockImplementation(async (id) => {
-      most.push(++waiting);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      waiting--;
-      return runView(id);
-    });
-    await report(threadId);
-    expect(Math.max(...most)).toBe(1);
-    expect(line(/^Run 3: SE: HC2/)[1]).toBe('0.091');
   });
 
   test('an extra gap is asked for and read as one, between its two variables’ groups (5.7)', async () => {

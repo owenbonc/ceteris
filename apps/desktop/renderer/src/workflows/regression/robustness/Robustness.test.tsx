@@ -1020,20 +1020,6 @@ describe('Robustness', () => {
     await waitFor(() => { expect(screen.getByText('Holds in 4 of 5 alternatives:')).toBeTruthy(); });
   });
 
-  test('an earlier run the variable of interest isn’t in can’t be tested and says why, and the others are still counted (5.8)', async () => {
-    const threadId = await ready(kit);
-    await kit.store.actions.estimate(threadId, { ...MAIN, regressors: ['exper', 'tenure'] });
-    const main = (await kit.store.actions.estimate(threadId, MAIN)).run.id;
-    await kit.store.actions.lock(threadId, main, []);
-    await filled(threadId, 5);
-    await addEarlier();
-    await rowsIn(6);
-    expect([cell(/^Without educ/, 'Estimate'), cell(/^Without educ/, 'Holds')]).toEqual(['can’t be given', 'can’t be tested']);
-    expect(screen.getByText(/^Without educ: The variable of interest isn’t in this model/)).toBeTruthy();
-    expect(screen.getByText('Holds in 4 of 6 alternatives:').parentElement?.textContent).toContain('; 1 can’t be tested');
-    expect(screen.queryByRole('button', { name: /^Retry/ })).toBeNull();
-  });
-
   test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
     state.refuses = (spec) => spec.se === 'classical';
     const { threadId } = await locked();

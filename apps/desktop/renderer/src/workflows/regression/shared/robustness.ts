@@ -12,12 +12,15 @@ type Placed = Read & { place?: string };
 
 export type Judged = {
   se: ModelSpec['se'];
-  /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it. */
+  /** The variable of interest's effects as the model's reading gives them (5.7); none where the engine refused it or gave no answer. */
   reads: Placed[];
   refused?: string;
   /** The same per 1 percent, where the variable of interest alone is logged. */
   perPercent?: Placed[];
 };
+
+/** A model with no effect to judge it by, and why. */
+export const unread = (run: Run, refused: string): Judged => ({ se: run.spec.se, reads: [], refused });
 
 /**
  * HC3's column where the main result's or a row's verdict rests on it, not on the p of its own column, or why the data
