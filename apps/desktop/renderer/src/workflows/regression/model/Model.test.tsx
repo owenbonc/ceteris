@@ -2,7 +2,7 @@
 // Model over the real store and bridge, with the engine's far side faked: rule 5 in the page (criterion 7), building by
 // keyboard (criterion 4), the HC3 column (criterion 6) and the specification test builder's terms.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { channels, type Channel, type CleanBlock, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
+import { channels, type Channel, type CleanBlock, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { confirmCard, draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -473,6 +473,21 @@ async function estimate() {
   await screen.findByRole('table');
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 }
+
+const lost = async (kind: 'stopped' | 'cancelled' | 'internal' = 'stopped') => {
+  const { EngineError } = await import('@ceteris/engine-bridge');
+  return new EngineError({ kind, message: 'No answer came.' });
+};
+/** A rejection the engine's caller handles only once it asks. */
+const failing = (error: Error) => {
+  const { promise, reject } = Promise.withResolvers<never>();
+  promise.catch(() => undefined);
+  reject(error);
+  return promise;
+};
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+const onScreen = (run: string) => waitFor(() => { expect(document.querySelector('.res-run')?.textContent).toMatch(run); });
+const Said = () => <p data-testid="said">{store.useFailure()}</p>;
 
 describe('Model', () => {
   test('rule 5: before the lock no hidden number is in the page; the lock fills them in; a changed model hides them again', async () => {
@@ -1175,19 +1190,6 @@ describe('Model', () => {
     expect(screen.queryByText(FAILS.message)).toBeNull();
   });
 
-  const lost = async (kind: 'stopped' | 'cancelled' | 'internal' = 'stopped') => {
-    const { EngineError } = await import('@ceteris/engine-bridge');
-    return new EngineError({ kind, message: 'No answer came.' });
-  };
-  /** A rejection the engine's caller handles only once it asks. */
-  const failing = (error: Error) => {
-    const { promise, reject } = Promise.withResolvers<never>();
-    promise.catch(() => undefined);
-    reject(error);
-    return promise;
-  };
-  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-  const onScreen = (run: string) => waitFor(() => { expect(document.querySelector('.res-run')?.textContent).toMatch(run); });
   const estimates = () => asked.filter((a) => a.type === 'estimate').map((a) => a.payload.spec as ModelSpec);
 
   test('starting from another run while a model is estimated keeps that run’s terms and SE type for the next estimate (5.5)', async () => {
@@ -1292,7 +1294,6 @@ describe('Model', () => {
     expect(screen.queryByText(/No answer came/)).toBeNull();
   });
 
-  const Said = () => <p data-testid="said">{store.useFailure()}</p>;
   test('a user who left Model reads there that the engine gave the estimate no answer, and finds Retry back on Model (5.5)', async () => {
     const threadId = await ready();
     render(<Said />);
@@ -2111,7 +2112,6 @@ describe('Model', () => {
     await user.click(within(builder).getByRole('button', { name: /Run test/ }));
     await add('female');
     await user.click(screen.getByRole('button', { name: 'Estimate' }));
-    const onScreen = (run: string) => waitFor(() => { expect(document.querySelector('.res-run')?.textContent).toMatch(run); });
     await onScreen('Run 2:');
     answer.resolve(undefined);
     await waitFor(() => { expect(written?.runs.map((r) => r.tests.length)).toEqual([1, 0]); });
@@ -2490,6 +2490,117 @@ describe('Model on a declared panel (P2.2)', () => {
   }
   const runs = () => written?.runs.map(({ spec }) => [spec.estimator.kind, spec.se, spec.se === 'cluster' ? spec.clusterBy : null, spec.regressors.join()]);
 
+  const sends = () => asked.filter((a) => a.type === 'estimate').map((a) => a.payload.spec as ModelSpec);
+  const note = () => document.querySelector('.card-note-warn')?.textContent;
+  const startsFrom = async (run: number) => { await userEvent.setup().click(screen.getByRole('button', { name: `Start the next change from Run ${String(run)}` })); };
+
+  test('an estimator picked just before starting from another run is the picked model’s alone (5.5)', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await choose('Fixed effects');
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await choose('Random effects');
+    await startsFrom(1);
+    gate.resolve(undefined);
+    heldRequest = null;
+    await onScreen('Run 3:');
+    await add('exper');
+    await estimate();
+    await onScreen('Run 4:');
+    expect(runs()?.at(-1)).toEqual(['ols', 'cluster', 'nr', 'union,exper']);
+  });
+
+  test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
+    const step = show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    await choose('Random effects');
+    await onScreen('Run 2:');
+    await startsFrom(1);
+    step.unmount();
+    await act(() => store.actions.setPanel(hash, { unit: 'educ', time: 'year' }));
+    show(written?.threads[0]?.id ?? '');
+    await onScreen('Run 1:');
+    await estimate();
+    await onScreen('Run 3:');
+    expect(runs()?.at(-1)).toEqual(['fe', 'cluster', 'educ', 'union']);
+  });
+
+  test.each([['Fixed effects', 'fe', 'fixed effects'], ['Random effects', 're', 'random effects']] as const)('a %s estimate with no answer is named with its unit, and Retry asks for it again, until the unit is no longer the panel’s (5.5)', async (option, kind, words) => {
+    show(await panel());
+    await choose(option);
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await add('exper');
+    await act(async () => { gate.reject(await lost()); });
+    heldRequest = null;
+    await settle();
+    expect(note()).toContain(`lwage on union (${words} by nr; clustered by nr): No answer came.`);
+    await act(() => store.actions.setPanel(hash, { unit: 'educ', time: 'year' }));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    asked = [];
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await onScreen('Run 1:');
+    expect(sends()).toEqual([{ outcome: 'lwage', regressors: ['union'], estimator: { kind, unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }]);
+    expect(line()).toEqual(['union', 'exper']);
+  });
+
+  test('rows that repeat a unit and period, found once the user has left Model, are said over the step they are on (5.5, P2.2)', async () => {
+    const threadId = await panel();
+    render(<Said />);
+    const step = show(threadId);
+    await choose('Fixed effects');
+    repeats = 3;
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'panelShape', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); });
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    heldRequest = null;
+    await settle();
+    expect(screen.getByTestId('said').textContent).toBe('3 rows repeat a unit and period, so fixed and random effects can’t be estimated. Fix them in Clean, or use pooled OLS.');
+  });
+
+  test('a fixed effects refusal waits for all its reasons, and is said over the step when the user leaves before them (5.5, P2.2)', async () => {
+    const threadId = await panel();
+    render(<Said />);
+    const step = show(threadId);
+    await add('educ');
+    await choose('Fixed effects');
+    unheld = { neverChange: ['educ'], collinear: [] };
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'fixedEffectsTerms', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(asked.some((a) => a.type === 'fixedEffectsTerms')).toBe(true); });
+    await settle();
+    expect(note()).toBeUndefined();
+    expect(screen.getByRole('button', { name: 'Estimating…' })).toBeTruthy();
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'dataset', dataset: hash, step: 'data' }); });
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    heldRequest = null;
+    await settle();
+    expect(screen.getByTestId('said').textContent).toBe('The first reason only.');
+  });
+
+  test('what fixed effects refused goes with the choice of random effects (P2.2)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    unheld = { neverChange: ['educ'], collinear: [] };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    await choose('Random effects');
+    await waitFor(() => { expect(chip().textContent).toBe('Random effects'); });
+    expect(note()).toBeUndefined();
+  });
+
   test('a cross-section’s few clusters are called clusters, over the table and expanded (P2-6)', async () => {
     clusters = 25;
     show(await ready());
@@ -2867,6 +2978,10 @@ describe('instruments (P2.3)', () => {
     const { leaveDraft } = await import('../../../ui/place');
     for (const [name, value] of Object.entries(drafts)) leaveDraft(`project/estimand/${threadId}/model`, name, value);
   }
+  const stop = async () => {
+    await userEvent.click(chip('educ'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+  };
   const estimateNow = async () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Estimate' }));
   };
@@ -2916,6 +3031,95 @@ describe('instruments (P2.3)', () => {
     expect(await screen.findByText(/^Equation changed since Run 1 \(\+ instrument: female\)\./)).toBeTruthy();
     expect(written?.runs.map((r) => r.spec.estimator)).toEqual([{ kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }]);
     expect(held()).toEqual(['tenure', 'female']);
+  });
+
+  test('a 2SLS estimate with no answer is named with its instruments, and Retry asks for it again once the row is closed (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    await instrument('tenure');
+    await instrument('female');
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await stop();
+    await act(async () => { gate.reject(await lost()); });
+    heldRequest = null;
+    await settle();
+    expect(document.querySelector('.card-note-warn')?.textContent).toContain('lwage on educ, exper (2SLS, instruments for educ: tenure, female; HC1 SEs): No answer came.');
+    asked = [];
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    await onScreen('Run 1:');
+    expect(specs()).toEqual([{ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure', 'female'] }, se: 'HC1' }]);
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+  });
+
+  test('taken away while the model is estimated, they leave the next one the SEs it had (5.5)', async () => {
+    show(await ready());
+    await estimateNow();
+    await pickSe('HC3');
+    await onScreen('Run 2:');
+    await use('educ');
+    await instrument('tenure');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await stop();
+    gate.resolve(undefined);
+    heldRequest = null;
+    await onScreen('Run 3:');
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 4:');
+    expect(specs().at(-1)).toEqual({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC3' });
+  });
+
+  test('on a panel, taken away while the model is estimated, they leave pooled OLS chosen (5.5, P2.3)', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    const choose = async (name: RegExp) => {
+      await userEvent.click(screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ }));
+      fireEvent.click(await screen.findByRole('menuitemradio', { name }));
+    };
+    await choose(/^Fixed effects/);
+    await estimateNow();
+    await onScreen('Run 1:');
+    await add('exper');
+    await choose(/^Pooled OLS/);
+    await use('educ');
+    await instrument('union');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await stop();
+    gate.resolve(undefined);
+    heldRequest = null;
+    await onScreen('Run 2:');
+    await estimateNow();
+    await onScreen('Run 3:');
+    expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' });
+  });
+
+  test('a refusal that comes once an instrument’s recipe has changed goes with it (5.5)', async () => {
+    const threadId = await ready();
+    const raised = (power: 2 | 3): TermRecipe[] => [{ id: `p${String(power)}`, name: 'tenure2', kind: 'power', inputs: ['tenure'], params: { power } }];
+    await store.actions.changeTerms(hash, () => raised(2));
+    show(threadId);
+    await add('female');
+    await use('educ');
+    await instrument('tenure2');
+    withConstant = true;
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await act(() => store.actions.changeTerms(hash, () => raised(3)));
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    heldRequest = null;
+    await settle();
+    expect(screen.queryByText(/move together exactly/)).toBeNull();
   });
 
   test('are one regressor’s: another card’s action is off with why, and its own stops using them', async () => {
@@ -3362,7 +3566,7 @@ describe('instruments (P2.3)', () => {
     constantWithin = [];
     const threadId = await ready();
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
-    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, estimator: 'fe' });
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, grows: { from: null, chosen: 'fe' } });
     show(threadId);
     expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
     await estimateNow();
@@ -3371,8 +3575,11 @@ describe('instruments (P2.3)', () => {
 
   test('SEs brought by a robustness row go when the model gains its first instrument', async () => {
     const threadId = await ready();
-    await leave(threadId, { se: { se: 'classical' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], estimator: 'ols', se: { se: 'HC3' } });
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
     show(threadId);
+    await userEvent.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
     await use('educ');
     await instrument('tenure');
     await estimateNow();

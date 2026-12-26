@@ -152,8 +152,8 @@ function asksOn({ session }: State, threadId: string): Asked | null {
   const thread = session?.project.threads.find((t) => t.id === threadId);
   return session && thread?.dataset ? { estimand: thread.estimand, dataset: domain.datasetOf(session.project, thread.dataset) } : null;
 }
-const sameAsked = (then: Asked, now: Asked, { outcome, regressors }: ModelSpec) =>
-  domain.sameRef(then.estimand.outcome, now.estimand.outcome) && domain.sameRef(then.estimand.focus, now.estimand.focus) && domain.readsTheSame(then.dataset, now.dataset, [outcome, ...regressors]);
+const sameAsked = (then: Asked, now: Asked, spec: ModelSpec) =>
+  domain.sameRef(then.estimand.outcome, now.estimand.outcome) && domain.sameRef(then.estimand.focus, now.estimand.focus) && domain.readsTheSame(then.dataset, now.dataset, domain.specVariables(spec));
 /** Model says why an estimate gave no model, so no notice over the step does too; a refusal is about its question and data, and goes with either or with Model (5.5). */
 function saidOnModel(next: State): void {
   const on = modelOnScreen(next);
@@ -221,8 +221,11 @@ const attemptOf = (error: unknown): string | undefined => (error instanceof Erro
 const alternative = (lockedId: string, spec: ModelSpec): string => `alternative ${lockedId} ${JSON.stringify(spec)}`;
 const estimating = (threadId: string): string => `estimate ${threadId}`;
 /** The model an estimate was asked for, which its notice names: the equation on screen may be another by then. */
-export const askedFor = ({ outcome, regressors, ...se }: ModelSpec): string =>
-  `${outcome} on ${regressors.join(', ')} (${se.se === 'cluster' ? `clustered by ${se.clusterBy}` : `${se.se} SEs`})`;
+export function askedFor({ outcome, regressors, estimator, ...se }: ModelSpec): string {
+  const by =
+    estimator.kind === 'ols' ? [] : [estimator.kind === '2sls' ? `2SLS, instruments for ${estimator.endogenous}: ${estimator.instruments.join(', ')}` : `${domain.estimatorName(estimator.kind, 'ols')} by ${estimator.unit}`];
+  return `${outcome} on ${regressors.join(', ')} (${[...by, se.se === 'cluster' ? `clustered by ${se.clusterBy}` : `${se.se} SEs`].join('; ')})`;
+}
 
 /** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>): Promise<T> {
