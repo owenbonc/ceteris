@@ -544,7 +544,7 @@ async function scripts(project: Project): Promise<Analysis> {
 
 async function script(type: 'exportPython' | 'exportStata', project: Project, again = true): Promise<string> {
   try {
-    return (await engine.request(type, { project })).script;
+    return (await engine.request(type, { project: domain.withPrintedTests(project) })).script;
   } catch (error) {
     // Queued behind other work, it ends with that work's Stop or crash, through no fault of its own (section 8).
     if (again && wentUnanswered(error)) return script(type, project, false);
