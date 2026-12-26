@@ -331,9 +331,18 @@ def lost_within(
 
 
 def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:
-    """OLS of y's unit averages on those of x, the constant first, under classical SEs."""
+    """OLS of y's unit averages on those of x, the constant first, under classical SEs, each less its level: the
+    constant's coefficient is of those."""
     (y, unit), (x, powers) = scaled(y), scaled(x)
-    (averages, lost), (outcome, _) = unit_averages(x, units), unit_averages(y[:, None], units)
+
+    def averaged(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        averages, lost = unit_averages(columns, units)
+        # The digits a level rounded out of the averages fit once it is gone.
+        averages, off = two_sum(averages, -averages.mean(axis=0))
+        return two_sum(averages, off + lost)
+
+    (averages, lost), (outcome, _) = averaged(x), averaged(y[:, None])
+    averages[:, 0] = 1
     fit = settled(ols(outcome[:, 0], averages, "classical", None), outcome[:, 0], lambda: lost)
     return fit._replace(unit=fit.unit + int(unit), powers=fit.powers + powers)
 
@@ -403,14 +412,17 @@ def shares_kept(units: np.ndarray, spread: float) -> np.ndarray:
 
 
 def by_term(fit: Ols, x: np.ndarray) -> np.ndarray:
-    """What each regressor gives each row's prediction, in the fit's units of y. x: the regressors in the data's."""
-    in_fit = fit._replace(unit=0, powers=np.zeros_like(fit.powers))
-    return np.ldexp(x, -fit.powers) * combined(in_fit, np.eye(x.shape[1]))[0]
+    """What each regressor gives each row's prediction beyond what its average gives, in the fit's units of y. x: the
+    regressors in the data's."""
+    in_fit, x = fit._replace(unit=0, powers=np.zeros_like(fit.powers)), np.ldexp(x, -fit.powers)
+    # Before the product, which would round a level into what its regressor changes by.
+    return (x - x.mean(axis=0)) * combined(in_fit, np.eye(x.shape[1]))[0]
 
 
 def fixed_spread(fit: Ols, y: np.ndarray, x: np.ndarray, units: np.ndarray) -> float:
     """As unit_spread, by the unit effects that fixed effects' fit of y on x leaves."""
-    left = np.ldexp(y, -fit.unit) - by_term(fit, x).sum(axis=1)
+    y = np.ldexp(y, -fit.unit)
+    left = y - y.mean() - by_term(fit, x).sum(axis=1)
     effects, power = scaled(np.bincount(units, left) / np.bincount(units))
     return float(np.ldexp(effects.std(ddof=1) / np.sqrt(fit.variance), power))
 
