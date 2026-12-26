@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
-import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
+import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, askedFor, lockOf, useEstimating, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -30,6 +30,7 @@ import {
   NoAnswer,
   ResultsTable,
   Retry,
+  RunName,
   SeChip,
   TestBuilder,
   TestList,
@@ -467,9 +468,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       title={
         <>
           Results{' '}
-          <span className="res-run muted nm" title={isolated(`Run ${String(number(run))}: ${runName(project, run)}`, namesOf(project))}>
-            Run {number(run)}: <Sentence text={runName(project, run)} names={namesOf(project)} />
-          </span>
+          <RunName project={project} run={run} />
           {run.lookedAt && (
             <span className="res-looked muted tn">
               <Icon name="eye" small /> {clock(run.lookedAt)}

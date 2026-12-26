@@ -335,6 +335,7 @@ async function ready(): Promise<string> {
   });
   const [thread] = written?.threads ?? [];
   if (thread) await store.actions.setCard(threadId, confirmCard(thread));
+  store.actions.navigate({ screen: 'estimand', threadId, step: 'model' });
   return threadId;
 }
 

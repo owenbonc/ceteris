@@ -375,8 +375,11 @@ async function ready() {
     expected: { sign: '+', at: '2026-12-12T14:00:00.000Z' },
   });
   await confirm(threadId);
+  onModel(threadId);
   return threadId;
 }
+/** Where an estimate is asked for, so its model comes on screen (5.5). */
+const onModel = (threadId: string) => { store.actions.navigate({ screen: 'estimand', threadId, step: 'model' }); };
 /** No others on the estimand's page (5.4). */
 const confirm = (threadId: string) => store.actions.setCard(threadId, confirmCard(threadOf(session().project, threadId)));
 const spec = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
@@ -1033,10 +1036,11 @@ const answers = () => {
 const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
 /** The working copy after the app died and was opened again. */
 async function crash() {
-  const { id } = session().project;
+  const { id, threads: [thread] } = session().project;
   vi.resetModules();
   store = await import('./index');
   await store.actions.restoreProject(id);
+  onModel(thread?.id ?? '');
 }
 const duplicates: CleanBlock = { id: 'd', enabled: true, kind: 'dropDuplicates', params: {} };
 
@@ -1184,9 +1188,9 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  it('part only as 5.5 says over seeded orders of estimates, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
+  it('part only as 5.5 says over seeded orders of estimates, steps to Check while one runs, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
     type Known = { id: string; terms: string; se: string; data: number };
-    const ends = { fault: 0, died: 0, moved: 0 };
+    const ends = { fault: 0, died: 0, moved: 0, waited: 0 };
     for (let seed = 1; seed <= 60; seed++) {
       engine = fakeEngine();
       main = fakeMain();
@@ -1201,11 +1205,21 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
       const looked = new Set<string>();
       let locked: Known | null = null;
       let shown: Known | null = null;
+      // The model that answered while the user was on Check, which shows once they are on Model.
+      let waiting: Known | null = null;
+      let away = false;
+      const back = () => {
+        onModel(threadId);
+        shown = waiting ?? shown;
+        waiting = null;
+        away = false;
+      };
       let data = 0;
       const said: string[] = [];
 
       for (let step = 0; step < 14; step++) {
         const kind = next();
+        if (away && (kind < 0.55 || next() < 0.3)) back();
         if (kind < 0.55) {
           const terms = choose([['educ'], ['educ', 'exper']]);
           const se = choose(['HC1', 'HC3'] as const);
@@ -1228,6 +1242,11 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
           }
           said.push(`${end} ${terms.join('+')} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
           const estimating = store.actions.estimate(threadId, { ...spec(terms), se }, { changes }).then(() => true, () => false);
+          if (next() < 0.4) {
+            away = true;
+            said.push('to Check');
+            store.actions.navigate({ screen: 'estimand', threadId, step: 'check' });
+          }
           const settled = await Promise.race([estimating, hung.promise]);
           answers();
           const kept = known.find((k) => k.terms === terms.join() && k.se === se && k.data === data);
@@ -1239,12 +1258,17 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
               locked = null;
               ends.moved += 1;
             }
-            shown = now;
+            if (!away || !shown) shown = now;
+            else if (now !== shown) {
+              waiting = now;
+              ends.waited += 1;
+            }
           }
           if (refits > 0 && !small) ends.fault += 1;
           if (end === 'died') {
             if (settled === null) ends.died += 1;
             await crash();
+            [away, waiting] = [false, null];
             shown = locked ?? known.at(-1) ?? null;
           }
         } else if (kind < 0.7 && shown) {
@@ -1255,10 +1279,10 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         } else if (kind < 0.78 && locked) {
           said.push('unlock');
           await store.actions.unlock(threadId);
-          shown = locked;
+          [shown, waiting] = [locked, null];
           locked = null;
         } else if (kind < 0.82 && known.length > 0) {
-          shown = choose(known);
+          [shown, waiting] = [choose(known), null];
           said.push('start from another run');
           store.actions.showRun(threadId, shown.id);
         } else if (kind < 0.95) {
@@ -1268,6 +1292,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
         } else {
           said.push('crash');
           await crash();
+          [away, waiting] = [false, null];
           shown = locked ?? known.at(-1) ?? null;
         }
 
@@ -1292,6 +1317,7 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(ends.fault).toBeGreaterThan(10);
     expect(ends.died).toBeGreaterThan(3);
     expect(ends.moved).toBeGreaterThan(20);
+    expect(ends.waited).toBeGreaterThan(20);
   }, 60_000);
 });
 

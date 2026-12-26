@@ -460,6 +460,21 @@
   overflow: auto;
 }
 /* A note at the top of a card: a line over a divider, not a box inside the box. */
+/* A long run name ends in an ellipsis inside the header, never over its buttons or the next card (4.1). */
+.res-card .card-title,
+.check-list .card-title {
+  display: flex;
+  align-items: baseline;
+  flex: 1 1 0;
+  white-space: nowrap;
+}
+.res-run {
+  font-weight: 400;
+  margin-left: var(--space-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .card-note {
   flex: none;
   display: flex;

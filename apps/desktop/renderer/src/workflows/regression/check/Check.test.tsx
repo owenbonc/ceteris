@@ -4,7 +4,8 @@
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { confirmCard, threadOf } from '@ceteris/project';
+import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -61,6 +62,8 @@ let zeroOne = ['female'];
 // The columns the engine finds are built from the variable of interest row by row, with no recipe recorded (5.1).
 let inferred: string[] = [];
 let checking: Promise<void> | null = null;
+// The next models' fits held, to act while one is estimated.
+let fitting: Promise<undefined> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
 // Every entry appended to the project's log, and appends held, to act while a lock is in flight.
@@ -82,6 +85,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       // Each pipeline and recipe list of another length hashes apart, as the engine's do.
       return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: String((payload.clean as unknown[]).length).repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
+      if (fitting) await fitting;
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
       const hc3 = (se: number) => (payload.smallSample ? { hc3: { se: se * 1.5, t: 1.5, p: 0.2, ci: [0.01, 0.02] } } : {});
@@ -207,6 +211,7 @@ beforeEach(async () => {
   sentRecipes = [];
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
+  fitting = null;
   writing = null;
   appended = [];
   appending = null;
@@ -235,6 +240,9 @@ const heard = (cell: Element | null | undefined) => document.getElementById(cell
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, se: 'HC1' });
 
+/** Opens the estimand's step in the store: an estimate's model comes on screen on Model alone (5.5). */
+const open = (threadId: string, step: 'model' | 'check') => { store.actions.navigate({ screen: 'estimand', threadId, step }); };
+
 async function ready(): Promise<string> {
   await store.actions.start({ question: 'Does schooling raise wages?', dataset: { file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });
   const threadId = written?.threads[0]?.id ?? '';
@@ -246,6 +254,8 @@ async function ready(): Promise<string> {
     reading: 'causal',
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
   });
+  await store.actions.setCard(threadId, confirmCard(threadOf(written as Project, threadId)));
+  open(threadId, 'model');
   await store.actions.estimate(threadId, model([focus, 'exper', 'tenure']));
   return threadId;
 }
@@ -1477,6 +1487,92 @@ describe('Check', () => {
       expect(lock).toHaveBeenCalledTimes(1);
     });
     expect(lock.mock.calls[0]?.[1]).toBe(a);
+  });
+
+  /** Check on Run 1 with Run 2 (+ female) asked for on Model just before: answers lets it in. */
+  async function asked() {
+    const threadId = await ready();
+    const first = store.shownRun(threadId)?.id ?? '';
+    const gate = Promise.withResolvers<undefined>();
+    fitting = gate.promise;
+    const estimating = store.actions.estimate(threadId, model(['educ', 'exper', 'tenure', 'female']), { parentId: first });
+    open(threadId, 'check');
+    show(threadId);
+    await settled();
+    const answers = async () => {
+      gate.resolve(undefined);
+      return (await act(() => estimating)).run.id;
+    };
+    return { threadId, first, answers };
+  }
+  const named = () => document.querySelector('.check-list .res-run')?.textContent;
+  const routeNow = () => renderHook(() => store.useRoute()).result.current;
+
+  test('5.6, rule 5: a model estimated while the lock dialog is open leaves it open on the run it names, and that is the run locked', async () => {
+    const { threadId, first, answers } = await asked();
+    const user = userEvent.setup();
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Run 1: educ, exper, tenure');
+    const second = await answers();
+    expect(second).not.toBe(first);
+    expect(screen.getByRole('alertdialog')).toBe(dialog);
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    expect(screen.getByText('Run 2 is ready. Showing Run 1.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+    expect(appended.flatMap((e) => (e.type === 'look' ? [e.runId] : []))).toEqual([first]);
+    await waitFor(() => {
+      expect(routeNow()).toEqual({ screen: 'estimand', threadId, step: 'result' });
+    });
+  });
+
+  test('5.6: an open card stays open on its run when another model is ready, and Show moves Check to that one', async () => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    await user.click(row('MLR.5 Homoskedasticity'));
+    await screen.findByRole('dialog');
+    const second = await answers();
+    expect(peekTitle()).toContain('MLR.5');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+    await user.click(await screen.findByRole('button', { name: 'Show Run 2' }));
+    expect(named()).toBe('Run 2: + female');
+    expect(screen.queryByText(/is ready/)).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('.check-list'));
+    await settled();
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Run 2: + female');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(second);
+    });
+  });
+
+  test.each(['left Check', 'shown another run there'])('5.6: a lock made once the user has %s opens nothing over them', async (how) => {
+    const { threadId, first, answers } = await asked();
+    const second = await answers();
+    const gate = Promise.withResolvers<undefined>();
+    appending = gate.promise;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    await user.click(await screen.findByRole('button', { name: 'Lock anyway' }));
+    if (how === 'left Check') act(() => { open(threadId, 'model'); });
+    else await user.click(await screen.findByRole('button', { name: 'Show Run 2' }));
+    const route = routeNow();
+    await act(async () => {
+      gate.resolve(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(routeNow()).toEqual(route);
+    expect(store.shownRun(threadId)?.id).toBe(second);
   });
 
   test('5.6: after a Clean change Check says its run is on the old data, in Model’s words, and points to Model', async () => {

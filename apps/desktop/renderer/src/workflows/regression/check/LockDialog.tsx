@@ -3,7 +3,7 @@
 // asks Why switch to this model? (optional). Focus starts on Back, so Enter can't lock by accident.
 import { AlertDialog } from '@base-ui/react/alert-dialog';
 import type { ModelLabel } from '@ceteris/project';
-import { useId, useRef } from 'react';
+import { useId, useRef, type ReactNode } from 'react';
 import { Button } from '../../../ui/buttons';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
@@ -15,6 +15,7 @@ export type OpenCard = { id: string; name: string; status: Status; detail: strin
 export function LockDialog({
   open,
   onOpenChange,
+  run,
   cards,
   focus,
   firstLook,
@@ -26,6 +27,8 @@ export function LockDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** The name of the run this lock would lock, under the title. */
+  run: ReactNode;
   cards: OpenCard[];
   /** The variable of interest's name, which a first look's title names. */
   focus: string;
@@ -35,7 +38,7 @@ export function LockDialog({
   label: ModelLabel | null;
   /** The run whose result was shown last in this estimand, and when (as `clock` gives it); null before the first look. */
   seen: { run: string; at: string } | null;
-  /** The name of the run this lock would lock, such as "Run 4". */
+  /** That run's number, such as "Run 4". */
   current: string;
   onLock: (reason?: string) => Promise<boolean>;
 }) {
@@ -51,6 +54,7 @@ export function LockDialog({
         <AlertDialog.Popup className="dlg lock-dlg" initialFocus={back}>
           <AlertDialog.Title className="dlg-title">{title}</AlertDialog.Title>
           <AlertDialog.Description render={<div />} className="stack">
+            <p className="small lock-run">{run}</p>
             {n > 0 && (
               <ul className="lock-open">
                 {cards.map((card) => (
