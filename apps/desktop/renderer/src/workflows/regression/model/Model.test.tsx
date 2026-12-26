@@ -3131,6 +3131,35 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
   });
 
+  test.each(['its save failed', 'a term was moved since'])('Estimate of an estimator picked on a locked model takes the lock off, though %s (4.3, 5.5)', async (why) => {
+    const threadId = await panel();
+    show(threadId);
+    await add('exper');
+    await add('educ');
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    const main = fakeMain();
+    if (why === 'its save failed') vi.stubGlobal('ceteris', { ...main, invoke: (channel: Channel, input?: unknown) => (channel === 'project:appendLog' ? Promise.reject(new Error('the disk is full')) : main.invoke(channel, input)) });
+    else heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Random effects');
+    await screen.findByRole('button', { name: 'Estimate' });
+    await settle();
+    vi.stubGlobal('ceteris', main);
+    heldRequest = null;
+    expect(runs()).toHaveLength(1);
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    if (why !== 'its save failed') {
+      within(equation()).getByRole('button', { name: /^educ\./ }).focus();
+      await userEvent.setup().keyboard('{Alt>}{ArrowLeft}{/Alt}');
+    }
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(2); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
   test.each(['Retry', 'Estimate'])('%s after an estimator picked on a locked model got no answer leaves one locked since locked (5.5)', async (name) => {
     const threadId = await panel();
     show(threadId);

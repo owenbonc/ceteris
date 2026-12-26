@@ -2244,8 +2244,8 @@ def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_s
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
-# Files with the first data row the user set and the separator each was split at when it was loaded, some of which the
-# app asks about today.
+# Files with the first data row the user set and the separator each was split at when it was loaded, some of which
+# a new load refuses.
 SPLIT = [
     (b"wage,educ\n3.5,12,\n4,13\n", None, ","),
     (b"wage;educ\n1,5;12\n3,5;13\n", None, ";"),

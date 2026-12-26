@@ -194,6 +194,7 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     except MemoryError:
         # Kept before its columns were read, it would hold the memory the next file needs.
         _datasets.pop(digest, None)
+        _drop_frames(digest)
         raise EngineError(
             "unreadable-file",
             f"{name} is too large for the engine's memory. Try a file with fewer rows or columns.",
@@ -222,10 +223,14 @@ def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
     kept = _datasets.get(digest)
     if kept and _how(dataset) != _how(kept):
-        for key in [key for key in _frames if key[0] == digest]:
-            del _frames[key]
+        _drop_frames(digest)
     _datasets[digest] = dataset
     return _meta(digest, dataset, dataset.table)
+
+
+def _drop_frames(digest: str) -> None:
+    for key in [key for key in _frames if key[0] == digest]:
+        del _frames[key]
 
 
 def _how(dataset: _Dataset) -> tuple[Any, Any]:

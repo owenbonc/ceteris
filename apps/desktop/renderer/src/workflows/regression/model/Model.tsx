@@ -6,7 +6,7 @@ import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } 
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
 import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun } from '../../../state';
+import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -88,9 +88,9 @@ type Kind = Exclude<Next['estimator'], object>;
  * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
  * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
  * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
- * changed the estimator meanwhile.
+ * changed the estimator meanwhile; replaces: the lock on the model whose estimator was changed, while no model came of it (4.3).
  */
-export type Grows = { from: string | null; chosen: Kind; before?: Grows };
+export type Grows = { from: string | null; chosen: Kind; before?: Grows; replaces?: Estimating['replaces'] };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
 const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
@@ -252,8 +252,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
-  // Whether the model that got no answer would still take the locked one's place, as when it was asked for (4.3, 5.5).
-  const replaces = asked !== null && asked.replaces !== null && sameValue(asked.replaces, lockOf(thread));
+  /** Whether a lock to be replaced is still the one there: one made since stays (5.5). */
+  const stillLocked = (lock: Grows['replaces']) => lock != null && sameValue(lock, lockOf(thread));
   const stillNamed = (spec: ModelSpec) =>
     spec.outcome === outcome &&
     spec.regressors.includes(focus) &&
@@ -546,7 +546,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       toRefusal.current = why !== null && [document.body, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && kindOf(to.estimator) !== runNow?.estimator.kind) {
-        const asChosen = { ...started, chosen: withoutInstruments(to.estimator) };
+        const asChosen = { ...started, chosen: withoutInstruments(to.estimator), replaces: changes ? lockOf(thread) : null };
         setGrows((now) => (now === started ? asChosen : now));
         setAskedAs(asChosen);
       }
@@ -726,7 +726,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, replaces && sameValue(draftOf(asked.spec), { outcome, ...next }))}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, stillLocked(grows.replaces))}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -820,7 +820,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           <UnansweredNotice
             failure={failure}
             spec={asked.spec}
-            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), replaces, askedAs) : undefined}
+            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), stillLocked(asked.replaces), askedAs) : undefined}
           />
         )}
       </div>

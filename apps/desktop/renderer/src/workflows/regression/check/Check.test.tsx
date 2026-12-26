@@ -2922,14 +2922,16 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     open(threadId, 'check');
     show(threadId);
     await settled();
-    await act(() => store.actions.estimate(threadId, draftOf({ ...pooled, estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }), { parentId: run.id }));
+    await act(() => store.actions.estimate(threadId, draftOf({ ...pooled, regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }), { parentId: run.id }));
     expect(screen.getByText('Run 3 is ready. Showing Run 2.')).toBeTruthy();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
     cleanup();
     const { Model } = await import('../model/Model');
     render(<ui.TipProvider><ui.PlaceContext value={`project/estimand/${threadId}/model`}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);
     expect(await screen.findByRole('group', { name: 'Instruments for educ' })).toBeTruthy();
-    expect(screen.getByText('Pooled OLS until the row holds an instrument')).toBeTruthy();
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+    expect(screen.getByRole('button', { name: /^Estimator: pooled OLS/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Standard error type: HC1/ })).toBeTruthy();
   });
 
   test('MLR.4’s omitted variables lead to Model with an instruments row open, for a causal question only', async () => {

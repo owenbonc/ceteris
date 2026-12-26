@@ -435,6 +435,8 @@ function CheckStep({
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
     // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
     leaveDraft(model, 'grows', { from: run.id, chosen: null } satisfies Grows);
+    // A run that became ready since stays off the screen, or its equation would meet this one's SEs.
+    actions.showRun(thread.id, run.id);
     actions.navigate(route);
   };
 
