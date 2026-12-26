@@ -14,12 +14,14 @@ import numpy as np
 import pandas as pd
 import wooldridge
 from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions
-from test_export import MARRIAGE, Fixture, readings
+from test_export import MARRIAGE, Fixture, identified_by_few, readings
 from test_export_stata import (
     ALL_SE,
     IV_SE,
     TIME,
     WITHIN,
+    WRITTEN,
+    beyond_percent,
     block,
     dummies,
     iv_frame,
@@ -30,6 +32,7 @@ from test_export_stata import (
     small_panel,
     special,
     stored,
+    titled,
 )
 from test_io import xlsx
 
@@ -169,7 +172,8 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
         for asked, test in zip(run["tests"], expected["tests"], strict=True):
             kind, there = test["test"], test if column is None else {**test, **test.get(column, {})}
             if kind == "hausman":
-                others.append(_hausman(test, "time" not in asked))
+                # A time column of mixed dates: the do-file leaves the tests out, and the app has them.
+                others.append(_hausman({} if asked.get("time") == "mixed" else test, "time" not in asked))
             elif kind in {"breuschPagan", "white"}:
                 others += [] if column else [_chi2("estat", kind, test, "chi2", "p")]
             elif kind == "overid":
@@ -181,6 +185,10 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
                 others += _displays(there)
             else:
                 others.append(_f(kind, there, test["df"]))
+            if clustered and "statistic" in there and kind in {"joint", "linear", "restrictions", "nested"}:
+                count = test["identifyingUnits"]
+                own = ("ceteris_identify", count) if count is not None else ("missing(ceteris_identify)", 1)
+                others.append(("ceteris_few_identify", [(f"{kind}, clusters that identify it", *own)]))
             if kind == "endogeneity" and "unavailable" not in there:
                 if not classical:
                     df = [1, result["n"] - len(coefs) - 1]
@@ -192,18 +200,37 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
     return tables, others
 
 
-def _effect(effects: list[dict], shown: str, column: str | None) -> list[Check]:
-    """What the effect printed under the line shown is: one of the two at 0 and at 1, or the one at the averages. A line
-    in a branch that Stata doesn't take has none."""
+def _effect(effects: list[dict], shown: str) -> tuple[str, dict] | None:
+    """The effect printed under the line shown, and its name: one of the two at 0 and at 1, the one at the averages, or
+    the coefficient. A line in a branch that Stata doesn't take has none."""
     at = {"= 0": 0, "= 1": 1}.get(shown.removesuffix(':"')[-3:]) if shown.startswith('display "At ') else None
     if len(effects) != (1 if at is None else 2):
-        return []
-    name, effect = "effect at the averages" if at is None else f"effect at {at}", effects[at or 0]
-    given = effect[column] if column else effect
-    checks = [(f"{name}, estimate", "ceteris_effect", effect["estimate"])]
-    if "unavailable" in given:
-        return [*checks, (f"{name}, no SE", "ceteris_rest > 0", 1)]
-    return checks + [(f"{name}, {key}", f"ceteris_effect_{key}", given[key]) for key in ("se", "t", "p")]
+        return None
+    effect = effects[at or 0]
+    return (f"effect at {at}" if at is not None else "effect at the averages" if effect["at"] else "effect"), effect
+
+
+def _sized(name: str, got: str, size: dict, column: str | None, keys: tuple[str, ...]) -> list[Check]:
+    given = size.get(column, size) if column else size
+    checks = [(f"{name}, estimate", got, size["estimate"])]
+    if "se" not in given:
+        return [*checks, (f"{name}, no SE", "missing(ceteris_effect_se)", 1)]
+    low, high = given["ci"]
+    checks += [(f"{name}, {key}", f"{got}_{key}", given[key]) for key in keys]
+    return [*checks, (f"{name}, interval from", f"{got}_low", low), (f"{name}, interval to", f"{got}_high", high)]
+
+
+def _exact(name: str, effect: dict, column: str | None) -> list[Check]:
+    if "percentTooLarge" in effect:
+        beyond = "missing(ceteris_exact, ceteris_exact_se, ceteris_exact_low, ceteris_exact_high)"
+        return [(f"{name}, no exact percentage", f"{beyond} | ceteris_exact_se < c(smallestdouble)", 1)]
+    return _sized(f"{name}, exact percentage", "ceteris_exact", effect["exact"], column, ("se",))
+
+
+def _detectable(mde: dict) -> list[Check]:
+    if "unavailable" in mde:
+        return [("no smallest detectable effect", "missing(ceteris_effect_se)", 1)]
+    return [("smallest detectable effect", "ceteris_smallest", mde["value"])]
 
 
 def checked(f: Fixture, script: str) -> tuple[str, int]:
@@ -224,7 +251,7 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
     for number, (run, text) in enumerate(zip(f.project["runs"], runs, strict=True), 1):
         expected = f.expected[run["id"]]
         tables, others = _expected(run, expected)
-        effects = expected.get("effects", [])
+        effects, reading = expected.get("effects", [f.coefficient(run["id"])]), None
         hc3 = "hc3" in expected["result"]["coefs"][0] and run["spec"]["se"] != "HC3"
         lines, out, refused = text.split("\n"), [], False
         for i, line in enumerate(lines):
@@ -239,6 +266,7 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
             if lines[i - 1].endswith("///"):
                 command, indent = lines[i - 1].removesuffix("///") + command, ""
             checks: list[Check] = []
+            column = "hc3" if hc3 and not tables else None
             if _TABLE.match(command):
                 checks = tables.pop(0)
             elif command.startswith("if r(drop) == 1") or (
@@ -253,13 +281,25 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
                 # The manual doesn't name the columns of what estat firststage stores; the test above has the same F.
                 checks = _next(others, "estat")
             elif command.startswith("display "):
-                shown = [part.strip(" ,") for part in re.split(r'"[^"]*"', command.removeprefix("display "))]
+                shown = [
+                    part.strip(" ,").removeprefix("%21.0g ")
+                    for part in re.split(r'"[^"]*"', command.removeprefix("display "))
+                ]
                 if got := [part for part in shown if part]:
                     wanted = _next(others, "display")
                     checks = [(label, own, want) for (label, _, want), own in zip(wanted, got, strict=True)]
+            elif command.startswith("if r(drop) != 1 ceteris_few_identify "):
+                checks = _next(others, "ceteris_few_identify")
             elif command.startswith("ceteris_effect"):
-                # The HC3 table is the last one.
-                checks = _effect(effects, lines[i - 1].strip(), "hc3" if hc3 and not tables else None)
+                reading = _effect(effects, lines[i - 1].strip())
+                checks = _sized(reading[0], "ceteris_effect", reading[1], column, ("se", "t", "p")) if reading else []
+            elif command == "ceteris_percent" and reading and reading[1].keys() & {"exact", "percentTooLarge"}:
+                checks = _exact(*reading, column)
+            elif command.startswith("ceteris_detectable") and (
+                # One of two branches where the variable of interest could be an extra gap, which has no percentage.
+                not indent or command.endswith("percent") != ("gap" in expected["result"])
+            ):
+                checks = _detectable(expected["result"]["mde"])
             for label, got, want in checks:
                 out.append(f"{indent}scalar ceteris_got = {got}")
                 out.append(f'{indent}ceteris_check "run {number}, {label}" {float(want)!r}')
@@ -421,14 +461,54 @@ def _textbook_iv(folder: Path, name: str, controls: list[str], sets: list[list[s
 
 
 def _panel(folder: Path) -> Fixture:
-    """Units known by text, some rows with none, and rows and values missing."""
+    """Units known by text, some rows with none, and rows and values missing. Its last run's Hausman tests rest on dates
+    written in two ways."""
     frame = small_panel(4).sample(frac=0.85, random_state=4).sort_index().round(4)
     frame["nr"] = [f"worker {n}" for n in frame.nr]
     frame.loc[frame.index[::19], "nr"] = ""
     frame.loc[frame.index[::13], "z"] = np.nan
     kinds = (("fe", ["x", "z"]), ("re", ["x", "z", "fixed"]))
     specs = [panel_spec(kind, own, se, "y") for kind, own in kinds for se in ("classical", "cluster")]
-    return _of(folder, "panel.csv", "csv", _csv(frame), specs, [{"kind": "hausman"}])
+    frame["mixed"] = [f"{year}{'-/'[i % 2]}01{'-/'[i % 2]}01" for i, year in enumerate(frame.year)]
+    f = _of(folder, "panel.csv", "csv", _csv(frame), specs, [{"kind": "hausman"}])
+    f.run(f.project["threads"][0]["id"], "x", specs[0], tests=[{"kind": "hausman", "time": "mixed"}])
+    return f
+
+
+def _written(folder: Path) -> Fixture:
+    """Text read as numbers, a column for each way of writing them."""
+    rng = np.random.default_rng(9)
+    frame = pd.DataFrame({"wage": rng.normal(10, 2, 60).round(3)})
+    for name, (_, text) in WRITTEN.items():
+        frame[name] = [text(i) for i in rng.permutation(60)]
+    clean = [block("readNumber", columns=[name], **style) for name, (style, _) in WRITTEN.items()]
+    spec = {"outcome": "wage", "regressors": list(WRITTEN), "se": "HC1"}
+    return _of(folder, "written.csv", "csv", _csv(frame), [spec], clean=clean)
+
+
+def _sizes(folder: Path) -> Fixture:
+    """Coefficients of 1e-138 to 1e138, close to all that Stata's variances can hold."""
+    f = Fixture(folder)
+    for size in (1e-69, 1e-30, 1e30, 1e69):
+        frame = small_panel(3).round(4).assign(y=lambda d, by=size: d.y / 10 * by, x=lambda d, by=size: d.x / 10 / by)
+        thread = f.thread(f.dataset(f"size{size}.csv", "csv", _csv(frame)), {"column": "x"}, small_sample=False)
+        for kind in ("fe", "re"):
+            f.run(thread, "x", panel_spec(kind, ["x"], "classical", "y"))
+        f.run(thread, "x", {"outcome": "y", "regressors": ["x"], "estimator": {"kind": "ols"}, "se": "HC1"})
+    return f
+
+
+def _titled(folder: Path) -> Fixture:
+    """Files whose data don't start under one row of names: a title, blank lines and two rows of names."""
+    f = Fixture(folder)
+    spec = {"outcome": "pay", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    rows = [["Table 1", None], [None, None], ["pay", None], [None, "age"]]
+    rows += [[100 + i % 11, 20 + i % 7] for i in range(60)]
+    files = [("title.csv", titled()), ("tabs.csv", titled("\t", "Löhne").decode().encode("utf-16"))]
+    for name, data in [*files, ("title.xlsx", xlsx(rows))]:
+        thread = f.thread(f.dataset(name, name.rpartition(".")[2], data, 5), {"column": "age"}, small_sample=False)
+        f.run(thread, "age", spec)
+    return f
 
 
 def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
@@ -518,6 +598,7 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
             terms=[dummies(["side"], ["vest"], east=["øst"])],
         ),
         "edge-stop": case("inch.csv", inch.encode(), ages, ASSERTION),
+        "edge-stop-size": case("size.csv", _csv(base.assign(wage=wage * 1e80)), ages, UNSURE),
         "edge-stop-label": case("label.dta", unlabelled, by_home | {"clusterBy": "side"}, ASSERTION),
         "edge-stop-error": case("error.xlsx", error, by_home, UNSURE),
     }
@@ -543,6 +624,11 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-iv": (_instruments, 0),
         "edge-readings": (readings, 0),
         "edge-panel": (_panel, 0),
+        "edge-identified": (identified_by_few, 0),
+        "edge-beyond-percent": (beyond_percent, 0),
+        "edge-read-number": (_written, 0),
+        "edge-titled": (_titled, 0),
+        "edge-sizes": (_sizes, 0),
         **_files(),
     }
 
