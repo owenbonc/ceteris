@@ -10,10 +10,13 @@
   stroke-width: 1.75;
   stroke-linecap: round;
   stroke-linejoin: round;
+  /* Centred on the words beside it where it sits in a line of text. */
+  vertical-align: -3px;
 }
 .icon-sm {
   width: 15px;
   height: 15px;
+  vertical-align: -2px;
   /* Drawn smaller, a 1.75 stroke looks thinner; 2.1 keeps the line the same weight as the 18px icons'. */
   stroke-width: 2.1;
 }
@@ -207,6 +210,16 @@
   font-weight: 600;
   min-width: 0;
   overflow-wrap: break-word;
+}
+/* A title's quieter second part goes under the first where they don't fit side by side, with no indent. */
+.card-title:has(> .title-more) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--space-3);
+}
+.title-more {
+  font-weight: 400;
 }
 .card-actions {
   margin-left: auto;
@@ -801,7 +814,7 @@ dl.rule dd {
 .tbl :is(th, td):first-child {
   padding-left: 0;
 }
-.tbl tr:last-child td {
+.tbl tr:last-child > :is(td, th[scope='row']) {
   border-bottom: 0;
 }
 /* A name cut to its place: the part that tells it from the others stays, and the letters around it go. */
@@ -937,8 +950,7 @@ dl.rule dd {
   min-width: max(var(--anchor-width), 160px);
 }
 /* A list of names wraps them, so no two read alike and it never scrolls sideways. */
-.select-menu .menu-text,
-.menu-hint {
+.menu-text {
   overflow-wrap: anywhere;
 }
 /* Base UI's own rule for a select list, kept here because the CSP allows no inline <style>. */

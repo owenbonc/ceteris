@@ -264,6 +264,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   // Set by a chip's change: the new run's card mounts new chips, and focus, dropped to the page meanwhile, goes back to its own.
   const chipBack = useRef<typeof seChip | null>(null);
   const refusal = useRef<HTMLDivElement>(null);
+  const resultsCard = useRef<HTMLElement>(null);
+  // Set by Estimate, which goes as its model lands: focus, dropped to the page meanwhile, goes to the results (section 10).
+  const toResults = useRef(false);
   const estimateButton = useRef<HTMLButtonElement>(null);
   // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or to the chip
   // when the draft is the shown run again, with nothing to estimate (P2.2).
@@ -525,6 +528,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setChosen(panel && withoutInstruments(to.estimator));
       setToRow(false);
       if (first) setEntering(true);
+      toResults.current = true;
+      const at = runs.findIndex((r) => r.id === result.run.id);
+      announce([`Estimated Run ${String((at < 0 ? runs.length : at) + 1)}.`, ...result.warnings].join(' '));
       return true;
     } catch (error) {
       top.current = null;
@@ -590,10 +596,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   useEffect(() => {
-    if (!shown || !chipBack.current) return;
-    const back = chipBack.current;
+    if (!shown) return;
+    const back = chipBack.current?.current ?? (toResults.current ? resultsCard.current : null);
     chipBack.current = null;
-    if (document.activeElement === document.body) back.current?.focus();
+    toResults.current = false;
+    if (document.activeElement === document.body) back?.focus({ preventScroll: true });
   }, [shown]);
 
   // The line shows while what was refused is still what the next estimate would ask for.
@@ -842,8 +849,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const results = run && runNow && (
     <Card
+      ref={resultsCard}
       className="res-card"
       name="Results"
+      aria-label="Results"
+      tabIndex={-1}
       title={
         <>
           Results{' '}

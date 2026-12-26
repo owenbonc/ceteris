@@ -336,9 +336,14 @@
   outline-offset: -3px;
   border-radius: var(--r-card) var(--r-card) 0 0;
 }
-/* A button's words around a name are spaced as words. */
+/* A button's words around a name are spaced as words, and the name gives way before the button leaves the card. */
 .eq-refusal .btn {
   gap: 0.3em;
+  min-width: 0;
+  max-width: 100%;
+}
+.eq-refusal .card-note-actions {
+  min-width: 0;
 }
 .eq-act {
   display: flex;
@@ -351,7 +356,7 @@
 
 /* After the first estimate: the results beside the specification tests, one height that fills the step. */
 .model-results {
-  flex: 1;
+  flex: 1 0 auto;
   min-height: 360px;
   display: flex;
   gap: var(--space-4);
@@ -408,6 +413,8 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* As tall as the results beside it, never the taller of the two: its cards scroll inside it. */
+  contain: size;
 }
 /* A long name wraps in the narrow tests column rather than widening it past the step, on Model and Result. */
 .spec-card {
@@ -462,6 +469,7 @@
   }
   .model-side {
     width: auto;
+    contain: none;
   }
   .model-side .hist-card {
     flex: none;
@@ -478,6 +486,7 @@
 }
 .model-results[data-stacked] > .model-side {
   width: auto;
+  contain: none;
 }
 /* Under the table, by either rule, History has no height to fill, so it shows a few runs and scrolls (5.5). */
 .model-results[data-stacked] .hist-card {
@@ -495,6 +504,9 @@
 }
 .model-results:has(.stage) > :first-child {
   height: auto;
+}
+.model-results:has(.stage) > .model-side {
+  contain: none;
 }
 .model-results:has(.stage) .hist-card {
   flex: none;

@@ -40,6 +40,10 @@
   display: flex;
   flex-direction: column;
 }
+/* The whole step needs no ring: it holds focus only until the next key. */
+.work:focus {
+  outline: none;
+}
 
 /* ---------- sidebar ---------- */
 .side-wrap {

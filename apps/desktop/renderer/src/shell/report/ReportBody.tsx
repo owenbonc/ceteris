@@ -311,7 +311,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         <th scope="row">
           <Sentence text={label} names={names} />
         </th>
-        <Td>{runSe(row)}</Td>
+        <Td className="rep-names">{runSe(row)}</Td>
         {cells(effect).map((cell, at) => (
           // The SE follows the estimate.
           <Td key={at} num aria-describedby={at === 0 ? whyOf(refusal) : at === 1 ? whyOf(effect && seIn(effect)) : undefined}>
@@ -464,6 +464,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
         <h3>Every model estimated</h3>
         <CopyTableButton />
       </div>
+      <div className="rep-table">
       <Table className="rep-models-table">
         <thead>
           <tr>
@@ -485,7 +486,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
                 {row.run.note && <span className="muted"> · {row.run.note}</span>}
               </Td>
               {named && <Td>{estimatorOf(row.run.spec)}</Td>}
-              <Td>{runSe(row)}</Td>
+              <Td className="rep-names">{runSe(row)}</Td>
               <Td className="rep-names">
                 <Sentence text={row.run.tests.map((t) => testName(t, number)).join(', ') || 'None'} names={names} />
               </Td>
@@ -503,6 +504,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           ))}
         </tbody>
       </Table>
+      </div>
       {runs
         .filter((row) => row.run.id !== thread.lockedRunId)
         .map((row) => (

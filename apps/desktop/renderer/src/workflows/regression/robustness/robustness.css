@@ -15,6 +15,12 @@
     flex: none;
   }
 }
+/* So is it at 200% zoom, where the summary alone fills it. */
+@container work (max-width: 560px) {
+  .rob-card {
+    flex: none;
+  }
+}
 .rob-summary {
   flex: none;
   padding: var(--space-3) 18px;

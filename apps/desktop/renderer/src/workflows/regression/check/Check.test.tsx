@@ -2385,6 +2385,23 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
   });
 
+  test('exclusion expands to its test and its diagram, and its questions stay in the panel', async () => {
+    p = { overid: { p: 0.505, rejects: false } };
+    show(await iv(['tenure', 'female']));
+    await waitFor(() => { expect(found('2SLS.4')?.[1]).toBe('0 of 2 reasoned'); });
+    const card = await openRow(/2SLS\.4/);
+    await userEvent.setup().click(within(card).getByRole('button', { name: 'Expand 2SLS.4 Exogenous instruments' }));
+    const expanded = await waitFor(() => {
+      const view = document.querySelector<HTMLElement>('.check-x');
+      if (!view) throw new Error('not open');
+      return view;
+    });
+    expect(expanded.textContent).toContain('Wooldridge’s robust score test (HC1)');
+    expect(expanded.querySelector('.dg')).toBeTruthy();
+    expect(expanded.querySelectorAll('input')).toHaveLength(0);
+    expect(card.querySelectorAll('.iv-ask')).toHaveLength(2);
+  });
+
   test('an answer given while the last one is still being written keeps both, on every reasoning card', async () => {
     const threadId = await iv(['tenure', 'female']);
     show(threadId);

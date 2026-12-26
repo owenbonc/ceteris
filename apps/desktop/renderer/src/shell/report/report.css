@@ -13,10 +13,6 @@
 .rep-card .card-title {
   overflow-wrap: anywhere;
 }
-.rep-sub {
-  font-weight: 400;
-  margin-left: var(--space-2);
-}
 .rep-scroll {
   flex: 1;
   min-height: 0;
