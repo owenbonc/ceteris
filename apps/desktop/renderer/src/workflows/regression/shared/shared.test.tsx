@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
 import { noSeReasons } from './noSe';
-import { CoefTable, ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { CoefTable, ResultsTable, testsUnderWideTable, type ResultsTableProps } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
@@ -102,14 +102,24 @@ const rowsOf = (root: HTMLElement) =>
 /** The fit block's label and value pairs. */
 const fit = () => Object.fromEntries([...document.querySelectorAll('dt')].map((dt) => [dt.textContent, dt.nextElementSibling?.textContent]));
 
-const table = (...props: Parameters<typeof ResultsTable>) =>
+const table = (props: Omit<ResultsTableProps, 'groups'> & Partial<ResultsTableProps>) =>
   render(
     <TipProvider>
-      <ResultsTable {...props[0]} />
+      <ResultsTable groups={props.runs.map(() => 'units')} {...props} />
     </TipProvider>,
   );
 
 describe('ResultsTable, one run', () => {
+  test.each([
+    [39, 'units', 'Only 39 units: clustered SEs tend to be too small with under 40.'],
+    [2, 'clusters', 'Only 2 clusters: clustered SEs tend to be too small with under 40.'],
+    [40, 'units', undefined],
+    [undefined, 'units', undefined],
+  ] as const)('a model of %s clusters warns beside the reason for its SEs under 40, and only then (P2-6)', (clusters, groups, warning) => {
+    table({ runs: [{ ...revealed('r1', 'educ'), seType: 'cluster', clusterBy: 'nr', clusters }], focus: ['educ'], groups: [groups] });
+    expect(document.querySelector('.res-sample .res-few')?.textContent).toBe(warning);
+  });
+
   test('an overall F the data can’t give says why in its place, the HC3 one’s beside the F’s that are there', () => {
     const why = 'There is no overall F: too little variation.';
     const none = { kind: 'too-little-variation' as const, unavailable: why };
@@ -332,7 +342,7 @@ describe('a standard error the data can’t give (section 8)', () => {
   });
 
   test('the box a wide table scrolls in has a name for the keyboard’s focus', () => {
-    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} /></TipProvider>);
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} groups={['units']} /></TipProvider>);
     expect(screen.getByRole('group', { name: 'Results table' }).querySelector('table')).not.toBeNull();
   });
 
@@ -413,6 +423,20 @@ describe('ResultsTable, several runs', () => {
   test('a clustered run names its column in the SE type row', () => {
     table({ runs: [revealed('r1', 'educ'), { ...revealed('r2', 'educ'), seType: 'cluster', clusterBy: 'female' }], focus: ['educ', 'educ'] });
     expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by female']);
+  });
+
+  test('a clustered run of under 40 units or clusters gives their number there, and one line under the table warns of them all (P2-6)', () => {
+    const clustered = (id: string, clusters: number): RunView => ({ ...revealed(id, 'educ'), seType: 'cluster', clusterBy: 'nr', clusters });
+    const show = (runs: RunView[], groups: ResultsTableProps['groups']) => table({ runs, groups, focus: runs.map(() => 'educ') });
+    show([revealed('r1', 'educ'), clustered('r2', 39), clustered('r3', 40), clustered('r4', 8)], ['clusters', 'units', 'units', 'clusters']);
+    expect(cells(/^SE type/)).toEqual(['HC1', 'clustered by nr only 39 units', 'clustered by nr', 'clustered by nr only 8 clusters']);
+    expect(screen.getByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toBeTruthy();
+    cleanup();
+    show([clustered('r2', 39), clustered('r3', 40)], ['units', 'clusters']);
+    expect(screen.getByText('Clustered SEs tend to be too small with under 40 units.')).toBeTruthy();
+    cleanup();
+    show([revealed('r1', 'educ'), clustered('r3', 40)], ['clusters', 'units']);
+    expect(document.body.textContent).not.toContain('too small');
   });
 });
 
@@ -516,15 +540,15 @@ describe('TestList', () => {
   });
 
   test.each([
-    [4, ['exper', 'tenure'], 'units', 'Only 4 units identify these terms: clustered SEs tend to be too small with few units.'],
-    [9, ['exper'], 'clusters', 'Only 9 clusters identify this term: clustered SEs tend to be too small with few clusters.'],
-    [1, ['exper'], 'units', 'Only 1 unit identifies this term: clustered SEs tend to be too small with few units.'],
+    [4, ['exper', 'tenure'], 'units', 'Only 4 units identify these terms, so this clustered test tends to reject too often.'],
+    [9, ['exper'], 'clusters', 'Only 9 clusters identify this term, so this clustered test tends to reject too often.'],
+    [1, ['exper'], 'units', 'Only 1 unit identifies this term, so this clustered test tends to reject too often.'],
     [10, ['exper'], 'units', null],
     [null, ['exper'], 'units', null],
     [undefined, ['exper'], 'units', null],
   ] as const)('a test that %s units identify warns under 10, and only then (P2-6)', (identifyingUnits, terms, groups, warning) => {
     render(<TestList tests={[{ request: { kind: 'joint', terms: [...terms] }, view: result('joint', { terms: [...terms], identifyingUnits }) }]} seLabel="clustered" binary={new Set()} groups={groups} />);
-    expect(screen.getByRole('listitem').querySelector('.tl-few')?.textContent ?? null).toBe(warning);
+    expect(screen.getByRole('listitem').querySelector('.tl-few')?.textContent.trim() ?? null).toBe(warning);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
@@ -595,7 +619,7 @@ describe('Helpers', () => {
   });
 
   test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
-    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} groups={['units', 'units']} /></TipProvider>);
     const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';
     expect(screen.getByTitle(both).getAttribute('aria-label')).toBe(both);
     expect(screen.getByTitle(both).textContent).toBe(both);
@@ -613,7 +637,7 @@ describe('Helpers', () => {
     expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
     expect(isolated()).toEqual(['عمر']);
     unmount();
-    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} /></TipProvider>);
+    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} groups={['units']} /></TipProvider>);
     expect(lost.container.querySelector('.res-sample')?.textContent).toContain('Rows lost to missing values: عمر 12, دخل 3');
     expect([...lost.container.querySelectorAll('.res-sample bdi')].map((name) => name.textContent)).toEqual(['عمر', 'دخل']);
     lost.unmount();

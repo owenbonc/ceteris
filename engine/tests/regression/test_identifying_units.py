@@ -1,12 +1,12 @@
-"""How many units identify a test's 0/1 terms under clustered SEs (P2.2), on seeded designs whose count is known by
-construction."""
+"""How many units a model has under clustered SEs, and how many identify a test's 0/1 terms (P2.2), on seeded designs
+whose counts are known by construction."""
 
 import numpy as np
 import pandas as pd
 import pytest
 from regression.reference import PLAIN
 
-from ceteris_engine.regression import diagnose, iv, panel, refine
+from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
 
 UNITS, ROWS = 60, 6
 ESTIMATORS = ["ols", "fe", "re", "2sls"]
@@ -182,3 +182,24 @@ def test_the_other_tests_under_clustered_ses_have_no_dummy_to_count():
     # The robust Hausman test clusters under classical SEs too.
     for se in ("cluster", "classical"):
         assert panel.hausman(frame, spec("re", ["d"], se), time=None)["identifyingUnits"] is None
+
+
+def estimated(frame: pd.DataFrame, model: dict) -> dict:
+    kind = model["estimator"]["kind"]
+    if kind == "2sls":
+        return iv.estimate(frame, model, focus="s", recorded=[], **PLAIN)
+    if kind in ("fe", "re"):
+        return panel.estimate(frame, model, focus="s", **PLAIN)
+    return estimate.estimate(frame, model, focus="s", small_sample=False, **PLAIN)
+
+
+@pytest.mark.parametrize("kind", ESTIMATORS)
+def test_a_result_counts_the_clusters_its_own_rows_fall_in_under_clustered_ses_alone(kind):
+    frame = design()
+    # 21 firms lose every row: regions 0 to 9 and one firm of region 10, which keeps its other.
+    frame.loc[frame.firm < 21, "w"] = np.nan
+    # And one firm loses all but one of its rows.
+    frame.loc[(frame.firm == 59) & (frame.index % ROWS > 0), "w"] = np.nan
+    assert estimated(frame, spec(kind, []))["clusters"] == 39
+    assert estimated(frame, spec(kind, [], by="region"))["clusters"] == 20
+    assert "clusters" not in estimated(frame, spec(kind, [], "classical"))

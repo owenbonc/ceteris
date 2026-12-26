@@ -49,6 +49,8 @@ import {
   type ShownCoef,
   type TestOf,
   equationLine,
+  fewClusters,
+  type RowGroups,
 } from '../shared';
 import '../model/model.css';
 import { LockedBar, NoLockedModel, focusIn, seOf } from './locked';
@@ -185,6 +187,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...[unitOf(locked.spec) ?? []].flat(), ...helpers.flatMap(({ view: of }) => (of.state === 'shown' && of.kind === 'average' ? Object.keys(of.at) : []))]}
         se={locked.spec.se}
         moved={iv?.endogenous ?? null}
+        groups={groupedBy(project, locked)}
         small={thread.smallSample && locked.spec.estimator.kind !== 'ols' ? locked.spec.estimator.kind : null}
         expected={direction}
         precision={precision}
@@ -260,7 +263,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(project, locked)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -430,7 +433,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(project, locked)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
@@ -474,6 +477,7 @@ function Reading({
   se,
   moved,
   small,
+  groups,
   expected,
   precision,
 }: {
@@ -491,9 +495,11 @@ function Reading({
   moved: string | null;
   /** The estimator of a model with no HC3 to follow in a small-sample estimand (rule 10). */
   small: 'fe' | 're' | '2sls' | null;
+  groups: RowGroups;
   expected: NonNullable<Thread['estimand']['expected']>['sign'] | undefined;
   precision: Precision;
 }) {
+  const few = fewClusters(run);
   const verdicts = reads.map((read) => ({ read, verdict: conclusionOf(read.effect) }));
   const reasons = [...new Set(verdicts.flatMap(({ verdict }) => ('unavailable' in verdict ? [verdict.unavailable] : [])))];
   const isBorderline = ({ effect }: Read) => {
@@ -537,6 +543,14 @@ function Reading({
             <Icon name="alert" small />
             <span>
               Small sample: a model here has under 250 rows, so read this {estimatorName(small, small)} model’s p value and interval with more care
+            </span>
+          </span>
+        )}
+        {few !== null && verdicts.some(({ verdict }) => !('unavailable' in verdict)) && (
+          <span className="result-flag result-warn">
+            <Icon name="alert" small />
+            <span>
+              Few {groups}: with only {few}, the clustered SEs tend to be too small, so the p value and interval may look surer than they are <InfoLink entry="se" />
             </span>
           </span>
         )}

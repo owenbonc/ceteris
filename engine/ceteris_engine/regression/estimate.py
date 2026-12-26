@@ -688,7 +688,7 @@ def results_table(
         **({"gap": gap} if gap else {}),
         "f": _overall_f(f, spec["se"], slopes),
         "seType": spec["se"],
-        **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
+        **({"clusterBy": spec["clusterBy"], "clusters": int(f.sample.groups.max()) + 1} if "clusterBy" in spec else {}),
         "mde": mde(
             f.hc3 if f.hc3 is not None else f.model,
             terms,

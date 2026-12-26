@@ -55,7 +55,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped"]
+PROGRAMS += ["clustered", "basis", "grouped", "few_clusters"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -167,6 +167,9 @@ def check(f: Fixture) -> tuple[str, Stata]:
     for number, run in enumerate(f.project["runs"], 1):
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result = expected["result"]
+        few = f"Only {result.get('clusters')} clusters: clustered SEs tend to be too small with under 40."
+        warned = [entry["says"] for entry in printed if entry.get("says", "").startswith("Only ")]
+        assert warned == ([few] if result.get("clusters", 40) < 40 else [])
         panel = run["spec"]["estimator"]["kind"]
         if panel == "2sls":
             same_2sls(printed, run, expected)
@@ -2339,6 +2342,20 @@ def small_panel(seed: int, units: int = 40, periods: int = 5) -> pd.DataFrame:
     x, z = rng.normal(size=(2, len(unit))) + 0.5 * effect
     frame = pd.DataFrame({"nr": unit, "year": 2000 + year, "x": x, "z": z, "fixed": effect.round(2), "trend": year**2})
     return frame.assign(y=x - z + effect + rng.normal(size=len(unit)))
+
+
+@pytest.mark.parametrize(("units", "warns"), [(39, True), (40, False)])
+@pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
+def test_a_clustered_model_with_under_40_clusters_carries_the_warning(tmp_path, kind, units, warns):
+    frame = small_panel(3, units=units)
+    if kind in ("fe", "re"):
+        spec = panel_spec(kind, ["x"], "cluster", "y")
+    else:
+        more = {"endogenous": "x", "instruments": ["z"]} if kind == "2sls" else {}
+        spec = {"outcome": "y", "regressors": ["x"], "estimator": {"kind": kind} | more}
+        spec |= {"se": "cluster", "clusterBy": "nr"}
+    _, stata = check(one_run(tmp_path, frame, spec))
+    assert any("too small with under 40" in entry.get("says", "") for entry in stata.runs[1]) is warns
 
 
 def hausman_run(folder, frame: pd.DataFrame, regressors: list[str], *, kind="re", se="cluster", time="year"):

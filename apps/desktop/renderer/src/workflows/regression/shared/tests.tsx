@@ -8,11 +8,12 @@ import { Button, IconButton, cx } from '../../../ui/buttons';
 import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
+import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
-import { formats, type Precision } from './ResultsTable';
+import { formats, type Precision, type RowGroups } from './ResultsTable';
 import './shared.css';
 
 export const Beta = ({ term }: { term: string }) => (
@@ -366,20 +367,20 @@ export type TestListProps = {
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;
   /** What the run's clustered SEs group its rows by, which a test that few of them identify names. */
-  groups: 'units' | 'clusters';
+  groups: RowGroups;
   precision?: Precision;
 };
 
-/** Under this many units or clusters behind its 0/1 terms, a clustered test rejects too often (P2.2). */
+/** Under this many units or clusters behind its 0/1 terms, a clustered test tends to reject too often (P2.2). */
 const FEW = 10;
 
-function FewUnits({ count, terms, groups }: { count: number; terms: number; groups: TestListProps['groups'] }) {
+function FewUnits({ count, terms, groups }: { count: number; terms: number; groups: RowGroups }) {
   const one = count === 1;
   return (
     <p className="tl-few">
       <Icon name="alert" small />
       <span>
-        Only {count} {one ? groups.slice(0, -1) : groups} {one ? 'identifies' : 'identify'} {terms === 1 ? 'this term' : 'these terms'}: clustered SEs tend to be too small with few {groups}.
+        Only {count} {one ? groups.slice(0, -1) : groups} {one ? 'identifies' : 'identify'} {terms === 1 ? 'this term' : 'these terms'}, so this clustered test tends to reject too often. <InfoLink entry="se" />
       </span>
     </p>
   );

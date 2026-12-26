@@ -7,7 +7,7 @@ import path from 'node:path';
 import { launch, openSample, pickVariable, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
-const warning = (units: number) => `Only ${String(units)} units identify this term: clustered SEs tend to be too small with few units.`;
+const warning = (units: number) => `Only ${String(units)} units identify this term, so this clustered test tends to reject too often.`;
 let dir: string;
 let app: Launched;
 let page: Page;

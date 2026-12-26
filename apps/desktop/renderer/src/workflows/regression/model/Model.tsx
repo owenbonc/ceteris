@@ -878,6 +878,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           runs={[shown]}
           focus={[runFocus]}
           units={[unitOf(run.spec)]}
+          groups={[groupedBy(project, run)]}
           classical={classical}
           controls={
             <>
@@ -1195,7 +1196,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title={`Results · Run ${String(number(run))}`}
         >
-          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[runFocus]} units={[unitOf(run.spec)]} groups={[groupedBy(project, run)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
       {run && (

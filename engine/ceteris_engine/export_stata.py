@@ -268,6 +268,13 @@ program ceteris_complete
     }
 end
 
+* Under 40 clusters, clustered standard errors tend to be too small.
+program ceteris_few_clusters
+    if e(N_clust) < 40 {
+        display "Only " e(N_clust) " clusters: clustered SEs tend to be too small with under 40."
+    }
+end
+
 * The last model again, with its covariance times a factor and with t and F on the degrees of freedom given.
 program ceteris_posted, eclass
     args factor df
@@ -1587,6 +1594,9 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
             ]
         if clustered:
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
+    if clustered:
+        # Before the tables, which post estimates that no longer hold the number of clusters.
+        lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:

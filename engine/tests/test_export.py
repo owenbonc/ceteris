@@ -1228,6 +1228,32 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
     assert "Smallest detectable effect of educ: " in shown
 
 
+@pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
+def test_the_script_warns_of_under_40_clusters_and_not_of_40(tmp_path, kind):
+    rng = np.random.default_rng(5)
+    firm = np.repeat(np.arange(80), 4)
+    z, u, e = rng.normal(size=(3, len(firm)))
+    x = z + u
+    frame = pd.DataFrame({"y": x + u + e, "x": x, "z": z, "firm": firm, "forty": firm // 2, "fewer": firm % 78 // 2})
+    f = Fixture(tmp_path)
+    data = f.dataset("firms.csv", "csv", frame.to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "x"}, small_sample=False)
+    more = {"unit": "firm"} if kind in ("fe", "re") else {}
+    if kind == "2sls":
+        more = {"endogenous": "x", "instruments": ["z"]}
+    model = {"outcome": "y", "regressors": ["x"], "estimator": {"kind": kind} | more}
+    f.run(thread, "x", model | {"se": "cluster", "clusterBy": "forty"})
+    f.run(thread, "x", model | {"se": "classical"})
+    f.run(thread, "x", model | {"se": "cluster", "clusterBy": "fewer"})
+    _, rerun = f.rerun()
+    assert [rerun[run]["result"].get("clusters") for run in f.expected] == [40, None, 39]
+    for run, expected in f.expected.items():
+        same(rerun[run], expected)
+    before, warned = printed(f).split("\nRun 3: ")
+    assert "Only 39 clusters: clustered SEs tend to be too small with under 40.\n" in warned
+    assert "clusters:" not in before
+
+
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
     """Python writes to a file or a pipe on Windows in the system's own encoding, which has no letters for this name."""
     f = Fixture(tmp_path)

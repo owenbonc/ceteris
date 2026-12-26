@@ -222,6 +222,8 @@ export const estimateResult = z.strictObject({
   f: z.union([z.strictObject({ stat: z.number(), p: z.number(), df: z.tuple([count, count]), robust: z.boolean(), classical: besideF, hc3: besideF }), noF]),
   seType,
   clusterBy: name.optional(),
+  // Under clustered SEs, and only there: how many units or clusters the rows fall in (P2.2). Under 40 the model carries a warning.
+  clusters: count.optional(),
   // Fixed and random effects only (P2.2). belowMost: the units with fewer rows than the most; singletons: the units with one row; absorbed: the unit effects fixed effects
   // absorbed; r2: random effects' three; unitShare: the share of the error variance that belongs to the units. Rule 5
   // hides r2 and unitShare with the result's r2.
@@ -250,6 +252,7 @@ export const estimateResult = z.strictObject({
   mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional(), percentTooLarge }), noSe]),
 })
   .refine((r) => ['fe', 're'].includes(r.estimator) === (r.panel !== undefined), 'panel comes with fixed and random effects, and only them')
+  .refine((r) => (r.seType === 'cluster') === (r.clusters !== undefined), 'clusters comes with clustered SEs, and only them')
   .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it')
   .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result')
   .refine((r) => r.estimator !== '2sls' || r.r2 === undefined, '2SLS has no r2')

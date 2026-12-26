@@ -43,7 +43,8 @@ type SummaryResult = dict[str, Any]
 # can't give an SE (section 8), {unavailable} replaces classicalSe or hc3, and unavailable replaces the model's own se,
 # t, p, ci and ownSignificant; without the model's or a present hc3's there is no conclusion ({significant, borderline},
 # rule 10)
-# binary: [regressor]; gap?: {term, of, at} (5.7)
+# binary: [regressor]; gap?: {term, of, at} (5.7); clusterBy and clusters, how many the rows fall in (P2.2): on every
+# result under clustered SEs and no other
 # mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} or {unavailable} (5.5)
 # f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3; panel:
 # on every fe and re result and no other
