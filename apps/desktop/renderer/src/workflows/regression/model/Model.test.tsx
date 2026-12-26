@@ -4,7 +4,7 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type CleanBlock, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Project, type TestRequest } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -61,6 +61,8 @@ const refused = new Set<string>();
 let explanations: 'concise' | 'detailed' = 'concise';
 let written: Project | undefined;
 let writes = 0;
+/** Whether every project:write fails, as on a full disk. */
+let unwritable = false;
 let asked: { type: string; payload: Record<string, unknown> }[] = [];
 // A request of this type held until the test lets it finish, to see the step while it runs.
 let heldRequest: { type: string; until: Promise<unknown> } | null = null;
@@ -302,6 +304,7 @@ function fakeMain() {
     invoke(channel: Channel, input?: unknown) {
       const parsed = channels[channel].input.parse(input);
       // The project as the store last wrote it, read here because the store's hooks need a component.
+      if (channel === 'project:write' && unwritable) return Promise.reject(new Error('the disk is full'));
       if (channel === 'project:create' || channel === 'project:write') {
         written = (parsed as { project: Project }).project;
         writes += 1;
@@ -354,6 +357,7 @@ beforeEach(async () => {
   inferred = [];
   explanations = 'concise';
   writes = 0;
+  unwritable = false;
   asked = [];
   heldRequest = null;
   noTest = null;
@@ -720,7 +724,7 @@ describe('Model', () => {
     show(threadId);
     await estimate();
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } }]));
-    await add('خبرة');
+    await add('\u2068خبرة\u2069');
     await estimate();
     expect(document.querySelector('.res-run')?.getAttribute('title')).toMatch(/^Run 2: .*\u2068خبرة\u2069/);
   });
@@ -990,6 +994,28 @@ describe('Model', () => {
     });
     expect(written?.runs).toHaveLength(2);
     expect(asked.findLast((a) => a.type === 'estimate')?.payload.spec).toMatchObject({ regressors: ['educ', 'experience'] });
+  });
+
+  test('an estimate that unlocks a locked model shows its run though neither can be saved, and says so (5.11)', async () => {
+    const threadId = await ready();
+    const first = show(threadId);
+    await add('exper');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    first.unmount();
+    show(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('43.21');
+    });
+    unwritable = true;
+    const { result } = renderHook(() => ({ session: store.useSession(), failure: store.useFailure() }));
+    await pickSe('HC3');
+    await waitFor(() => {
+      expect(result.current.session?.project.threads[0]?.lockedRunId).toBeNull();
+      expect(seChip().textContent).toContain('HC3');
+    });
+    expect(screen.getByText(/^Run \d:/).textContent).toMatch(/^Run 2:/);
+    expect(result.current.failure).toContain('Ceteris couldn’t save the project');
   });
 
   test('estimating on the same data never unlocks: a locked estimand stays locked when another model is estimated', async () => {

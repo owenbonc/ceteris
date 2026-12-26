@@ -93,6 +93,20 @@ describe('Result', () => {
     for (const secret of [...secrets, '0.123', '0.004']) expect(page()).not.toContain(secret);
   });
 
+  test('rule 10: open as another model switches the small-sample rule on, it reads the locked run again under it', async () => {
+    const { threadId } = await locked();
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('p = 0.032');
+    });
+    expect(page()).not.toContain('HC3');
+    state.n = 187;
+    await act(() => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] })));
+    await waitFor(() => {
+      expect(page()).toContain('HC3');
+    });
+  });
+
   test('5.7: data changed since the lock says so in Check’s words and points to Model, still showing the locked run; a Rename of a column it doesn’t read says nothing', async () => {
     const { threadId } = await locked();
     showResult(threadId);
@@ -298,7 +312,7 @@ describe('Result', () => {
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
-      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average عمر (17.020)`);
+      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average \u2068عمر\u2069 (17.020)`);
     });
     const names = [...document.querySelectorAll('.result-headline bdi')].map((name) => name.textContent);
     expect(names).toHaveLength(2);
