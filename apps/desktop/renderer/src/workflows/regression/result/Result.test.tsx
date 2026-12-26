@@ -176,7 +176,7 @@ describe('Result', () => {
     expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
   });
 
-  test('5.7: a value typed for the effect is read there, and the last one typed whichever is answered last', async () => {
+  test('5.7: a value typed for the effect is read there, and the last one typed though the one before it is answered first', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
     state.helps = (request) =>
@@ -188,15 +188,16 @@ describe('Result', () => {
     showResult(threadId);
     const field = () => screen.findByRole('textbox', { name: /^Value of educ to read the effect at/ });
     await userEvent.setup().click(await screen.findByRole('button', { name: /^Readings/ }));
-    const slow = Promise.withResolvers<undefined>();
-    state.helping = (request) => (request.kind === 'quadratic' && request.at === 20 ? slow.promise : Promise.resolve());
+    const [first, last] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    state.helping = (request) => (request.kind === 'quadratic' && request.at === 20 ? first.promise : last.promise);
     const user = userEvent.setup();
     for (const at of ['20', '30']) {
       await user.clear(await field());
       await user.type(await field(), `${at}{Enter}`);
     }
-    await screen.findAllByText(/at educ = 30/);
-    await act(async () => { slow.resolve(undefined); await Promise.resolve(); });
+    await act(async () => { first.resolve(undefined); await Promise.resolve(); });
+    await settle();
+    await act(async () => { last.resolve(undefined); await Promise.resolve(); });
     await settle();
     expect(screen.getAllByText(/at educ = 30/)).not.toHaveLength(0);
     expect(screen.queryByText(/at educ = 20/)).toBeNull();

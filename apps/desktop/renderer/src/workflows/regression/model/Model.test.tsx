@@ -1404,6 +1404,8 @@ describe('Model', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await screen.findByRole('button', { name: 'Retry' });
     expect(over()).toContain('disk is full');
+    await add('tenure');
+    expect(over()).toContain('disk is full');
   });
 
   test('one Stop that ends the shown run’s results and an estimate says so of the results too (section 8)', async () => {
@@ -1514,6 +1516,8 @@ describe('Model', () => {
     await act(async () => { gate.reject(await lost('cancelled')); });
     await settle();
     expect(sent).toEqual(['Run 1']);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await waitFor(() => { expect(sent).toEqual(['Run 1', 'Run 1']); });
   });
 
   test('on Check the user reads that the estimate got no answer, and a notice raised on Model beside its Retry stays (5.5)', async () => {
@@ -1535,6 +1539,49 @@ describe('Model', () => {
     await screen.findByRole('button', { name: 'Retry' });
     act(() => { store.actions.fail(new Error('Ceteris couldn’t save the project: the disk is full.')); });
     expect(over()).toContain('disk is full');
+  });
+
+  test('an SE type that got no answer after a start from another run is, once Retry has it, the next estimate’s too (5.5)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await waitFor(() => { expect(seChip()).toBeTruthy(); });
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    await add('female');
+    await act(async () => { gate.reject(await lost()); });
+    held = null;
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Retry' }));
+    await onScreen('Run 3:');
+    await estimate();
+    await onScreen('Run 4:');
+    expect(written?.runs.slice(2).map((r) => r.spec.se)).toEqual(['HC0', 'HC0']);
+  });
+
+  test('the user’s Stop during the small-sample refits is said over Model too, and a Rename leaves why a model couldn’t be estimated (5.5, 5.11)', async () => {
+    const threadId = await two();
+    render(<Said />);
+    show(threadId);
+    await onScreen('Run 2:');
+    await add('female');
+    n = 187;
+    const gone = failing(await lost('cancelled'));
+    let sent = 0;
+    held = { type: 'estimate', get until() { return ++sent === 2 ? gone : Promise.resolve(); } };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 3:');
+    await waitFor(() => { expect(over()).toContain('The model is estimated, but not every model of this estimand is fitted again'); });
+
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await waitFor(() => { expect(seChip()).toBeTruthy(); });
+    await pickSe('Cluster by', 'wage');
+    await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    expect(await screen.findByText(FAILS.message)).toBeTruthy();
   });
 
   test('a clustered SE type started from keeps its column through a Rename (5.5)', async () => {
