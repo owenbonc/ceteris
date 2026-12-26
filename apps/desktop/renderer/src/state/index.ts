@@ -1129,9 +1129,9 @@ export const actions = {
         // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
         const landed = await queued(async () => {
           if (session !== sessions) return false;
-          const { datasets } = current().project;
-          // One read again since was compared on rows it no longer has.
-          if (datasets.some((d) => project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading !== d.meta.reading))) overlap = await overlapWith(meta, bytes, datasets);
+          const others = current().project.datasets.filter((d) => d.meta.hash !== meta.hash);
+          // One added since was compared with nothing, and one read again since on rows it no longer has.
+          if (others.some((d) => !project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading === d.meta.reading))) overlap = await overlapWith(meta, bytes, others);
           await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
             throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
           });
