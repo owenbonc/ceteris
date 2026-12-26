@@ -442,6 +442,9 @@ function DummiesForm({
       return [groupKey(g.values), nameProblem(name, taken) ?? (twice ? `Two dummies are called ${name}.` : null)];
     }),
   );
+  // The set as the tray will name it (P2.2): a lone period dummy by its own name.
+  const [lone] = isPeriods && dummies.length === 1 ? dummies : [];
+  const setName = lone ? (held.get(groupKey(lone.values))?.name ?? nameOf(lone.values)) : set && set.dummies.length > 1 ? set.name : plainName(draft.inputs.join('_'));
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
   const heldFocus = focus && held.get(groupKey(focus.values));
@@ -594,7 +597,7 @@ function DummiesForm({
           </div>
           <div className="build-submit">
             <span className="small muted">
-              {formatCount(dummies.length)} {dummies.length === 1 ? 'dummy' : 'dummies'} · set {set?.name ?? plainName(draft.inputs.join('_'))}
+              {formatCount(dummies.length)} {dummies.length === 1 ? 'dummy' : 'dummies'} · set {setName}
               {dummies.length > 0 && toMake.length === 0 && (set?.recipe ? ' · all made already' : ' · all in the file')}
             </span>
             <Button

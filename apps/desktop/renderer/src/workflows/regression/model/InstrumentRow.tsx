@@ -9,7 +9,7 @@ import { Icon } from '../../../ui/icons';
 import { Cut, Name } from '../../../ui/name';
 import { groupsOf } from './line';
 import type { PeriodSet } from './panel';
-import type { DetailsHandlers } from './Tray';
+import type { DetailsHandlers, TrayItem } from './Tray';
 
 /** The row as the draft holds it, so a Rename since leaves it on the same variables. */
 export type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
@@ -32,6 +32,8 @@ type Props = Instruments & {
   recipes: TermRecipe[];
   periods: PeriodSet | null;
   refused: ReadonlySet<string>;
+  /** Variables the engine is judging, not yet instruments. */
+  judging: Pick<TrayItem, 'key' | 'name'>[];
   /** Whether Enter in the tray adds here, or a variable is being dragged, so the slot is drawn beside the instruments. */
   open: boolean;
   refOf: (name: string) => VariableRef | null;
@@ -87,7 +89,7 @@ function InstrumentChip({ name, props }: { name: string; props: Props }) {
 }
 
 export function InstrumentRow(props: Props) {
-  const { endogenous, instruments, open } = props;
+  const { endogenous, instruments, judging, open } = props;
   const { setNodeRef, isOver } = useDroppable({ id: 'iv-row' });
   const { pinned, groups } = groupsOf(props.terms.filter((t) => t !== endogenous), props.recipes, props.focusTerms, props.periods);
   // A dummy set stands here by its name, as it does folded in the equation.
@@ -119,9 +121,17 @@ export function InstrumentRow(props: Props) {
           <InstrumentChip name={name} props={props} />
         </span>
       ))}
-      {(open || instruments.length === 0) && (
+      {judging.map(({ key, name }, i) => (
+        <span key={key} className="eq-item">
+          {instruments.length + i > 0 && <Op>+</Op>}
+          <span className="chip iv-chip iv-judging" title={`Checking ${name}`} aria-hidden="true">
+            <Cut className="nm" name={name} among={judging.map((j) => j.name)} />
+          </span>
+        </span>
+      ))}
+      {(open || instruments.length + judging.length === 0) && (
         <span className="eq-item">
-          {instruments.length > 0 && <Op>+</Op>}
+          {instruments.length + judging.length > 0 && <Op>+</Op>}
           <button type="button" className={cx('iv-slot', isOver && 'iv-slot-over')} aria-label={`Add an instrument for ${endogenous}: search the variables, and Enter adds one here`} onClick={props.onSearch}>
             Drag a variable in
           </button>

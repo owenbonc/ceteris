@@ -32,8 +32,9 @@ type Props = {
   precision?: Precision;
 };
 
-/** A stage's name with its key number, as its card's header and the report's heading give it. */
-export const stageTitle = (name: 'First stage' | 'Reduced form', { f }: Stage, precision?: Precision) => `${name} · ${'stat' in f ? `F = ${formats(precision).stat(f.stat)}` : 'F can’t be given'}`;
+const dfOf = (df: number[]) => `(${df.map(formatCount).join(', ')})`;
+/** A stage's name with its key number, as its card's header and the report's heading give it. The first stage's test gives its own df below. */
+export const stageTitle = (name: 'First stage' | 'Reduced form', { f }: Stage, precision?: Precision) => `${name} · ${'stat' in f ? `F${name === 'Reduced form' ? dfOf(f.df) : ''} = ${formats(precision).stat(f.stat)}` : 'F can’t be given'}`;
 
 function StageTable({ run, stage, instruments, classical, brief, precision }: Omit<Props, 'endogenous'> & { stage: Stage }) {
   const coefs = [...stage.coefs.filter((c) => instruments.includes(c.term)), ...stage.coefs.filter((c) => !instruments.includes(c.term))];
@@ -79,7 +80,7 @@ function StrengthTests({ run, first, endogenous, instruments, precision }: Omit<
               <tr key={row.se}>
                 <Td>{row.se}</Td>
                 <Td num>
-                  F({row.df.map(formatCount).join(', ')}) = {f.stat(row.statistic)}
+                  F{dfOf(row.df)} = {f.stat(row.statistic)}
                 </Td>
                 <Td num>{f.p(row.p)}</Td>
               </tr>
