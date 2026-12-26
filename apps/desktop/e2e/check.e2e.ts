@@ -459,7 +459,9 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
 
 test('MLR.4’s Use an instrument puts the keyboard in the instruments row on Model, so Enter adds there (P2.3)', async () => {
   await open(await seed('instrument', 'switched'));
-  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await expect(page.locator('.top-title')).toHaveText('Robustness', { timeout: 60_000 });
+  await page.locator('.side').getByText('Check', { exact: true }).click();
+  await expect(page.locator('.top-title')).toHaveText('Check');
   await row('MLR.4 Zero').focus();
   await page.keyboard.press('Enter');
   await peek().getByRole('button', { name: 'Use an instrument' }).focus();
@@ -468,10 +470,10 @@ test('MLR.4’s Use an instrument puts the keyboard in the instruments row on Mo
   const instruments = page.getByRole('group', { name: 'Instruments for educ' });
   await expect(instruments.getByRole('button', { name: /^Add an instrument for educ/ })).toBeFocused();
   await page.keyboard.press('Enter');
-  await page.keyboard.type('numdep');
+  await page.keyboard.type('servocc');
   await page.keyboard.press('Enter');
-  await expect(instruments.getByRole('button', { name: /^numdep\./ })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.eq').first().getByRole('list', { name: /^Equation/ })).not.toContainText('numdep');
+  await expect(instruments.getByRole('button', { name: /^servocc\./ })).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator('.eq').first().getByRole('list', { name: /^Equation/ })).not.toContainText('servocc');
 });
 
 test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, the lock doesn’t call it still checking, and the report prints the reason', async () => {
