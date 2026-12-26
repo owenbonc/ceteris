@@ -89,11 +89,22 @@ def sent(result: dict) -> str:
     return json.dumps(without(result))
 
 
+def nine_hold_most(amounts) -> bool:
+    """Whether the 9 largest amounts add up to more than all the others."""
+    amounts = np.asarray(amounts, dtype=np.float64)
+    largest = np.partition(amounts, len(amounts) - 9)[-9:]
+    return np.sum(largest) > np.sum(amounts) - np.sum(largest)
+
+
 def carried_by_nine(values) -> bool:
-    """Whether the 9 rows largest by size hold more than half of what all of them add up to by size."""
-    sizes = np.abs(np.asarray(values, dtype=np.float64))
-    largest = np.partition(sizes, len(sizes) - 9)[-9:]
-    return np.sum(largest) > np.sum(sizes) - np.sum(largest)
+    """Whether 9 rows hold more than half of the values' total by size."""
+    return nine_hold_most(np.abs(np.asarray(values, dtype=np.float64)))
+
+
+def spread_by_nine(values) -> bool:
+    """Whether 9 rows hold more than half of the values' squared distances from their mean."""
+    values = np.asarray(values, dtype=np.float64)
+    return nine_hold_most((values - values.mean()) ** 2)
 
 
 def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
@@ -108,7 +119,7 @@ def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
         if kind in ("categorical", "text", "binary"):
             sizes = present.groupby(present).size()
             column["labels"] = sorted(sizes[sizes > 9].index, key=lambda label: (-sizes[label], label))[:50]
-        elif len(set(present)) > 2 and len(present) > 9 and not carried_by_nine(present):
+        elif len(set(present)) > 2 and len(present) > 9 and not carried_by_nine(present) and not spread_by_nine(present):
             for statistic, value in (("mean", np.mean(present)), ("sd", np.std(present, ddof=1))):
                 column[statistic] = float(np.format_float_positional(value, precision=3, fractional=False))
         expected.append(column)
@@ -475,33 +486,42 @@ def test_a_mean_needs_a_number_column_with_3_values():
 
 
 @pytest.mark.parametrize(
-    ("values", "goes"),
+    ("values", "by_size", "by_spread"),
     [
         # Times the rows, the mean would be the largest value.
-        ([0] * 990 + [1] * 9 + [123456789], False),
-        ([0] * 990 + [-1] * 9 + [-123456789], False),
+        ([0] * 990 + [1] * 9 + [123456789], True, True),
+        ([0] * 990 + [-1] * 9 + [-123456789], True, True),
         # By size: the two large ones add up to nothing.
-        ([1, 2] * 100 + [5000, -5000], False),
-        ([0] * 990 + [1, 2] * 5, False),
-        ([1] * 90 + [10] * 8 + [9.5], True),
-        # Exactly half, then just over it.
-        ([1] * 90 + [10] * 9 + [0], True),
-        ([1] * 90 + [10] * 8 + [11, 0], False),
-        ([-1] * 90 + [10] * 8 + [-11, 0], False),
+        ([1, 2] * 100 + [5000, -5000], True, True),
+        ([0] * 990 + [1, 2] * 5, True, True),
+        # Times the root of the rows, the standard deviation would be how far the largest value is from the mean.
+        ([1999, 2000, 2001] * 40 + [0] * 9 + [150000], False, True),
+        ([1] * 90 + [10] * 8 + [9.5], False, True),
+        ([1] * 90 + [10] * 9 + [0], False, True),
+        ([1] * 90 + [10] * 8 + [11, 0], True, True),
+        # Nine rows on one side hold most of the total and no more of the spread than nine on the other.
+        ([10] * 9 + [-9.9] * 9 + [0.25, 0.25, -0.15, -0.15], True, False),
+        # Exactly half of both.
+        ([5] * 9 + [-5] * 9 + [0] * 2, False, False),
         # The tenth largest counts among the rest.
-        ([1, 2] * 10 + [100] * 18, True),
+        ([1, 2] * 10 + [100] * 18, False, False),
+        # From the mean: from the middle value, nine of the 17 would hold most of the spread.
+        ([100] * 30 + [110] * 17 + [105], False, False),
         # A sum of nothing is no total of nothing.
-        ([*range(-50, 51)], True),
-        ([None] * 50 + [0] * 990 + [1] * 9 + [123456789], False),
-        # 17 rows can't have half their total outside any 9 of them.
-        ([*range(100, 117)], False),
-        ([*range(100, 120)], True),
+        ([*range(-50, 51)], False, False),
+        ([None] * 50 + [1999, 2000, 2001] * 40 + [0] * 9 + [150000], False, True),
+        # 17 rows can't have half their total outside any 9 of them, nor 18 half their spread.
+        ([*range(100, 117)], True, True),
+        ([*range(100, 120)], False, True),
     ],
 )
-def test_a_mean_carried_by_fewer_than_10_rows_is_left_out_with_its_standard_deviation(values, goes):
+def test_a_mean_or_spread_carried_by_fewer_than_10_rows_leaves_out_the_mean_and_standard_deviation(
+    values, by_size, by_spread
+):
     found = one(values, "numeric")
     present = np.array([value for value in values if value is not None], dtype=float)
-    assert goes == (not carried_by_nine(present))
+    assert (carried_by_nine(present), spread_by_nine(present)) == (by_size, by_spread)
+    goes = not by_size and not by_spread
     assert found["distinct"] == len(np.unique(present)) >= 3
     assert {"mean", "sd"} & found.keys() == ({"mean", "sd"} if goes else set())
     if goes:

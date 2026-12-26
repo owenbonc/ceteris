@@ -160,10 +160,14 @@ def _numbers(values: pd.Series, kind: str) -> dict[str, Any]:
 
 
 def _few_carry(values: pd.Series) -> bool:
-    """Whether fewer than _MIN_ROWS rows hold more than half of what the values add up to by size, so that the mean
-    would describe those rows."""
-    sizes = np.sort(values.abs())
-    return bool(sizes[-(_MIN_ROWS - 1) :].sum() > sizes.sum() / 2)
+    """Whether fewer than _MIN_ROWS rows hold more than half of what the values add up to by size, or of their squared
+    distances from the mean, so that the mean or the standard deviation would describe those rows."""
+    return _most_in_few(values.abs()) or _most_in_few((values - values.mean()) ** 2)
+
+
+def _most_in_few(amounts: pd.Series) -> bool:
+    amounts = np.sort(amounts)
+    return bool(amounts[-(_MIN_ROWS - 1) :].sum() > amounts.sum() / 2)
 
 
 def _findings(loaded: pd.DataFrame, asked: set[str]) -> dict[str, Any]:
