@@ -997,6 +997,19 @@ def test_a_rounded_copy_with_few_values_is_built_from_the_focus():
     assert built(pd.DataFrame({"x": x, "tenths": x.round(1)}), ["x"]) == ["tenths"]
 
 
+def test_the_focus_unrounded_is_built_from_a_focus_of_three_tenths():
+    for level in (0, 9):
+        x = rng(57).uniform(0, 0.25, ROWS) + level
+        assert built(pd.DataFrame({"tenths": x.round(1), "x": x}), ["tenths"]) == ["x"], level
+
+
+def test_codes_near_a_line_of_the_focus_but_past_their_rounding_are_not_built_from_it():
+    numbers = rng(58)
+    codes = numbers.integers(0, 3, ROWS) / 10
+    frame = pd.DataFrame({"x": codes + numbers.uniform(-0.06, 0.06, ROWS), "codes": codes})
+    assert built(frame, ["x"]) == []
+
+
 @pytest.mark.parametrize("codes", [3, 6])
 def test_codes_in_tenths_are_not_built_from_an_unrelated_focus(codes):
     """Half a tenth reaches most of the way from one code to the next, so only a line near every row tells."""
@@ -1010,6 +1023,13 @@ def test_small_numbers_are_not_a_product_that_rounding_hides():
     numbers = rng(56)
     frame = pd.DataFrame({"codes": numbers.integers(-1, 2, ROWS) / 10, "small": numbers.normal(size=ROWS) * 1e-6})
     assert built(frame, ["codes"]) == []
+
+
+def test_a_column_that_is_0_wherever_the_focus_is_present_is_its_product_with_another_that_is():
+    late = np.arange(ROWS) % 3 == 0
+    frame = pd.DataFrame({"x": np.where(late, np.nan, rng(59).normal(size=ROWS)), "late": late * 1.0})
+    frame["later"] = late * (np.arange(ROWS) % 2)
+    assert built(frame, ["x"]) == ["late", "later"]
 
 
 def test_a_dummy_of_the_first_period_is_not_built_from_a_change_that_is_missing_in_it():

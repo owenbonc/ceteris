@@ -82,7 +82,7 @@ _FORMS: list[_Form] = [_same, _log, _square, _cube]
 
 def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool | None:
     """Whether y = a + bu with b not 0 on every row where both are present, within both roundings; None when those rows
-    can't tell. a and b come from the rows where u is least and most, with the error that carries."""
+    can't tell. The rows where u is least and most bound b."""
     both = np.isfinite(y) & np.isfinite(u) & np.isfinite(u_error)
     y, y_error, u, u_error = y[both], y_error[both], u[both], u_error[both]
     if y.size < _ROWS + 2:
@@ -94,6 +94,7 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     b = (y[j] - y[i]) / span
     b_error = (y_error[i] + y_error[j] + abs(b) * span_error) / (span - span_error)
     tolerance = y_error + y_error[i] + (abs(b) + b_error) * (u_error + u_error[i]) + b_error * np.abs(u - u[i])
+    # Rules most columns out in one pass, before the search for a line.
     if not (np.abs(y - y[i] - b * (u - u[i])) <= tolerance).all():
         return False
     # A b that rounding can't tell from 0 leaves y as good as constant, which is no recipe.
@@ -103,7 +104,7 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
 
 
 def _in_a_line(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray, low: float, high: float) -> bool:
-    """Whether one line with a slope between low and high passes within both roundings of every row."""
+    """Whether one line with a slope between low and high, of one sign, passes within both roundings of every row."""
 
     def apart(b: float) -> float:
         """How far the line that passes nearest every row at this slope is out of reach."""
@@ -239,10 +240,14 @@ class _Columns:
     def _one_input(self, c: str, h: str) -> bool:
         """c is an affine function of h, or of h's log, square or cube; or h is one of c's log, square or cube."""
         # A column of two values gains nothing from a log, square or cube that its affine forms don't already say.
-        forms = [(c, h, _same)] + [(y, x, f) for f in _FORMS[1:] for y, x in ((c, h), (h, c)) if self.counts[x] > 2]
-        return any(self._fits(c, y, x, form) for y, x, form in forms)
+        forms = [(y, x, f) for f in _FORMS[1:] for y, x in ((c, h), (h, c)) if self.counts[x] > 2]
+        line = self._fits(c, c, h, _same)
+        if line is None:
+            # h's values can lie too few roundings apart to bound a slope that c's bound.
+            line = self._fits(c, h, c, _same)
+        return line is True or any(self._fits(c, *form) for form in forms)
 
-    def _fits(self, c: str, y: str, x: str, form: _Form) -> bool:
+    def _fits(self, c: str, y: str, x: str, form: _Form) -> bool | None:
         def on(rows: _Rows) -> bool | None:
             u, u_error = form(*self._column(x, rows))
             y_values, y_error = self._column(y, rows)
@@ -250,7 +255,7 @@ class _Columns:
                 return False
             return _affine(y_values, y_error, u, u_error)
 
-        return on(self.probe) is not False and on(_ALL) is True
+        return False if on(self.probe) is False else on(_ALL)
 
     def _rounded(self, c: str, h: str) -> bool:
         """c holds whole numbers: h, or its log, square or cube, times one constant, rounded on every row."""
