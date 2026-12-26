@@ -131,8 +131,8 @@ def _like_numbers(values: pd.Series) -> bool:
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-        separator = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, first_row)
+        separator, start = separator_of(data, encoding, first_row)
+        _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
         if not any(map(filled, rows)):
@@ -143,7 +143,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
-            stream, _, _ = opened(data, encoding, separator, first_row)
+            stream, _, _ = opened(data, encoding, separator, start)
             return pd.read_csv(
                 stream,
                 sep=separator,

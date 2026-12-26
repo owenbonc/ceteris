@@ -29,6 +29,9 @@ _EMPTY = {
 # pandas' words for a row longer than those above it. Its line counts as a spreadsheet's rows do: blank lines too, and a
 # value's own line breaks not.
 TOO_LONG = re.compile(r"(Expected \d+ fields in line )(\d+)(, saw (\d+))")
+# What can separate a CSV's columns, and what a refusal calls each (5.1).
+SEPARATORS = "\t;|,"
+_CALLED = {"\t": "tabs", ";": "semicolons", "|": "vertical bars", ",": "commas"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
 # shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
@@ -86,6 +89,14 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
             f"{empty}'s rows hold more values than its first line has names, so nothing shows which column has no "
             "name. Give every column a name, or delete the lines above the names if the file starts with a title, and "
             "load it again."
+        )
+        raise EngineError("unreadable-file", message) from error
+    except Undecided as error:
+        *others, last = (f"at its {_CALLED[separator]}" for separator in error.args)
+        message = (
+            f"{name} could be split {', '.join(others)} or {last}, and nothing shows which one separates its columns. "
+            "Put quotation marks around each name and value that holds one of them, or save the file as an Excel "
+            "workbook, and load it again."
         )
         raise EngineError("unreadable-file", message) from error
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
@@ -159,8 +170,8 @@ def _like_numbers(values: pd.Series) -> bool:
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-        separator = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, first_row)
+        separator, start = separator_of(data, encoding, first_row)
+        _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
         if not any(map(filled, rows)):
@@ -171,7 +182,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
-            stream, _, _ = opened(data, encoding, separator, first_row)
+            stream, _, _ = opened(data, encoding, separator, start)
             # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
             # row, or take memory without end.
             if re.search(rb"\r(?!\n)", data):
@@ -257,8 +268,7 @@ def without_returns(text: str, separator: str) -> str:
     # UTF-16's bytes don't tell a lone one from a pair.
     if not re.search(r"\r(?!\n)", text):
         return text
-    quoted = rf'"(?<![^{separator}\r\n]")[^"]*+(?:""[^"]*+)*+(?:"|\Z)'
-    return re.sub(rf"\r(?!\n)|{quoted}", lambda found: "\n" if found[0] == "\r" else found[0], text)
+    return re.sub(rf"\r(?!\n)|{quoted(separator)}", lambda found: "\n" if found[0] == "\r" else found[0], text)
 
 
 def bare(data: bytes, separator: str) -> bytes:
@@ -268,16 +278,58 @@ def bare(data: bytes, separator: str) -> bytes:
     return data.translate(bytes.maketrans(b"\r" + split, b"\n\n"), b'" \t\v\f'.replace(split, b""))
 
 
-def separator_of(data: bytes, encoding: str, first_row: int | None = None) -> str:
-    """The tab, semicolon or comma that splits the names and the first data row alike, else that splits both, else the
-    comma. Commas come last because names and decimal numbers hold them too."""
-    widths = {}
-    for separator in "\t;,":
-        _, rows, above = opened(data, encoding, separator, first_row)
-        widths[separator] = (len(names_row(above)), len(next(filter(filled, rows), [])))
-    alike = [separator for separator, (header, row) in widths.items() if header == row > 1]
-    both = [separator for separator, (header, row) in widths.items() if header > 1 and row > 1]
-    return [*alike, *both, ","][0]
+def quoted(separators: str) -> str:
+    """The pattern of a quoted cell between any of the separators, its group the first character that says something."""
+    lead = rf'(?:[\s{separators}]|"")*+([^\s"{separators}])?'
+    return rf'"(?<![^{separators}\r\n]"){lead}[^"]*+(?:""[^"]*+)*+(?:"|\Z)'
+
+
+class Undecided(ValueError):
+    """Two or more separators could split a CSV, its arguments, and nothing shows which one does."""
+
+
+def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str, int | None]:
+    """What separates a CSV's columns, and the first data row where its rows had to be read to tell: the one that gives
+    the names and every row as many values, else the only one that splits the names and a row, or every row alike. With
+    none, the file is one column, which a comma reads (5.1)."""
+    found = [separator for separator in SEPARATORS if separator.encode() in data]
+    if found in ([], [","]):
+        return ",", first_row
+    if b'"' in data:
+        # Without what each quoted cell holds, every separator left stands between cells and every line is a row.
+        text = re.sub(quoted(SEPARATORS), r'"\1"', data.decode(encoding))
+        beside = {separator: SEPARATORS.replace(separator, "") for separator in found}
+        found = [s for s in found if not re.search(rf'[{beside[s]}]"[^"]?"|"[^"]?"[{beside[s]}]', text)]
+        data, encoding = text.encode(), "utf-8"
+    lines = TextIOWrapper(BytesIO(data), encoding)
+    says = re.compile(rf'[^\s"{SEPARATORS}]').search
+    above: list[str] = []
+    for line in lines:
+        above.append(line)
+        if len(above) + 1 == first_row or (first_row is None and says(line)):
+            break
+    names = next(filter(says, reversed(above)), None)
+    if names is None:
+        raise pd.errors.EmptyDataError
+    empty = [line for line in above if line.strip() and not says(line)]
+    width = {separator: names.count(separator) + 1 for separator in found}
+    rows: dict[str, set[int]] = {separator: set() for separator in found}
+    for line in filter(str.strip, lines):
+        for separator in found:
+            cells = line.count(separator) + 1
+            spare = cells == width[separator] + 1 and not line.rpartition(separator)[2].strip()
+            rows[separator].add(cells - spare)
+    fit, could = [], []
+    for separator in found:
+        widths = rows[separator] | {line.count(separator) + 1 for line in empty}
+        if widths == {width[separator]} != {1}:
+            fit.append(separator)
+        alike = len(rows[separator]) == 1 or width[separator] > 1
+        if (alike and max(rows[separator], default=1) > 1) or any(separator in line for line in empty):
+            could.append(separator)
+    if len(fit or could) > 1:
+        raise Undecided(*(fit or could))
+    return (fit or could or [","])[0], len(above) + 1
 
 
 def opened(data: bytes, encoding: str, separator: str, first_row: int | None) -> tuple[Any, Any, list[list[str]]]:
