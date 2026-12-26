@@ -21,8 +21,8 @@ const concern = (kept: boolean) =>
   suggestion.parse({ id: 'k1', askId: 'a1', reason: 'r', confidence: 'low', target: { kind: 'concern', threadId: 't1', about: { step: 'model' } }, value: 'v', ...(kept && { kept: true }) });
 
 const line = (asks: Ask[], log: LogEntry[] = [], suggestions = [] as ReturnType<typeof concern>[]) => assistanceLine({ asks, log, suggestions });
-const LINE = (middle: string) => `AI assistance: ${middle}. Every ask is in the project file.`;
-const NONE = 'Claude was asked; no suggestion was accepted.';
+const LINE = (middle: string) => `AI assistance: ${middle}. Every call is in the project file.`;
+const NONE = 'Claude was called; no suggestion was accepted.';
 
 describe('the report’s AI assistance line', () => {
   it('names the kinds accepted in a fixed order, and the review', () => {

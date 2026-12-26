@@ -34,7 +34,7 @@ const modelName = (model: string) => {
   return known.success ? CLAUDE_MODELS[known.data].name : model;
 };
 
-/** The line the report's project context carries, null when no ask was answered. A kept point or concern counts as accepted. */
+/** The line the report's project context carries, null when no call was answered. A kept point or concern counts as accepted. */
 export function assistanceLine({ asks, log, suggestions }: { asks: Ask[]; log: LogEntry[]; suggestions: Suggestion[] }): string | null {
   const answered = asks.filter((ask) => ask.ended?.how === 'answered');
   if (answered.length === 0) return null;
@@ -42,14 +42,14 @@ export function assistanceLine({ asks, log, suggestions }: { asks: Ask[]; log: L
     ...log.flatMap((entry) => (entry.type === 'suggestion' && entry.became === 'accepted' ? [entry.kind] : [])),
     ...suggestions.flatMap(({ target, ...one }) => ('kept' in one && one.kept ? [target.kind] : [])),
   ]);
-  if (accepted.size === 0) return 'Claude was asked; no suggestion was accepted.';
+  if (accepted.size === 0) return 'Claude was called; no suggestion was accepted.';
 
   const order: string[] = askModel.options;
   const rank = (model: string) => (order.includes(model) ? order.indexOf(model) : order.length);
   const models = [...new Set(answered.map((ask) => ask.model))].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const kinds = Object.entries(KIND_WORDS).flatMap(([kind, words]) => (accepted.has(kind as SuggestionKind) ? [words] : []));
   const reviewed = answered.some((ask) => ask.job === 'review') ? ', and reviewed the design' : '';
-  return `AI assistance: ${list.format(models.map(modelName))} suggested ${list.format(kinds)}, each accepted by the author${reviewed}. Every ask is in the project file.`;
+  return `AI assistance: ${list.format(models.map(modelName))} suggested ${list.format(kinds)}, each accepted by the author${reviewed}. Every call is in the project file.`;
 }
 
 /** The approximate cost of one ask in US dollars: nothing for one with no tokens, or of a model with no list price here. */
