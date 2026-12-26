@@ -1110,6 +1110,66 @@ describe('the Estimand page’s edits (5.4)', () => {
     expect(session().project.threads.map((t) => t.estimand.outcome)).toEqual([{ column: 'lwage' }, { column: 'exper' }]);
   });
 
+  it.each([
+    ['variable of interest', 'applyPipeline', { focus: { column: 'exper' } }],
+    ['variable of interest', 'estimate', { focus: { column: 'exper' } }],
+    ['outcome', 'estimate', { outcome: { column: 'exper' } }],
+  ])('a new %s set while the first estimate is at the engine (%s) keeps that model out of the changed estimand, and says so', async (_what, at, change) => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === at && (asked = true), () => answer.promise.then(() => undefined));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const refused = expect(estimating).rejects.toThrow('The estimand changed while this model was being estimated, so the model wasn’t kept.');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, change);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+    expect(session().project.threads).toMatchObject([{ id: threadId, estimand: change }]);
+    expect((await store.actions.estimate(threadId, draftOf({ ...spec([]), outcome: 'lwage', regressors: ['exper', 'educ'] }))).reopened).toBe(false);
+  });
+
+  it('a variable of interest cleared before the first estimate’s fit is asked for says so, and asks for none', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, { focus: null });
+    answer.resolve(undefined);
+    await refused;
+  });
+
+  it('another dataset picked while the first estimate is at the engine keeps that model out of the estimand', async () => {
+    const threadId = await ready();
+    await store.actions.addDataset({ sample: 'wage1' });
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.pickDataset(threadId, sample);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+  });
+
+  it('a new reading, sign or unit set while the first estimate is at the engine keeps the model, whose numbers they don’t change', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, { reading: 'association', unit: 'worker' });
+    answer.resolve(undefined);
+    const { run } = await estimating;
+    expect(session().project).toMatchObject({ runs: [{ id: run.id, threadId }], threads: [{ estimand: { reading: 'association', unit: 'worker' } }] });
+  });
+
   it('one that changes nothing writes nothing', async () => {
     const threadId = await ready();
     const writes = main.sent('project:write').length;

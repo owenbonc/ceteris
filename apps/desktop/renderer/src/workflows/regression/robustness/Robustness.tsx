@@ -4,7 +4,7 @@
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { frameOf, groupedBy, panelNow, panelOf, sameValue, unitOf } from '@ceteris/project';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
 import { Card, Notice, Skeleton, StepBody } from '../../../ui/card';
@@ -51,14 +51,38 @@ const refused = new Map<string, Refusal[]>();
 type Refusal = { spec: ModelSpec; reason: string; run?: Run };
 /** The last run from History still being added, by locked run, so a remount waits on it: the store adds them in turn. */
 const picking = new Map<string, Promise<void>>();
-/** Counts the projects closed, so rows still being filled in then go no further. */
+/** Counts the projects closed, so what was asked for before then goes no further. */
 let closes = 0;
+/** The user's Stops, oldest first: what was asked for once there were n of them is ended by stops[n] (section 8). */
+const stops: EngineError[] = [];
+let lastTurn: Promise<unknown> = Promise.resolve();
 onProjectClosed(() => {
   closes++;
+  lastTurn = Promise.resolve();
   filling.clear();
   refused.clear();
   picking.clear();
 });
+
+/**
+ * Everything the step asks the engine for, one at a time, since what stops the engine fails every request beside it
+ * (5.8, section 8); not asked for once the user has pressed Stop since stopsBefore of them or closed the project.
+ */
+function inTurn<T>(stopsBefore: number, job: () => Promise<T>): Promise<T> {
+  const opened = closes;
+  const turn = lastTurn.then(async () => {
+    if (opened !== closes) throw new Error('The project was closed.');
+    if (stops[stopsBefore]) throw stops[stopsBefore];
+    try {
+      return await job();
+    } catch (error) {
+      if (error instanceof EngineError && error.failure.kind === 'cancelled') stops[stopsBefore] = error;
+      throw error;
+    }
+  });
+  lastTurn = turn.catch(() => undefined);
+  return turn;
+}
 
 /** Keeps the refusal in place of an earlier one of the same row. */
 function refuse(lockedId: string, refusal: Refusal): void {
@@ -70,7 +94,7 @@ function refuse(lockedId: string, refusal: Refusal): void {
  * Estimates and promotes each row in turn; one that fails is kept with its reason and left out, with no look. Asked for
  * more while rows are being filled in (a remount, a card answered), it adds those not among them after them.
  */
-function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<void> {
+function fill(threadId: string, lockedId: string, rows: Alternative[], stopsBefore: number): Promise<void> {
   const opened = closes;
   const under = filling.get(lockedId);
   if (under) {
@@ -82,8 +106,10 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
     for (let row = left[0]; row; row = left[0]) {
       const { spec, standard } = row;
       try {
-        const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
-        if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        await inTurn(stopsBefore, async () => {
+          const run = await actions.estimateAlternative(threadId, lockedId, spec, standard || undefined);
+          if (run) await actions.promote(threadId, lockedId, run.id, standard || undefined);
+        });
       } catch (error) {
         if (opened === closes) {
           const reason = plainMessage(error);
@@ -106,8 +132,7 @@ function fill(threadId: string, lockedId: string, rows: Alternative[]): Promise<
 function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
   const opened = closes;
   refused.set(lockedId, (refused.get(lockedId) ?? []).filter((r) => r.run?.id !== run.id));
-  const work = actions
-    .promote(threadId, lockedId, run.id)
+  const work = inTurn(stops.length, () => actions.promote(threadId, lockedId, run.id))
     .catch((error: unknown) => {
       if (opened === closes) refuse(lockedId, { spec: run.spec, run, reason: plainMessage(error) });
     })
@@ -122,12 +147,15 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [pending, setPending] = useState(0);
   const [influence, setInfluence] = useState<Found<{ rows: number[] }>>({ state: 'finding' });
-  const [tries, setTries] = useState(0);
   const [panel, setPanel] = useState<Found<{ answer: PanelAnswer | undefined }>>({ state: 'finding' });
-  const [panelTries, setPanelTries] = useState(0);
   const [retries, setRetries] = useState(0);
   const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  // The Stops before what the step is asked for now: a Stop ends all of it, until the user asks for something again.
+  const stopsBefore = useRef(stops.length);
+  const askAgain = () => {
+    stopsBefore.current = stops.length;
+  };
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   // The locked model's own rows: those added under another locked model stay with it (5.8).
   const rowIds = (thread.robustness[locked.id] ?? []).map((row) => row.runId);
@@ -144,63 +172,33 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     for (const left of [picking.get(locked.id), filling.get(locked.id)?.work]) if (left) void adding(left);
   }, [locked.id]);
 
-  const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
+  /** The rows' reads still in line, none for a step the user has left. */
+  const reading = useRef(new Set<string>());
+  useEffect(() => () => {
+    reading.current.clear();
+  }, []);
+  const lookOf = (r: Run) => `${r.id}:${r.lookedAt ?? ''}`;
+  const looked = [locked, ...rowRuns].map(lookOf).join();
   useEffect(() => {
-    const ask = async () => {
-      let stopped: EngineError | undefined;
-      // One at a time, since a run that stops the engine fails every request that waits (section 8).
-      for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
-        let view: RunView | undefined;
-        let answer: Answer;
-        try {
-          if (stopped) throw stopped;
-          view = await actions.runView(run.id);
-          answer = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
-        } catch (error) {
-          if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
-          answer = { view, judged: unread(run, plainMessage(error)), failed: true };
-        }
-        // An answer is kept though a row was added since, so the rows show as they are filled in.
-        setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
-      }
-    };
-    void ask();
+    // All in line at once, so the rows there show before another is added, and each once, since one can stop the engine.
+    for (const run of [locked, ...rowRuns].filter((r) => !shown(answers[r.id]) && !answers[r.id]?.failed && !reading.current.has(lookOf(r)))) {
+      reading.current.add(lookOf(run));
+      let view: RunView | undefined;
+      void inTurn(stopsBefore.current, async (): Promise<Answer> => {
+        if (!reading.current.has(lookOf(run))) throw new Error('The user has left the step.');
+        view = await actions.runView(run.id);
+        return { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+      })
+        .catch((error: unknown): Answer => ({ view, judged: unread(run, plainMessage(error)), failed: true }))
+        .then((answer) => {
+          reading.current.delete(lookOf(run));
+          setAnswers((current) => ({ ...current, [run.id]: answer }));
+        });
+    }
   }, [looked, asks]);
 
   const key = { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash };
   const frame = frameOf(project, dataset, locked);
-
-  // What the panel lets the estimator rows hold (P2.2); read once, again only on Retry.
-  useEffect(() => {
-    let live = true;
-    askPanel(engine, key, locked.spec, panelNow(frame)).then(
-      (answer) => {
-        if (live) setPanel({ state: 'found', answer });
-      },
-      (error: unknown) => {
-        if (live) setPanel({ state: 'failed', message: plainMessage(error) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [locked.id, panelTries]);
-
-  // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
-  useEffect(() => {
-    let live = true;
-    engine.request('diagnose', { key, spec: locked.spec }).then(
-      (diagnosed) => {
-        if (live) setInfluence({ state: 'found', rows: diagnosed.influential?.rows ?? [] });
-      },
-      (error: unknown) => {
-        if (live) setInfluence({ state: 'failed', message: plainMessage(error) });
-      },
-    );
-    return () => {
-      live = false;
-    };
-  }, [locked.id, tries]);
 
   const rowOf = (run: Run, label: string): Row => ({ run, label, groups: groupedBy(project, run), judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
   const names = namesOf(project);
@@ -218,6 +216,35 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   // On a panel the unit is the grouping, and no card asks for a column.
   const unmatched = standsOn ? null : unmatchedGrouping(thread.cards, locked.spec.estimator.kind);
 
+  const quiet = ready && pending === 0;
+  // What the panel lets the estimator rows hold (P2.2); read once, again only on Retry.
+  useEffect(() => {
+    if (!quiet || panel.state !== 'finding') return;
+    // A turn for each request, so a model with no such row to ask about has nothing a Stop could end.
+    const request: typeof engine.request = (type, payload) => inTurn(stopsBefore.current, () => engine.request(type, payload));
+    askPanel({ request }, key, locked.spec, panelNow(frame)).then(
+      (answer) => {
+        setPanel({ state: 'found', answer });
+      },
+      (error: unknown) => {
+        setPanel({ state: 'failed', message: plainMessage(error) });
+      },
+    );
+  }, [quiet, panel.state]);
+
+  // The influential points of the locked model's own frame, named by the engine (5.6); read once, again only on Retry.
+  useEffect(() => {
+    if (!quiet || influence.state !== 'finding') return;
+    inTurn(stopsBefore.current, () => engine.request('diagnose', { key, spec: locked.spec })).then(
+      (diagnosed) => {
+        setInfluence({ state: 'found', rows: diagnosed.influential?.rows ?? [] });
+      },
+      (error: unknown) => {
+        setInfluence({ state: 'failed', message: plainMessage(error) });
+      },
+    );
+  }, [quiet, influence.state]);
+
   // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
   // fitted beside another (5.8).
   useEffect(() => {
@@ -227,7 +254,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const rows = automaticRows({ ...inputs, influential }, taken);
     // Without the panel's answer, which terms another panel estimator can hold isn't known.
     const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
-    if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
+    if (todo.length > 0) void adding(fill(thread.id, locked.id, todo, stopsBefore.current));
   }, [locked.id, coef !== null, ready, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
   const added = rowRuns.map((r) => r.spec);
   const refusals = (refused.get(locked.id) ?? []).filter((r) => (r.run ? !rowIds.includes(r.run.id) : stillRefused(inputs, [r], added).length > 0)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
@@ -271,6 +298,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 key={run.id}
                 hint={run.lookedAt ? 'Seen' : 'Counts as a look at it'}
                 onClick={() => {
+                  askAgain();
                   void adding(pick(thread.id, locked.id, run));
                 }}
               >
@@ -312,9 +340,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 actions={
                   <Button
                     variant="quiet"
-                    onClick={() => {
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
+                      askAgain();
                       setInfluence({ state: 'finding' });
-                      setTries((n) => n + 1);
                     }}
                   >
                     Retry
@@ -329,9 +358,10 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 actions={
                   <Button
                     variant="quiet"
-                    onClick={() => {
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
+                      askAgain();
                       setPanel({ state: 'finding' });
-                      setPanelTries((n) => n + 1);
                     }}
                   >
                     Retry
@@ -356,6 +386,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     aria-label="Retry the rows that got no answer"
                     onClick={(event) => {
                       focusPart(event.currentTarget);
+                      askAgain();
                       setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([, { failed }]) => !failed)));
                       setAsks((n) => n + 1);
                     }}
@@ -374,6 +405,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     disabled={pending > 0}
                     onClick={(event) => {
                       focusPart(event.currentTarget);
+                      askAgain();
                       if (run) {
                         void adding(pick(thread.id, locked.id, run));
                         return;
