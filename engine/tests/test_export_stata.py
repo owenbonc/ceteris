@@ -267,7 +267,7 @@ def same_effects(printed: list[dict], run: dict, result: dict, effects: list[dic
         return
     assert (len(found), len(none)) == (1, 0)
     for entry in found:
-        assert entry["detectable"] == pytest.approx([detectable["value"]], rel=1e-6, abs=0)
+        assert entry["detectable"] == pytest.approx([detectable["value"]], rel=1e-8, abs=0)
         measure = "percent" if detectable["unit"] == "percent" else "in the effect's own units"
         assert entry["measure"].startswith("in log points" if "percentTooLarge" in detectable else measure)
         # Under the SE the conclusion follows, whose table is the last.
@@ -277,7 +277,7 @@ def same_effects(printed: list[dict], run: dict, result: dict, effects: list[dic
 def close(found: list[float], want: dict, keys: tuple[str, ...]) -> None:
     """The numbers under one heading are the engine's, however small, or the estimate alone without an SE."""
     numbers = [want[key] for key in keys if key in want]
-    assert found == pytest.approx([*numbers, *want.get("ci", [])] if "se" in want else numbers, rel=1e-6, abs=0)
+    assert found == pytest.approx([*numbers, *want.get("ci", [])] if "se" in want else numbers, rel=1e-8, abs=0)
 
 
 def one_alone(coef: dict) -> bool:
@@ -1482,6 +1482,14 @@ def test_a_csv_with_a_title_or_two_rows_of_names_loads_from_its_first_data_row(
     assert len(stata.runs) == 1 and stata.frames["dataset_1"].data.pay.tolist() == synthetic().wage.tolist()
 
 
+def test_names_on_two_rows_after_a_byte_order_mark_load(tmp_path):
+    f = Fixture(tmp_path)
+    rows = synthetic()[["wage", "age"]].to_csv(index=False, header=False)
+    data = f.dataset("t.csv", "csv", ("\ufeffwage,\n,age\n" + rows).encode(), first_row=3)
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
+    check(f)
+
+
 def test_a_csv_that_starts_with_blank_lines_loads(tmp_path):
     f = csv_run(tmp_path, b"\n\n" + synthetic().to_csv(index=False).encode())
     assert f.project["datasets"][0]["meta"]["reading"]["firstRow"] == 4
@@ -1566,6 +1574,19 @@ def test_a_variable_that_is_0_or_missing_everywhere_isnt_too_small(tmp_path):
     stata.frame.data = pd.DataFrame({"zero": [0.0, 0.0], "none": [np.nan, np.nan]})
     stata.run("ceteris_sized zero none")
     assert not stata.runs
+    stata.frame.data = pd.DataFrame({"below": [-1e80, 1.0]})
+    with pytest.raises(StataError):
+        stata.run("ceteris_sized below")
+
+
+def test_no_scalar_of_the_do_files_has_a_matrixs_name():
+    """Stata keeps them in one place, so making one would end the other, in whichever order runs come."""
+    script = export_stata({"name": "", "threads": [], "runs": []})
+    scalars = set(re.findall(r"\bscalar (ceteris_\w+)", script))
+    made = re.findall(r"\bmatrix (?:accum )?(ceteris_\w+)|\bmatrix (?:symeigen|svd) (.*) = ", script)
+    matrices = {name for own, several in made for name in (own or several).split()}
+    assert {"ceteris_effect", "ceteris_rest"} <= scalars and {"ceteris_gap", "ceteris_vectors"} <= matrices
+    assert not scalars & matrices
 
 
 def test_the_do_file_warns_under_a_test_that_few_clusters_identify(tmp_path):
@@ -1602,24 +1623,29 @@ def beyond_percent(folder: Path, *, small: bool = False) -> Fixture:
 
 
 def test_a_product_that_isnt_an_extra_gap_keeps_its_percentage(tmp_path):
-    """Its variables aren't both in the model, or one isn't 0/1 there."""
+    """Its variables aren't both in the model, or one isn't 0/1 there. Fixed effects hold one that never changes within
+    a unit, as they do f."""
     rng = np.random.default_rng(5)
     frame = pd.DataFrame(
         {"pay": np.exp(rng.normal(size=300)), "a": rng.integers(0, 2, 300), "b": rng.integers(0, 2, 300)}
     )
-    frame["c"] = rng.integers(0, 3, 300)
+    frame["c"], frame["unit"] = rng.integers(0, 3, 300), np.arange(300) // 6
+    frame["f"] = frame.unit % 2
     log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
     made = [
-        {"id": name, "name": name, "kind": "interaction", "inputs": list(name), "params": {}} for name in ("ab", "ac")
+        {"id": name, "name": name, "kind": "interaction", "inputs": list(name), "params": {}}
+        for name in ("ab", "ac", "af")
     ]
     f = Fixture(tmp_path)
     data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
-    for own in (["ab", "a", "b"], ["ab", "a"], ["ac", "a", "c"]):
+    for own in (["ab", "a", "b"], ["ab", "a"], ["ac", "a", "c"], ["ab", "a"], ["af", "a"]):
         spec = {"outcome": "lpay", "regressors": own, "estimator": {"kind": "ols"}, "se": "HC1"}
+        if len(f.project["runs"]) > 2:
+            spec |= {"estimator": {"kind": "fe", "unit": "unit"}, "se": "classical"}
         f.run(f.thread(data, {"term": own[0]}, small_sample=False), own[0], spec, terms=[log, *made])
     _, stata = check(f)
-    assert ["gap" in f.expected[run]["result"] for run in f.expected] == [True, False, False]
-    assert [sum("exact" in e for e in stata.runs[number]) for number in (1, 2, 3)] == [0, 1, 1]
+    assert ["gap" in f.expected[run]["result"] for run in f.expected] == [True, False, False, False, True]
+    assert [sum("exact" in e for e in stata.runs[number]) for number in (1, 2, 3, 4, 5)] == [0, 1, 1, 1, 0]
 
 
 def test_a_long_whole_number_beside_a_missing_one_is_text_as_in_the_app(tmp_path):

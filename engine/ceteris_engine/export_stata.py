@@ -708,24 +708,22 @@ program ceteris_detectable
     }
 end
 
-* Whether the product of these two columns is an extra gap, which has no percentage: ceteris_gap is 1 when each is 0 or
-* 1 and in the model. Fixed effects hold one that never changes within a unit, and unheld names those to look at.
+* Whether the product of these two columns is an extra gap, which has no percentage: ceteris_is_gap is 1 when each is 0
+* or 1 and in the model. Fixed effects hold one that never changes within a unit, and unheld names those to look at.
 program ceteris_extra
     syntax varlist [, unheld(varlist)]
-    scalar ceteris_gap = 1
+    scalar ceteris_is_gap = 1
     foreach column of local varlist {
         quietly count if e(sample) & !inlist(`column', 0, 1)
-        local others = r(N)
-        quietly summarize `column' if e(sample)
-        if `others' > 0 | r(min) == r(max) {
-            scalar ceteris_gap = 0
+        if r(N) > 0 {
+            scalar ceteris_is_gap = 0
         }
     }
     generate byte ceteris_sample = e(sample)
     foreach column of local unheld {
         ceteris_changes `column' ceteris_unit
         if ceteris_changing == 1 {
-            scalar ceteris_gap = 0
+            scalar ceteris_is_gap = 0
         }
     }
     drop ceteris_sample
@@ -1985,8 +1983,8 @@ def _effect(
     lines = []
     if unit == "percent" and (gap := _gap(spec, product_of(focus, **known), names)):
         lines += gap
-        exact = ["if ceteris_gap == 0 {", *(f"    {line}" for line in exact), "}"]
-        detectable = ["if ceteris_gap == 0 {", f"    {detectable[0]}", *_otherwise(["ceteris_detectable"])]
+        exact = ["if ceteris_is_gap == 0 {", *(f"    {line}" for line in exact), "}"]
+        detectable = ["if ceteris_is_gap == 0 {", f"    {detectable[0]}", *_otherwise(["ceteris_detectable"])]
 
     def weighed(*pairs: tuple[str, str]) -> str:
         return " ".join([program, *(f"{term} {weight}" for term, weight in [own, *pairs])])
