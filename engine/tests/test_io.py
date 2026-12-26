@@ -1258,6 +1258,14 @@ def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any
         assert io._blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7) == pytest.approx(0.01, rel=1e-4)
 
 
+@pytest.mark.parametrize("rows", [15, 30, 60])
+@pytest.mark.parametrize("middle", [400, 6000, 12_000])
+def test_cents_that_single_precision_blurred_are_found_on_few_rows_and_up_to_16000(rows, middle):
+    for seed in range(30):
+        cents = np.random.default_rng([23, seed]).normal(middle, middle / 20, rows).round(2)
+        assert io._blurred_step(cents.astype(np.float32).astype(float)) == pytest.approx(0.01, rel=1e-4), seed
+
+
 def test_numbers_without_steps_show_none_past_what_single_precision_loses():
     for seed in range(50):
         draws = np.random.default_rng([22, seed]).normal(size=30)

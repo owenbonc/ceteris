@@ -8,6 +8,7 @@ import warnings
 from collections.abc import Iterator
 from datetime import date, datetime, timedelta
 from io import BytesIO, TextIOWrapper
+from itertools import product
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +54,7 @@ _STEPS = 100
 _CODES = 10
 _MOST_STEPS_IN_A_GAP = 20_000
 _DIFFERENCES_READ = 50
+_FEW_VALUES = 60
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
 BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
@@ -772,7 +774,7 @@ def _errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False
 
 
 def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndarray:
-    here = x[np.isfinite(x)]
+    here = np.sort(x[np.isfinite(x)])  # once, since each distinct value below is found by sorting
     if not here.size:
         return np.zeros(x.size)
     size, middle, span = np.abs(x), np.median(here), np.ptp(here)
@@ -805,38 +807,56 @@ def _blurred_step(here: np.ndarray) -> float:
     if values.size < _CODES:
         return 0.0
     away = np.abs(values - np.median(here))
-    # Two roundings to single, as stored and as rescaled, are a share of the number. A level added since hides that
-    # number, and one up to about 16 times the spread is allowed for.
+    # One rounding to single, as stored, or a second, as rescaled, is a share of the number. A level added since hides
+    # that number, and one up to about 16 times the spread is allowed for.
     size, level = np.abs(values), away + away.mean()
-    errors = (_SINGLE / 2 * size, *(k * _SINGLE * level + _DOUBLE * size for k in (1, 4)))
-    steps = [_divided(values, error) for error in errors]
+    once, twice = _SINGLE / 4 * size, _SINGLE / 2 * size
+    errors = (once, twice, *(k * _SINGLE * level + _DOUBLE * size for k in (1, 4)))
+    starts = size.argmin(), values.size // 2
+    apart = np.concatenate([np.diff(values), *(np.abs(values - values[start]) for start in starts)])
+    order = apart.argsort()
+    steps = [_divided(values, error, starts, apart, order) for error in errors]
     # The least error that shows the step, since one too small shows a finer one.
     return next(step for step in steps if 2 * step >= max(steps))
 
 
-def _divided(values: np.ndarray, error: np.ndarray) -> float:
+def _divided(
+    values: np.ndarray, error: np.ndarray, starts: tuple[int, ...], apart: np.ndarray, order: np.ndarray
+) -> float:
     """The largest whole part of one gap between neighbours that every difference is a whole multiple of, each value
-    within its error, by trying each: with errors this near the step, the remainders _step takes would lose it."""
-    gaps, blur = np.diff(values), error[1:] + error[:-1]
+    within its error, by trying each: with errors this near the step, the remainders _step takes would lose it. apart:
+    those gaps, then how far each value is from each of starts; order: from the least apart to the most."""
+    gaps, blur = apart[: values.size - 1], error[1:] + error[:-1]
     finest = np.maximum(4 * blur, gaps / _MOST_STEPS_IN_A_GAP)
     gap = finest.argmin()
-    parts = np.arange(1, int(gaps[gap] / finest[gap]) + 1)
+    # A step no clearer than this of the blur isn't told by enough gaps.
+    least_told = 4 * np.partition(blur, _CODES - 2)[_CODES - 2]
+    parts = np.arange(1, int(gaps[gap] / max(finest[gap], least_told)) + 1)
     low, high = (gaps[gap] - blur[gap]) / parts, (gaps[gap] + blur[gap]) / parts
-    starts = error.argmin(), values.size // 2
-    apart = np.concatenate([gaps, *(np.abs(values - values[start]) for start in starts)])
     blurs = np.concatenate([blur, *(error + error[start] for start in starts)])
-    order = apart.argsort()
     lengths = np.geomspace(gaps[gap], apart[order[-1]], _DIFFERENCES_READ)
     of_every_length = np.searchsorted(apart[order], lengths).clip(max=order.size - 1)
-    for j in order[np.union1d(of_every_length, np.arange(min(_DIFFERENCES_READ, order.size)))]:
-        times = np.round(2 * apart[j] / (low + high))
-        one_count_fits = (times > 0) & (blurs[j] + times * (high - low) / 2 < (low + high) / 4)
-        low[one_count_fits] = np.maximum(low[one_count_fits], (apart[j] - blurs[j]) / times[one_count_fits])
-        high[one_count_fits] = np.minimum(high[one_count_fits], (apart[j] + blurs[j]) / times[one_count_fits])
-        fits = (times * low <= apart[j] + blurs[j]) & (times * high >= apart[j] - blurs[j])
-        low, high = low[fits], high[fits]
-        if not low.size:
-            return 0.0
+    read = order[np.union1d(of_every_length, np.arange(min(_DIFFERENCES_READ, order.size)))]
+    # Within its error a part may go into a difference two whole numbers of times, or more. Only the parts sure of theirs
+    # learn from it at first; then, among values too few for that to settle it, each number is followed.
+    passes = (1, _MOST_STEPS_IN_A_GAP) if values.size <= _FEW_VALUES else (1,)
+    for followed, j in product(passes, read):
+        short, long = apart[j] - blurs[j], apart[j] + blurs[j]
+        if short <= 0:
+            continue
+        least = np.ceil(short / high)
+        counts = np.clip(np.floor(long / low) - least + 1, 0, _MOST_STEPS_IN_A_GAP).astype(int)
+        if counts.sum() > followed:
+            sure, some = counts == 1, counts > 0
+            low[sure] = np.maximum(low[sure], short / least[sure])
+            high[sure] = np.minimum(high[sure], long / least[sure])
+            low, high = low[some], high[some]
+        else:
+            each = np.repeat(np.arange(low.size), counts)
+            times = least[each] + np.arange(each.size) - np.searchsorted(each, each)
+            low, high = np.maximum(low[each], short / times), np.minimum(high[each], long / times)
+    if not low.size:
+        return 0.0
     step, off = (low[0] + high[0]) / 2, (high[0] - low[0]) / 2
     times = np.round(apart / step)
     # A difference whose number of steps is unsure, as across a wide hole, is no evidence either way.

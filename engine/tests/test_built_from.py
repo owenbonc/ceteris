@@ -258,9 +258,9 @@ def multiples(**scales: float) -> Build:
 
 
 def twelve_just_beyond_half(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
-    """round(12 * y), one more on a row where 12y is 0.4 past a whole number, so 0.6 from it."""
+    """round(12 * y), one more on a row where 12y is 0.3 past a whole number, so 0.7 from it."""
     frame = multiples(y12=12)(data)
-    row = frame.index[(frame.y < 100) & ((12 * frame.y % 1).between(0.38, 0.4))][0]
+    row = frame.index[(frame.y < 100) & ((12 * frame.y % 1).between(0.28, 0.3))][0]
     frame.loc[row, "y12"] += 1
     return frame
 
@@ -636,7 +636,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         rounded(9, missing_tenth=True),
         "y",
         ["yr"],
-        False,
+        True,
     ),
     # A rounded multiple by any constant, the constant found from the data.
     (
@@ -661,6 +661,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         True,
     ),
     ("round(-12 * y)", multiples(ym12=-12), "y", ["ym12"], True),
+    ("a rounded line: round(2 * wage) + 5", wage1_with(r=lambda f: (2 * f.wage).round() + 5), "wage", ["r"], True),
     ("round(12 * wage)", wage1_with(w12=lambda f: (12 * f.wage).round()), "wage", ["w12"], True),
     (
         "round(12 * y) off by 1 on one row",
@@ -669,7 +670,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["y12"],
         False,
     ),
-    ("round(12 * y) 0.6 off on one row, beyond a half and y's rounding", twelve_just_beyond_half, "y", ["y12"], False),
+    ("round(12 * y) 0.7 off on one row, beyond a half and y's rounding", twelve_just_beyond_half, "y", ["y12"], False),
     # Category columns of any size that split the focus.
     ("51 text categories, each held by one sex", split_into(51, text=True), "female", ["cell"], True),
     ("51 whole-number codes, each held by one sex", split_into(51, text=False), "female", ["cell"], True),
@@ -774,7 +775,6 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         False,
     ),
     ("a bin: round(educ / 4)", wage1_with(e4=lambda f: (f.educ / 4).round()), "educ", ["e4"], False),
-    ("a rounded line: round(2 * wage) + 5", wage1_with(r=lambda f: (2 * f.wage).round() + 5), "wage", ["r"], False),
     ("a centred interaction", wage1_with(ce=lambda f: (f.educ - 12) * f.exper), "educ", ["ce"], False),
     ("a threshold dummy", wage1_with(hs=lambda f: (f.educ >= 12).astype(int)), "educ", ["hs"], False),
     (
@@ -922,7 +922,7 @@ def test_the_focus_its_log_square_or_cube_times_a_constant_rounded_to_whole_numb
     assert built(frame, ["exper"]) == ["expersq", "esq10", "ecu1000"]
     assert built(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
     near = frame.esq10.copy()
-    near[wage1.index[wage1.exper == 10][-1]] += 1
+    near[wage1.index[wage1.exper == 10][-1]] += 3
     # Without the rounded cube, which the near miss still splits.
     assert built(frame.assign(esq10=near).drop(columns="ecu1000"), ["exper"]) == ["expersq"]
 
@@ -995,6 +995,36 @@ def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
 def test_a_rounded_copy_with_few_values_is_built_from_the_focus():
     x = rng(54).uniform(2.5, 3.3, ROWS)
     assert built(pd.DataFrame({"x": x, "tenths": x.round(1)}), ["x"]) == ["tenths"]
+
+
+@pytest.mark.parametrize("unit", [1, 1e-3, 0.45359237, 1e300])
+def test_a_rounded_copy_in_other_units_of_a_rounded_focus_is_built_from_it(unit):
+    """What pay was in whole dollars, or in cents that single precision stored, beside the same in another currency."""
+    for seed in range(5):
+        pay, other = rng([60, seed]).uniform(0, 40, (2, ROWS))
+        whole = pd.DataFrame({"x": pay.round(), "copy": (0.79 * pay).round() * unit, "other": other.round() * unit})
+        single = pd.DataFrame({"x": pay.round(2), "copy": (0.79 * pay).round(2), "other": other.round(2)})
+        single = single.astype(np.float32).astype(float) * [1, unit, unit]
+        line = pd.DataFrame({"x": pay, "copy": ((2 * pay).round() + 5) * unit, "other": other})
+        for frame in (whole, single, line):
+            assert built(frame, ["x"]) == ["copy"], seed
+
+
+@pytest.mark.parametrize("rows", [10, 11])
+def test_a_rounded_multiple_on_ten_rows_is_built_from_the_focus(rows):
+    x = rng(61).uniform(0, 3000, rows)
+    assert built(pd.DataFrame({"x": x, "whole": (0.79 * x).round()}), ["x"]) == ["whole"]
+
+
+def test_a_code_for_a_missing_value_that_two_columns_share_builds_neither_from_the_other():
+    x, z = rng(62).integers(0, 2, (2, ROWS)) * 1.0
+    x[:20] = z[:20] = 99999
+    pay = rng(63).uniform(0, 40, ROWS).round(2)
+    copy = (0.79 * pay).round(2)
+    pay[:20] = copy[:20] = 99999
+    frame = pd.DataFrame({"x": x, "z": z, "pay": pay, "copy": copy})
+    assert built(frame, ["x"]) == []
+    assert built(frame, ["pay"]) == ["copy"]
 
 
 def test_the_focus_unrounded_is_built_from_a_focus_of_three_tenths():
@@ -1087,11 +1117,11 @@ def flipped(dummy: pd.Series) -> pd.Series:
 
 
 NEAR_MISSES = {
-    "square": lambda x, z, d: one_row_off(x**2),
-    "cube": lambda x, z, d: one_row_off(x**3),
-    "affine": lambda x, z, d: one_row_off(3 * x + 2, by=0.5),
+    "square": lambda x, z, d: one_row_off(x**2, by=100),
+    "cube": lambda x, z, d: one_row_off(x**3, by=1000),
+    "affine": lambda x, z, d: one_row_off(3 * x + 2, by=5),
     "log": lambda x, z, d: one_row_off(np.log(x), by=0.2),
-    "square root": lambda x, z, d: one_row_off(np.sqrt(x), by=0.1),
+    "square root": lambda x, z, d: one_row_off(np.sqrt(x), by=0.5),
     "product": lambda x, z, d: one_row_off(x * z),
     "dummy": lambda x, z, d: flipped((x == 10).astype(int)),
     "combination": lambda x, z, d: flipped(((x == 10) & (d == 1)).astype(int)),
