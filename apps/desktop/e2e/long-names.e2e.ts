@@ -525,10 +525,11 @@ test('at 200% zoom the start screen never scrolls sideways with a long-named dat
   }, chosen);
   await size(1280, 800);
   await page.getByRole('button', { name: /^Attach a dataset/ }).click();
-  await expect(page.getByTitle(name, { exact: true })).toBeVisible();
+  await expect(page.getByText(name)).toBeVisible();
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
   await expect.poll(() => page.evaluate('innerWidth')).toBe(640);
   expect.soft(await beyond('main', 'Width')).toBeLessThanOrEqual(0);
+  await expect.soft(page.getByText(name)).toHaveAttribute('title', name);
   for (const label of ['Start', `Remove ${name}`]) await expect.soft(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
 });
 
