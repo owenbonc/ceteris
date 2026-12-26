@@ -268,6 +268,22 @@ program ceteris_complete
     }
 end
 
+* xtreg works from the units' averages, whose rounding shows once a column's level is this many times its range.
+program ceteris_level
+    syntax varlist
+    foreach column of local varlist {
+        egen double ceteris_low = min(`column') if e(sample) == 1
+        egen double ceteris_high = max(`column') if e(sample) == 1
+        quietly count if e(sample) == 1 & abs(ceteris_low) > 1e9 * (ceteris_high - ceteris_low)
+        if r(N) > 0 {
+            display as error "`column' is so far from zero for what it varies by that Stata's averages may round away digits"
+            display as error "Ceteris keeps, so the do-file stops here."
+            exit 459
+        }
+        drop ceteris_low ceteris_high
+    }
+end
+
 * The last model again, with its covariance times a factor and with t and F on the degrees of freedom given.
 program ceteris_posted, eclass
     args factor df
@@ -1624,16 +1640,17 @@ def _clustered(columns: list[str], spec: dict[str, Any], names: dict[str, str]) 
 def _xtreg(kind: str, model: str, kept: str, cluster: str | None) -> list[str]:
     """cluster: the numeric id the SEs are clustered by, None for classical ones."""
     options = f"{kind}{f' vce(cluster {cluster})' if cluster else ''}"
+    whole = [f"ceteris_level {model}", "ceteris_complete"]
     factor = f"ceteris_factor {model}{f', cluster({cluster})' if cluster else ''}"
     if kind == "fe":
         lines = ["* The constant is the average of the unit effects, which Ceteris doesn't show."]
         if cluster:
-            return [*lines, f"quietly xtreg {model}{kept}, {options}", "ceteris_complete", factor, "ceteris_shown"]
-        return [*lines, f"xtreg {model}{kept}, {options}", "ceteris_complete"]
+            return [*lines, f"quietly xtreg {model}{kept}, {options}", *whole, factor, "ceteris_shown"]
+        return [*lines, f"xtreg {model}{kept}, {options}", *whole]
     posted = ["quietly ceteris_posted 1 e(N_clust)-1", "ceteris_shown"] if cluster else ["ceteris_posted 1 e(N_g)-1"]
     return [
         f"quietly xtreg {model}{kept}, {options}",
-        "ceteris_complete",
+        *whole,
         factor,
         "* With Ceteris's t and F on units (or clusters) - 1 degrees of freedom, where Stata's own table has z.",
         *posted,
