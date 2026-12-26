@@ -3,10 +3,11 @@
 import { logEntry, project as projectSchema, type LogEntry, type Project } from '@ceteris/contracts';
 import { runResults, type RunResults } from '@ceteris/contracts/engine';
 import { sameValue } from '@ceteris/project';
-import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
+import { parseAsks } from './asks';
+import { appendLines, isMissing, parseJson, parseLines, readText, safeName, sha256, wholeLines, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
@@ -15,16 +16,12 @@ const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tm
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
 
-type Contents = { project: Project; log: Uint8Array; results: Uint8Array; data: DataFile[] };
+/** asks: empty when the project never asked. */
+type Contents = { project: Project; log: Uint8Array; results: Uint8Array; asks: Uint8Array; data: DataFile[] };
 
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };
 
-export function parseLog(text: string): LogEntry[] {
-  return text
-    .split('\n')
-    .filter((line) => line !== '')
-    .map((line, index) => parseJson(logEntry, line, `Line ${String(index + 1)} of log.jsonl`));
-}
+export const parseLog = (text: string): LogEntry[] => parseLines(logEntry, text, 'log.jsonl');
 
 export function workingCopies(userData: string) {
   const root = path.join(userData, 'working');
@@ -53,7 +50,7 @@ export function workingCopies(userData: string) {
     }
   };
   // Only a missing file is empty: any other read error fails the save, which keeps the working copy.
-  const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
+  const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json' | 'asks.jsonl') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
       if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
       throw error;
@@ -61,14 +58,16 @@ export function workingCopies(userData: string) {
   const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
 
   /** A copy's content as bytes, its recipe with the id blanked. */
-  const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
+  const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array, asks: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept, asks]);
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
     const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
-    const end = text.lastIndexOf('\n') + 1;
+    const asked = (await readText(file(projectId, 'asks.jsonl'))) ?? '';
+    parseAsks(wholeLines(asked));
     parseJson(results, (await readText(file(projectId, 'results.json'))) ?? '{}', 'The working copy’s results.json');
-    return { project: await project(projectId), path: await linked(projectId), log: parseLog(text.slice(0, end)), kept: Buffer.byteLength(text.slice(0, end)), cut: end < text.length };
+    const lineFiles = [['log.jsonl', text], ['asks.jsonl', asked]] as const;
+    return { project: await project(projectId), path: await linked(projectId), log: parseLog(wholeLines(text)), lineFiles };
   };
 
   return {
@@ -96,48 +95,54 @@ export function workingCopies(userData: string) {
     },
 
     /**
-     * Unpacks a .ctrs file's contents, keeping the log's bytes as they were so it only ever grows; saved: its path. The
+     * Unpacks a .ctrs file's contents, keeping the log's and the asks' bytes as they were so they only ever grow; saved: its path. The
      * link goes last, so an unpack stopped midway over an old copy never leaves that copy linked to the file.
      */
-    async unpack({ project: opened, log, results: kept, data }: Contents, saved: string | null) {
+    async unpack({ project: opened, log, results: kept, asks, data }: Contents, saved: string | null) {
       const id = opened.id;
       await mkdir(path.join(dir(id), 'data'), { recursive: true });
       for (const { hash, name, bytes } of data) {
         await mkdir(path.join(dir(id), 'data', hash), { recursive: true });
         await writeAtomic(path.join(dir(id), 'data', hash, name), bytes);
       }
-      const ends = log.length === 0 || log.at(-1) === 0x0a;
-      await writeAtomic(file(id, 'log.jsonl'), ends ? log : Buffer.concat([log, Buffer.from('\n')]));
+      const newlineEnded = (lines: Uint8Array) => (lines.length === 0 || lines.at(-1) === 0x0a ? lines : Buffer.concat([lines, Buffer.from('\n')]));
+      await writeAtomic(file(id, 'log.jsonl'), newlineEnded(log));
+      // One an old copy left here would read as this project's.
+      if (asks.length === 0) await rm(file(id, 'asks.jsonl'), { force: true });
+      else await writeAtomic(file(id, 'asks.jsonl'), newlineEnded(asks));
       await writeAtomic(file(id, 'results.json'), kept);
       await writeAtomic(file(id, 'recipe.json'), JSON.stringify(opened));
       await writeAtomic(file(id, 'where.json'), JSON.stringify({ path: saved }));
     },
 
     async read(projectId: string): Promise<WorkingCopy> {
-      const { project: read, path: saved, log, kept, cut } = await stored(projectId);
-      // A crash mid-append leaves part of a line that was never acknowledged; it goes, so the next entry starts clean.
-      if (cut) await truncate(file(projectId, 'log.jsonl'), kept);
+      const { project: read, path: saved, log, lineFiles } = await stored(projectId);
+      // A crash mid-append leaves part of a line; it goes, so the next one starts clean and a save doesn't carry it.
+      for (const [name, text] of lineFiles) {
+        const whole = wholeLines(text);
+        if (whole !== text) await truncate(file(projectId, name), Buffer.byteLength(whole));
+      }
       return { project: read, path: saved, log };
     },
 
-    /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
+    /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl, results.json and asks.jsonl. */
     raw,
 
     /** A never-saved working copy of another's files, under the project given. */
     async copy(from: string, to: Project): Promise<void> {
       const data = await Promise.all(to.datasets.map(({ meta }) => this.readData(from, meta.hash)));
-      await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), data }, null);
+      await this.unpack({ project: to, log: await raw(from, 'log.jsonl'), results: await raw(from, 'results.json'), asks: await raw(from, 'asks.jsonl'), data }, null);
     },
 
-    /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log and results, so a redone keep names the same id. */
+    /** What names a kept copy: its recipe with the id blanked (raw when it won't parse), log, results and asks, so a redone keep names the same id. */
     async content(projectId: string): Promise<Buffer> {
       const recipe = await readable(projectId);
-      const [log, kept] = [await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json')];
-      return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept]) : contentOf(recipe, log, kept);
+      const [log, kept, asks] = [await raw(projectId, 'log.jsonl'), await raw(projectId, 'results.json'), await raw(projectId, 'asks.jsonl')];
+      return recipe === null ? Buffer.concat([await raw(projectId, 'recipe.json'), log, kept, asks]) : contentOf(recipe, log, kept, asks);
     },
 
-    async holds({ project: opened, log, results: kept }: Contents): Promise<boolean> {
-      return (await this.content(opened.id)).equals(contentOf(opened, log, kept));
+    async holds({ project: opened, log, results: kept, asks }: Contents): Promise<boolean> {
+      return (await this.content(opened.id)).equals(contentOf(opened, log, kept, asks));
     },
 
     /**
@@ -151,7 +156,7 @@ export function workingCopies(userData: string) {
     },
 
     /**
-     * Moves a copy to another id with its log, results and data untouched; kept: its recipe under that id, or null to leave
+     * Moves a copy to another id with its log, results, asks and data untouched; kept: its recipe under that id, or null to leave
      * an unreadable recipe as it is. The folder moves last, so a move stopped midway is redone under the same id.
      */
     async setAside(projectId: string, keptId: string, kept: Project | null): Promise<void> {
@@ -167,32 +172,8 @@ export function workingCopies(userData: string) {
     /** Back to a copy with no file, which never opens in place of one; a removal, so it works on a full disk. */
     clearPath: (projectId: string) => rm(file(projectId, 'where.json'), { force: true }),
 
-    /**
-     * Appends, then fsyncs before resolving: the bridge's reveal waits on it (rule 5). A failed append takes back what
-     * it wrote, so its entries land together or not at all.
-     */
-    async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {
-      const log = file(projectId, 'log.jsonl');
-      // Part of a line stays when a failed append couldn't be taken back, and would run into this one's first.
-      const text = (await readText(log)) ?? '';
-      const end = text.lastIndexOf('\n') + 1;
-      if (end < text.length) await truncate(log, Buffer.byteLength(text.slice(0, end)));
-      const handle = await open(log, 'a');
-      try {
-        const { size } = await handle.stat();
-        try {
-          await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
-          await handle.sync();
-        } catch (error) {
-          // By its path: Windows can't cut a file opened to append.
-          await truncate(log, size).catch(() => undefined);
-          throw error;
-        }
-      } finally {
-        // What is on disk stands however the close goes.
-        await handle.close().catch(() => undefined);
-      }
-    },
+    /** On disk before it resolves: the bridge's reveal waits on it (rule 5). */
+    appendLog: (projectId: string, entries: LogEntry[]) => appendLines(file(projectId, 'log.jsonl'), entries),
 
     /** Keeps a dataset's bytes exactly as loaded, under data/<hash>/<its file name>. */
     async addData(projectId: string, hash: string, name: string, bytes: Uint8Array): Promise<void> {

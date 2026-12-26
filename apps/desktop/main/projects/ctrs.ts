@@ -4,6 +4,7 @@ import { runResults } from '@ceteris/contracts/engine';
 import { renameProject } from '@ceteris/project';
 import { unzip, zip, type Unzipped } from 'fflate';
 import { z } from 'zod';
+import { parseAsks } from './asks';
 import { parseJson, safeName, sha256 } from './files';
 import { parseLog, type DataFile } from './working';
 
@@ -14,14 +15,14 @@ export type Versions = z.infer<typeof versions>;
 export type Unpacked = {
   project: Project;
   log: LogEntry[];
-  /** log.jsonl and results.json as the file holds them. */
-  raw: { log: Uint8Array; results: Uint8Array };
+  /** log.jsonl, results.json and asks.jsonl as the file holds them. */
+  raw: { log: Uint8Array; results: Uint8Array; asks: Uint8Array };
   data: DataFile[];
   versions: Versions | null;
 };
 
 const DATA = /^data\/([0-9a-f]{64})\/([^/\\]+)$/;
-const READ = new Set(['recipe.json', 'log.jsonl', 'results.json', 'versions.json']);
+const READ = new Set(['recipe.json', 'log.jsonl', 'results.json', 'asks.jsonl', 'versions.json']);
 
 export function pack(files: Record<string, Uint8Array | string>): Promise<Uint8Array> {
   const entries = Object.fromEntries(Object.entries(files).map(([name, data]) => [name, typeof data === 'string' ? new TextEncoder().encode(data) : data]));
@@ -55,11 +56,13 @@ export async function unpack(bytes: Uint8Array): Promise<Unpacked> {
   const log = files['log.jsonl'] ?? new Uint8Array();
   const results = files['results.json'] ?? new TextEncoder().encode('{}');
   parseJson(z.record(z.string(), runResults), new TextDecoder().decode(results), 'Its results.json');
+  const asks = files['asks.jsonl'] ?? new Uint8Array();
+  parseAsks(new TextDecoder().decode(asks));
   const kept = text('versions.json');
   return {
     project,
     log: parseLog(new TextDecoder().decode(log)),
-    raw: { log, results },
+    raw: { log, results, asks },
     data: project.datasets.map(({ meta }) => {
       const entry = Object.entries(files).find(([name]) => DATA.exec(name)?.[1] === meta.hash);
       if (!entry) throw new Error(`${meta.name} is missing from the project file.`);
@@ -112,21 +115,21 @@ why. The exception: where the data can't give a standard error or a test, Ceteri
 `;
 }
 
-export const readme = (analysis: Analysis) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
+export const readme = (analysis: Analysis, hasAsks: boolean) => `This is a Ceteris project file: a zip archive. Rename it to .zip to open it with any unzip tool.
 
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 recipe.json    The project: Clean pipelines and term recipes by hash, estimands with their expected signs,
                model specifications and card answers.
 log.jsonl      An append-only log of everything done, one JSON entry per line with its time. It records honest
                work; it can't prove it.
-results.json   Every run's full results and test results, by run id. Ceteris refits instead of reading them.
+${hasAsks ? 'asks.jsonl     Every ask made of Claude: what was sent and what came back, one JSON entry per line.\n' : ''}results.json   Every run's full results and test results, by run id. Ceteris refits instead of reading them.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run.
 analysis.do    The same as a Stata do-file.
 versions.json  The versions of Ceteris, Python, Pyodide and the libraries that saved this file.
 
 ${rerun(analysis)}`;
 
-export const replicationReadme = (app: string, analysis: Analysis) => `A replication package exported by Ceteris ${app}: everything needed to rerun the analysis without Ceteris.
+export const replicationReadme = (app: string, analysis: Analysis, hasAsks: boolean) => `A replication package exported by Ceteris ${app}: everything needed to rerun the analysis without Ceteris.
 
 report.html    The combined project report: every estimand, its reported model and every model estimated. Opens in any
                browser and prints to PDF. It shows hidden numbers only for runs looked at in Ceteris.
@@ -135,6 +138,6 @@ analysis.do    The same as a Stata do-file.
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 log.jsonl      An append-only log of everything done, one JSON entry per line with its time. It records honest
                work; it can't prove it.
-versions.json  The versions of Ceteris, Python, Pyodide and the libraries the analysis ran with.
+${hasAsks ? 'asks.jsonl     Every ask made of Claude: what was sent and what came back, one JSON entry per line.\n' : ''}versions.json  The versions of Ceteris, Python, Pyodide and the libraries the analysis ran with.
 
 ${rerun(analysis)}`;
