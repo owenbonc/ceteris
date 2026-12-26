@@ -48,6 +48,8 @@ _DOUBLE = 2.0**-52
 _STEPS = 100
 # With fewer values than this a column is codes, which storage in single precision keeps.
 _CODES = 10
+# The most steps to look for between two neighbouring values of a column, and how many differences to look at.
+_DIVISORS, _FEW = 20_000, 50
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
 BOOLS = {word: int(word.lower() == "true") for word in ("True", "TRUE", "true", "False", "FALSE", "false")}
@@ -697,17 +699,17 @@ def _screen(rows: int) -> np.ndarray:
     return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
 
 
-def _errors(values: np.ndarray, *, steps: bool = False, rounded_counts: bool = False) -> np.ndarray:
+def _errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False) -> np.ndarray:
     """How far each stored value can be from the one computed (5.1), read from the digits its column holds and not from
-    how far from zero they lie. steps: read from the step between a column's values too, so that it is the same in any
-    units. rounded_counts: whole numbers in steps of 1 may be rounded too."""
+    how far from zero they lie. steps: read from the step between a column's values too, but for whole numbers in steps
+    of 1. steps_only: read from that step alone, whole numbers too, so that it is the same in any units (P2.3)."""
     errors = np.empty(values.shape)
     for i, half in enumerate(_half_unit(_decimal_places(values), whole=0.0)):
-        errors[:, i] = _error(values[:, i], half, steps, rounded_counts)
+        errors[:, i] = _error(values[:, i], half, steps, steps_only)
     return errors
 
 
-def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.ndarray:
+def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndarray:
     here = x[np.isfinite(x)]
     if not here.size:
         return np.zeros(x.size)
@@ -716,8 +718,12 @@ def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.
         single = here.astype(np.float32)
     step, finest = _step(here), float(np.spacing(np.abs(single).max()))
     distinct = np.unique(here).size
-    stepped = steps and step * _STEPS <= span and (rounded_counts or abs(step - 1) > 1e-9)
-    if step and (stepped or (step == finest and distinct >= _CODES)):
+    wide = distinct >= _CODES
+    if steps_only:
+        # A step near single's own may be single's, under a coarser one.
+        grid = step if step > 2 * _SINGLE * np.abs(here).max() else _blurred_step(here) or step
+        half = grid / 2 if wide or grid * _STEPS <= span else 0.0
+    elif step and ((steps and step * _STEPS <= span and abs(step - 1) > 1e-9) or (step == finest and wide)):
         half = max(half, step / 2)
     worked = 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean())
     # Stored in single precision: within what nine printed digits leave, and no two values made one. Numbers in steps as
@@ -726,6 +732,57 @@ def _error(x: np.ndarray, half: float, steps: bool, rounded_counts: bool) -> np.
     if stored and np.unique(single).size == distinct:
         worked = np.maximum(worked, _SINGLE * size)
     return half + worked + _DOUBLE * size
+
+
+def _blurred_step(here: np.ndarray) -> float:
+    """_step of values that were then stored in single precision, and may since have been put in other units or at
+    another level; 0 when it doesn't show in _CODES of them."""
+    values = np.unique(here)
+    if values.size < _CODES:
+        return 0.0
+    away = np.abs(values - np.median(here))
+    # Two roundings to single, as stored and as rescaled, are a share of the number, which a level added since hides.
+    size = np.abs(values)
+    for error in (_SINGLE / 2 * size, _SINGLE * (away + away.mean()) + _DOUBLE * size):
+        if step := _divided(values, 1.01 * error):
+            return step
+    return 0.0
+
+
+def _divided(values: np.ndarray, error: np.ndarray) -> float:
+    """The largest whole part of one gap between neighbours that every difference is a whole multiple of, each value
+    within its error, by trying each: with errors this near the step, the remainders _step takes would lose it."""
+    gaps, blur = np.diff(values), error[1:] + error[:-1]
+    # Taken from the gap that shows the smallest step.
+    finest = np.maximum(np.maximum(4 * blur, gaps / _DIVISORS), 4 * np.partition(blur, _CODES - 2)[_CODES - 2])
+    finest[gaps < finest] = np.inf
+    i = finest.argmin()
+    if finest[i] == np.inf:
+        return 0.0
+    parts = np.arange(1, int(gaps[i] / finest[i]) + 1)
+    low, high = (gaps[i] - blur[i]) / parts, (gaps[i] + blur[i]) / parts
+    start = error.argmin()
+    apart, blurs = np.append(gaps, np.abs(values - values[start])), np.append(blur, error + error[start])
+    order = apart.argsort()
+    lengths = np.geomspace(gaps[i], apart[order[-1]], _FEW)
+    of_every_length = np.searchsorted(apart[order], lengths).clip(max=order.size - 1)
+    for j in order[np.union1d(of_every_length, np.arange(min(_FEW, order.size)))]:
+        times = np.round(2 * apart[j] / (low + high))
+        # Where no other number of steps could be meant, the difference bounds the step.
+        sure = (times > 0) & (blurs[j] + times * (high - low) / 2 < (low + high) / 4)
+        low[sure] = np.maximum(low[sure], (apart[j] - blurs[j]) / times[sure])
+        high[sure] = np.minimum(high[sure], (apart[j] + blurs[j]) / times[sure])
+        fits = (low <= high) & (times * low <= apart[j] + blurs[j]) & (times * high >= apart[j] - blurs[j])
+        low, high = low[fits], high[fits]
+        if not low.size:
+            return 0.0
+    step, off = (low[0] + high[0]) / 2, (high[0] - low[0]) / 2
+    times = np.round(apart / step)
+    # Those the errors leave within a quarter step must be told apart as surely, or any step would fit them.
+    told = 4 * blurs < step
+    if told[: gaps.size].sum() < _CODES - 1 or (4 * times * off >= step)[told].any():
+        return 0.0
+    return float(step) if (np.abs(apart - times * step) <= blurs + times * off).all() else 0.0
 
 
 def _step(here: np.ndarray) -> float:

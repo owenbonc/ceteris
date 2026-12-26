@@ -4,6 +4,7 @@ in decimal units exact arithmetic judges."""
 
 from collections.abc import Callable
 from fractions import Fraction
+from io import BytesIO
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from test_units import MOVES, in_first_units, numbers, off
 from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
+from ceteris_engine.io import read_file
 from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.instruments import refuse_bad_instruments
 
@@ -353,7 +355,65 @@ def test_a_rounded_copy_is_refused_in_any_units_and_at_any_level(level):
         dollars, cents, w = rng.uniform(0, 3000, 200), rng.uniform(0, 400, 200), rng.normal(size=200)
         frame = pd.DataFrame({"y": dollars.round() + level, "x": cents.round(2) + level, "w": w})
         for made, reason in (((0.79 * dollars).round(), OUTCOME), ((0.79 * cents).round(2), ENDOGENOUS)):
-            # Ten billion leaves a double too few digits to show steps of a cent once they are in other units.
-            for unit in [1] if level == 1e10 else [1, *UNITS]:
+            for unit in [1, *(unit for unit in UNITS if level * unit < 1e308)]:
                 found = [verdict(frame.assign(z=(made + level) * unit)), verdict((frame * unit).assign(z=made + level))]
                 assert all(reason in (each or "") for each in found), (seed, unit, found)
+
+
+def coarse(spread: float) -> pd.DataFrame:
+    """An outcome's and an endogenous regressor's sources, each spread evenly from 0, a control and an instrument's
+    own whole numbers."""
+    rng = np.random.default_rng(38)
+    y, x, own = rng.uniform(0, spread, (3, 120))
+    return pd.DataFrame({"y": y, "x": x, "w": rng.normal(size=120), "own": own.round()})
+
+
+# An instrument by the variable whose source it shares, and how the two were rounded, to a whole number or not at all.
+COARSE: dict[str, tuple[str, bool, Callable[[pd.DataFrame], pd.Series]]] = {
+    "the endogenous one's source in other units": ("x", True, lambda f: (0.79 * f.x).round()),
+    "the outcome's source in other units": ("y", True, lambda f: (0.79 * f.y).round()),
+    "the endogenous one unrounded": ("x", True, lambda f: f.x),
+    "the endogenous one rounded": ("x", False, lambda f: f.x.round()),
+    "its own whole numbers": ("own", True, lambda f: f.own),
+}
+
+
+@pytest.mark.parametrize("spread", [5, 14, 90])
+@pytest.mark.parametrize("kind", COARSE)
+def test_the_verdict_on_a_coarsely_rounded_column_is_the_same_in_any_units_and_at_any_level(kind, spread):
+    """10 values or more may be a copy's rounded ones, and fewer are codes."""
+    source, rounded, made = COARSE[kind]
+    refused = {"x": ENDOGENOUS, "y": OUTCOME, "own": None}[source] if spread > 12 else None
+    frame = coarse(spread)
+    z = made(frame)
+    frame = frame.assign(z=z, **({"x": frame.x.round(), "y": frame.y.round()} if rounded else {}))
+    frame = frame[["y", "x", "w", "z"]]
+    kept = verdict(frame)
+    assert (kept is None) if refused is None else refused in (kept or ""), kept
+    moves = {f"{name} x {unit}": frame.assign(**{name: frame[name] * unit}) for name in frame for unit in UNITS}
+    moves |= {f"all x {unit}": frame * unit for unit in (*UNITS, 1e-3)}
+    for level in (0.5, 1e7, -1e10):
+        moves |= {f"{name} + {level}": frame.assign(**{name: frame[name] + level}) for name in frame}
+        moves[f"all / 1000 + {level}"] = frame / 1000 + level
+    assert {move: found for move, there in moves.items() if (found := verdict(there)) != kept} == {}
+
+
+@pytest.mark.parametrize("top", [3, 400, 8000])
+@pytest.mark.parametrize("copied", ["y", "x"])
+def test_a_copy_among_cents_that_a_dta_file_stored_in_single_precision_is_refused(copied, top):
+    """An outcome and an endogenous regressor in cents, and the source of one in cents of another currency."""
+    for seed in range(3):
+        rng = np.random.default_rng([39, seed])
+        cents = pd.DataFrame(top * rng.beta(1, 3, (200, 2)), columns=["y", "x"])
+        copy = (0.79 * cents[copied]).round(2)
+        own = pd.Series(top * rng.beta(1, 3, 200)).round(2)
+        for z, reason in ((copy, {"y": OUTCOME, "x": ENDOGENOUS}[copied]), (own, None)):
+            file = BytesIO()
+            frame = cents.round(2).assign(w=rng.normal(size=200), z=z)
+            frame.astype(np.float32).to_stata(file, write_index=False)
+            loaded = read_file(file.getvalue(), "dta").frame
+            assert (loaded.dtypes == np.float32).all()
+            for unit in (1, 0.45359237, 1e-3, 1e6):
+                for there in (loaded * unit, loaded.astype(float) * unit):
+                    found = verdict(there)
+                    assert (found is None) if reason is None else reason in (found or ""), (seed, unit, found)
