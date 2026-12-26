@@ -6,7 +6,7 @@ import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, parseJson, readDataset, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readNamed, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
@@ -14,6 +14,9 @@ const unread = (cause: unknown): never => {
   throw new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
 };
 const lines = (entries: LogEntry[]) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join('');
+/** Whether a run's results were computed before its estimand came under the small-sample rule (rule 10). */
+const predatesRule = ({ runs, threads }: Project, runId: string, { smallSample }: RunResults) =>
+  !smallSample && threads.some((t) => t.smallSample && runs.some((r) => r.id === runId && r.threadId === t.id));
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
@@ -137,8 +140,16 @@ export function workingCopies(userData: string) {
       return { project: read, path: saved, log };
     },
 
-    /** The bytes a .ctrs file carries as they are: recipe.json, log.jsonl and results.json. */
+    /** A file's bytes as they are. */
     raw,
+
+    /** results.json as a .ctrs file carries it: without what was computed before its estimand's small-sample rule. */
+    async results(projectId: string): Promise<Uint8Array | string> {
+      const [held, bytes] = [await project(projectId), await raw(projectId, 'results.json')];
+      const all = Object.entries(parseJson(results, bytes.toString('utf8'), 'results.json'));
+      const kept = all.filter(([runId, entry]) => !predatesRule(held, runId, entry));
+      return kept.length < all.length ? JSON.stringify(Object.fromEntries(kept)) : bytes;
+    },
 
     /** A never-saved working copy of another's files, under the project given. */
     async copy(from: string, to: Project): Promise<void> {
@@ -223,17 +234,22 @@ export function workingCopies(userData: string) {
     async readData(projectId: string, hash: string): Promise<DataFile & { bytes: Uint8Array<ArrayBuffer> }> {
       const name = await dataName(projectId, hash);
       if (!name) throw new Error(`The project has no data file for dataset ${hash}.`);
-      const bytes = await readDataset(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
+      const bytes = await readNamed(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
       if (sha256(bytes) !== hash) throw new Error(`${name} no longer matches its SHA-256 hash, so it was changed outside Ceteris.`);
       return { hash, name, bytes };
     },
 
-    /** A refit or one more test keeps the run's earlier test results; a test run again replaces its own. */
+    /**
+     * A refit or one more test keeps the run's earlier test results; a test run again replaces its own. The small-sample
+     * rule only ever switches on (rule 10): results under it replace all from before it, which never come back over them.
+     */
     async recordResults(projectId: string, runId: string, value: RunResults): Promise<void> {
       const text = await readText(file(projectId, 'results.json'));
       const all = text === null ? {} : parseJson(results, text, 'results.json');
-      const kept = (all[runId]?.tests ?? []).filter((old) => !value.tests.some((test) => sameValue(test.request, old.request)));
-      await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { result: value.result, tests: [...kept, ...value.tests] } }));
+      const old = all[runId];
+      if (old?.smallSample && !value.smallSample) return;
+      const kept = old?.smallSample === value.smallSample ? (old?.tests ?? []).filter((o) => !value.tests.some((test) => sameValue(test.request, o.request))) : [];
+      await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { ...value, tests: [...kept, ...value.tests] } }));
     },
 
     /** Drops the results of a run the project doesn't hold, such as the second fit of one model asked for twice at once. */

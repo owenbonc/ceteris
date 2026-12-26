@@ -673,7 +673,7 @@ export function lostRuns(project: Project, log: LogEntry[]): Set<string> {
   return new Set(log.flatMap((e, i) => (e.type === 'run' && !held.has(e.runId) && asked(e) && !again(e, log.slice(i + 1)) ? [e.runId] : [])));
 }
 
-const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
+const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, { standard, smallSample }: { standard?: true; smallSample?: boolean }): LogEntry => ({
   type: 'run',
   at: now,
   runId,
@@ -683,15 +683,19 @@ const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentI
   recipeHash,
   ...(parentId !== undefined && { parentId }),
   ...(standard && { standard }),
+  ...(smallSample && { smallSample }),
 });
+
+/** Whether the log has a run whose estimate switched the estimand's small-sample rule on (rule 10). */
+export const smallSampleIn = (log: LogEntry[], threadId: string): boolean => log.some((e) => e.type === 'run' && e.threadId === threadId && e.smallSample === true);
 
 /**
  * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
- * standard: the app made it for a standard robustness row (5.8).
+ * standard: the app made it for a standard robustness row (5.8). smallSample: its estimate switches the rule on (rule 10).
  */
 export function addRun(
   project: Project,
-  { run, clean, terms, now, standard }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string; standard?: true },
+  { run, clean, terms, now, standard, smallSample }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string; standard?: true; smallSample?: boolean },
 ): Change & { run: Run } {
   const existing = findRun(project, run);
   if (existing) return { ...unchanged(project), run: existing };
@@ -701,11 +705,11 @@ export function addRun(
     pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
     recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
   };
-  return { project: next, entries: [runEntry(run, now, standard)], run };
+  return { project: next, entries: [runEntry(run, now, { standard, smallSample })], run };
 }
 
-const smallFrom = (project: Project, threadId: string, n: number) =>
-  n >= 250 ? project : updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
+const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
+const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
 /**
  * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
@@ -715,8 +719,9 @@ export function recordRun(
   project: Project,
   { n, ...added }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
-  const change = addRun(project, added);
-  return { ...change, project: smallFrom(change.project, change.run.threadId, n) };
+  const smallSample = switchesOn(project, added.run.threadId, n);
+  const change = addRun(project, { ...added, smallSample });
+  return smallSample ? { ...change, project: underRule(change.project, added.run.threadId) } : change;
 }
 
 /**
@@ -727,7 +732,8 @@ export function recordRun(
 export function claimRun(project: Project, { runId, n, now }: { runId: string; n: number; now: string }): Change {
   const run = project.runs.find((r) => r.id === runId);
   if (!run) throw new Error(`The project has no run ${runId}.`);
-  return { project: smallFrom(project, run.threadId, n), entries: [runEntry(run, now)] };
+  const smallSample = switchesOn(project, run.threadId, n);
+  return { project: smallSample ? underRule(project, run.threadId) : project, entries: [runEntry(run, now, { smallSample })] };
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
