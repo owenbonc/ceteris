@@ -10,12 +10,13 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from linearmodels.iv import IV2SLS
-from reference import PLAIN, close, native, printed
+from reference import PLAIN, close, detectable, native, printed
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import iv
+from ceteris_engine.regression.estimate import mde_form
 
 PARENTS = ["motheduc", "fatheduc"]
 CONTROLS = ["exper", "expersq"]
@@ -186,8 +187,8 @@ def test_every_se_type_is_linearmodels_with_statas_small_factors(model, se):
     for name in order:
         close(result["by"][name]["classicalSe"], classical.std_errors[name])
     assert "r2" not in result and "adjR2" not in result and "panel" not in result
-    # 2.8 times the SE, as a percentage since the outcome is a log.
-    close(result["mde"]["value"], 100 * np.expm1(2.8 * theirs.std_errors["educ"]))
+    # A multiple of the SE, as a percentage since the outcome is a log.
+    close(result["mde"]["value"], 100 * np.expm1(detectable(df) * theirs.std_errors["educ"]))
 
 
 def test_rows_missing_an_instrument_are_left_out_and_counted(mroz):
@@ -417,6 +418,31 @@ def test_a_helper_reads_the_2sls_estimate(mroz):
     reading = iv.helper(mroz, iv_spec(["educ", *CONTROLS], PARENTS), request, recipes=[], columns=LWAGE)
     close(reading["effect"]["estimate"], 100 * theirs.params["educ"])
     close(reading["effect"]["se"], 100 * theirs.std_errors["educ"])
+
+
+@pytest.mark.parametrize("se", SE_TYPES)
+def test_a_controls_effect_at_its_average_has_the_2sls_se_and_degrees_of_freedom(mroz, script, se):
+    regressors = ["educ", *CONTROLS]
+    rows, theirs = reference(mroz, regressors, PARENTS, se)
+    df = rows.age.nunique() - 1 if se == "cluster" else len(rows) - len(regressors) - 1
+    weights = pd.Series(0.0, theirs.params.index)
+    weights["exper"], weights["expersq"] = 1, 2 * rows.exper.mean()
+    estimate, error = theirs.params @ weights, np.sqrt(weights @ theirs.cov @ weights)
+    square = {"id": "s", "name": "expersq", "kind": "power", "inputs": ["exper"], "params": {"power": 2}}
+    spec, known = iv_spec(regressors, PARENTS, se), {"recipes": [square], "columns": {}}
+    unit, held = mde_form(spec, "exper", **known)
+    run = script["iv_fit"](mroz, "educ", PARENTS, "lwage", regressors, se, spec.get("clusterBy"))
+    of = ("exper", unit, [tuple(h) for h in held])
+    for found in (estimated(mroz, spec, "exper", {}, [], [square])["mde"], script["estimate"](run, *of)["mde"]):
+        assert (found["se"], found["value"]) == pytest.approx((error, detectable(df) * error), rel=1e-6)
+        assert found["at"] == pytest.approx({"exper": rows.exper.mean()})
+    effect = iv.helper(mroz, spec, {"kind": "average", "term": "exper"}, **known)["effect"]
+    for found in (effect, *script["effects"](run, *of)):
+        assert (found["estimate"], found["se"], found["t"]) == pytest.approx(
+            (estimate, error, estimate / error), rel=1e-6
+        )
+        assert found["p"] == pytest.approx(2 * stats.t.sf(abs(estimate / error), df), rel=1e-5)
+        assert "hc3" not in found
 
 
 def test_diagnose_gives_the_equations_own_residuals_and_the_second_stages_vifs(model):

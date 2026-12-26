@@ -19,7 +19,7 @@ def firms(rows: list[tuple]) -> pd.DataFrame:
 
 
 def suggested(frame: pd.DataFrame):
-    return panel_data.suggest_panel(Table(frame, {}))
+    return panel_data.suggest_panel(Table(frame, {}, {"firstRow": 2}))
 
 
 @pytest.mark.parametrize(("sample", "unit"), [("wagepan", "nr"), ("crime4", "county")])

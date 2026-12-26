@@ -19,6 +19,8 @@ const IN_PROJECT = 'project/';
 /** The key of a screen: one inside the open project is forgotten when the project closes; one outside it is kept. */
 export const placeKey = (inProject: boolean, screen: string): string => (inProject ? IN_PROJECT + screen : screen);
 
+export const stepScreen = (dataset: string, step: string): string => `dataset/${dataset}/${step}`;
+
 /** Forgets every screen inside the project, once it closes. */
 export function forgetProjectPlaces(): void {
   for (const key of places.keys()) if (key.startsWith(IN_PROJECT)) places.delete(key);

@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, type Change } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -5,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openFile, pickVariable, saveTo } from './support';
+import { invoke, launch, openFile, pickVariable, pressNear, saveTo } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -99,6 +100,10 @@ test('combination dummies from female and married name single men as the base gr
   await pickVariable(page, 'married');
   await expect(builder().getByText('Base group: female = 0, married = 0')).toBeVisible({ timeout: 30_000 });
   await expect(builder().getByRole('textbox', { name: 'Name of the dummy for female = 0, married = 1' })).toHaveValue('female0_married1');
+  const radio = builder().getByRole('radio').last();
+  await expect(radio).not.toBeChecked();
+  await pressNear(page, radio);
+  await expect(radio).toBeChecked();
   await shot('builder-dummies');
 });
 
@@ -163,6 +168,7 @@ const dataset = (name: string, bytes: Uint8Array, overlap: Dataset['overlap']): 
     format: 'csv',
     rows: 5,
     hash: sha(bytes),
+    reading: READING,
     columns: [
       { name: 'wage', kind: 'numeric', description: 'hourly wage' },
       { name: 'educ', kind: 'numeric', description: 'years of education' },
@@ -220,7 +226,7 @@ test('an estimand set after another’s look says it is exploratory while it is 
   });
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   const { project, entries } = story();
-  await invoke(page, 'project:create', { project: createProject({ id: 'later', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke(page, 'project:create', { project: createProject({ id: 'later', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'later', hash: sha(first), name: 'first.csv', bytes: first });
   await invoke(page, 'project:addData', { projectId: 'later', hash: sha(second), name: 'second.csv', bytes: second });
   await invoke(page, 'project:appendLog', { projectId: 'later', entries });
@@ -318,7 +324,7 @@ test('releasing a nested control shows its result before the lock, through the e
     project = change.project;
     entries.push(...change.entries);
   };
-  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
+  apply(addDataset(project, { dataset: { meta: { name: 'schools.csv', format: 'csv', rows: 40, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   apply(newEstimand(project, { threadId: 's1', text, dataset: hash, now: at(2) }));
   project = editEstimand(project, {
     threadId: 's1',
@@ -328,7 +334,7 @@ test('releasing a nested control shows its result before the lock, through the e
   project = reach(setCard(project, { threadId: 's1', card: confirmCard(threadOf(project, 's1')) }), { threadId: 's1', step: 'model' });
   const run = { id: 'S', threadId: 's1', createdAt: at(4), spec: { outcome: 'score', regressors: ['spend', 'size', 'lspend', 'hours'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: empty, recipeHash: empty, tests: [] };
   apply(recordRun(project, { run, clean: [], terms: [], n: 40, now: at(4) }));
-  await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null });
+  await invoke(page, 'project:create', { project: createProject({ id: 'schools', name: project.name, track: 'data-first', now: at(0) }), groupId: null, entries: [] });
   await invoke(page, 'project:addData', { projectId: 'schools', hash, name: 'schools.csv', bytes: schools });
   await invoke(page, 'project:appendLog', { projectId: 'schools', entries });
   await invoke(page, 'project:write', { project });
@@ -353,7 +359,7 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(built.getByRole('listitem').filter({ hasText: 'lspend' }).getByRole('checkbox')).toHaveCount(0);
   const tick = built.getByRole('checkbox', { name: 'Hide size with spend until the lock' });
   await expect(tick).toBeChecked();
-  await tick.click();
+  await pressNear(page, tick);
   await expect(tick).not.toBeChecked();
   await expect(built.getByRole('status')).toHaveText('No others, confirmed');
   await built.scrollIntoViewIfNeeded();

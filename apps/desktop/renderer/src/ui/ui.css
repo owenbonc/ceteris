@@ -206,6 +206,7 @@
   font-size: var(--text-md);
   font-weight: 600;
   min-width: 0;
+  overflow-wrap: break-word;
 }
 .card-actions {
   margin-left: auto;
@@ -368,6 +369,19 @@
   display: flex;
   gap: 10px;
 }
+/* At 200% zoom the main area is this narrow: the bar wraps, so its buttons stay in view (section 10). */
+@container work (max-width: 560px) {
+  .decision-bar,
+  .decision-bar > * {
+    flex-wrap: wrap;
+  }
+  .decision-main {
+    justify-content: flex-end;
+  }
+  .decision-note {
+    flex-basis: auto;
+  }
+}
 
 .notice {
   display: flex;
@@ -420,6 +434,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+  overflow-wrap: anywhere;
 }
 .margin-head {
   display: flex;
@@ -429,6 +444,26 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--ink-2);
+}
+
+/* Under 1000px the notes beside a step would leave its tables too little room, so they go under it (section 10). */
+@container work (max-width: 999px) {
+  :has(> .margin) {
+    flex-direction: column;
+  }
+  .margin {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    align-content: start;
+    width: auto;
+    max-height: 30%;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: var(--space-3) var(--space-5);
+  }
+  .margin-head {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---------- the Explanations coin: two faces, flipping on its vertical axis; a transition, so a second press turns it back ---------- */
@@ -912,6 +947,15 @@ dl.rule dd {
 }
 .base-ui-disable-scrollbar::-webkit-scrollbar {
   display: none;
+}
+/* A tick box or radio button's label: a press across 24px reaches the 13px drawn. */
+.tick-box {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--action);
 }
 .choices {
   display: flex;

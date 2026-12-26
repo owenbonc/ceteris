@@ -1,7 +1,7 @@
 // What every e2e suite needs: launching the built app on a throwaway settings folder, calling main as the store does,
 // answering the save dialog, and starting a project from a bundled sample through the File menu.
 import type { Channel, ChannelInput, ChannelOutput, CeterisApi, SampleName } from '@ceteris/contracts';
-import { _electron as electron, expect, type ElectronApplication, type Page } from '@playwright/test';
+import { _electron as electron, expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import path from 'node:path';
 
 type PageGlobal = typeof globalThis & { ceteris: CeterisApi };
@@ -67,6 +67,15 @@ export async function pickVariable(page: Page, name: string): Promise<void> {
   await expect(menu).toBeVisible();
   await item.click();
   await expect(menu).toHaveCount(0);
+}
+
+/** Presses 10 px off the centre of a tick box or radio button, down and to the right: inside a target 24 px across, outside the 13 px drawn. */
+export async function pressNear(page: Page, box: Locator): Promise<void> {
+  // The mouse itself waits for nothing: a step still changing covers the page. A trial click also scrolls the box into view.
+  await box.locator('..').click({ trial: true });
+  const drawn = await box.boundingBox();
+  if (!drawn) throw new Error('The box is not on screen.');
+  await page.mouse.click(drawn.x + drawn.width / 2 + 10, drawn.y + drawn.height / 2 + 10);
 }
 
 /** Asks the app to open file as macOS does for a double-click on it, through main's own check and hold. */

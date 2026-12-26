@@ -1,9 +1,8 @@
-import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
+import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type DatasetMeta, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
+import { READING } from '@ceteris/contracts/reading.test-util';
 import { at, hash, Story, wage1 } from './fixtures.test-util';
 import {
-  refuseRow,
-  refusedRows,
   renameLine,
   addBuiltFrom,
   addDataset,
@@ -24,19 +23,25 @@ import {
   findRunNow,
   lastLock,
   lock,
+  lostRuns,
   markLooked,
   nests,
+  newEstimand,
   noteRun,
   openSteps,
   pageComplete,
   panelNow,
   pickDataset,
   promote,
+  refuseRow,
+  refusedRows,
   reach,
+  readingFixed,
   recordRun,
   renameInputs,
   renameProject,
   renameTerm,
+  rereadDataset,
   runName,
   sameModel,
   seStart,
@@ -76,9 +81,58 @@ const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
 describe('datasets', () => {
   it('logs a dataset once, with its overlaps, and reaches its Data step', () => {
     const story = new Story().dataset();
-    expect(story.log).toEqual([{ type: 'datasetAdded', at: at(1), dataset: hash('a'), name: 'wage1.csv', overlaps: [] }]);
+    expect(story.log).toEqual([{ type: 'datasetAdded', at: at(1), dataset: hash('a'), name: 'wage1.csv', firstRow: 2, renamed: [], overlaps: [] }]);
     expect(story.project.reached).toEqual({ [hash('a')]: ['data'] });
     expect(addDataset(story.project, { dataset: wage1, now: at(2) })).toEqual({ project: story.project, entries: [] });
+  });
+
+  describe('reading the file again from another first data row', () => {
+    const lwage = { name: 'lwage', kind: 'log' as const, recipe: { kind: 'log' as const, inputs: ['wage'] as [string], params: {} } };
+    const other: Dataset = { ...wage1, meta: { ...wage1.meta, hash: hash('b') }, overlap: [{ with: hash('a'), share: 0.9, reverse: 0.8 }, { with: hash('c'), share: 0, reverse: 0 }] };
+    const renamed = [{ column: 'Unnamed: 1', was: '' }];
+    const meta: DatasetMeta = { ...wage1.meta, rows: 525, reading: { ...READING, firstRow: 3, renamed }, columns: [{ name: 'lwage', kind: 'numeric' }, { name: 'educ', kind: 'numeric' }] };
+    const reread = (project: Project) => rereadDataset(project, { meta, overlap: [{ with: hash('b'), share: 0.5, reverse: 0.4 }], now: at(9) });
+
+    it('takes the columns as read now, keeps the source, the descriptions and each recipe a column had, and logs it', () => {
+      const first: Dataset = { ...wage1, meta: { ...wage1.meta, source: 'CPS 1976', columns: [lwage, { name: 'educ', kind: 'text', description: 'years' }, { name: 'gone', kind: 'log', recipe: { kind: 'log', inputs: ['educ'], params: {} } }] } };
+      const { project, entries } = reread(new Story().dataset(first).dataset(other, 2).project);
+      const [read, theirs] = project.datasets;
+      expect(read?.meta).toEqual({ ...meta, source: 'CPS 1976', columns: [{ name: 'lwage', kind: 'numeric' }, { name: 'educ', kind: 'numeric', description: 'years' }] });
+      // One whose name the new row takes away too: the name comes back with the old row (rule 5).
+      const known = [{ column: 'lwage', recipe: lwage.recipe }, { column: 'gone', recipe: { kind: 'log', inputs: ['educ'], params: {} } }];
+      expect(read?.recipeHistory).toEqual(known);
+      const back = rereadDataset(project, { meta: first.meta, overlap: [], now: at(10) }).project;
+      expect(reread(back).project.datasets[0]?.recipeHistory).toEqual(known);
+      expect(theirs?.overlap).toEqual([{ with: hash('c'), share: 0, reverse: 0 }]);
+      expect(entries).toEqual([{ type: 'datasetReread', at: at(9), dataset: hash('a'), name: 'wage1.csv', firstRow: 3, renamed, overlaps: [{ with: hash('b'), share: 0.5, reverse: 0.4 }] }]);
+    });
+
+    it('is refused once anything is built on the data, with what it is', () => {
+      const fresh = new Story().dataset().project;
+      expect(readingFixed(fresh, hash('a'))).toBeNull();
+      const [dataset] = fresh.datasets;
+      if (!dataset) throw new Error('No dataset.');
+      const having = (part: Partial<Dataset>): Project => ({ ...fresh, datasets: [{ ...dataset, ...part }] });
+      const square: TermRecipe = { id: 't', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+      const about = (part: Partial<Estimand>) => {
+        const { project } = newEstimand(fresh, { threadId: 't1', text: 'Q', dataset: hash('a'), now: at(2) });
+        return { ...project, threads: project.threads.map((t) => ({ ...t, estimand: { ...t.estimand, ...part } })) };
+      };
+      // A question alone names no column, and what is built on another dataset holds nothing here.
+      expect(readingFixed(about({}), hash('a'))).toBeNull();
+      expect(readingFixed(new Story().dataset().dataset(other, 2).estimand('t1', 3, hash('b')).run('t1', 'r1', ['educ'], 4).project, hash('a'))).toBeNull();
+      for (const [project, reason] of [
+        [having({ clean: [block('x', { enabled: false })] }), 'Clean has a step'],
+        [having({ terms: [square] }), 'a variable is built from it'],
+        [having({ panel: { unit: 'educ', time: null } }), 'a panel is declared on it'],
+        [about({ outcome: { column: 'wage' } }), 'an estimand names its variables'],
+        [about({ focus: { column: 'educ' } }), 'an estimand names its variables'],
+        [new Story().dataset().estimand('t1', 2).run('t1', 'r1', ['educ'], 3).project, 'a model has been estimated on this data'],
+      ] as const) {
+        expect(readingFixed(project, hash('a'))).toBe(reason);
+        expect(() => reread(project)).toThrow(`The first data row can’t change: ${reason}.`);
+      }
+    });
   });
 
   it('gives an estimand waiting for data the project’s first dataset', () => {
@@ -119,6 +173,17 @@ describe('datasets', () => {
     // Moved above the filter, the Rename takes the filter's column with it: the same rows, under a new name.
     expect(changes([rename('exper', 'years'), filter('years')])).toEqual([]);
     expect(changes([filter('exper')])).toEqual([]);
+  });
+
+  it('logs a Read as number, which changes values, and never a rename of the column it names (5.2)', () => {
+    const story = new Story().dataset();
+    const read = (column: string, percent = false): CleanBlock => ({ id: 'n', enabled: true, kind: 'readNumber', params: { columns: [column], decimal: '.', thousands: null, currency: false, percent } });
+    const logged = (clean: CleanBlock[]) =>
+      changeClean(story.project, { dataset: hash('a'), clean, pipelineHash: hash('b'), now: at(5) }).entries.map((e) => e.type === 'sampleChange' && [e.change, e.block.id]);
+    expect(logged([read('wage')])).toEqual([['added', 'n']]);
+    story.apply(changeClean(story.project, { dataset: hash('a'), clean: [read('wage')], pipelineHash: hash('b'), now: at(5) }));
+    expect(logged([read('wage', true)])).toEqual([['edited', 'n']]);
+    expect(logged([rename('r', 'wage', 'pay'), read('pay')])).toEqual([]);
   });
 
   it('logs a Rename edit that points a later block at another column, since the rows change', () => {
@@ -444,6 +509,8 @@ describe('runs', () => {
     const again = record(story, run('B', ['exper', 'educ'], { createdAt: at(9) }));
     expect(again).toEqual({ project: story.project, entries: [], run: story.project.runs[0] });
     const key = { threadId: 't1', pipelineHash: hash('b'), recipeHash: hash('c') };
+    expect(findRun(story.project, { ...key, recipeHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
+    expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { outcome: 'wage' }) })).toBeUndefined();
     expect(findRun(story.project, { ...key, spec: spec(['educ', 'exper'], { se: 'HC3' }) })).toBeUndefined();
     expect(findRun(story.project, { ...key, pipelineHash: hash('9'), spec: spec(['educ', 'exper']) })).toBeUndefined();
     expect(findRun(story.project, { ...key, threadId: 't2', spec: spec(['educ', 'exper']) })).toBeUndefined();
@@ -1168,6 +1235,76 @@ describe('a robustness row the app couldn’t add (5.8)', () => {
     expect(refusedRows(story.log, 't1', 'A').map(({ spec: { se }, reason }) => [se, reason])).toEqual([['HC3', 'Too few clusters.'], ['HC2', 'You stopped it.']]);
     expect(refusedRows(story.log, 't2', 'A')).toEqual([]);
     expect(story.project).toBe(project);
+  });
+});
+
+describe('a run whose project writes all failed (5.11)', () => {
+  /** Run B is in the log, and the project is as it was before it. */
+  const lostB = () => {
+    const story = new Story().dataset().estimand('t1', 2).estimand('t2', 2).run('t1', 'A', ['educ'], 3);
+    const { project } = story;
+    story.run('t1', 'B', ['educ', 'exper'], 4);
+    story.project = project;
+    return story;
+  };
+  const lost = (story: Story) => [...lostRuns(story.project, story.log)];
+
+  it('is lost until its model is estimated again, whatever order its terms are in', () => {
+    const story = lostB();
+    expect(lost(story)).toEqual(['B']);
+    expect(lost(story.run('t1', 'C', ['educ', 'tenure'], 5))).toEqual(['B']);
+    expect(lost(story.run('t1', 'D', ['exper', 'educ'], 6, 526, 'HC3'))).toEqual(['B']);
+    expect(lost(story.run('t2', 'E', ['exper', 'educ'], 7))).toEqual(['B']);
+    // Estimated again on the data as it is now, which a later Clean change left other than it was.
+    story.apply(recordRun(story.project, { run: { id: 'F', threadId: 't1', createdAt: at(8), spec: { outcome: 'lwage', regressors: ['exper', 'educ'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash: hash('9'), recipeHash: hash('c'), tests: [] }, clean: [], terms: [], n: 526, now: at(8) }));
+    expect(lost(story)).toEqual([]);
+  });
+
+  it('stays lost when the same equation was only estimated before it, or was lost again', () => {
+    const story = lostB();
+    const { project } = story;
+    const earlier = new Story().dataset().estimand('t1', 2).run('t1', 'Z', ['educ', 'exper'], 3);
+    expect([...lostRuns(earlier.project, [...earlier.log, ...story.log.filter((e) => e.type === 'run' && e.runId === 'B')])]).toEqual(['B']);
+    story.run('t1', 'C', ['educ', 'exper'], 5);
+    story.project = project;
+    expect(lost(story)).toEqual(['B', 'C']);
+  });
+
+  it('that is a row the app filled in counts while it is a row of the model now locked, and no longer (5.8)', () => {
+    /** Row R of A, or a user's own model when standard is false, in the log only; then locks another model or none. */
+    const after = (then: 'A' | 'B' | null, { standard, rows }: { standard: boolean; rows?: number[] }) => {
+      const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).run('t1', 'B', ['educ', 'exper'], 4).lock('t1', 'A', 5);
+      const { project } = story;
+      const made = run('R', ['educ'], { spec: spec(['educ'], { se: 'HC0', ...(rows && { excludeRows: rows }) }), parentId: 'A', createdAt: at(6) });
+      story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), ...(standard && { standard }) })).promote('t1', 'R', 6, standard || undefined);
+      story.project = project;
+      if (then !== 'A') story.unlock('t1', 7);
+      if (then === 'B') story.lock('t1', 'B', 8);
+      return lost(story);
+    };
+    expect(after('A', { standard: true })).toEqual(['R']);
+    expect(after('A', { standard: true, rows: [3] })).toEqual(['R']);
+    expect(after(null, { standard: true, rows: [3] })).toEqual([]);
+    expect(after(null, { standard: true })).toEqual([]);
+    expect(after('B', { standard: true })).toEqual([]);
+    expect(after(null, { standard: false })).toEqual(['R']);
+
+    // One lost before it became a row was never one, whatever other rows the model has.
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4);
+    const { project } = story;
+    for (const [id, se] of [['Q', 'HC0'], ['R', 'HC2']] as const) story.apply(addRun(story.project, { run: run(id, ['educ'], { spec: spec(['educ'], { se }), parentId: 'A', createdAt: at(5) }), clean: [], terms: [], now: at(5), standard: true }));
+    story.promote('t1', 'Q', 6, true);
+    story.project = project;
+    expect(lost(story)).toEqual(['Q']);
+  });
+
+  it('whose estimand was lost with it is found under the one started in its place', () => {
+    const story = new Story().dataset();
+    const { project } = story;
+    story.estimand('t1', 2).run('t1', 'B', ['educ'], 3);
+    story.project = project;
+    expect(lost(story.estimand('t2', 4))).toEqual(['B']);
+    expect(lost(story.run('t2', 'C', ['educ'], 5))).toEqual([]);
   });
 });
 

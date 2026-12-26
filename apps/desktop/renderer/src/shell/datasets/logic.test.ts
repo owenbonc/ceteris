@@ -1,3 +1,4 @@
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, Dataset, LogEntry, Project, TermRecipe, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { describe, expect, it } from 'vitest';
@@ -5,7 +6,7 @@ import { article, afterLook, blockWords, filtersOutcome, findingKey, findings, f
 
 const hash = (c: string) => c.repeat(64);
 const dataset = (h: string, name: string, columns: string[], overlap: Dataset['overlap'] = []): Dataset => ({
-  meta: { name, format: 'csv', rows: 10, hash: h, columns: columns.map((n) => ({ name: n, kind: 'numeric' })) },
+  meta: { name, format: 'csv', rows: 10, hash: h, reading: READING, columns: columns.map((n) => ({ name: n, kind: 'numeric' })) },
   clean: [],
   terms: [],
   overlap,

@@ -6,11 +6,14 @@ import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, parseJson, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readDataset, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
-const unchecked = (cause: unknown) => new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
+const unread = (cause: unknown): never => {
+  throw new Error('Ceteris couldn’t read its own copy of this project, so it changed nothing. Try again.', { cause });
+};
+const lines = (entries: LogEntry[]) => entries.map((entry) => `${JSON.stringify(entry)}\n`).join('');
 const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tmp');
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
@@ -26,6 +29,21 @@ export function parseLog(text: string): LogEntry[] {
     .map((line, index) => parseJson(logEntry, line, `Line ${String(index + 1)} of log.jsonl`));
 }
 
+/**
+ * What a crash left whole of a log's text. Part of an append was never acknowledged, so its result never showed (rule 5):
+ * an unfinished line goes, and so does a last lock or row whose run was never looked at, since its look lands with it.
+ */
+function whole(text: string): string {
+  const lines = text.slice(0, text.lastIndexOf('\n') + 1);
+  const last = lines.lastIndexOf('\n', lines.length - 2) + 1;
+  // Read only when the last line may be one of the two, so an append to a long log stays quick.
+  if (!/"type":"(lock|robustness)"/.test(lines.slice(last))) return lines;
+  const log = parseLog(lines);
+  const entry = log.at(-1);
+  const unseen = (entry?.type === 'lock' || entry?.type === 'robustness') && !log.some((e) => e.type === 'look' && e.runId === entry.runId);
+  return unseen ? lines.slice(0, last) : lines;
+}
+
 export function workingCopies(userData: string) {
   const root = path.join(userData, 'working');
   const dir = (projectId: string) => {
@@ -37,15 +55,13 @@ export function workingCopies(userData: string) {
   const dataName = async (projectId: string, hash: string) =>
     (await readdir(path.join(dir(projectId), 'data', hash)).catch(() => [])).find((name) => !isTemporary(name));
   const project = async (projectId: string) => {
-    const text = await readText(file(projectId, 'recipe.json'));
+    const text = await readText(file(projectId, 'recipe.json')).catch(unread);
     if (text === null) throw new Error('This project has no working copy.');
     return parseJson(projectSchema, text, 'The working copy’s recipe.json');
   };
   /** The copy's recipe, null when it is there but won't parse. A failed read is thrown: it says nothing of the recipe. */
   const readable = async (projectId: string): Promise<Project | null> => {
-    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch((error: unknown) => {
-      throw unchecked(error);
-    });
+    const text = await readFile(file(projectId, 'recipe.json'), 'utf8').catch(unread);
     try {
       return parseJson(projectSchema, text, 'The working copy’s recipe.json');
     } catch {
@@ -56,19 +72,19 @@ export function workingCopies(userData: string) {
   const raw = (projectId: string, name: 'recipe.json' | 'log.jsonl' | 'results.json') =>
     readFile(file(projectId, name)).catch((error: unknown) => {
       if (isMissing(error)) return Buffer.from(name === 'results.json' ? '{}' : '');
-      throw error;
+      return unread(error);
     });
-  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json'))) ?? '{"path":null}', 'where.json').path;
+  const linked = async (projectId: string) => parseJson(where, (await readText(file(projectId, 'where.json')).catch(unread)) ?? '{"path":null}', 'where.json').path;
 
   /** A copy's content as bytes, its recipe with the id blanked. */
   const contentOf = (recipe: Project, log: Uint8Array, kept: Uint8Array) => Buffer.concat([Buffer.from(JSON.stringify({ ...recipe, id: '' })), log, kept]);
 
   /** Everything the copy stores, each checked by its schema as a .ctrs file's is on open; changes nothing on disk. */
   const stored = async (projectId: string) => {
-    const text = (await readText(file(projectId, 'log.jsonl'))) ?? '';
-    const end = text.lastIndexOf('\n') + 1;
-    parseJson(results, (await readText(file(projectId, 'results.json'))) ?? '{}', 'The working copy’s results.json');
-    return { project: await project(projectId), path: await linked(projectId), log: parseLog(text.slice(0, end)), kept: Buffer.byteLength(text.slice(0, end)), cut: end < text.length };
+    const text = (await readText(file(projectId, 'log.jsonl')).catch(unread)) ?? '';
+    const kept = whole(text);
+    parseJson(results, (await readText(file(projectId, 'results.json')).catch(unread)) ?? '{}', 'The working copy’s results.json');
+    return { project: await project(projectId), path: await linked(projectId), log: parseLog(kept), kept: Buffer.byteLength(kept), cut: kept.length < text.length };
   };
 
   return {
@@ -86,12 +102,14 @@ export function workingCopies(userData: string) {
         () => true,
         (error: unknown) => {
           if (isMissing(error)) return false;
-          throw unchecked(error);
+          return unread(error);
         },
       ),
 
-    async create(created: Project): Promise<void> {
+    async create(created: Project, entries: LogEntry[], data?: DataFile): Promise<void> {
       await mkdir(path.join(dir(created.id), 'data'), { recursive: true });
+      if (data) await this.addData(created.id, data);
+      await writeAtomic(file(created.id, 'log.jsonl'), lines(entries));
       await writeAtomic(file(created.id, 'recipe.json'), JSON.stringify(created));
     },
 
@@ -115,7 +133,6 @@ export function workingCopies(userData: string) {
 
     async read(projectId: string): Promise<WorkingCopy> {
       const { project: read, path: saved, log, kept, cut } = await stored(projectId);
-      // A crash mid-append leaves part of a line that was never acknowledged; it goes, so the next entry starts clean.
       if (cut) await truncate(file(projectId, 'log.jsonl'), kept);
       return { project: read, path: saved, log };
     },
@@ -173,15 +190,15 @@ export function workingCopies(userData: string) {
      */
     async appendLog(projectId: string, entries: LogEntry[]): Promise<void> {
       const log = file(projectId, 'log.jsonl');
-      // Part of a line stays when a failed append couldn't be taken back, and would run into this one's first.
+      // Part of a failed append stays when it couldn't be taken back.
       const text = (await readText(log)) ?? '';
-      const end = text.lastIndexOf('\n') + 1;
-      if (end < text.length) await truncate(log, Buffer.byteLength(text.slice(0, end)));
+      const kept = whole(text);
+      if (kept.length < text.length) await truncate(log, Buffer.byteLength(kept));
       const handle = await open(log, 'a');
       try {
         const { size } = await handle.stat();
         try {
-          await handle.writeFile(entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''));
+          await handle.writeFile(lines(entries));
           await handle.sync();
         } catch (error) {
           // By its path: Windows can't cut a file opened to append.
@@ -195,7 +212,7 @@ export function workingCopies(userData: string) {
     },
 
     /** Keeps a dataset's bytes exactly as loaded, under data/<hash>/<its file name>. */
-    async addData(projectId: string, hash: string, name: string, bytes: Uint8Array): Promise<void> {
+    async addData(projectId: string, { hash, name, bytes }: DataFile): Promise<void> {
       const file = safeName(name);
       if (sha256(bytes) !== hash) throw new Error(`The bytes of ${name} don’t match its SHA-256 hash.`);
       if (await dataName(projectId, hash)) return;
@@ -206,7 +223,7 @@ export function workingCopies(userData: string) {
     async readData(projectId: string, hash: string): Promise<DataFile & { bytes: Uint8Array<ArrayBuffer> }> {
       const name = await dataName(projectId, hash);
       if (!name) throw new Error(`The project has no data file for dataset ${hash}.`);
-      const bytes = await readFile(path.join(dir(projectId), 'data', hash, name));
+      const bytes = await readDataset(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
       if (sha256(bytes) !== hash) throw new Error(`${name} no longer matches its SHA-256 hash, so it was changed outside Ceteris.`);
       return { hash, name, bytes };
     },
@@ -217,6 +234,13 @@ export function workingCopies(userData: string) {
       const all = text === null ? {} : parseJson(results, text, 'results.json');
       const kept = (all[runId]?.tests ?? []).filter((old) => !value.tests.some((test) => sameValue(test.request, old.request)));
       await writeAtomic(file(projectId, 'results.json'), JSON.stringify({ ...all, [runId]: { result: value.result, tests: [...kept, ...value.tests] } }));
+    },
+
+    /** Drops the results of a run the project doesn't hold, such as the second fit of one model asked for twice at once. */
+    async dropUnusedResults({ id, runs }: Project): Promise<void> {
+      const all = Object.entries(parseJson(results, (await readText(file(id, 'results.json'))) ?? '{}', 'results.json'));
+      const used = all.filter(([runId]) => runs.some((run) => run.id === runId));
+      if (used.length < all.length) await writeAtomic(file(id, 'results.json'), JSON.stringify(Object.fromEntries(used)));
     },
 
     /** recipe.json goes first, so a removal stopped midway leaves no copy that could be offered or restored. */

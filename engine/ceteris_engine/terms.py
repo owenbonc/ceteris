@@ -19,8 +19,8 @@ def build_terms(frame: pd.DataFrame, recipes: list[TermRecipe]) -> tuple[pd.Data
     """Adds each recipe's columns to a copy of the frame, in recipe order, so a recipe can use an earlier one's column.
 
     Returns the frame and plain-English warnings. Raises EngineError("log-nonpositive", column=..., rows=...) for a
-    log of zero or negative values unless its recipe drops those rows, and EngineError("bad-request") for a term too
-    large for a number to hold. Never mutates the frame it is given.
+    log of zero or negative values unless its recipe drops those rows, and EngineError("bad-request") for a term with a
+    value no number holds. Never mutates the frame it is given.
     """
     warnings: list[str] = []
     frame = frame.copy()
@@ -53,18 +53,30 @@ def _those(count: int) -> str:
 
 
 def _held(frame: pd.DataFrame, recipe: TermRecipe, values: pd.Series) -> pd.Series:
-    """The term's values, refused where finite inputs made one too large for a number to hold."""
-    finite = np.isfinite(frame[recipe["inputs"]].to_numpy(dtype=float)).all(axis=1)
-    large = values.index[np.isinf(values) & finite]
-    if large.empty:
-        return values
-    first = f"row {large[0] + 1:,}"
-    where = first if len(large) == 1 else f"{_rows(len(large))}, {first} the first"
-    message = (
-        f"{recipe['name']} is too large for a number to hold in {where}. Rescale {' and '.join(recipe['inputs'])} "
-        f"first so the values lie nearer 1, or filter {_those(len(large))} out in Clean."
-    )
-    raise EngineError("bad-request", message)
+    """The term's values, refused where what it is built from gives no number, or one too large or too close to zero for
+    a number to hold."""
+    inputs = frame[recipe["inputs"]].to_numpy(dtype=float)
+    rescale = f"Rescale {' and '.join(recipe['inputs'])} first so the values lie nearer 1"
+    for hit, why, way in (
+        (np.isinf(values) & np.isfinite(inputs).all(axis=1), "is too large for a number to hold", rescale),
+        (
+            (np.abs(values) < np.finfo(float).tiny) & (inputs != 0).all(axis=1),
+            "is too close to zero for a number to hold",
+            rescale,
+        ),
+        (
+            np.isnan(values) & ~np.isnan(inputs).any(axis=1),
+            "is zero times infinity, which isn't a number,",
+            "Mark the infinite value as missing",
+        ),
+    ):
+        rows = values.index[hit]
+        if not rows.empty:
+            first = f"row {rows[0] + 1:,}"
+            where = first if len(rows) == 1 else f"{_rows(len(rows))}, {first} the first"
+            message = f"{recipe['name']} {why} in {where}. {way}, or filter {_those(len(rows))} out in Clean."
+            raise EngineError("bad-request", message)
+    return values
 
 
 def _log(frame: pd.DataFrame, recipe: TermRecipe) -> Built:

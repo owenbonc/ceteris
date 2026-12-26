@@ -2,12 +2,13 @@
 // The shared pieces show exactly what a masked view carries (rule 5, rule 10): a withheld number leaves its cell empty,
 // with no placeholder, in one run's table, in several runs side by side, and in the list of tests.
 import type { CoefView, RunView, TestRequest, TestView } from '@ceteris/contracts';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
-import { ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { noSeReasons } from './noSe';
+import { CoefTable, ResultsTable, testsUnderWideTable } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
@@ -255,6 +256,7 @@ describe('ResultsTable, one run', () => {
     expect(cellsOf('F\\(2, 522\\)')).toEqual(['65.43', '61.20', '70.10']);
     expect(cellsOf('Prob > F')).toEqual(['< 0.001', '< 0.001', '< 0.001']);
     expect(fit()['F(2, 522)']).toBeUndefined();
+    expect(screen.queryByText('Degrees of freedom')).toBeNull();
   });
 
   test('a clustered model’s F and the classical one have their own degrees of freedom', () => {
@@ -327,6 +329,11 @@ describe('a standard error the data can’t give (section 8)', () => {
     expect(cellsOf('educ')).toEqual(['shows at the lock', mark, '', '', '', '']);
     expect(screen.getAllByText(`educ: ${why}`)).toHaveLength(1);
     expect(screen.getByRole('row', { name: /^educ / }).querySelector('[data-exact]')).toBeNull();
+  });
+
+  test('the box a wide table scrolls in has a name for the keyboard’s focus', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'educ')]} focus={['educ']} /></TipProvider>);
+    expect(screen.getByRole('group', { name: 'Results table' }).querySelector('table')).not.toBeNull();
   });
 
   test('in Compare a cell says its SE can’t be given, under the estimate or, before the look, alone', () => {
@@ -502,10 +509,10 @@ describe('TestList', () => {
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
   });
 
-  test('a clustered test’s classical row has its own degrees of freedom', () => {
-    const clustered = result('joint', { df: [2, 59], classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
+  test('each SE type’s row has its own degrees of freedom', () => {
+    const clustered = result('joint', { df: [2, 59], hc3: { statistic: 3.9, df: [2, 270], p: 0.021 }, classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
     render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} />);
-    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 271) = 8.38']);
+    expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 270) = 3.90', 'F(2, 271) = 8.38']);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
@@ -528,17 +535,38 @@ describe('TestBuilder', () => {
     );
     expect(document.querySelector('.tb-formula')?.lastElementChild?.textContent).toBe(caption);
   });
+
+  test('Escape closes the builder in one press while a tooltip shows, and only the list of a picker open in it', async () => {
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} ask="value" seLabel="HC1" binary={new Set()} onRun={() => Promise.resolve()} onClose={onClose} />
+      </TipProvider>,
+    );
+    await user.click(screen.getByRole('combobox', { name: 'Coefficient' }));
+    await screen.findByRole('listbox');
+    await user.keyboard('{Escape}');
+    await waitFor(() => { expect(screen.queryByRole('listbox')).toBeNull(); });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => { screen.getByRole('button', { name: 'Close' }).focus(); });
+    await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe('Close'); });
+    await user.keyboard('{Escape}');
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('Helpers', () => {
   const ci = { se: 0.5, ci: [1, 3] as [number, number] };
+  // A combination of coefficients carries its own t, p and conclusion.
+  const told = { ...ci, t: 4, p: 0.0001, conclusion: { significant: true, borderline: false } };
   const logs = (term: string): HelperItem => ({
     request: { kind: 'logs', term },
-    view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...ci }, exact: { estimate: 2.716, ...ci } },
+    view: { state: 'shown', kind: 'logs', form: 'log-level', effect: { estimate: 2.68, ...told }, exact: { estimate: 2.716, ...ci } },
   });
   const quadratic: HelperItem = {
     request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
-    view: { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+    view: { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...told }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
   };
   const shownHelpers = (items: HelperItem[], props: Partial<Parameters<typeof Helpers>[0]> = {}) =>
     render(
@@ -546,6 +574,54 @@ describe('Helpers', () => {
         <Helpers helpers={items} seType="HC1" binary={new Set()} level={(term) => term} {...props} />
       </TipProvider>,
     );
+
+  test('two right-to-left names in one row’s name are isolated each, so a list of them keeps its order', () => {
+    const { reasons } = noSeReasons('why', [{ name: 'Run 2: Without خبرة, عمر', ses: [{ unavailable: 'no HC1 SE' }] }], ['خبرة', 'عمر']);
+    const { container } = render(reasons);
+    expect(container.textContent).toBe('Run 2: Without خبرة, عمر: no HC1 SE');
+    expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
+  });
+
+  test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
+    const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';
+    expect(screen.getByTitle(both).getAttribute('aria-label')).toBe(both);
+    expect(screen.getByTitle(both).textContent).toBe(both);
+  });
+
+  test('a right-to-left variable of interest read at a number keeps its order in the row’s tooltip and accessible name', () => {
+    render(<TipProvider><CoefTable run={revealed('a', 'عمر')} focus="عمر" only={[{ label: 'عمر, at 0', where: '', effect: { estimate: 0.3, ...told } }]} /></TipProvider>);
+    expect(screen.getByTitle('\u2068عمر\u2069, at 0').getAttribute('aria-label')).toBe('\u2068عمر\u2069, at 0');
+  });
+
+  test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {
+    const isolated = () => [...document.querySelectorAll('bdi')].map((name) => name.textContent);
+    const view: HelperItem['view'] = { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: -0.077, estimate: 0.54, ...told }] };
+    const { container, unmount } = shownHelpers([{ request: { kind: 'interaction', term: 'educ', by: 'عمر', interaction: 'educ_age' }, view }]);
+    expect(container.textContent).toContain('Effect of one more educ at عمر = −0.077 (its mean)');
+    expect(isolated()).toEqual(['عمر']);
+    unmount();
+    const lost = render(<TipProvider><ResultsTable runs={[{ ...revealed('a', 'educ'), rowsLost: { عمر: 12, دخل: 3 } }]} focus={['educ']} /></TipProvider>);
+    expect(lost.container.querySelector('.res-sample')?.textContent).toContain('Rows lost to missing values: عمر 12, دخل 3');
+    expect([...lost.container.querySelectorAll('.res-sample bdi')].map((name) => name.textContent)).toEqual(['عمر', 'دخل']);
+    lost.unmount();
+    shownHelpers([{ request: { kind: 'logs', term: 'لوغ' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.01, ...told } } }], { level: () => 'عمر' });
+    expect(isolated()).toEqual(['عمر']);
+    cleanup();
+    shownHelpers([{ request: { kind: 'gap', term: 'fm' }, view: { state: 'shown', kind: 'gap', of: 'متزوج', at: 'أنثى', effect: { estimate: 0.3, ...told } } }]);
+    expect(isolated()).toEqual(['متزوج', 'متزوج', 'أنثى', 'أنثى']);
+    cleanup();
+    const test: TestView = { state: 'shown', test: 'linear', statistic: 2.1, p: 0.04, df: [90], reading: 'عمر is different from -2.', conclusion: { significant: true, borderline: false } };
+    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} seLabel="HC1" binary={new Set()} />);
+    expect(screen.getByRole('listitem').textContent).toContain('Is عمر different from −2?');
+    expect(isolated()).toEqual(['عمر', 'عمر', 'عمر']);
+  });
+
+  test('an extra gap read at the averages is named as one', () => {
+    const view: HelperItem['view'] = { state: 'shown', kind: 'average', form: 'level', at: { educ: 12.56 }, effect: { estimate: 0.3, ...told } };
+    shownHelpers([{ request: { kind: 'average', term: 'fm' }, view }], { gap: { term: 'fm', of: 'married', at: 'female' } });
+    expect(rowsOf(document.body)[1]?.[0]).toBe('Gap between married = 1 and married = 0, at female = 1 against female = 0, at the average educ (12.560)');
+  });
 
   test('two readings show inline as rows of the results table’s columns, the exact change its own row', () => {
     shownHelpers([logs('exper')]);
@@ -558,7 +634,7 @@ describe('Helpers', () => {
   });
 
   test('rule 10: on an HC3 model the readings give the interval once, with no second HC3 one', () => {
-    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.5, ci: [1, 3] } } } as HelperItem['view'] }], { seType: 'HC3' });
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...told, hc3: { se: 0.5, ci: [1, 3] } } } as HelperItem['view'] }], { seType: 'HC3' });
     expect(rowsOf(document.body)[0]).toEqual(['Reading', 'Estimate', 'SE', '[95% conf. interval]']);
   });
 
@@ -575,7 +651,7 @@ describe('Helpers', () => {
   });
 
   test('an HC3 interval gets its own two columns, headed with HC3', () => {
-    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...ci, hc3: { se: 0.6, ci: [0.8, 3.2] } } } as HelperItem['view'] }]);
+    shownHelpers([{ ...quadratic, view: { ...quadratic.view, marginal: { estimate: 0.012, ...told, hc3: { se: 0.6, ci: [0.8, 3.2] } } } as HelperItem['view'] }]);
     expect(screen.getByRole('columnheader', { name: '[95% conf. interval, HC3]' }).getAttribute('colspan')).toBe('2');
     const [, turn, marginal] = rowsOf(document.body);
     expect(turn?.slice(1)).toEqual(['24.400', '0.500', '1.000', '3.000', '', '']);
@@ -585,7 +661,7 @@ describe('Helpers', () => {
   test('a reading whose SE the data can’t give keeps its estimate, each column marked on its own, the reason once (section 8)', () => {
     const why = 'The data can’t give this combination’s SE.';
     const none = { unavailable: why };
-    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    const small = { se: 0.6, t: 3, p: 0.003, ci: [0.8, 3.2] as [number, number] };
     const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...none, hc3: small }, turningPoint: { estimate: 24.4, ...ci, hc3: none }, sharePast: 0.4 };
     shownHelpers([{ ...quadratic, view }]);
     const [, turn, marginal] = rowsOf(document.body);
@@ -611,16 +687,16 @@ describe('Helpers', () => {
 
   test('a reading whose HC3 interval alone can’t be given says why, beside another reading’s own reason (section 8)', () => {
     const [own, small] = ['There is no HC1 SE.', 'There is no HC3 SE.'];
-    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, hc3: { unavailable: small } }, turningPoint: { estimate: 24.4, unavailable: own }, sharePast: 0.4 };
+    const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...told, hc3: { unavailable: small } }, turningPoint: { estimate: 24.4, unavailable: own }, sharePast: 0.4 };
     shownHelpers([{ ...quadratic, view }]);
     expect([screen.getAllByText(own), screen.getAllByText(small)].map((found) => found.length)).toEqual([1, 1]);
   });
 
   test('a square whose coefficient is 0 has why in its turning point’s place, with no share past it, and keeps its marginal effect (5.5)', () => {
     const why = 'There is no turning point, because the coefficient on expersq is 0: the effect of exper is the same at every value of exper.';
-    const small = { se: 0.6, ci: [0.8, 3.2] as [number, number] };
+    const small = { se: 0.6, t: 3, p: 0.003, ci: [0.8, 3.2] as [number, number] };
     for (const hc3 of [undefined, small]) {
-      const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...ci, ...(hc3 && { hc3 }) }, turningPoint: { unavailable: why } };
+      const view: HelperItem['view'] = { state: 'shown', kind: 'quadratic', form: 'level', at: 17.02, marginal: { estimate: 0.012, ...told, ...(hc3 && { hc3 }) }, turningPoint: { unavailable: why } };
       const { unmount } = shownHelpers([{ ...quadratic, view }]);
       const [, turn, marginal] = rowsOf(document.body);
       expect(turn).toEqual(['Turning point of exper', 'can’t be given', '', '', '', ...(hc3 ? ['', ''] : [])]);
@@ -676,7 +752,7 @@ describe('Helpers', () => {
   });
 
   test('an interaction with a 0/1 variable reads at 0 and at 1, two rows with no value to pick', () => {
-    const effect = (at: number, estimate: number) => ({ at, estimate, ...ci });
+    const effect = (at: number, estimate: number) => ({ at, estimate, ...told });
     shownHelpers(
       [
         {
@@ -696,7 +772,7 @@ describe('Helpers', () => {
         logs('female'),
         {
           request: { kind: 'interaction', term: 'female', by: 'educ', interaction: 'female_educ', at: [12] },
-          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12, estimate: -0.3, ...ci }] },
+          view: { state: 'shown', kind: 'interaction', form: 'level', effects: [{ at: 12, estimate: -0.3, ...told }] },
         },
       ],
       { binary: new Set(['female']), precision: 'full' },
@@ -710,14 +786,14 @@ describe('Helpers', () => {
   });
 
   test('P2.1: a product of two 0/1 variables of interest has one row, the extra gap in the outcome’s own units', () => {
-    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, ci: [-0.442, -0.159] } } }], {
+    shownHelpers([{ request: { kind: 'gap', term: 'female_married' }, view: { state: 'shown', kind: 'gap', of: 'married', at: 'female', effect: { estimate: -0.3006, se: 0.072, t: -4.2, p: 0.0001, ci: [-0.442, -0.159], conclusion: { significant: true, borderline: false } } } }], {
       binary: new Set(['female', 'married', 'female_married']),
     });
     expect(rowsOf(document.body).slice(1)).toEqual([['Gap between married = 1 and married = 0, at female = 1 against female = 0', '−0.301', '0.072', '−0.442', '−0.159']]);
   });
 
   test('with a logged outcome each effect of a square or an interaction is followed by its exact % change, in percent (C12)', () => {
-    const effect = (at: number, estimate: number, exact: number) => ({ at, estimate, ...ci, exact: { estimate: exact, ...ci } });
+    const effect = (at: number, estimate: number, exact: number) => ({ at, estimate, ...told, exact: { estimate: exact, ...ci } });
     shownHelpers(
       [
         {
@@ -726,7 +802,7 @@ describe('Helpers', () => {
         },
         {
           request: { kind: 'quadratic', term: 'exper', square: 'expersq' },
-          view: { state: 'shown', kind: 'quadratic', form: 'log-level', at: 17, marginal: { estimate: 0.01, ...ci, exact: { estimate: 1.005, ...ci } }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-level', at: 17, marginal: { estimate: 0.01, ...told, exact: { estimate: 1.005, ...ci } }, turningPoint: { estimate: 24.4, ...ci }, sharePast: 0.4 },
         },
       ],
       { precision: 'full' },
@@ -748,14 +824,14 @@ describe('Helpers', () => {
   test('with only the term logged each effect of a square or an interaction, and its log reading, is per 1% more of its level (5.5)', () => {
     shownHelpers(
       [
-        { request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.012, ...ci } } },
+        { request: { kind: 'logs', term: 'lexper' }, view: { state: 'shown', kind: 'logs', form: 'level-log', effect: { estimate: 0.012, ...told } } },
         {
           request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
-          view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+          view: { state: 'shown', kind: 'interaction', form: 'level-log', effects: [{ at: 0, estimate: 0.012, ...told }] },
         },
         {
           request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
-          view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'level-log', at: 1, marginal: { estimate: 0.01, ...told }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
         },
       ],
       { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },
@@ -774,11 +850,11 @@ describe('Helpers', () => {
       [
         {
           request: { kind: 'interaction', term: 'lexper', by: 'female', interaction: 'lexper_female', at: [0] },
-          view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...ci }] },
+          view: { state: 'shown', kind: 'interaction', form: 'log-log', effects: [{ at: 0, estimate: 0.012, ...told }] },
         },
         {
           request: { kind: 'quadratic', term: 'lexper', square: 'lexpersq', at: 1 },
-          view: { state: 'shown', kind: 'quadratic', form: 'log-log', at: 1, marginal: { estimate: 0.01, ...ci }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
+          view: { state: 'shown', kind: 'quadratic', form: 'log-log', at: 1, marginal: { estimate: 0.01, ...told }, turningPoint: { estimate: 3, ...ci }, sharePast: 0.1 },
         },
       ],
       { precision: 'full', level: (term) => (term === 'lexper' ? 'exper' : term) },

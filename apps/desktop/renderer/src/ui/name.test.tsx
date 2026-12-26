@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { cutOf, shortened } from './name';
+import { cutOf, isolated, shortened, wordsWith } from './name';
 
 /** The least a name shows: one letter of its head, or the whole name where it wraps. */
 const least = (name: string, among: string[]) => {
@@ -60,6 +60,29 @@ describe('a cut name keeps the part that tells it from the names beside it', () 
 
 test('a shortened name holds at most the letters asked for, and a short one stays whole', () => {
   const names = ['years_of_potential_experience', 'years_of_potential_experience_squared', 'log_of_average_hourly_earnings', 'f'];
-  expect(shortened('control_number_01_with_a_long_suffix', ['control_number_02_with_a_long_suffix'], 24)).toBe('control_number_…01_…');
+  expect(shortened('control_number_01_with_a_long_suffix', ['control_number_02_with_a_long_suffix'], 24)).toBe('control_number_01_…');
   expect(names.map((name) => shortened(name, names, 24))).toEqual(['years_of_pote…experience', 'years_of_potenti…squared', 'log_of_average_hourly_e…', 'f']);
+});
+
+test('a shortened name marks a cut only where letters went', () => {
+  const names = ['tax_rate_before_01_all_other_taxes', 'tax_rate_before_02_all_other_taxes', 'years_of_potential_experience_in_1990_before_any_tax', 'years_of_potential_experience_in_1991_before_any_tax'];
+  for (const most of [16, 20, 24, 28])
+    for (const name of names) {
+      const parts = shortened(name, names, most).split('…');
+      expect(parts.join('…').length).toBeLessThanOrEqual(most);
+      let from = 0;
+      for (const [i, part] of parts.entries()) {
+        const at = part === '' && i === parts.length - 1 ? name.length : name.indexOf(part, from);
+        expect(at, `${part} of ${name} in ${String(most)}`).toBeGreaterThanOrEqual(i === 0 ? 0 : from + 1);
+        from = at + part.length;
+      }
+    }
+});
+
+test('a name that holds another is kept whole in a sentence', () => {
+  expect(wordsWith('عمر الأب and عمر', ['عمر', 'عمر الأب'])).toEqual(['', { name: 'عمر الأب' }, ' and ', { name: 'عمر' }, '']);
+});
+
+test('a line made as one string isolates each right-to-left name in it, and no other, so a tooltip keeps the line’s order', () => {
+  expect(isolated('Without خبرة, عمر, exper', ['خبرة', 'عمر', 'exper'])).toBe('Without \u2068خبرة\u2069, \u2068عمر\u2069, exper');
 });

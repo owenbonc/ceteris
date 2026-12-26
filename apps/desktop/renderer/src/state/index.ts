@@ -88,8 +88,8 @@ type State = {
   engine: EngineStatus;
   /** What a request has waited so long for that the user is offered Stop: the engine to start, or to answer (section 8). */
   engineWaiting: Waiting;
-  /** An action that failed, in main's words, shown until the user dismisses it. */
-  failure: string | null;
+  /** An action that failed, in main's words, shown until the user dismisses it or its attempt goes through. */
+  failure: { message: string; attempt: string | undefined } | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
   shown: Record<string, string>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
@@ -156,7 +156,7 @@ export const useSettingsLoaded = () => useStore((s) => s.settings !== null);
 export const useUpdateDismissed = () => useStore((s) => s.settings?.updateDismissed);
 export const useEngineStatus = () => useStore((s) => s.engine);
 export const useEngineWaiting = () => useStore((s) => s.engineWaiting);
-export const useFailure = () => useStore((s) => s.failure);
+export const useFailure = () => useStore((s) => s.failure?.message ?? null);
 export const useLoadingDataset = () => useStore((s) => s.loading);
 
 /**
@@ -183,6 +183,25 @@ export const plainMessage = (error: unknown): string =>
 
 /** What kind of answer the engine refused with; undefined when the error isn't the engine's. */
 export const failureKind = (error: unknown) => (error instanceof EngineError ? error.failure.kind : undefined);
+
+/** The attempt each error stopped, so that its notice goes once that goes through (section 10). */
+const attempts = new WeakMap<Error, string>();
+/** An error worded anew carries the attempt of its cause. */
+const attemptOf = (error: unknown): string | undefined => (error instanceof Error ? (attempts.get(error) ?? attemptOf(error.cause)) : undefined);
+
+/** The attempt at an alternative to a locked model: a notice about its refusal goes once either is through. */
+const alternative = (lockedId: string, spec: ModelSpec): string => `alternative ${lockedId} ${JSON.stringify(spec)}`;
+/** Runs job as an attempt; an error that a narrower attempt inside it has named keeps that name. */
+async function trying<T>(attempt: string, job: () => Promise<T>): Promise<T> {
+  try {
+    const done = await job();
+    if (state.failure?.attempt === attempt) set({ failure: null });
+    return done;
+  } catch (error) {
+    if (error instanceof Error && attemptOf(error) === undefined) attempts.set(error, attempt);
+    throw error;
+  }
+}
 
 const closedListeners = new Set<() => void>();
 /** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
@@ -230,7 +249,7 @@ const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t r
 function load(): void {
   if (loading) return;
   loading = true;
-  api().on('app:closeRequested', () => void quit());
+  api().on('app:closeRequested', () => void quit().catch(actions.fail));
   readSettings().then(() => {
     void pruneViews().catch(actions.fail);
   }, actions.fail);
@@ -295,9 +314,24 @@ function persist<C extends domain.Change>(change: (project: Project) => C, opene
   });
 }
 
+/**
+ * Opens the estimand made. One that is in the project though its save failed opens too, the failure said over it: left
+ * where they were, the user would make it a second time (5.11).
+ */
+async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<void> {
+  const held = () => state.session?.project.threads.some((t) => t.id === threadId) ?? false;
+  await made.catch((error: unknown) => {
+    if (!held()) throw error;
+    actions.fail(error);
+  });
+  if (held()) actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+}
+
+const closedFirst = (then = 'so nothing was changed') => new Error(`The project was closed before this finished, ${then}.`);
+
 /** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
-function stillOpen(session: number): void {
-  if (session !== sessions) throw new Error('The project was closed before this finished, so nothing was changed.');
+function stillOpen(session: number, then?: string): void {
+  if (session !== sessions) throw closedFirst(then);
 }
 
 /**
@@ -308,12 +342,22 @@ async function save<C extends domain.Change>(next: C): Promise<C> {
   const { project } = current();
   await append(next);
   take(next);
-  if (next.project !== project) await write(next.project);
+  // A change that changes nothing still saves what an earlier write couldn't.
+  if (next.project !== project || unwritten) {
+    await write(next.project).catch((error: unknown) => {
+      throw unsaved(error, ' Your change is still here, and Ceteris tries again with your next change and when the project closes.');
+    });
+  }
   return next;
 }
 
-async function append({ project, entries }: domain.Change): Promise<void> {
-  if (entries.length > 0) await api().invoke('project:appendLog', { projectId: project.id, entries });
+async function append({ project, entries }: domain.Change, failed = 'nothing was changed'): Promise<void> {
+  if (entries.length === 0) return;
+  await api()
+    .invoke('project:appendLog', { projectId: project.id, entries })
+    .catch((error: unknown) => {
+      throw new Error(`Ceteris couldn’t write to this project’s log, so ${failed}. Try again: ${plainMessage(error)}`, { cause: error });
+    });
 }
 
 function take({ project, entries }: domain.Change): void {
@@ -323,9 +367,34 @@ function take({ project, entries }: domain.Change): void {
 
 async function write(project: Project): Promise<void> {
   unwritten = true;
-  await api().invoke('project:write', { project });
+  await trying(SAVING, () => api().invoke('project:write', { project }));
   unwritten = false;
+  warned = null;
 }
+
+/** A Save under way, which gives the project another id as Save As: what is asked of main outside its queue waits for it. */
+let saving: Promise<unknown> = Promise.resolve();
+
+/** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
+async function settled(): Promise<Project> {
+  await saving;
+  // Only work begun in a project asks, so with none open its project closed first.
+  if (!state.session) throw closedFirst();
+  return state.session.project;
+}
+
+/** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */
+async function catchUp(): Promise<void> {
+  if (!unwritten) return;
+  await write(current().project).catch((error: unknown) => {
+    throw unsaved(error, ' No file was written, and your changes are still here.');
+  });
+}
+
+const unsaved = (error: unknown, then = '') => new Error(`Ceteris couldn’t save the project: ${plainMessage(error).replace(/\.?$/, '.')}${then}`, { cause: error });
+
+/** Every write holds the whole project, so any that goes through saves what an earlier one couldn't. */
+const SAVING = 'saving the project';
 
 /** Set while the latest of this session's project writes failed: its changes are in the session alone. */
 let unwritten = false;
@@ -361,10 +430,9 @@ function boot(): NonNullable<typeof booted> {
   const bridge = createBridge({
     restore: {
       async dataset(hash) {
-        const { project } = current();
+        const project = await settled();
         const { meta, bytes } = [...adding].find((a) => a.meta.hash === hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
-        // A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it.
-        return { type: 'loadDataset', payload: { name: meta.name, format: meta.format === 'sample' ? 'csv' : meta.format, bytes } };
+        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, bytes } };
       },
       pipeline(key) {
         const { project } = current();
@@ -372,13 +440,18 @@ function boot(): NonNullable<typeof booted> {
         const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
         const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
         if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
-        return Promise.resolve({ clean, terms });
+        return Promise.resolve({ firstRow: domain.datasetOf(project, key.dataset).meta.reading.firstRow, clean, terms });
       },
     },
     onWait: (engineWaiting) => {
       set({ engineWaiting });
     },
-    record: (runId, results) => api().invoke('project:recordResults', { projectId: current().project.id, runId, results }),
+    async record(runId, results) {
+      const { id: projectId } = await settled();
+      await api().invoke('project:recordResults', { projectId, runId, results }).catch((error: unknown) => {
+        throw new Error(`Ceteris couldn’t keep this model’s results in the project. Try again: ${plainMessage(error)}`, { cause: error });
+      });
+    },
   });
   const ready = reader(async () => {
     set({ engine: { state: 'starting' } });
@@ -426,11 +499,22 @@ export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
   },
 };
 
+/** A sample is the bundled CSV's bytes, kept in data/ like any loaded file, so a newer bundle can't change it. */
+const fileFormatOf = ({ format }: DatasetMeta) => (format === 'sample' ? 'csv' : format);
+
+/** The dataset's rows compared both ways with each of the others' (5.4). */
+async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
+  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: a.hash, b: b.hash, firstRows: [a.reading.firstRow, b.reading.firstRow] })).share;
+  const added = { meta, bytes };
+  adding.add(added);
+  return Promise.all(others.map(async ({ meta: other }) => ({ with: other.hash, share: await share(meta, other), reverse: await share(other, meta) }))).finally(() => adding.delete(added));
+}
+
 /** A dataset read by the engine, with the bytes and file name the project keeps in data/. */
 async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer>; name: string }> {
   if ('file' in source) {
     const { name, format, bytes } = source.file;
-    return { meta: await engine.request('loadDataset', { name, format, bytes }), bytes, name };
+    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, bytes }), bytes, name };
   }
   const { meta, bytes } = await engine.request('loadSample', { name: source.sample });
   return { meta, bytes, name: `${source.sample}.csv` };
@@ -494,8 +578,8 @@ function furthest(project: Project): Route {
 let sessions = 0;
 /** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
 let closed: { session: number; projectId: string } | null = null;
-/** Set when a quit couldn't close the project, so asking again quits; a close that goes through clears it. */
-let quitFailed = false;
+/** The project as it was when a failed quit said what quitting again would leave behind; null once those words no longer hold. */
+let warned: Project | null = null;
 
 const lostWarning = (lost: number) => {
   const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
@@ -513,16 +597,13 @@ function enter(saved: OpenedProject, route?: Route): void {
   const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
     lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
   const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held) })) };
-  const lost = new Set(saved.log.flatMap((e) => (e.type === 'run' && !held.has(e.runId) ? [e.runId] : []))).size;
+  const lost = domain.lostRuns(project, saved.log).size;
   const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
   set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
-
-/** A close whose working-copy write failed after a change's own write had failed: that change is in the session alone. */
-class UnsavedError extends Error {}
 
 /**
  * Closes the open project once every change before it has reached the working copy; it never asks (5.11). A failed
@@ -538,14 +619,14 @@ async function close(): Promise<void> {
     if (closing !== sessions) return;
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
-    await api().invoke('project:write', { project }).catch((error: unknown) => {
-      throw unwritten ? new UnsavedError(plainMessage(error), { cause: error }) : error;
+    await trying(SAVING, () => api().invoke('project:write', { project })).catch((error: unknown) => {
+      throw unsaved(error);
     });
+    if (unwritten) warned = null;
     unwritten = false;
     const file = path === null ? null : { analysis: await scripts(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
-    quitFailed = false;
     sessions++;
     set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
@@ -555,75 +636,54 @@ async function close(): Promise<void> {
 
 /** How long a quit waits on the work queued before its close (the engine, a Save dialog) before it says so (5.11). */
 const QUIT_WAIT_MS = 20_000;
-/** Set while a quit's close is still waiting past QUIT_WAIT_MS, so asked again the app quits without waiting again. */
-let stalled = false;
+/** The quit under way: closing the project, or stalled once it has said that it still waits. */
+let quitting: 'closing' | 'stalled' | null = null;
 
 /**
- * Quitting closes the open project as Close does. When its file can't be written the app stays open to say so; past
- * QUIT_WAIT_MS it says so and quits once the close is done. Asked again, it quits, keeping the working copy (5.11).
+ * Quitting closes the open project as Close does, once the project starting or opening and every change before it are
+ * done. When that fails the app stays open to say so, and asked again it leaves what it said it would. Past QUIT_WAIT_MS
+ * it says it still waits: asked again it quits at once, else once the close is done. A quit asked while the first hasn't
+ * answered waits for that answer (5.11).
  */
 async function quit(): Promise<void> {
-  try {
-    if (!stalled) await closeWithin(QUIT_WAIT_MS);
-  } catch (error) {
-    if (!quitFailed) {
-      quitFailed = true;
-      actions.fail(error);
-      return;
+  if (quitting === 'closing') return;
+  if (quitting === null) {
+    quitting = 'closing';
+    const timer = setTimeout(() => {
+      quitting = 'stalled';
+      warned = null;
+      actions.fail(new Error(stillWaiting()));
+    }, QUIT_WAIT_MS);
+    try {
+      // A project still starting or opening is open once its turn is done, so the close waits for it.
+      await queuedOpen(() => Promise.resolve());
+      await queued(() => Promise.resolve());
+      await close();
+    } catch (error) {
+      // An edit made while the close was under way is queued behind it, and has to land before the app can leave it.
+      await queued(() => Promise.resolve());
+      const { project } = current();
+      if (warned !== project) {
+        warned = project;
+        actions.fail(unclosed(error));
+        return;
+      }
+    } finally {
+      clearTimeout(timer);
+      quitting = null;
     }
   }
   await api().invoke('app:quit');
 }
 
+const stillWaiting = () =>
+  `Ceteris has waited ${String(QUIT_WAIT_MS / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost${unwritten ? ', and so are the changes Ceteris couldn’t save' : ''}.`;
+
 const unclosed = (error: unknown) =>
   new Error(
-    `${plainMessage(error)} Quit again to leave it: ${error instanceof UnsavedError ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+    `${plainMessage(error)} Quit again to leave it: ${unwritten ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+    { cause: error },
   );
-
-/**
- * Closes once the project starting or opening and every change before it are done. Past ms it rejects with the stall,
- * and the close carries on: done, the app quits; failed, it says why.
- */
-function closeWithin(ms: number): Promise<void> {
-  const closing = (async () => {
-    // A project still starting or opening is open once its turn is done, so the close waits for it.
-    await queuedOpen(() => Promise.resolve());
-    await queued(() => Promise.resolve());
-    await close();
-  })();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      stalled = true;
-      reject(
-        new Error(
-          `Ceteris has waited ${String(ms / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost.`,
-        ),
-      );
-      closing
-        .then(
-          () => {
-            stalled = false;
-            return api().invoke('app:quit');
-          },
-          (error: unknown) => {
-            stalled = false;
-            actions.fail(unclosed(error));
-          },
-        )
-        .catch(actions.fail);
-    }, ms);
-    closing.then(
-      () => {
-        clearTimeout(timer);
-        resolve();
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(unclosed(error));
-      },
-    );
-  });
-}
 
 /**
  * Fits the run, refitting it after a reopen, then puts change (a lock or a row) and the run's first look in the log in
@@ -645,9 +705,7 @@ async function reveal(runId: string, change: (project: Project) => domain.Change
     const seen = log.some((e) => e.type === 'look' && e.runId === runId);
     const shown = await bridge.reveal(runId, async (look) => {
       if (!seen) next = { project: domain.markLooked(next.project, look), entries: [...next.entries, look] };
-      await append(next).catch((error: unknown) => {
-        throw new Error(`Ceteris couldn’t write to this project’s log, so nothing was changed and no result was shown. Try again: ${plainMessage(error)}`, { cause: error });
-      });
+      await append(next, 'nothing was changed and no result was shown');
     });
     take(next);
     // The look is logged, so the result shows whether or not the project saves.
@@ -668,19 +726,22 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
   await queuedOpen(async () => {
     await close();
     const threadId = newId();
-    // One turn on the write queue from creation to the first change, so a quit in between closes the project whole.
+    // In the write queue's turn, so a quit meanwhile closes the project once it is there.
     await queued(async () => {
       const at = now();
       // Named after its first dataset or estimand (4.1); with both at once, the question says more.
       const name = text || (loaded ? loaded.meta.name.replace(/\.(csv|xlsx|xls|dta)$/i, '') : '');
-      const project = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
-      await api().invoke('project:create', { project, groupId });
-      if (loaded) await api().invoke('project:addData', { projectId: project.id, hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes });
-      enter({ project, path: null, log: [], warnings: [], place: null }, state.route);
-      const added = loaded ? domain.addDataset(project, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }) : { project, entries: [] };
-      if (!text) return save(added);
-      const asked = domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at });
-      return save({ project: asked.project, entries: [...added.entries, ...asked.entries] });
+      const created = domain.createProject({ id: newId(), name, track: loaded ? 'data-first' : 'question-first', now: at });
+      const added = loaded ? domain.addDataset(created, { dataset: { meta: loaded.meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at }) : { project: created, entries: [] };
+      const asked = text ? domain.newEstimand(added.project, { threadId, text, dataset: loaded ? loaded.meta.hash : null, now: at }) : { project: added.project, entries: [] };
+      const { project } = asked;
+      const entries = [...added.entries, ...asked.entries];
+      await api()
+        .invoke('project:create', { project, groupId, entries, ...(loaded && { data: { hash: loaded.meta.hash, name: loaded.name, bytes: loaded.bytes } }) })
+        .catch((error: unknown) => {
+          throw new Error(`Ceteris couldn’t start the project, so nothing was made. Try again: ${plainMessage(error)}`, { cause: error });
+        });
+      enter({ project, path: null, log: entries, warnings: [], place: null }, state.route);
     });
     actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
@@ -753,24 +814,32 @@ export const actions = {
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
     await queued(async () => {
+      await catchUp();
       const { project } = current();
       const [analysis, running] = await Promise.all([scripts(project), versions()]);
-      const saved = await api().invoke('project:save', { projectId: project.id, as, analysis, versions: running });
-      const session = current();
-      if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+      const written = api().invoke('project:save', { projectId: project.id, as, analysis, versions: running }).then((saved) => {
+        const session = current();
+        if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
+      });
+      saving = written.catch(() => undefined);
+      await written;
     });
     await refreshLibrary();
   },
 
-  /** The replication package (5.10): main zips the working copy's data and log with projectId's report and both scripts. */
-  async exportPackage(projectId: string, report: string): Promise<string | null> {
-    const still = () => {
-      const { project } = current();
-      if (project.id !== projectId) throw new Error('The project this report came from is no longer open, so no replication package was saved.');
-      return project;
-    };
-    const [analysis, running] = await Promise.all([scripts(still()), versions()]);
-    return queued(() => api().invoke('project:exportPackage', { projectId: still().id, report, analysis, versions: running }));
+  /**
+   * The replication package (5.10): main zips the working copy's data and log with both scripts and the report, all made
+   * in the package's turn, so a change still being made when it is asked for is in all of them.
+   */
+  exportPackage(reportOf: (session: Session) => Promise<string>): Promise<string | null> {
+    const opened = sessions;
+    return queued(async () => {
+      if (opened !== sessions) throw new Error('The project this package was asked of is no longer open, so no replication package was saved.');
+      await catchUp();
+      const session = current();
+      const [report, analysis, running] = await Promise.all([reportOf(session), scripts(session.project), versions()]);
+      return api().invoke('project:exportPackage', { projectId: session.project.id, report, analysis, versions: running });
+    });
   },
 
   /** The warnings the project opened with stay dismissed while it is open, on every step. */
@@ -903,9 +972,9 @@ export const actions = {
     if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
   },
 
-  /** Shows a failed action where the user is looking, until dismissed. */
+  /** Shows a failed action where the user is looking, until dismissed or its attempt goes through. */
   fail: (error: unknown): void => {
-    set({ failure: plainMessage(error) });
+    set({ failure: { message: plainMessage(error), attempt: attemptOf(error) } });
   },
 
   dismissFailure: (): void => {
@@ -923,20 +992,40 @@ export const actions = {
       if (session !== sessions) return null;
       const { project } = current();
       if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
-        const share = async (a: string, b: string) => (await engine.request('compareRows', { a, b })).share;
-        const added = { meta, bytes };
-        adding.add(added);
-        const overlap = await Promise.all(
-          project.datasets.map(async ({ meta: { hash } }) => ({ with: hash, share: await share(meta.hash, hash), reverse: await share(hash, meta.hash) })),
-        ).finally(() => adding.delete(added));
+        let overlap = await overlapWith(meta, bytes, project.datasets);
         if (session !== sessions) return null;
-        await api().invoke('project:addData', { projectId: project.id, hash: meta.hash, name, bytes });
-        if (session !== sessions) return null;
-        await persist((latest) => domain.addDataset(latest, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [], panel: null }, now: now() }));
+        // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
+        const landed = await queued(async () => {
+          if (session !== sessions) return false;
+          const { datasets } = current().project;
+          // One read again since was compared on rows it no longer has.
+          if (datasets.some((d) => project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading !== d.meta.reading))) overlap = await overlapWith(meta, bytes, datasets);
+          await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
+            throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
+          });
+          await save(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [], panel: null }, now: now() }));
+          return true;
+        });
+        if (!landed) return null;
       }
       actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;
     }),
+
+  /** Reads the dataset's file again with another first data row, while nothing is built on it (5.1). */
+  setFirstRow: (hash: string, firstRow: number): Promise<void> =>
+    trying(`first row ${hash}`, () =>
+      queued(async () => {
+        const { project } = current();
+        const fixed = domain.readingFixed(project, hash);
+        if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
+        const { meta } = domain.datasetOf(project, hash);
+        const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
+        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, bytes });
+        const overlap = await overlapWith(read, bytes, project.datasets.filter((d) => d.meta.hash !== hash));
+        await save(domain.rereadDataset(project, { meta: read, overlap, now: now() }));
+      }),
+    ),
 
   /**
    * Logs each Clean block that changed as a sample change, and answers what the engine said of the pipeline (5.2).
@@ -945,15 +1034,16 @@ export const actions = {
   changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
     queued(async () => {
       const at = now();
-      const old = domain.datasetOf(current().project, dataset).clean;
+      const { clean: old, meta } = domain.datasetOf(current().project, dataset);
+      const read = domain.readAs(meta);
       const clean = update(old);
       const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
       // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
       const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
-      const applied = await engine.request('applyPipeline', { dataset, clean, terms });
-      // Only a Mark as missing turns text into numbers. A pipeline the engine refused shows no types to compare with.
-      const marks = [...old, ...clean].some((b) => b.enabled && b.kind === 'markMissing');
-      const before = marks ? await engine.request('applyPipeline', { dataset, clean: old, terms: [] }).catch(() => null) : null;
+      const applied = await engine.request('applyPipeline', { ...read, clean, terms });
+      // Only a Mark as missing and a Read as number turn text into numbers. A pipeline the engine refused shows no types to compare with.
+      const marks = [...old, ...clean].some((b) => b.enabled && (b.kind === 'markMissing' || b.kind === 'readNumber'));
+      const before = marks ? await engine.request('applyPipeline', { ...read, clean: old, terms: [] }).catch(() => null) : null;
       const next = change(current().project, applied.pipelineHash);
       await save(before ? { ...next, project: domain.followKinds(next.project, { dataset, clean: old, before: before.meta.columns, after: applied.meta.columns }) } : next);
       return applied;
@@ -970,8 +1060,8 @@ export const actions = {
   async renameColumn(dataset: string, column: string, to: string): Promise<void> {
     const [blockId, at, opened] = [newId(), now(), sessions];
     const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
-    const { clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
-    const { pipelineHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+    const { meta, clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
+    const { pipelineHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
     await persist((project) => rename(project, pipelineHash), opened);
   },
 
@@ -993,10 +1083,10 @@ export const actions = {
   setPanel: (dataset: string, panel: Panel | null): Promise<void> =>
     queued(async () => {
       const change = domain.setPanel(current().project, { dataset, panel, now: now() });
-      const { clean, terms } = domain.datasetOf(change.project, dataset);
+      const { meta, clean, terms } = domain.datasetOf(change.project, dataset);
       const declared = domain.panelNow({ clean, panel });
       if (declared?.time) {
-        const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { dataset, clean, terms });
+        const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
         await engine.request('panelShape', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, panel: declared });
       }
       await save(change);
@@ -1011,15 +1101,13 @@ export const actions = {
 
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
-    await persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() }));
-    actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+    await opensEstimand(threadId, persist((project) => domain.newEstimand(project, { threadId, text, dataset, now: now() })));
   },
 
   /** Copies the estimand onto another dataset by variable name; its page asks for any the dataset lacks (5.4). */
   async askOnAnotherDataset(threadId: string, dataset: string): Promise<void> {
     const copy = newId();
-    await persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId }));
-    actions.navigate({ screen: 'estimand', threadId: copy, step: 'estimand' });
+    await opensEstimand(copy, persist((project) => domain.askOnAnotherDataset(project, { from: threadId, threadId: copy, dataset, rename: {}, now: now(), newId })));
   },
 
   async pickDataset(threadId: string, dataset: string): Promise<void> {
@@ -1027,24 +1115,22 @@ export const actions = {
   },
 
   /**
-   * After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its own expected
-   * sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
+   * change goes onto the estimand as the queue reaches it, so it undoes no edit still being saved and carries none that
+   * couldn't be logged. After the first estimate, a new outcome, variable of interest or reading starts a new estimand with its
+   * own expected sign, history and lock, and opens its page (5.4); the expected sign itself can't change.
    */
-  async editEstimand(threadId: string, estimand: Estimand): Promise<void> {
-    const { project } = current();
-    const { estimand: before, dataset } = domain.threadOf(project, threadId);
-    const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
-    if (!domain.estimated(project, threadId) || same) {
-      await persist((latest) => domain.editEstimand(latest, { threadId, estimand, now: now() }));
-      return;
-    }
+  async editEstimand(threadId: string, change: Partial<Estimand> | ((now: Estimand) => Partial<Estimand>)): Promise<void> {
     const fresh = newId();
-    await persist((latest) => {
+    const edited = persist((latest) => {
+      const { estimand: before, dataset } = domain.threadOf(latest, threadId);
+      const estimand = { ...before, ...(typeof change === 'function' ? change(before) : change) };
+      const same = domain.sameRef(before.outcome, estimand.outcome) && domain.sameRef(before.focus, estimand.focus) && before.reading === estimand.reading;
+      if (!domain.estimated(latest, threadId) || same) return domain.editEstimand(latest, { threadId, estimand, now: now() });
       const created = domain.newEstimand(latest, { threadId: fresh, text: estimand.text, dataset, now: now() });
       const filled = domain.editEstimand(created.project, { threadId: fresh, estimand: { ...estimand, expected: null }, now: now() });
       return { project: filled.project, entries: [...created.entries, ...filled.entries] };
     });
-    actions.navigate({ screen: 'estimand', threadId: fresh, step: 'estimand' });
+    await opensEstimand(fresh, edited);
   },
 
   /** Opens the step a Next button leads to, adding it to the sidebar's reached steps (4.2). */
@@ -1061,43 +1147,52 @@ export const actions = {
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    * Fails with DraftRefusedError when the draft makes no model.
    */
-  async estimate(threadId: string, draft: domain.ModelDraft, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> {
-    const { dataset } = domain.threadOf(current().project, threadId);
-    if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
-    const own = domain.datasetOf(current().project, dataset);
-    const { clean, terms } = own;
-    const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { dataset, clean, terms });
-    const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
-    const key = { threadId, spec, pipelineHash, recipeHash };
-    const existing = domain.findRunNow(current().project, own, threadId, spec);
-    if (existing && !domain.appMade(current().log, existing.id)) {
-      const view = await theBridge().estimate(current().project, existing.id);
-      // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
-      if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await persist((latest) => domain.claimRun(latest, { runId: existing.id, n: view.n, now: now() }));
-      show(threadId, existing.id);
-      return { run: existing, view, warnings, reopened: true };
-    }
+  estimate: (threadId: string, draft: domain.ModelDraft, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
+    trying(`estimate ${threadId}`, async () => {
+      const opened = sessions;
+      const { dataset } = domain.threadOf(current().project, threadId);
+      if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
+      const own = domain.datasetOf(current().project, dataset);
+      const { clean, terms } = own;
+      const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
+      stillOpen(opened);
+      const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
+      stillOpen(opened);
+      const key = { threadId, spec, pipelineHash, recipeHash };
+      const existing = domain.findRunNow(current().project, own, threadId, spec);
+      if (existing && !domain.appMade(current().log, existing.id)) {
+        const view = await theBridge().estimate(current().project, existing.id);
+        // Logged again after the declaration, so the choice of pooled OLS on the panel is on record (P2.2).
+        if (own.panel && !domain.panelAt(current().log, dataset, existing.id)) await persist((latest) => domain.claimRun(latest, { runId: existing.id, n: view.n, now: now() }));
+        show(threadId, existing.id);
+        return { run: existing, view, warnings, reopened: true };
+      }
 
-    const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
-    const run = existing ?? fresh;
-    // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
-    const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run, clean, terms, now: run.createdAt }).project, run.id);
-    const { project, wasSmall } = await persist((latest) => ({
-      ...(existing ? domain.claimRun(latest, { runId: run.id, n, now: now() }) : domain.recordRun(latest, { run, clean, terms, n, now: run.createdAt })),
-      wasSmall: domain.threadOf(latest, threadId).smallSample,
-    }));
-    // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
-    // so a save or close waits for the refits; one that fails leaves the others refit.
-    if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
-      await queued(async () => {
-        const errors: unknown[] = [];
-        for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
-        if (errors.length > 0) throw errors[0];
-      });
-    }
-    show(threadId, run.id);
-    return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: false };
-  },
+      const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
+      const asked = existing ?? fresh;
+      // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
+      const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
+      const { project, entries, run, wasSmall } = await persist((latest) => {
+        // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
+        const held = domain.findRunNow(latest, own, threadId, spec);
+        const change = !held
+          ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
+          : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
+        return { ...change, wasSmall: domain.threadOf(latest, threadId).smallSample };
+      }, opened);
+      // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). Queued,
+      // so a save or close waits for the refits; one that fails leaves the others refit.
+      if (!wasSmall && domain.threadOf(project, threadId).smallSample) {
+        await queued(async () => {
+          stillOpen(opened, 'but the model is in it');
+          const errors: unknown[] = [];
+          for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(current().project, other.id).catch((error: unknown) => errors.push(error));
+          if (errors.length > 0) throw errors[0];
+        });
+      }
+      show(threadId, run.id);
+      return { run, view: await theBridge().estimate(current().project, run.id), warnings, reopened: entries.length === 0 };
+    }),
 
   /**
    * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
@@ -1106,37 +1201,54 @@ export const actions = {
    * null, with nothing kept, once lockedId is no longer the locked model. Fails with DraftRefusedError for fixed or random
    * effects by a unit other than the one the locked model stands on.
    */
-  async estimateAlternative(threadId: string, lockedId: string, alternative: ModelSpec, standard?: true): Promise<Run | null> {
-    const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
-    if (stale(current().project)) return null;
-    const locked = current().project.runs.find((r) => r.id === lockedId);
-    if (!locked) throw new Error(`The project has no run ${lockedId}.`);
-    const { pipelineHash, recipeHash } = locked;
-    const clean = current().project.pipelines[pipelineHash];
-    const terms = current().project.recipes[recipeHash];
-    if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
-    const { dataset } = domain.threadOf(current().project, threadId);
-    if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
-    const panel = domain.panelOf({ clean, panel: domain.datasetOf(current().project, dataset).panel }, locked.spec);
-    const unit = domain.unitOf(alternative);
-    if (panel && unit !== null && unit !== panel.unit) throw new domain.DraftRefusedError({ refused: 'other-unit' });
-    // panelOf's names are the snapshots' own, so no Rename is left to apply.
-    const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(alternative));
-    const key = { threadId, spec, pipelineHash, recipeHash };
-    const existing = domain.findRun(current().project, key);
-    if (existing) return existing;
-    const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
-    // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
-    await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-    const added = await persist((latest) =>
-      stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
-    );
-    return added.run;
-  },
+  estimateAlternative: (threadId: string, lockedId: string, asked: ModelSpec, standard?: true): Promise<Run | null> =>
+    trying(alternative(lockedId, asked), async () => {
+      const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
+      if (stale(current().project)) return null;
+      const locked = current().project.runs.find((r) => r.id === lockedId);
+      if (!locked) throw new Error(`The project has no run ${lockedId}.`);
+      const { pipelineHash, recipeHash } = locked;
+      const clean = current().project.pipelines[pipelineHash];
+      const terms = current().project.recipes[recipeHash];
+      if (!clean || !terms) throw new Error('The project has lost the snapshots of the locked model’s Clean pipeline or term recipes, so no row can be estimated on its data.');
+      const { dataset } = domain.threadOf(current().project, threadId);
+      if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
+      const panel = domain.panelOf({ clean, panel: domain.datasetOf(current().project, dataset).panel }, locked.spec);
+      const unit = domain.unitOf(asked);
+      if (panel && unit !== null && unit !== panel.unit) throw new domain.DraftRefusedError({ refused: 'other-unit' });
+      // panelOf's names are the snapshots' own, so no Rename is left to apply.
+      const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(asked));
+      const key = { threadId, spec, pipelineHash, recipeHash };
+      const existing = domain.findRun(current().project, key);
+      if (existing) return existing;
+      const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
+      // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
+      await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+      const added = await persist((latest) =>
+        stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, standard }),
+      ).catch((error: unknown) => {
+        // In the project though its save failed, the run is still a row to add.
+        const run = state.session?.project.runs.find((r) => r.id === fresh.id);
+        if (!run) throw error;
+        actions.fail(error);
+        return { run };
+      });
+      return added.run;
+    }),
 
   /** Logs a row the app couldn't add, with why, which the report names under its table (5.8). */
-  refuseRow: (threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> =>
-    persist((project) => domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log: current().log })).then(() => undefined),
+  refuseRow(threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> {
+    const opened = sessions;
+    return queued(() =>
+      trying(alternative(lockedRunId, spec), async () => {
+        stillOpen(opened);
+        const { project, log } = current();
+        const next = domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log });
+        await append(next, 'the report won’t name the row it couldn’t add');
+        take(next);
+      }),
+    );
+  },
 
   runView: (runId: string): Promise<RunView> => theBridge().estimate(current().project, runId),
 
@@ -1166,12 +1278,13 @@ export const actions = {
    * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why
    * switch (4.3).
    */
-  async lock(threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> {
-    const at = now();
-    const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
-    show(threadId, runId);
-    return view;
-  },
+  lock: (threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> =>
+    trying(`lock ${threadId}`, async () => {
+      const at = now();
+      const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
+      show(threadId, runId);
+      return view;
+    }),
 
   async release(threadId: string, column: string, released: boolean): Promise<void> {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
@@ -1188,10 +1301,11 @@ export const actions = {
    * Adds the run as a robustness row of lockedId and shows its result; nothing once lockedId is no longer the locked
    * model. standard: a row the app fills in (5.8).
    */
-  async promote(threadId: string, lockedId: string, runId: string, standard?: true): Promise<void> {
-    const at = now();
-    await reveal(runId, (project) =>
-      domain.threadOf(project, threadId).lockedRunId === lockedId ? domain.promote(project, { threadId, runId, lockedRunId: lockedId, now: at, standard }) : null,
-    );
-  },
+  promote: (threadId: string, lockedId: string, runId: string, standard?: true): Promise<void> =>
+    trying(`row ${lockedId} ${runId}`, async () => {
+      const at = now();
+      await reveal(runId, (project) =>
+        domain.threadOf(project, threadId).lockedRunId === lockedId ? domain.promote(project, { threadId, runId, lockedRunId: lockedId, now: at, standard }) : null,
+      );
+    }),
 };

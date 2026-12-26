@@ -422,13 +422,16 @@ def test_the_smallest_number_a_double_holds_in_full_is_tested_and_the_next_one_b
     assert "too close to zero" in str(together(apart(1), ([("a", np.nextafter(least, 0))], 0)))
 
 
-def test_a_value_solved_for_its_term_counts_up_to_the_largest_double_and_is_undefined_past_it():
+def test_restrictions_count_up_to_the_largest_double_and_are_undefined_once_solved_too_far_apart_for_one():
     """b's coefficient is near 1e250, so that its F against the largest double is one a double holds."""
     largest, frame = np.finfo(float).max, apart(1e-150).assign(y=lambda f: 1e100 * f.y)
     found, a_twentieth = (together(frame, ([("b", 1)], value)) for value in (largest, largest / 20))
     assert found == pytest.approx(400 * a_twentieth, rel=1e-8)
     with np.errstate(all="ignore"):
-        assert together(frame, ([("b", np.nextafter(1, 0))], largest)) == np.inf
+        assert together(frame, ([("b", np.nextafter(1, 0))], largest)) == pytest.approx(found, rel=1e-8)
+        # Solved for a, the first says a coefficient of 1 is 1e-900.
+        crossed = ([("a", 1), ("b", 1e300)], 0), ([("a", 1e300), ("b", 1)], 1e-300)
+        assert str(together(frame, *crossed)) == "nan"
 
 
 SMALLER = [term for term in EXAMPLE_76 if term not in ("tenure", "tenursq")]
@@ -587,7 +590,7 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
     meta = ask("loadSample", {"name": "wage1"})["meta"]
     logs = {column["name"]: column["recipe"] for column in meta["columns"] if column["kind"] == "log"}
     assert logs == loaded(lwage="wage")
-    built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": [MARITAL]})
+    built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [], "terms": [MARITAL]})
     key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     fit = native(wage, "lwage", EXAMPLE_76, "HC1")
     for term in ["educ", "marrmale", "marrfem", "singfem"]:
@@ -658,7 +661,7 @@ def test_a_loaded_square_reads_by_its_recipe_exactly_as_the_square_built_in_mode
     square = {"id": "sq", "name": "exper_sq", "kind": "power", "inputs": ["exper"], "params": {"power": 2}}
 
     def reading(terms: list[dict], name: str) -> dict:
-        built = ask("applyPipeline", {"dataset": meta["hash"], "clean": [], "terms": terms})
+        built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [], "terms": terms})
         key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
         model = spec("HC1", ["exper", name], "wage")
         request = {"kind": "quadratic", "term": "exper", "square": name}
@@ -689,8 +692,8 @@ def test_a_loaded_column_named_a_square_or_product_reads_by_its_recipe_within_th
     }
     quadratic = {"kind": "quadratic", "term": "exper", "square": "expersq"}
     interaction = {"kind": "interaction", "term": "educ", "by": "exper", "interaction": "educexper"}
-    model = spec("HC1", ["educ", "exper", "expersq", "educexper"], "wage")
-    for request in (quadratic, interaction):
+    for request, built in ((quadratic, "expersq"), (interaction, "educexper")):
+        model = spec("HC1", ["educ", "exper", built], "wage")
         helper(rounded, model, request, recipes=[], columns=columns, small_sample=False)
         with pytest.raises(EngineError, match="isn't"):
             helper(rounded, model, request, recipes=[], columns={}, small_sample=False)
@@ -738,6 +741,49 @@ def test_a_square_with_a_coefficient_of_zero_has_no_turning_point_says_why_and_k
             assert marginal["estimate"] == pytest.approx(-a, abs=1e-12)
             assert marginal["se"] == pytest.approx(float(np.squeeze(combined.sd)), rel=1e-9)
             assert ("hc3" in marginal) == small_sample
+
+
+def test_a_reading_that_would_leave_a_term_of_its_variable_out_is_refused_naming_it(wage1):
+    """x's effect at the means turns on every term built from it, so one term's part of it can have the wrong sign."""
+    x, z, w, error = np.random.default_rng(7).normal([[2], [5], [6], [0]], 1, (4, 500))
+    y = x + z * x - 1.4 * w * x + error
+    frame = pd.DataFrame({"x": x, "z": z, "w": w, "xz": x * z, "xw": x * w, "xsq": x**2, "xcu": x**3, "ly": y})
+    frame["cx"] = 0.01 * x
+
+    def recipe(name: str, kind: str, inputs: list[str], **params: float) -> dict:
+        return {"id": name, "name": name, "kind": kind, "inputs": inputs, "params": params}
+
+    recipes = [recipe("xz", "interaction", ["x", "z"]), recipe("xw", "interaction", ["x", "w"])]
+    recipes += [recipe("xsq", "power", ["x"], power=2), recipe("xcu", "power", ["x"], power=3)]
+    recipes += [recipe("cx", "rescale", ["x"], factor=0.01), recipe("ly", "log", ["y"])]
+    product = {"kind": "interaction", "term": "x", "by": "z", "interaction": "xz"}
+    square = {"kind": "quadratic", "term": "x", "square": "xsq"}
+
+    def asked(regressors: list[str], request: dict) -> str | None:
+        known = {"recipes": recipes, "columns": {}, "small_sample": False}
+        try:
+            helper(frame, spec("HC1", regressors, "ly"), request, **known)
+        except EngineError as refused:
+            assert refused.kind == "bad-request"
+            return refused.message
+        return None
+
+    fit = native(frame, "ly", ["x", "z", "w", "xz", "xw"], "HC1").params
+    assert fit["x"] + fit["xz"] * z.mean() > 1 and fit["x"] + fit["xz"] * z.mean() + fit["xw"] * w.mean() < -1
+    whole = "so this reading would leave part of the effect of"
+    for regressors, request, left_out in (
+        (["x", "z", "w", "xz", "xw"], product, "xw, built from x, " + whole + " x out."),
+        (["x", "z", "xz", "xsq"], square, "xz, built from x, " + whole + " x out."),
+        (["x", "xsq", "xcu"], square, "xcu, built from x, " + whole + " x out."),
+        (["x", "z", "xz", "xsq", "xcu"], product, "xsq and xcu, built from x, " + whole + " x out."),
+        (["x", "xcu"], {"kind": "logs", "term": "x"}, "xcu, built from x, " + whole + " x out."),
+        (["cx", "xsq"], {"kind": "logs", "term": "cx"}, "xsq, built from cx, " + whole + " cx out."),
+    ):
+        assert asked(regressors, request) == "The model also has " + left_out, regressors
+    assert asked(["x", "z", "xz"], product) is None and asked(["x", "xsq"], square) is None
+    assert asked(["x", "z", "w"], {"kind": "logs", "term": "x"}) is None
+    assert asked(["x", "z", "xz", "xw", "w"], {"kind": "logs", "term": "xz"}) is None
+    assert asked(["xsq", "z", "xz"], {"kind": "logs", "term": "xsq"}) is None  # x*z isn't built from x squared
 
 
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):

@@ -1,11 +1,11 @@
 """The engine's least squares, the rule for when an SE or a Wald F can be given, and what RESET and White's test add.
 export.py writes these definitions' source into the exported script, so the app and the script share one fit and one
-rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, fsum, gcd, lcm, sumprod, solve_triangular and the
-constants below."""
+rule: each needs only numpy, pandas, NamedTuple, Callable, Fraction, frexp, fsum, gcd, lcm, sumprod, solve_triangular
+and the constants below."""
 
 from collections.abc import Callable
 from fractions import Fraction
-from math import fsum, gcd, lcm, sumprod
+from math import frexp, fsum, gcd, lcm, sumprod
 from typing import NamedTuple
 
 import numpy as np
@@ -26,6 +26,12 @@ CORRECT = 1e-8
 # With its rounding taken out, a fit's fitted values lie off the regressors' span by at most this many of a double's
 # last digits of the outcome's length, under 1 as measured on a million rows; within the span they can be 200 off.
 LEFT = 8
+# The most exact products that take a fit's rounding out. Each leaves what was there times the condition number and a
+# double's precision: as measured up to the largest condition number a model can have, a third changes no number.
+PASSES = 2
+# A column whose largest number lies over 2 to this power, or under 1 over that, is taken nearer 1 before anything is
+# squared: a fit multiplies up to four of its numbers together, some a double's precision times the largest.
+FAR = 150
 # With at most this many distinct rows of regressors, exact fractions say which powers of the fitted values add nothing:
 # 0.05 s on a million rows of three arms.
 CELLS = 100
@@ -34,6 +40,16 @@ CELLS = 100
 TERMS = 25
 # A row or a cluster whose share of a direction of the model is this close to 1 alone identifies it.
 ALONE = 1 - 1e-8
+
+
+def scaled(columns: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """columns, each whose numbers lie far from 1 over the power of two that takes its largest just under 1, and those
+    powers, 0 for the rest. No digit changes but in numbers next to nothing beside the largest, no square of which then
+    leaves a double's range."""
+    largest = np.maximum(np.fmax.reduce(columns, initial=0), -np.fmin.reduce(columns, initial=0))
+    powers = np.frexp(largest)[1]
+    powers = np.where(np.abs(powers) > FAR, powers, 0)
+    return np.ldexp(columns, -powers) if powers.any() else columns, powers
 
 
 def in_blocks(rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -72,13 +88,18 @@ class Ols(NamedTuple):
 
     se: str
     groups: np.ndarray | None  # each row's cluster, numbered from 0, under cluster SEs, or a panel model's unit
-    x: np.ndarray
+    x: np.ndarray  # a panel model's is panel_ols's transform of what scaled gives, for its shape and its correlations
+    # The fit is of y / 2**unit on x / 2**powers, as scaled gives them, and every number of it is in those units.
+    unit: int
+    powers: np.ndarray
     basis: np.ndarray
     triangle: np.ndarray
+    # x is basis @ turn @ triangle, or basis @ triangle where this is None, until corrected. The two are kept apart
+    # because their product would round away some of what sets near copies apart, and with it other terms' slopes.
+    turn: np.ndarray | None
     condition: float
-    # How far rounding moves the fitted values off the regressors' span, as a share of the outcome's length.
-    drift: float
-    level: float  # y's mean
+    taken: int  # how many exact products corrected has taken the basis's rounding out with
+    level: float  # y's mean, or how much of random effects' constant it holds
     length: float  # the norm of y about its mean
     effects: np.ndarray  # y's coefficients on the basis
     residuals: np.ndarray
@@ -95,7 +116,7 @@ class Ols(NamedTuple):
 
     @property
     def variance(self) -> float:
-        """The error variance."""
+        """The error variance, in the fit's units of y."""
         return float(self.residuals @ self.residuals / self.left)
 
     @property
@@ -106,7 +127,9 @@ class Ols(NamedTuple):
 
     @property
     def fitted(self) -> np.ndarray:
-        return self.level * self.x[:, 0] + self.basis @ self.effects
+        """The fitted values, in the fit's units of y."""
+        # Fixed effects' x has no constant, and its level is 0.
+        return self.level * np.ldexp(self.x[:, 0], -self.powers[0]) + self.basis @ self.effects
 
     @property
     def exact(self) -> np.ndarray:
@@ -121,6 +144,13 @@ class Ols(NamedTuple):
         weak instruments. What solves for a coefficient keeps that much when corrected has taken the basis's own
         out."""
         return float(np.finfo(float).eps * self.condition * max(self.length, np.linalg.norm(self.residuals)))
+
+    @property
+    def drift(self) -> float:
+        """How far rounding moves the fitted values off the regressors' span, as a share of the outcome's length. Each
+        exact product can leave what was there times the share the one before it took out."""
+        share = np.finfo(float).eps * self.condition
+        return float(LEFT * np.finfo(float).eps + share ** (self.taken + 1) if self.taken else share)
 
     @property
     def r2(self) -> float:
@@ -151,21 +181,24 @@ def refined(
 
 def ols(y: np.ndarray, x: np.ndarray, se: str, groups: np.ndarray | None) -> Ols:
     """Least squares of y on x, the constant first, on an orthonormal basis of x."""
-    y, x = np.asarray(y, dtype=float), np.asarray(x, dtype=float)
-    basis, triangle, condition, means = orthonormal(x)
-    constant = x[:, 0]
+    (y, unit), (columns, powers) = (scaled(np.asarray(each, dtype=float)) for each in (y, x))
+    basis, triangle, condition, means = orthonormal(columns)
+    constant = columns[:, 0]
     level = (y * constant).sum() / (constant**2).sum()
     y = y - level * constant
-    effects, residuals = refined(y, basis, x - np.outer(constant, means), triangle)
+    effects, residuals = refined(y, basis, columns - np.outer(constant, means), triangle)
     triangle[0] += triangle[0, 0] * means
     return Ols(
         se=se,
         groups=groups,
-        x=x,
+        x=np.asarray(x, dtype=float),
+        unit=int(unit),
+        powers=powers,
         basis=basis,
         triangle=triangle,
+        turn=None,
         condition=condition,
-        drift=float(np.finfo(float).eps * condition),
+        taken=0,
         level=float(level),
         length=float(np.linalg.norm(y)),
         effects=effects,
@@ -182,34 +215,57 @@ def missed(x: np.ndarray, basis: np.ndarray, triangle: np.ndarray) -> np.ndarray
     return np.vstack([np.array([[sumprod(row, column) for column in columns] for row in block]) for block in blocks])
 
 
-def corrected(
-    fit: Ols, y: np.ndarray, smallest: float, lost: Callable[[], np.ndarray] | None = None
-) -> tuple[Ols, np.ndarray]:
-    """fit of y with what rounding turned its basis by taken out, where that shows in smallest, the smallest length the
-    numbers rest on. And fit's own basis, but for that, as the new one @ turn. lost: what rounding took out of fit.x
-    itself when it was made."""
-    if fit.rounding < CORRECT * smallest:
-        return fit, np.eye(len(fit.triangle))
-    off = missed(fit.x, fit.basis, fit.triangle) + (0 if lost is None else lost())
-    columns = fit.basis + solve_triangular(fit.triangle, off.T, trans="T").T
+def over(
+    rows: np.ndarray, triangle: np.ndarray, found: np.ndarray, count: int, lost: np.ndarray | float = 0
+) -> np.ndarray:
+    """rows times the inverse of triangle, from found, which is that but for rounding: this many passes take it out.
+    lost: what rounding took out of rows itself when it was made."""
+    for _ in range(count):
+        off = missed(rows, found, triangle) + lost
+        found = found + solve_triangular(triangle, off.T, trans="T", check_finite=False).T
+    return found
+
+
+def passes(condition: float, length: float, enough: float) -> int:
+    """How many exact products bring the rounding of a length, on regressors of this condition number, under enough."""
+    share = np.finfo(float).eps * condition
+    count, left = 0, share * length
+    while count < PASSES and left >= enough:
+        count, left = count + 1, left * share
+    return count
+
+
+def corrected(fit: Ols, y: np.ndarray, count: int, lost: Callable[[], np.ndarray] | None = None) -> Ols:
+    """fit of y with what rounding turned its basis by taken out, by this many passes. lost: what rounding took out of
+    fit.x itself when it was made."""
+    if not count:
+        return fit
+    x, _ = scaled(fit.x)
+    columns = over(x, fit.triangle, fit.basis, count, 0 if lost is None else np.ldexp(lost(), -fit.powers))
     basis, turn = in_blocks(columns)
     # On these columns, which span the regressors: near copies among those would bring the rounding back.
-    effects, residuals = refined(y - fit.level * fit.x[:, 0], basis, columns, turn)
+    effects, residuals = refined(scaled(y)[0] - fit.level * x[:, 0], basis, columns, turn)
     return fit._replace(
         basis=basis,
-        triangle=turn @ fit.triangle,
-        drift=float(LEFT * np.finfo(float).eps),
+        turn=turn,
+        taken=count,
         effects=effects,
         residuals=residuals,
         leverage=(basis**2).sum(axis=1),
-    ), turn
+    )
 
 
 def settled(fit: Ols, y: np.ndarray, lost: Callable[[], np.ndarray] | None = None) -> Ols:
     """fit of y with the rounding that would show in its numbers taken out, as corrected does."""
     # Cook's distance divides a residual's rounding by what the row's leverage leaves of 1, but for rows fitted without.
     least = (1 - fit.leverage).min(initial=1, where=1 - fit.leverage >= REFIT)
-    return corrected(fit, y, least * np.linalg.norm(fit.residuals), lost)[0]
+    return corrected(fit, y, passes(fit.condition, fit.length, CORRECT * least * np.linalg.norm(fit.residuals)), lost)
+
+
+def cleared(fit: Ols, y: np.ndarray) -> Ols:
+    """fit of y with all the rounding taken out that exact products can take, and itself when that is done."""
+    count = passes(fit.condition, 1, LEFT * np.finfo(float).eps)
+    return corrected(fit, y, count) if count > fit.taken else fit
 
 
 def within_units(columns: np.ndarray, units: np.ndarray, keep: np.ndarray, levels: np.ndarray | float = 0):
@@ -276,18 +332,20 @@ def lost_within(
 
 def between_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray) -> Ols:
     """OLS of y's unit averages on those of x, the constant first, under classical SEs."""
+    (y, unit), (x, powers) = scaled(y), scaled(x)
     (averages, lost), (outcome, _) = unit_averages(x, units), unit_averages(y[:, None], units)
-    return settled(ols(outcome[:, 0], averages, "classical", None), outcome[:, 0], lambda: lost)
+    fit = settled(ols(outcome[:, 0], averages, "classical", None), outcome[:, 0], lambda: lost)
+    return fit._replace(unit=fit.unit + int(unit), powers=fit.powers + powers)
 
 
 def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray) -> Ols:
     """Fixed effects, when keep is 0 throughout, or random effects of y on x by units, under classical SEs: least
     squares on what within_units makes of them with keep. x has the constant first under random effects and none under
     fixed effects."""
-    y, x = np.asarray(y, dtype=float), np.asarray(x, dtype=float)
+    (y, unit), (x, powers) = (scaled(np.asarray(each, dtype=float)) for each in (y, x))
     fixed = not keep.any()
     if fixed:
-        x = np.insert(x, 0, 1, axis=1)
+        x, powers = np.insert(x, 0, 1, axis=1), np.insert(powers, 0, 0)
     # The levels go to the constant before the transform, which would round them into what it leaves.
     level, levels = y.mean(), x.mean(axis=0)
     levels[0] = 0
@@ -303,21 +361,58 @@ def panel_ols(y: np.ndarray, x: np.ndarray, units: np.ndarray, keep: np.ndarray)
         return off
 
     fit = settled(ols(y, within, "classical", units), y, lost)
+    # What the transform leaves can lie as far from 1 again, so ols may have taken it by powers of its own.
+    own, own_unit = fit.powers, fit.unit
+    fit = fit._replace(unit=own_unit + int(unit), powers=own + powers)
     if not fixed:
         triangle = fit.triangle.copy()
-        triangle[0] += triangle[0, 0] * levels
-        return fit._replace(estimator="re", triangle=triangle, level=fit.level + float(level))
+        triangle[0] += triangle[0, 0] * np.ldexp(levels, own[0] - own)
+        return fit._replace(
+            estimator="re", triangle=triangle, level=fit.level + float(np.ldexp(level, own[0] - own_unit))
+        )
     basis = fit.basis[:, 1:]
     return fit._replace(
         estimator="fe",
         absorbed=int(units.max()) + 1,
         x=fit.x[:, 1:],
+        powers=fit.powers[1:],
         basis=basis,
+        # Both triangles are upper, so what is left of their product is the product of what is left of them.
+        turn=None if fit.turn is None else fit.turn[1:, 1:],
         triangle=fit.triangle[1:, 1:],
         level=0.0,
         effects=fit.effects[1:],
         leverage=(basis**2).sum(axis=1),
     )
+
+
+def unit_spread(within: Ols, between: Ols, units: np.ndarray) -> float:
+    """The unit effects' SD over that of the error that changes from row to row, by Stata's default for xtreg, re: their
+    variance is that of the unweighted regression on the unit averages less the rows' over the harmonic mean of the rows
+    per unit, and 0 where that is negative."""
+    ratio = float(np.ldexp(np.sqrt(between.variance / within.variance), between.unit - within.unit))
+    least = float(np.sqrt(np.mean(1 / np.bincount(units))))
+    # The root of the difference of their squares, neither of which is formed: either could leave a double's range.
+    return float(np.sqrt(max(0.0, ratio - least)) * np.sqrt(ratio + least))
+
+
+def shares_kept(units: np.ndarray, spread: float) -> np.ndarray:
+    """The share of its unit's average each row keeps, 1 less theta, which turns random effects' GLS into OLS. spread:
+    unit_spread's."""
+    return (1 / np.hypot(1, np.sqrt(np.bincount(units)) * spread))[units]
+
+
+def by_term(fit: Ols, x: np.ndarray) -> np.ndarray:
+    """What each regressor gives each row's prediction, in the fit's units of y. x: the regressors in the data's."""
+    in_fit = fit._replace(unit=0, powers=np.zeros_like(fit.powers))
+    return np.ldexp(x, -fit.powers) * combined(in_fit, np.eye(x.shape[1]))[0]
+
+
+def fixed_spread(fit: Ols, y: np.ndarray, x: np.ndarray, units: np.ndarray) -> float:
+    """As unit_spread, by the unit effects that fixed effects' fit of y on x leaves."""
+    left = np.ldexp(y, -fit.unit) - by_term(fit, x).sum(axis=1)
+    effects, power = scaled(np.bincount(units, left) / np.bincount(units))
+    return float(np.ldexp(effects.std(ddof=1) / np.sqrt(fit.variance), power))
 
 
 def two_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments: int) -> tuple[Ols, Ols]:
@@ -327,9 +422,11 @@ def two_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instruments:
     fit = second_stage(y, first, x, place, instruments)
     # As settled judges a fit: where rounding would show in this one's numbers, it is taken out of the basis.
     least = (1 - first.leverage).min(initial=1, where=1 - first.leverage >= REFIT)
-    if fit.rounding < CORRECT * least * np.linalg.norm(fit.residuals):
+    length = fit.rounding / (np.finfo(float).eps * first.condition)
+    count = passes(first.condition, length, CORRECT * least * np.linalg.norm(fit.residuals))
+    if count <= first.taken:
         return fit, first
-    first = corrected(first, x, 0)[0]
+    first = corrected(first, x, count)
     return second_stage(y, first, x, place, instruments), first
 
 
@@ -338,6 +435,7 @@ def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instrumen
     regression on the fitted values as computed would round away a weak instrument's small part of them."""
     basis, added = first.basis[:, :-instruments], first.basis[:, -instruments:]
     others = basis.shape[1]
+    y, unit = scaled(y)
     level = y.mean()
     effects, left = refined(y - level, first.basis, first.basis, np.eye(len(first.triangle)))
     moves = first.effects[-instruments:]  # what the instruments move x by
@@ -345,20 +443,24 @@ def second_stage(y: np.ndarray, first: Ols, x: np.ndarray, place: int, instrumen
     slope = moves @ effects[-instruments:] / size**2
     # The fitted x, last, on the basis: its level is the constant's, the basis's first column but for scale.
     own = np.append(first.effects[:others], size)
-    own[0] += first.triangle[0, 0] * first.level
-    triangle = np.column_stack([np.vstack([first.triangle[:others, :others], np.zeros(others)]), own])
+    first_triangle = first.triangle if first.turn is None else first.turn @ first.triangle
+    own[0] += first_triangle[0, 0] * first.level
+    triangle = np.column_stack([np.vstack([first_triangle[:others, :others], np.zeros(others)]), own])
     turn, triangle = np.linalg.qr(np.insert(triangle[:, :-1], place, own, axis=1))
     basis = np.column_stack([basis, added @ (moves / size)]) @ turn
-    fitted = np.insert(first.x[:, :others], place, x - first.residuals, axis=1)
+    fitted = np.insert(first.x[:, :others], place, x - np.ldexp(first.residuals, first.unit), axis=1)
     return Ols(
         se="classical",
         groups=None,
         x=fitted,
+        unit=int(unit),
+        powers=np.insert(first.powers[:others], place, first.unit),
         basis=basis,
         triangle=triangle,
+        turn=None,
         # The fitted x carries the first stage's rounding, which counts the more the less the instruments move x.
         condition=first.condition * first.length / size,
-        drift=first.drift,
+        taken=first.taken,
         level=float(level),
         length=float(np.linalg.norm(y - level)),
         effects=turn.T @ np.append(effects[:others], slope * size),
@@ -385,6 +487,46 @@ def overidentified(fit: Ols, first: Ols, instruments: int) -> float | None:
         return None
     # n less the squared residuals of 1 on the scores.
     return float((np.linalg.qr(scores)[0].sum(axis=0) ** 2).sum())
+
+
+def weighed(fit: Ols, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Rows of weights on the coefficients in the user's units as weights on fit's, each row over the power of two that
+    takes its largest under 1, and those powers."""
+    parts, powers = np.frexp(weights)
+    powers = np.where(parts == 0, np.iinfo(powers.dtype).min // 2, powers - fit.powers)
+    largest = powers.max(axis=1)
+    return np.ldexp(parts, powers - largest[:, None]), largest
+
+
+def stated(values: np.ndarray, powers: np.ndarray) -> np.ndarray:
+    """values times 2 to these powers, undefined where that is too close to zero for a double to hold in full."""
+    found = np.ldexp(values, powers)
+    return np.where((values != 0) & (np.abs(found) < np.finfo(float).tiny), np.nan, found)
+
+
+def raised(factors: list[float], means: dict[str, float], powers: dict[str, int]) -> float:
+    """The product of factors and of each mean to its power, undefined where that is too close to zero for a double to
+    hold in full, or a mean of 0 is divided by. It is kept apart from its power of two, since a product on the way can
+    leave a double's range."""
+    found, power = 1.0, 0
+    raises = [(means[name], 1 if times > 0 else -1) for name, times in powers.items() for _ in range(abs(times))]
+    for number, sign in [*((factor, 1) for factor in factors), *raises]:
+        part, two = frexp(number)
+        if sign < 0:
+            part, two = 1 / part if part else float("nan"), -two
+        found, more = frexp(found * part)
+        power += two + more
+    return float(stated(found, power))
+
+
+def directions(fit: Ols, weights: np.ndarray) -> np.ndarray:
+    """For each row of weights on fit's coefficients a column, whose product with its effects is that row @ them."""
+    found = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
+    if fit.turn is None:
+        return found
+    # Solving rounds as the basis did, so where that was taken out this is too.
+    found = over(weights, fit.triangle, found.T, passes(fit.condition, 1, np.finfo(float).eps)).T
+    return solve_triangular(fit.turn, found, trans="T", check_finite=False)
 
 
 def scored(fit: Ols, turned: np.ndarray) -> tuple[np.ndarray, float]:
@@ -452,20 +594,24 @@ def decided_by_one(fit: Ols, turned: np.ndarray) -> np.ndarray:
 
 def combined(
     fit: Ols, weights: np.ndarray, values: np.ndarray | None = None
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Each row of weights @ coefficients less its value (zeros when None), exactly 0 when that is smaller than its own
-    rounding and next to nothing beside its SE, its SE under fit's SEs, and whether the data can give that SE."""
+    rounding and next to nothing beside its SE, its SE under fit's SEs, its t, and whether the data can give the two:
+    without them the t is 0. An estimate or an SE that no double holds is infinite or undefined, and its t is not."""
+    rows, powers = weighed(fit, weights)
     # An infinite weight gives an undefined number, which no answer carries (section 8), rather than an exception.
-    turned = solve_triangular(fit.triangle, weights.T, trans="T", check_finite=False)
+    turned = directions(fit, rows)
     lengths = np.linalg.norm(turned, axis=0)
     unit = turned / lengths
     scores, correction = scored(fit, unit)
     smallest = np.linalg.norm(scores, axis=0)
     ses = np.sqrt(correction) * smallest * lengths
-    # An SE too large for a number isn't one the data can't give: the answer is refused for it, with its own advice.
+    shown = stated(ses, powers + fit.unit)
+    # An SE no double holds isn't one the data can't give: the answer is refused for it, with its own advice.
     given = np.array([sound(fit, unit[:, [i]], least) for i, least in enumerate(smallest)]) | ~np.isfinite(ses)
     given &= ~decided_by_one(fit, unit)
-    estimates = turned.T @ fit.effects + weights[:, 0] * fit.level - (0 if values is None else values)
+    targets = 0 if values is None else np.ldexp(values, -powers - fit.unit)
+    estimates = turned.T @ fit.effects + rows[:, 0] * fit.level - targets
     # An estimate that is exactly zero is computed as rounding, whose sign means nothing. In Pyodide that reaches a
     # quarter of the cut, a hundred times this measure, over two thousand rows and all of it over a hundred thousand,
     # and now and then passes it from two hundred thousand. A real one can be that small beside a long outcome, so to be
@@ -474,7 +620,9 @@ def combined(
     rounding = np.finfo(float).eps * (fit.condition + np.sqrt(len(fit.x))) * fit.length * lengths
     classical = np.linalg.norm(fit.residuals) / np.sqrt(fit.left) * lengths
     least = np.minimum(100 * rounding, 1e-5 * np.where(given, ses, classical))
-    return np.where(np.abs(estimates) < least, 0, estimates), ses, given
+    estimates = np.where(np.abs(estimates) < least, 0, estimates)
+    ts = np.divide(estimates, ses, out=np.zeros_like(ses), where=given)
+    return stated(estimates, powers + fit.unit), shown, ts, given
 
 
 def too_few_clusters(fit: Ols, restrictions: np.ndarray) -> bool:
@@ -489,7 +637,7 @@ def too_few_clusters(fit: Ols, restrictions: np.ndarray) -> bool:
     if fit.se != "cluster":
         return False
     basis, groups, rounding = fit.basis, fit.groups, 1e-8
-    turned = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))[0]
+    turned = np.linalg.qr(directions(fit, weighed(fit, restrictions)[0]))[0]
     if decided_by_one(fit, turned).any():
         return True
     if len(restrictions) < 2:
@@ -498,12 +646,12 @@ def too_few_clusters(fit: Ols, restrictions: np.ndarray) -> bool:
     drawn = np.random.default_rng(0).normal(size=len(basis))
     scores = basis * (drawn - basis @ (basis.T @ drawn))[:, None]
     summed = np.column_stack([np.bincount(groups, column) for column in scores.T]) / np.linalg.norm(scores, 2)
-    _, spread, directions = np.linalg.svd(np.linalg.qr(summed, mode="r"))
-    unmeasured = directions[(spread > rounding).sum() :]
+    _, spread, ways = np.linalg.svd(np.linalg.qr(summed, mode="r"))
+    unmeasured = ways[(spread > rounding).sum() :]
     within = np.linalg.norm(basis @ unmeasured.T, axis=1) > rounding
     own = basis[np.isin(groups, groups[within])]
-    share, directions = np.linalg.eigh(own.T @ own)
-    alone = directions[:, share >= 1 - rounding]
+    share, ways = np.linalg.eigh(own.T @ own)
+    alone = ways[:, share >= 1 - rounding]
     tested = alone @ alone.T @ turned
     rank = np.linalg.matrix_rank
     return bool(rank(summed @ tested, tol=rounding) < rank(tested, tol=rounding))
@@ -527,12 +675,24 @@ def typed(restrictions: list[tuple[list[tuple[int, float]], float]], terms: int)
     return rows
 
 
+def centred(row: np.ndarray, unit: int) -> np.ndarray:
+    """A row of whole numbers over unit and the power of two that puts its largest and its smallest as far either side
+    of 1, infinite where that is too far for a double."""
+    lengths = [int(v).bit_length() for v in row if v]
+    shift = unit.bit_length() - (max(lengths) + min(lengths)) // 2
+    unit, row = unit << max(-shift, 0), row * (1 << max(shift, 0))
+    # An infinite number keeps every answer from carrying what is made from it (section 8). So far off, a double holds
+    # the smallest in full whenever it holds the largest.
+    most = int(np.finfo(float).max) >> 4
+    return np.array([v / unit if abs(v) <= most * unit else np.inf for v in row])
+
+
 # shortcut: 100 restrictions that each weigh 100 terms to 15 digits take 11 s; solve modulo primes if anyone tests that.
 def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     """The weights and values of restrictions, given as rows of exact numbers with the value last, once each is solved
-    for a coefficient that no other weighs and on which its weight is 1 or -1: the one that counts most in it in units
-    of the regressors' SDs, in which two that mix regressors of very different scales can differ by less than rounding.
-    None when a restriction repeats or contradicts others, or its weights cancel."""
+    for a coefficient that no other weighs and on which its weight is a power of two: the one that counts most in it in
+    units of the regressors' SDs, in which two that mix regressors of very different scales can differ by less than
+    rounding. None when a restriction repeats or contradicts others, or its weights cancel."""
     sizes = np.append(abs(fit.triangle[0, 0]), np.linalg.norm(fit.triangle[1:, 1:], axis=0))
     scales = [lcm(*(v.denominator for v in row)) for row in rows]
     # Whole numbers kept over their common divisor: fractions reduce at every step, which takes many times longer.
@@ -542,7 +702,8 @@ def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
         counts = np.abs(row[:-1])
         if not counts.any():
             return None
-        own = np.argmax((counts / counts.max()).astype(float) / sizes)
+        shares, _ = weighed(fit, centred(counts, 1)[None])
+        own = np.argmax(shares[0] / sizes)
         owns.append(own)
         # Out of the restrictions before it too: beside the constant's, a weight left there on a regressor far from zero
         # makes the F a difference of large numbers.
@@ -550,22 +711,21 @@ def solved(fit: Ols, rows: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
             if j != i and other[own]:
                 other[:] = other * row[own] - other[own] * row
                 other //= gcd(*other) or 1
-    apart, largest = np.empty(rows.shape), int(np.finfo(float).max)
-    for i, row in enumerate(rows):
-        unit = abs(row[owns[i]])
-        # A number too large for a double is infinite, so that no answer carries what is made from it (section 8).
-        apart[i] = [v / unit if abs(v) <= largest * unit else np.inf for v in row]
+    apart = np.array([centred(row, abs(row[own])) for row, own in zip(rows, owns, strict=True)])
     return apart[:, :-1], apart[:, -1]
 
 
 def wald_f(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None) -> float | None:
     """The Wald F that restrictions @ coefficients equal values (zeros when None) under fit's SEs, or None when the
     data can't give it. Restrictions that share a coefficient are as solved gives them."""
+    if not np.isfinite(restrictions).all():
+        return np.nan
     if too_few_clusters(fit, restrictions):
         return None
     q = len(restrictions)
-    turned, mix = np.linalg.qr(solve_triangular(fit.triangle, restrictions.T, trans="T"))
-    target = (np.zeros(q) if values is None else values) - restrictions[:, 0] * fit.level
+    rows, powers = weighed(fit, restrictions)
+    turned, mix = np.linalg.qr(directions(fit, rows))
+    target = (np.zeros(q) if values is None else np.ldexp(values, -powers - fit.unit)) - rows[:, 0] * fit.level
     gap = turned.T @ fit.effects - solve_triangular(mix, target, trans="T", check_finite=False)
     scores, correction = scored(fit, turned)
     root = np.linalg.qr(scores, mode="r")
@@ -584,11 +744,8 @@ def clear_powers(
     basis = fit.basis if beside is None else beside
     fitted = fit.basis @ fit.effects
     size, rows = np.linalg.norm(fitted), len(fitted)
-    # Taking a fit's rounding out can leave the square of it, and a decimal outcome is no exact double, so its level's
-    # rounding can fake a column: both add to the doubt.
-    rounding = fit.drift * fit.length + np.finfo(float).eps * (
-        fit.condition * fit.rounding + abs(fit.level) * np.sqrt(rows)
-    )
+    # A decimal outcome is no exact double, so its level's rounding can fake a column too.
+    rounding = fit.drift * fit.length + np.finfo(float).eps * abs(fit.level) * np.sqrt(rows)
     if size <= enough * rounding:
         return np.empty((rows, 0)), [False] * len(exponents)
     z = fitted / fitted.std()
@@ -608,8 +765,11 @@ def whole(column: list) -> list[int]:
 def exact_sum(values: list[float]) -> Fraction:
     # Each pass gives what is left, rounded once, so a few passes leave exactly nothing.
     parts = []
-    while left := fsum([*values, *parts]):
-        parts.append(-left)
+    try:
+        while left := fsum([*values, *parts]):
+            parts.append(-left)
+    except OverflowError:  # a running sum past a double's range; fractions take many times longer
+        return sum(map(Fraction, values), Fraction())
     return -sum(map(Fraction, parts), Fraction())
 
 
@@ -677,8 +837,8 @@ def powers_of_fitted(
     powers, sure = clear_powers(fit, exponents, beside, enough)
     cells = len(fit.x) - pd.DataFrame(fit.x).duplicated().sum()
     room = cells - (fit.basis if beside is None else beside).shape[1]
-    if not all(sure[:room]) and fit.drift > LEFT * np.finfo(float).eps:
-        powers, sure = clear_powers(corrected(fit, y, 0)[0], exponents, beside, enough)
+    if not all(sure[:room]) and (cleaner := cleared(fit, y)) is not fit:
+        powers, sure = clear_powers(cleaner, exponents, beside, enough)
     if not all(sure[:room]) and cells <= CELLS and many_valued(fit.x).sum() <= TERMS:
         added = exactly_added(fit.x, y, exponents, beside is not None)
         room = room if added is None else added
@@ -686,8 +846,9 @@ def powers_of_fitted(
 
 
 def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
-    """The regressors of this fit of y with the square and cube of the fitted values added, for RESET, and why it can't
-    test them, if it can't."""
+    """The constant and the basis of this fit of y with the square and cube of the fitted values added, for RESET, and
+    why it can't test them, if it can't. The powers' F is the one they have beside the regressors, which span the same,
+    but near copies among those would leave it too little precision."""
     n, k = fit.x.shape
     if n <= k + 2:
         return fit.x, f"RESET adds two terms to the model, so it needs more than {k + 2} rows, and the model has {n}."
@@ -699,7 +860,7 @@ def with_powers(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     # RESET's F moves by about rounding / share, so above this cut it is within 1e-5 of the exact one.
     powers, new = powers_of_fitted(fit, y, [2, 3], None, 5e5)
     if all(new):
-        return np.column_stack([fit.x, powers]), None
+        return np.column_stack([fit.x[:, 0], fit.basis[:, 1:], powers]), None
     if new == [None, False]:
         return fit.x, (
             "RESET adds the square and cube of the fitted values to the model and tests the two together. Here at most "
@@ -754,31 +915,42 @@ def white_regressors(fit: Ols, y: np.ndarray) -> tuple[np.ndarray, str | None]:
     return np.column_stack([constant, powers[:, : 1 + square]]), None
 
 
-def lm_statistic(fit: Ols, x: np.ndarray) -> tuple[float | None, str | None]:
-    """n times the R-squared of fit's squared residuals on x, Koenker's form of the Breusch-Pagan test: 0 when they
-    never vary, within rounding. And why there is no statistic, if there is none."""
+def explained(fit: Ols, x: np.ndarray) -> float | None:
+    """n times the R-squared of fit's squared residuals on x: 0 when they never vary, within rounding, and None when
+    rounding leaves that or the statistic unsure."""
     n, squares = len(x), fit.residuals**2
     auxiliary = ols(squares, x, "classical", None)
+    length = np.ldexp(auxiliary.length, auxiliary.unit)
     # How far rounding moves the squares' length. A residual carries that of the outcome's level, as a decimal outcome
     # is no exact double, and the fit's own.
     level = np.linalg.norm(fit.residuals) * np.finfo(float).eps * abs(fit.level)
-    own = np.abs(fit.residuals).max() * fit.rounding
+    own = np.abs(fit.residuals).max() * fit.drift * fit.length
     hidden = 50 * (level + np.sqrt(n) * own)
-    if auxiliary.length <= hidden:
+    if length <= hidden:
         # Past a millionth of the squares, rounding could hide that they vary. Equal ones pass it once the outcome's
-        # level, or the condition number times its length, is 9e7 times the residuals' size.
-        if hidden < 1e-6 * np.linalg.norm(squares):
-            return 0, None
-    else:
-        statistic, moved = n * auxiliary.r2, (level + own / 2) / auxiliary.length
-        # About the most the statistic is off by, which it is when the rounding lines up with x.
-        if np.sqrt(n * statistic) * moved + n * moved**2 <= 1e-5 * max(statistic, 1):
-            return statistic, None
+        # level, or the share that the fit's rounding moves times its length, is 9e7 times the residuals' size.
+        return 0 if hidden < 1e-6 * np.linalg.norm(squares) else None
+    statistic, moved = n * auxiliary.r2, (level + own / 2) / length
+    # About the most the statistic is off by, which it is when the rounding lines up with x.
+    return statistic if np.sqrt(n * statistic) * moved + n * moved**2 <= 1e-5 * max(statistic, 1) else None
+
+
+def lm_statistic(fit: Ols, y: np.ndarray, x: np.ndarray | None) -> tuple[float | None, str | None]:
+    """n times the R-squared of this fit of y's squared residuals on x, or on the fit's own regressors when None,
+    Koenker's form of the Breusch-Pagan test, and why there is no statistic, if there is none. A fit that rounding
+    leaves unsure of it is judged again with that taken out."""
+    # On the basis, which spans the regressors: near copies among those would bring the rounding back.
+    statistic = explained(fit, np.column_stack([fit.x[:, 0], fit.basis[:, 1:]]) if x is None else x)
+    if statistic is not None:
+        return statistic, None
+    if (cleaner := cleared(fit, y)) is not fit:
+        return lm_statistic(cleaner, y, x)
     return None, (
         "This test asks whether the squared residuals are larger in some rows than in others in step with the model. "
         "Here rounding leaves it unsure how much they vary, if at all, as when the outcome's level is many orders of "
-        "magnitude above the size of the residuals, some regressors are almost an exact combination of others, or the "
-        "residuals are almost all the same size. The statistic would be a guess."
+        "magnitude above the size of the residuals, the model fits the outcome almost exactly beside regressors that "
+        "are almost an exact combination of others, or the residuals are almost all the same size. The statistic would "
+        "be a guess."
     )
 
 
@@ -818,8 +990,8 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
     if test == "reset":
         return (
             f"With the square and cube of the fitted values in the model, too little variation is left for {name} SEs "
-            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or some "
-            "regressors are almost an exact combination of others."
+            "to test the two, as when one row alone decides a term, the model then fits the outcome exactly, or the "
+            "two are almost an exact combination of the regressors."
         )
     if test == "overid":
         return (
@@ -847,7 +1019,7 @@ def no_f(test: str, fit: Ols, few: int = 0) -> str:
 
 def no_se(fit: Ols, weights: np.ndarray) -> str:
     """Why weights @ coefficients has no SE under fit's SEs, nor the t, p and interval made from it, for the user."""
-    turned = solve_triangular(fit.triangle, weights, trans="T")[:, None]
+    turned = directions(fit, weighed(fit, weights[None])[0])
     if decided_by_one(fit, turned / np.linalg.norm(turned)).any():
         return (
             "There is no clustered SE, because the rows of one cluster alone identify this estimate, as when a dummy "

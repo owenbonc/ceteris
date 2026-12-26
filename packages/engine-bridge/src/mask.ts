@@ -76,7 +76,8 @@ export function testTerms(run: Run, test: TestRequest): string[] {
   }
 }
 
-export function helperTerms(helper: HelperRequest): string[] {
+/** The terms a helper's numbers rest on, of the run's regressors. */
+export function helperTerms(helper: HelperRequest, regressors: string[]): string[] {
   switch (helper.kind) {
     case 'logs':
     case 'gap':
@@ -85,6 +86,9 @@ export function helperTerms(helper: HelperRequest): string[] {
       return [helper.term, helper.square];
     case 'interaction':
       return [helper.term, helper.by, helper.interaction];
+    case 'average':
+      // It weighs every term built from its own, which the engine reads off the recipes: any of them can be hidden.
+      return regressors;
     default: {
       const exhaustive: never = helper;
       return exhaustive;

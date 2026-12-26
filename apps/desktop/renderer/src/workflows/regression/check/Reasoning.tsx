@@ -13,6 +13,7 @@ import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { debatableOf } from './answers';
@@ -427,7 +428,7 @@ export function Omitted({ saved, focus, outcome, over, onInstrument }: { saved: 
         <Table className="sign">
           <thead>
             <tr>
-              <Th />
+              <Th aria-label={`Effect on ${outcome}`} />
               <Th>moves with {focus}</Th>
               <Th>moves against {focus}</Th>
             </tr>
@@ -641,7 +642,7 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
       const given = answer(row, question);
       return given !== null && options.includes(given);
     });
-  const name = (row: ControlRow) => row.terms.join(', ');
+  const name = (row: ControlRow) => isolated(row.terms.join(', '), row.terms);
   const doubtful = controls.filter((row) => said(row, ['maybe', 'yes']));
   const debatable = debatableOf(saved.answers);
   const marked = (ref: VariableRef) => debatable.some((d) => sameRef(d, ref));
@@ -653,7 +654,7 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
       {controls.length === 0 ? (
         <p className="small muted">The model has no controls yet.</p>
       ) : (
-        <div className="scroll">
+        <div className="scroll" role="group" aria-label="Bad controls">
           <Table className="bad">
             <thead>
               <tr>
