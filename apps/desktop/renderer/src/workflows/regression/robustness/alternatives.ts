@@ -1,5 +1,5 @@
 // The rows the app fills in under the locked model (5.8), each the locked model with one choice changed. The standard
-// rows: the other SE types, cluster-robust by a declared panel's unit or the grouping column the MLR.2 card names, and
+// rows: the other SE types, cluster-robust by a declared panel's unit or the grouping column the random sampling card names, and
 // without the influential points the engine names; on a panel, the other estimators, and for a fixed or random effects
 // model its other SEs and those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3).
 // Then, the user's own choice, without each control marked debatable in the Bad controls card.

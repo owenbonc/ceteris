@@ -224,6 +224,14 @@ def test_rows_of_separators_above_the_names_never_change_how_a_file_reads_once_i
     assert again.reading == table.reading
 
 
+def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_names_and_values_hold():
+    data = b",,\nname,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy; Di,9.5,12\n"
+    for first_row in (None, 3):
+        frame = io.read_file(data, "csv", first_row=first_row).frame
+        assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
+        assert frame["educ"].tolist() == [16, 12]
+
+
 def test_a_cell_too_long_for_the_separator_check_still_loads():
     frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
     assert frame["note"].str.len().tolist() == [200_000]

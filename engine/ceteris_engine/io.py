@@ -158,9 +158,14 @@ def _like_numbers(values: pd.Series) -> bool:
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-        start = first_row or len(opened(data, encoding, separator_of(data, encoding), None)[2]) + 1
-        # From the row the project keeps: a row of separators above the names is empty under some of them only.
-        separator = separator_of(data, encoding, start)
+        separator = separator_of(data, encoding)
+        _, rows, above = opened(data, encoding, separator, None)
+        found = len(above) + 1
+        start = first_row or found
+        # A row of separators above the names is empty under some of them only, so the row the project keeps decides,
+        # unless the names and the first data row already split alike.
+        if start != found or not 1 < len(names_row(above)) == len(next(filter(filled, rows), [])):
+            separator = separator_of(data, encoding, start)
         _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}

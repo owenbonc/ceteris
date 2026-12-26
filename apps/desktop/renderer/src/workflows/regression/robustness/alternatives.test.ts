@@ -86,7 +86,7 @@ describe('the standard rows of a 2SLS model (P2.3, P2-21)', () => {
     ]);
     const clustered: ModelSpec = { ...iv, se: 'cluster', clusterBy: 'school' };
     expect(of(clustered, { grouping: 'school' })).toEqual([{ ...iv, se: 'classical' }, iv, { ...clustered, estimator: { kind: 'ols' } }]);
-    expect(of(iv, { grouping: 'nr' })).toEqual([{ ...iv, se: 'classical' }, { ...iv, se: 'cluster', clusterBy: 'nr' }, main]);
+    expect(of(iv, { grouping: 'nr', panel: { unit: 'nr', fixedTerms: { neverChange: [], collinear: [] }, repeats: 0 } })).toEqual([{ ...iv, se: 'classical' }, { ...iv, se: 'cluster', clusterBy: 'nr' }, main]);
   });
 
   test('never without the endogenous regressor, though a debatable control goes as under OLS', () => {
@@ -106,6 +106,10 @@ describe('the standard rows on a declared panel (P2.2, P2-10)', () => {
   const panel = { unit: 'nr', fixedTerms, repeats: 0 };
   const on = (main: ModelSpec, change: Partial<Parameters<typeof automaticRows>[0]> = {}) => ({ ...inputs, main, focusTerms: new Set(['union']), panel, ...change });
   const specs = (...args: Parameters<typeof on>) => automaticRows(on(...args), [args[0]]).map((row) => row.spec);
+
+  test('pooled OLS clustered by another column has the row clustered by the unit too', () => {
+    expect(specs({ ...pooled, clusterBy: 'region' }, { grouping: 'nr' })).toContainEqual(pooled);
+  });
 
   test('pooled OLS: its other SE types, without the influential points, then fixed and random effects clustered by unit', () => {
     expect(specs(pooled, { influential: [4] })).toEqual([
