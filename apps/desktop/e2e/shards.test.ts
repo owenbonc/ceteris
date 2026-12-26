@@ -24,9 +24,9 @@ test('a file in a subfolder is found, as Playwright finds it', () => {
 
 test('the slowest files go to different shards', () => {
   const files = ['a.e2e.ts', 'check.e2e.ts', 'engine.e2e.ts', 'long-names.e2e.ts'];
-  expect(shardFiles('1/3', files)).toEqual(['long-names.e2e.ts']);
-  expect(shardFiles('2/3', files)).toEqual(['check.e2e.ts']);
-  expect(shardFiles('3/3', files)).toEqual(['engine.e2e.ts', 'a.e2e.ts']);
+  expect(shardFiles('1/3', files)).toEqual(['check.e2e.ts']);
+  expect(shardFiles('2/3', files)).toEqual(['engine.e2e.ts']);
+  expect(shardFiles('3/3', files)).toEqual(['long-names.e2e.ts', 'a.e2e.ts']);
 });
 
 test('every measured time is of a file that exists', () => {
