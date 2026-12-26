@@ -17,9 +17,10 @@ import pandas as pd
 
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE
-from .contracts import CleanBlock, Project, TermRecipe
-from .export import _PANEL_ESTIMATORS, _comment, stored_name
+from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
+from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _focus, stored_name
 from .io import BOOLS, EXACT, iso_dates
+from .regression.estimate import interaction_by, mde_form
 from .regression.panel import POSITIVE
 from .regression.wald import ALONE
 from .terms import built_columns
@@ -510,6 +511,43 @@ program ceteris_rests
     }
 end
 
+* The variable of interest's effect as Ceteris's Result and Robustness read it: a sum of the last model's coefficients,
+* written "term weight term weight", with its SE, t and p on the model's degrees of freedom.
+program ceteris_effect
+    matrix ceteris_spread = e(V)
+    matrix ceteris_weighed = J(1, rowsof(ceteris_spread), 0)
+    scalar ceteris_effect = 0
+    local term ""
+    foreach word of local 0 {
+        if "`term'" == "" {
+            local term "`word'"
+        }
+        else {
+            local at = colnumb(ceteris_spread, "`term'")
+            matrix ceteris_weighed[1, `at'] = ceteris_weighed[1, `at'] + real("`word'")
+            scalar ceteris_effect = ceteris_effect + real("`word'") * _b[`term']
+            local term ""
+        }
+    }
+    matrix ceteris_spread = ceteris_weighed * ceteris_spread * ceteris_weighed'
+    scalar ceteris_effect_se = sqrt(ceteris_spread[1, 1])
+    scalar ceteris_effect_t = ceteris_effect / ceteris_effect_se
+    scalar ceteris_effect_p = 2 * ttail(e(df_r), abs(ceteris_effect_t))
+    display "Effect = " ceteris_effect ", SE = " ceteris_effect_se ", t = " ceteris_effect_t ", p = " ceteris_effect_p
+end
+
+* The same under clustered standard errors, without the numbers that too few clusters decide.
+program ceteris_effect_clustered
+    ceteris_rests `0'
+    if ceteris_rest == 0 {
+        ceteris_effect `0'
+    }
+    else {
+        quietly ceteris_effect `0'
+        display "Effect = " ceteris_effect
+    }
+end
+
 * The last model's table without the coefficients that one cluster alone identifies, which come under it with the
 * reason, and without Stata's overall F where Ceteris gives none.
 program ceteris_shown, eclass
@@ -943,15 +981,17 @@ def export_stata(project: Project) -> str:
         parts.append("\n".join(_heading(number, run, position, thread)))
         data = replace(loaded[meta["hash"]])
         key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
+        clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
         try:
             if key != built:
-                clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
                 parts.append("\n".join(_frame(data, clean, terms)))
                 built = key
         except _CannotWrite as reason:
             parts.append(_note(f"This run isn't in the do-file: {reason}"))
             continue
-        parts.append("\n".join(_run(run, data.names, thread["smallSample"], _long_numbers(project, meta, run, key))))
+        effect = _effect(run["spec"], _focus(thread, clean, terms), terms, _column_recipes(meta, clean), data.names)
+        maybe_text = _long_numbers(project, meta, run, key)
+        parts.append("\n".join(_run(run, data.names, thread["smallSample"], maybe_text, effect)))
     return "\n".join(parts) + "\n"
 
 
@@ -1556,7 +1596,14 @@ def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_text: list[str]) -> list[str]:
+def _run(
+    run: dict[str, Any],
+    names: dict[str, str],
+    small_sample: bool,
+    maybe_text: list[str],
+    effect: tuple[list[str], list[str]],
+) -> list[str]:
+    averages, reading = effect
     spec, kind = run["spec"], run["spec"]["estimator"]["kind"]
     panel, clustered = kind in _PANEL_ESTIMATORS, spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
@@ -1605,6 +1652,7 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
             ]
         if clustered:
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
+    lines += [*averages, *reading]
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:
@@ -1624,6 +1672,7 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
         lines += [
             "* A model of this estimand has under 250 observations, so Ceteris's conclusions follow HC3.",
             f"regress {model}{kept}, vce(hc3)",
+            *reading,
         ]
         for test in run["tests"]:
             lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, spec, names)
@@ -1632,6 +1681,69 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
     if panel:
         lines.append(f"drop ceteris_unit{' ceteris_cluster' if above else ''}")
     return lines
+
+
+def _effect(
+    spec: dict[str, Any],
+    focus: str,
+    recipes: list[TermRecipe],
+    columns: dict[str, ColumnRecipe],
+    names: dict[str, str],
+) -> tuple[list[str], list[str]]:
+    """The averages of the last model's rows that focus's effect is read at, and that effect as its reading gives it
+    (5.7), which a table under other SEs repeats. Nothing where it is the coefficient as it stands."""
+    known = {"recipes": recipes, "columns": columns}
+    unit, held = mde_form(spec, focus, **known)
+    percent = unit == "perPercent"
+    if not held and not percent:
+        return [], []
+    own = (names[focus], "0.01" if percent else "1")
+    size = f"* The effect of {own[0]}{' for 1 percent more of its level' if percent else ''}, as Ceteris reads it"
+    program = "ceteris_effect_clustered" if spec["se"] == "cluster" else "ceteris_effect"
+
+    def weighed(*pairs: tuple[str, str]) -> str:
+        return " ".join([program, *(f"{term} {weight}" for term, weight in [own, *pairs])])
+
+    if not held:
+        return [], [f"{size}.", weighed()]
+    averages = {v: f"ceteris_average{i}" for i, v in enumerate(dict.fromkeys(v for h in held for v in h.powers), 1)}
+    by = interaction_by(spec, focus, **known)
+    at = f"at 0 and at 1 of {names[by]} when it holds no other value, else at its average" if by else "at the averages"
+    lines = [f"{size}, {at} over the rows the model used."]
+    if beside := [names[v] for v in averages if v not in spec["regressors"]]:
+        lines.append(_known(beside))
+    for v, average in averages.items():
+        lines += [f"summarize {names[v]} if e(sample)", f"scalar {average} = r(mean)"]
+    sums: dict[str, list[str]] = {}
+    for h in held:
+        factors = [own[1]] * percent + [f"({_number(factor)})" for factor in h.factors if factor != 1]
+        powers = [averages[v] if k == 1 else f"{averages[v]}^({k})" for v, k in h.powers.items()]
+        sums.setdefault(names[h.term], []).append(" * ".join([*factors, *powers]) or "1")
+    weights = {term: f"ceteris_weight{i}" for i, term in enumerate(sums, 1)}
+    lines += [f"local {weight} = {' + '.join(sums[term])}" for term, weight in weights.items()]
+    reading = [weighed(*((term, f"`{weight}'") for term, weight in weights.items()))]
+    if any(k < 0 for h in held for k in h.powers.values()):
+        reading = [
+            f"if {' | '.join(f"missing(`{weight}')" for weight in weights.values())} {{",
+            '    display "Ceteris gives no effect at these averages: it would divide by one that is 0."',
+            *_otherwise(reading),
+        ]
+    if by:
+        lines.append(f"quietly levelsof {names[by]} if e(sample), local(ceteris_values)")
+        (product,) = weights
+        reading = [
+            'if "`ceteris_values\'" == "0 1" {',
+            f'    display "At {names[by]} = 0:"',
+            f"    {weighed((product, '0'))}",
+            f'    display "At {names[by]} = 1:"',
+            f"    {weighed((product, own[1]))}",
+            *_otherwise(reading),
+        ]
+    return lines, reading
+
+
+def _otherwise(lines: list[str]) -> list[str]:
+    return ["}", "else {", *(f"    {line}" for line in lines), "}"]
 
 
 def _clustered(columns: list[str], spec: dict[str, Any], names: dict[str, str]) -> str:

@@ -128,7 +128,7 @@ const shownCoef = (term: string, i: number) => coefWith(term, i, () => i + 0.5);
 const secretCoef = (term: string, i: number) => coefWith(term, i, secret);
 const coef = (term: string, i: number) => (secretTerms.has(term) ? secretCoef : shownCoef)(term, i);
 /** A combination of coefficients as the engine answers it: even its SE is hidden before the look, with its own t, p and conclusion. */
-const combination = () => ({ estimate: secret(), se: secret(), t: secret(), p: secret(), ci: [secret(), secret()] as [number, number], conclusion: { significant: true, borderline: false } });
+const combination = () => ({ estimate: secret(), se: secret(), t: secret(), p: secret(), ci: [secret(), secret()] as [number, number], ownSignificant: true, conclusion: { significant: true, borderline: false } });
 const testResult = (test: TestResult['test'], terms?: string[]): Result<'runTest'> => ({
   test,
   statistic: secret(),
@@ -1484,6 +1484,31 @@ describe('a helper the engine refuses', () => {
     await bridge.estimate(project, 'A');
     await bridge.reveal('A', logged);
     await expect(bridge.helper(project, 'B', square)).resolves.toStrictEqual(withheld);
+  });
+
+  it('answered once another project is open gives nothing', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    const release = engine.gate('helper');
+    const asked = bridge.helper(project, 'A', square);
+    await vi.waitFor(() => { expect(engine.calls).toContain('helper'); });
+    bridge.open(project, []);
+    release();
+    await expect(asked).rejects.toThrow('The project was closed before this finished');
+  });
+
+  it('asked for twice at once goes to the engine once, and one that failed is asked for again', async () => {
+    let failing = true;
+    const { bridge, engine } = setup({ refuse: () => (failing ? { kind: 'internal', message: 'The engine failed.' } : null) });
+    const project = makeProject([makeRun('A')]);
+    const twice = () => Promise.allSettled([bridge.helper(project, 'A', square), bridge.helper(project, 'A', square)]);
+    const asked = () => engine.calls.filter((type) => type === 'helper').length;
+    expect((await twice()).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(asked()).toBe(1);
+    failing = false;
+    expect((await twice()).map(({ status }) => status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(asked()).toBe(2);
   });
 
   it('says why at once when its terms show', async () => {

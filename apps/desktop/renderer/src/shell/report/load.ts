@@ -2,27 +2,23 @@
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
 import type { Dataset, LogEntry, Panel, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { columnRecipes, frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
 import { actions, engine } from '../../state';
-import { atDummyValues, helperRequests, levelOf, readsOf, type HelperItem, type Read, type ShownCoef, type TestItem } from '../../workflows/regression/shared';
+import { judgedIn, readings, readsIn, unread, type Judged, type Readings, type TestItem } from '../../workflows/regression/shared';
 import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
 import { shapeWords } from '../datasets/logic';
 import { focusName } from '../history/runs';
 
-export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
+/** failed: why the engine gave no answer for its numbers, or with a view for a test on it, which the report has in their place (5.10). */
+export type RunData = { run: Run; number: number; tests: TestItem[] } & ({ view: RunView; failed?: string } | { view?: undefined; failed: string });
 /**
- * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1
- * regressors, as the engine found them, which they read as groups; level: a term before its log, which a 1 percent
- * reading is of; panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be
- * read.
+ * Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by, by run id
+ * (5.8); panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be read.
  */
-export type EstimandData = {
+export type EstimandData = Readings & {
   thread: Thread;
   runs: RunData[];
-  helpers: HelperItem[];
-  refused: { term: string; why: string }[];
-  binary: ReadonlySet<string>;
-  level: (term: string) => string;
+  judged: ReadonlyMap<string, Judged>;
   panel: { answer?: PanelAnswer; unread?: string };
 };
 /** A dataset's declared panel in its columns' names now; shape: its units, periods and balance in words, or why they can't be read. */
@@ -43,10 +39,25 @@ async function hausmanOf(project: Project, dataset: Dataset, run: Run): Promise<
   }
 }
 
-async function runData(project: Project, dataset: Dataset, run: Run, number: number): Promise<RunData> {
-  const view = await actions.runView(run.id);
-  const tests = await Promise.all(run.tests.map(async (request) => ({ request, view: await actions.runTest(run.id, request) })));
-  return { run, number, view, tests: [...tests, ...(await hausmanOf(project, dataset, run))] };
+/** Why the engine gave no answer; anything else is thrown on, and so is the user's Stop, which ends the report. */
+function reasonOf(error: unknown): string {
+  if (!(error instanceof EngineError) || error.failure.kind === 'cancelled') throw error;
+  return error.message;
+}
+
+async function runData(project: Project, dataset: Dataset, run: Run, number: number, reported: boolean): Promise<RunData> {
+  const tests: TestItem[] = [];
+  let view: RunView | undefined;
+  try {
+    view = await actions.runView(run.id);
+    for (const request of run.tests) tests.push({ request, view: await actions.runTest(run.id, request) });
+    tests.push(...(await hausmanOf(project, dataset, run)));
+    return { run, number, view, tests };
+  } catch (error) {
+    if (reported) throw error;
+    const failed = reasonOf(error);
+    return view ? { run, number, view, tests, failed } : { run, number, tests, failed };
+  }
 }
 
 /** The engine's reason for a panel it can't read, which the report prints; any other failure is the report's own. */
@@ -77,42 +88,22 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
   }
 }
 
+// An estimand's runs are asked for one at a time, since one that stops the engine fails every request that waits (section 8).
 async function estimandData(project: Project, thread: Thread): Promise<EstimandData> {
-  const own = project.runs.filter((r) => r.threadId === thread.id);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const runs = dataset ? await Promise.all(own.map((run, i) => runData(project, dataset, run, i + 1))) : [];
-  const locked = own.find((r) => r.id === thread.lockedRunId);
-  const focus = locked && focusName(project, thread, locked);
-  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, panel: {} };
-  const view = runs.find((r) => r.run.id === locked.id)?.view;
-  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)), panel: await panelRows(project, dataset, locked) };
-}
-
-/** A run's interpretation helpers, or those of one variable alone. */
-async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, of?: string): Promise<Omit<EstimandData, 'thread' | 'runs' | 'panel'>> {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-  const binary = new Set(view?.binary);
-  const loaded = columnRecipes(dataset.meta.columns, clean);
-  const requests = atDummyValues(helperRequests(run.spec, recipes, loaded, focus, view?.gap), binary).filter(({ term }) => !of || term === of);
-  const refused: EstimandData['refused'] = [];
-  const helpers = await Promise.all(
-    requests.map(async (request): Promise<HelperItem[]> => {
-      try {
-        return [{ request, view: await actions.runHelper(run.id, request) }];
-      } catch (error) {
-        if (!(error instanceof EngineError) || error.failure.kind !== 'bad-request') throw error;
-        refused.push({ term: request.term, why: error.message });
-        return [];
-      }
-    }),
-  );
-  return { helpers: helpers.flat(), refused, binary, level: (term) => levelOf(term, recipes, loaded) };
-}
-
-/** The effects the reading of an estimand's result gives, whose verdict it is (5.7); none where the engine refused it. */
-export function readsIn(coef: ShownCoef, { helpers, refused, binary }: Pick<EstimandData, 'helpers' | 'refused' | 'binary'>): Read[] {
-  return refused.some(({ term }) => term === coef.term) ? [] : readsOf(coef, helpers, coef.term, binary);
+  const runs: RunData[] = [];
+  if (dataset) for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(project, dataset, run, runs.length + 1, run.id === thread.lockedRunId));
+  const main = runs.find(({ run }) => run.id === thread.lockedRunId);
+  const focus = main && focusName(project, thread, main.run);
+  if (!main || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, judged: new Map(), panel: {} };
+  const read = await readings(project, dataset, main.run, focus, main.view);
+  const rows = new Set([main.run.id, ...(thread.robustness[main.run.id] ?? []).map((row) => row.runId)]);
+  const judged = new Map<string, Judged>();
+  for (const { run, view, failed } of runs.filter((r) => rows.has(r.run.id))) {
+    const by = view ? await judgedIn(project, dataset, run, focusName(project, thread, run), view).catch((error: unknown) => unread(run, reasonOf(error))) : unread(run, failed);
+    if (by) judged.set(run.id, by);
+  }
+  return { thread, runs, ...read, judged, panel: await panelRows(project, dataset, main.run) };
 }
 
 async function reported(project: Project): Promise<ReportedResult[]> {
@@ -126,7 +117,7 @@ async function reported(project: Project): Promise<ReportedResult[]> {
       const coef = view.coefs.find((c) => c.term === focus);
       if (coef?.state !== 'shown') return [];
       // Read at 0 and at 1, it counts once, by its effect at 0 (5.10).
-      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, focus));
+      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, ({ term }) => term === focus));
       return [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: read && 'conclusion' in read.effect ? read.effect.conclusion.significant : null }];
     }),
   );
@@ -135,11 +126,10 @@ async function reported(project: Project): Promise<ReportedResult[]> {
 
 /** threadIds: the estimands the report covers, one for an estimand's Report step, all for the project's report. */
 export async function loadReport(project: Project, log: LogEntry[], threadIds: string[]): Promise<ReportData> {
-  const [estimands, results, info, panels] = await Promise.all([
-    Promise.all(threadIds.map((id) => estimandData(project, threadOf(project, id)))),
-    reported(project),
-    window.ceteris.invoke('app:info'),
-    Promise.all(project.datasets.map(panelData)),
-  ]);
-  return { project, log, version: info.version, estimands, reported: results, panels: Object.fromEntries(panels.flat()) };
+  const estimands: EstimandData[] = [];
+  for (const id of threadIds) estimands.push(await estimandData(project, threadOf(project, id)));
+  const panels: [string, PanelData][] = [];
+  for (const dataset of project.datasets) panels.push(...(await panelData(dataset)));
+  const { version } = await window.ceteris.invoke('app:info');
+  return { project, log, version, estimands, reported: await reported(project), panels: Object.fromEntries(panels) };
 }

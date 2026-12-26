@@ -15,6 +15,7 @@ from ..panel_data import by_date
 from .wald import (
     Ols,
     combined,
+    many_valued,
     mean,
     no_f,
     no_se,
@@ -80,6 +81,33 @@ def perfect(fit: Ols) -> bool:
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
+# The outcome and the fit of the last model, which each of its SE types, cards and tests asks for: in the app one beside
+# near copies takes 13 s on 100,000 rows of 50 terms.
+_kept: list[tuple[np.ndarray, Ols]] = []
+
+
+def forget() -> None:
+    """Lets the kept fit go, which can hold hundreds of megabytes."""
+    _kept.clear()
+
+
+def _keep(y: np.ndarray, fit: Ols) -> None:
+    y = y.copy()  # the outcome as given is a view that would hold every variable's rows
+    for part in (y, *fit):
+        if isinstance(part, np.ndarray):
+            part.setflags(write=False)
+    _kept.append((y, fit))
+
+
+def _kept_fit(y: np.ndarray, x: np.ndarray) -> Ols | None:
+    """The kept fit when it is of these very numbers, to the last bit."""
+
+    def same(a: np.ndarray, b: np.ndarray) -> bool:
+        return np.array_equal(a.view(np.int64), b.view(np.int64))
+
+    return next((fit for outcome, fit in _kept if same(outcome, y) and same(fit.x, x)), None)
+
+
 def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """The rows a model uses, of its variables, unit and clusterBy: spec's excludeRows left out, then every row missing
     any of them, with the rows each one's missing values cost. A unit or cluster that is a date is given as one, however
@@ -134,16 +162,21 @@ def sample(
             "bad-request",
             f"The outcome, {outcome}, takes one value in every row the model uses, so there is nothing to explain.",
         )
-    collinear = collinear_sets(exog)
-    if collinear:
-        raise collinear_error(collinear)
+    y, x = endog.to_numpy(), exog.to_numpy()
+    classical = _kept_fit(y, x)
+    if classical is None:
+        forget()  # before the next fit takes its own memory
+        collinear = collinear_sets(exog)
+        if collinear:
+            raise collinear_error(collinear)
     groups = clusters(rows, cluster, len(regressors)) if cluster else None
-    y = endog.to_numpy()
-    first = ols(y, exog.to_numpy(), "classical", None)
-    # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
-    # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
-    plain = perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
-    classical = first if plain else settled(first, y)
+    if classical is None:
+        first = ols(y, x, "classical", None)
+        # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
+        # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
+        plain = perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+        classical = first if plain else settled(first, y)
+        _keep(y, classical)
     exact = classical.exact
     if exact.any():
         identified = {term for terms in collinear_sets(exog[~exact]) for term in terms}
@@ -312,6 +345,17 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
+def verdicts(column: dict, se: str) -> dict:
+    """What the p of a coefficient or a combination says at 5 percent. ownSignificant: by its own p, which judges a
+    robustness row under another SE type (5.8). conclusion: under rule 10, when any hc3 p is given too."""
+    if "p" not in column:
+        return {}
+    own = {"ownSignificant": column["p"] < 0.05}
+    if "p" not in column.get("hc3", column):
+        return own
+    return own | {"conclusion": conclusion(column["p"], column.get("hc3"), se).verdict()}
+
+
 def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, test: str = "joint") -> dict:
     """The Wald F that restrictions @ coefficients equal values (zeros when None), under fit's SEs, or why the data
     can't give it."""
@@ -343,11 +387,7 @@ def coefficients(f: Fit, se: str) -> list[dict]:
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        if "p" in coef:
-            coef["ownSignificant"] = coef["p"] < 0.05
-            if "p" in coef.get("hc3", coef):
-                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), se).verdict()
-        coefs.append(coef)
+        coefs.append(coef | verdicts(coef, se))
     return coefs
 
 
@@ -517,9 +557,10 @@ def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, Colu
     return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None
 
 
-def zero_one(exog: pd.DataFrame) -> list[str]:
-    """The terms whose values in the estimation sample are exactly 0 and 1."""
-    return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
+def zero_one(rows: pd.DataFrame) -> list[str]:
+    """The columns whose values in rows, the estimation sample's, are exactly 0 and 1."""
+    x = rows.to_numpy(dtype=float)
+    return rows.columns[~many_valued(x) & (np.ptp(x, axis=0) == 1)].tolist()
 
 
 def identifying_units(
@@ -645,10 +686,9 @@ def estimate(
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why
-    in its place where the data can't give it (section 8). Each coefficient's ownSignificant, when the model's column is
-    given: the verdict at 5 percent of its own p, which judges a robustness row under another SE type (5.8); and its
-    conclusion, when any hc3 one is given too: significant at 5 percent and borderline under rule 10. binary: the
-    regressors whose values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under
+    in its place where the data can't give it (section 8), and each coefficient's verdicts. binary: the regressors, and
+    the variables whose means the focus's effect is read at, whose values in the estimation sample are exactly 0 and
+    1: they read as two groups compared, and their mean as a share (5.7). mde: under
     the SE the conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the
     loaded columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage
     gaps is no one percentage, so its mde stays in the outcome's units.
@@ -679,22 +719,25 @@ def results_table(
     slopes = np.eye(len(terms))[[term != "const" for term in terms]]
     gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
+    rows = frame.loc[f.sample.exog.index]
+    detectable = mde(
+        f.hc3 if f.hc3 is not None else f.model,
+        terms,
+        rows,
+        focus,
+        "level" if gap and unit == "percent" else unit,
+        held,
+    )
+    read_at = list(dict.fromkeys(v for h in held for v in h.powers if v not in terms))
     return {
         "n": len(f.sample.endog),
         "df": f.model.df,
         "rowsLost": f.sample.lost,
         "coefs": coefficients(f, spec["se"]),
-        "binary": zero_one(f.sample.exog),
+        "binary": zero_one(f.sample.exog) + zero_one(rows[read_at]),
         **({"gap": gap} if gap else {}),
         "f": _overall_f(f, spec["se"], slopes),
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
-        "mde": mde(
-            f.hc3 if f.hc3 is not None else f.model,
-            terms,
-            frame.loc[f.sample.exog.index],
-            focus,
-            "level" if gap and unit == "percent" else unit,
-            held,
-        ),
+        "mde": detectable,
     }
