@@ -4,23 +4,32 @@ import math
 import re
 from typing import Any
 
+import numpy as np
 import pandas as pd
 
-from .clean import _MISSING_TEXT, column, health_check, renamed
+from .clean import _MISSING_TEXT, BOOLS, column, health_check, meant, renamed
 from .contracts import AgentSummary, CleanBlock
-from .io import cell, inferred_kind, iso_dates
+from .io import cell, dates_of, iso_dates
 
 # Anything held by fewer rows may stand for one person's.
 _MIN_ROWS = 10
 _MIN_VALUES_FOR_MEAN = 3
 _MOST_LABELS = 50
-_MONTH = (
+_MONTH = re.compile(
     "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?"
     "|nov(?:ember)?|dec(?:ember)?"
 )
-# The dates iso_dates doesn't read: 05jan2020, a time with am or pm, and Stata's periods, such as 1990q1.
-_WRITTEN_DATE = re.compile(
-    rf"[\W\d_]*(?:{_MONTH})[\W\d_]*(?:[ap]m)?|[\W\d_]*\d:\d\d[\W\d_]*[ap]m|\d{{4}}[\W_]?[qmwh]\d{{1,2}}",
+_WEEKDAY_OR_ORDINAL = re.compile("(?:mon|tues?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day)?|st|nd|rd|th|of")
+_CLOCK_WORD = re.compile("t|z|am|pm|a|p|m|utc|gmt|[ecmp][sd]t|[cew]es?t|bst|ist|jst")
+_WORDS = re.compile(r"[^\W\d_]+")
+_CLOCK = re.compile(r"\d:\d\d")
+_DAY_IN_NUMBERS = re.compile(r"\d\W\d+\W\d")
+# Stata's periods and quarters, by example: 1990q1, 1990m12d3 and Q1 1990.
+_PERIOD = re.compile(r"\d{4}[\W_]?[qmwh]\d{1,2}(?:d\d{1,2})?|(?:q[1-4]|[1-4]q|h[12])[\W_]*\d{4}", re.IGNORECASE)
+_CURRENCY = "(?:usd|eur|gbp|jpy|cny|inr|cad|aud|chf)"
+# Numbers with a currency or a unit, by example: 1200 USD, GBP 1,200, $1.2m and 70 kg.
+_WRITTEN_NUMBER = re.compile(
+    rf"[\W\d]*\d\s*(?:{_CURRENCY}|kg|mg|lbs?|oz|km|cm|mm|ml)\W*|{_CURRENCY}\s[\W\d]*|\W*[$£€¥][\W\d]*(?:k|m|mn|bn)",
     re.IGNORECASE,
 )
 # What pandas adds to a name the file repeats.
@@ -51,32 +60,65 @@ def agent_summary(
 
 
 def _headerless(loaded: pd.DataFrame) -> bool:
-    """Whether the file's first row of values became its names: every column of numbers or dates is named by a number or
-    a date, or by a missing value, which tells nothing."""
+    """Whether the file's first row of values became its names: a column holds its own name as a value, or every column
+    of numbers or dates has a name that reads as data. A missing word, or pandas' name for a blank, settles neither."""
+    if any((loaded[name] == meant(loaded[name], text)).any() for name in loaded.columns for text in _as_written(name)):
+        return True
     names = [
-        name
-        for name in loaded.columns
-        if loaded[name].notna().any()
-        and inferred_kind(loaded[name]) in ("numeric", "binary", "date")
-        and not name.startswith("Unnamed: ")
-        and _REPEAT.sub("", name).strip().lower() not in _MISSING_TEXT
+        name for name in loaded.columns if not name.startswith("Unnamed: ") and not _is_missing(_REPEAT.sub("", name))
     ]
-    return bool(names) and all(map(_reads_as_data, names))
+    # Names first: a column's values take longer to read.
+    data, own = [name for name in names if _reads_as_data(name)], [name for name in names if not _reads_as_data(name)]
+    return any(_holds_numbers_or_dates(loaded[name]) for name in data) and not any(
+        _holds_numbers_or_dates(loaded[name]) for name in own
+    )
+
+
+def _holds_numbers_or_dates(values: pd.Series) -> bool:
+    """Whether a column's values, missing words aside, all read as data, whatever type it loaded as."""
+    distinct = values.dropna().unique()
+    if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
+        return len(distinct) > 0
+    present = pd.Series([value for value in distinct if not _is_missing(value)], dtype="str")
+    return len(present) > 0 and (dates_of(present) is not None or all(map(_reads_as_data, present)))
+
+
+def _is_missing(text: str) -> bool:
+    return text.strip().lower() in _MISSING_TEXT
+
+
+def _as_written(name: str) -> set[str]:
+    """A name as loaded, and as the file has it if pandas numbered it."""
+    return {name, _REPEAT.sub("", name)}
 
 
 def _reads_as_data(name: str) -> bool:
-    """Whether a name reads as a number or a date: it holds a digit and either no letter at all or only those of an
-    exponent, a month or a time."""
+    """Whether a name or a value reads as a number, a date or a true-or-false value; text with a digit and no letter
+    does too, such as 1,250 or 18-24."""
     return any(
-        any(c.isdigit() for c in text)
-        and (
-            not any(c.isalpha() for c in text)
-            or _is_number(text)
-            or not pd.isna(iso_dates(text))
-            or _WRITTEN_DATE.fullmatch(text) is not None
-        )
-        for text in (name.strip(), _REPEAT.sub("", name.strip()))
+        text in BOOLS or _is_number(text) or _is_written_number_or_date(text) for text in _as_written(name.strip())
     )
+
+
+def _is_written_number_or_date(text: str) -> bool:
+    return any(c.isdigit() for c in text) and (
+        not any(c.isalpha() for c in text)
+        or _is_written_date(text)
+        or _WRITTEN_NUMBER.fullmatch(text) is not None
+        or not pd.isna(iso_dates(text))
+    )
+
+
+def _is_written_date(text: str) -> bool:
+    """Whether text with a digit is a date or a time of day iso_dates doesn't read, such as 5th January 2020,
+    Mon 05/01/2020 or 10:00 UTC: it holds no word but a date's, or a time's beside a time."""
+    words = _WORDS.findall(text.lower())
+    clock = _CLOCK.search(text)
+    if clock:
+        words = [word for word in words if not _CLOCK_WORD.fullmatch(word)]
+    rest = [word for word in words if not _MONTH.fullmatch(word)]
+    dated = clock or len(rest) < len(words) or _DAY_IN_NUMBERS.search(text)
+    return bool(dated and all(map(_WEEKDAY_OR_ORDINAL.fullmatch, rest))) or _PERIOD.fullmatch(text) is not None
 
 
 def _is_number(text: str) -> bool:
@@ -104,11 +146,20 @@ def _numbers(values: pd.Series, kind: str) -> dict[str, Any]:
     distinct = values.nunique()
     about: dict[str, Any] = {"missing": share, "distinct": distinct}
     if kind in ("numeric", "log") and pd.api.types.is_numeric_dtype(values) and distinct >= _MIN_VALUES_FOR_MEAN:
-        mean, sd = float(values.mean()), float(values.std())
+        # In double precision: a .dta file's single-precision column can overflow its own.
+        exact = values.dropna().astype(float)
+        mean, sd = float(exact.mean()), float(exact.std())
         # An infinity among the values leaves neither.
-        if math.isfinite(mean) and math.isfinite(sd):
+        if math.isfinite(mean) and math.isfinite(sd) and not _few_carry(exact):
             about |= {"mean": float(f"{mean:.3g}"), "sd": float(f"{sd:.3g}")}
     return about
+
+
+def _few_carry(values: pd.Series) -> bool:
+    """Whether fewer than _MIN_ROWS rows hold more than half of what the values add up to by size, so that the mean
+    would describe those rows."""
+    sizes = np.sort(values.abs())
+    return bool(sizes[-(_MIN_ROWS - 1) :].sum() > sizes.sum() / 2)
 
 
 def _findings(loaded: pd.DataFrame, asked: set[str]) -> dict[str, Any]:

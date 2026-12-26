@@ -31,9 +31,14 @@ def survey(copies: int = 0) -> pd.DataFrame:
     return pd.concat([rows, rows.tail(copies)], ignore_index=True)
 
 
+def respond(type_: str, payload: dict, data: bytes | None = None) -> dict:
+    return json.loads(protocol.respond(json.dumps({"id": "r1", "type": type_, "payload": payload}), data))
+
+
 def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
-    response = json.loads(protocol.respond(json.dumps({"id": "r1", "type": type_, "payload": payload}), data))
-    return response["result"] if response["ok"] else response["error"]
+    response = respond(type_, payload, data)
+    assert response["ok"], response
+    return response["result"]
 
 
 def load(frame: pd.DataFrame | str) -> str:
@@ -41,11 +46,27 @@ def load(frame: pd.DataFrame | str) -> str:
     return ask("loadDataset", {"name": "survey.csv", "format": "csv"}, text.encode())["hash"]
 
 
-def summary(dataset: str, kinds: dict[str, str], level: str = "summaries", clean: list[dict] | None = None) -> dict:
+def request(dataset: str, kinds: dict[str, str], level: str = "summaries", clean: list[dict] | None = None) -> dict:
     built = ask("applyPipeline", {"dataset": dataset, "clean": clean or [], "terms": []})
     key = {"dataset": dataset, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     columns = [{"column": name, "kind": kind} for name, kind in kinds.items()]
-    return ask("agentSummary", {"key": key, "columns": columns, "level": level})
+    return {"key": key, "columns": columns, "level": level}
+
+
+def summary(*args, **kwargs) -> dict:
+    return ask("agentSummary", request(*args, **kwargs))
+
+
+def refusal(payload: dict) -> dict:
+    response = respond("agentSummary", payload)
+    assert not response["ok"], response
+    return response["error"]
+
+
+def names(columns: dict[str, list], clean: list[dict] | None = None) -> list[str]:
+    """The names sent for a file of these columns."""
+    found = summary(load(pd.DataFrame(columns)), dict.fromkeys(columns, "text"), "meaning", clean)
+    return [column["name"] for column in found["columns"]]
 
 
 def one(values: list, kind: str) -> dict:
@@ -68,6 +89,13 @@ def sent(result: dict) -> str:
     return json.dumps(without(result))
 
 
+def carried_by_nine(values) -> bool:
+    """Whether the 9 rows largest by size hold more than half of what all of them add up to by size."""
+    sizes = np.abs(np.asarray(values, dtype=np.float64))
+    largest = np.partition(sizes, len(sizes) - 9)[-9:]
+    return np.sum(largest) > np.sum(sizes) - np.sum(largest)
+
+
 def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
     """P3.2's summary of each column, by pandas and NumPy alone."""
     expected = []
@@ -80,7 +108,7 @@ def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
         if kind in ("categorical", "text", "binary"):
             sizes = present.groupby(present).size()
             column["labels"] = sorted(sizes[sizes > 9].index, key=lambda label: (-sizes[label], label))[:50]
-        elif len(set(present)) > 2 and len(present) > 9:
+        elif len(set(present)) > 2 and len(present) > 9 and not carried_by_nine(present):
             for statistic, value in (("mean", np.mean(present)), ("sd", np.std(present, ddof=1))):
                 column[statistic] = float(np.format_float_positional(value, precision=3, fractional=False))
         expected.append(column)
@@ -187,20 +215,76 @@ def test_a_file_with_no_header_row_sends_none_of_its_first_row_as_names():
         assert [value for value in first if value and value in sent(result)] == []
 
 
-def test_a_file_has_no_header_row_when_every_number_column_is_named_by_a_value():
-    def names(columns: dict[str, list], clean: list[dict] | None = None) -> list[str]:
-        kinds = dict.fromkeys(columns, "text")
-        result = summary(load(pd.DataFrame(columns)), kinds, "meaning", clean)
-        return [column["name"] for column in result["columns"]]
+PEOPLE = [f"Person-{i}" for i in range(20)]
+NUMBERS = [*range(20)]
 
-    people, numbers = [f"Person-{i}" for i in range(20)], [*range(20)]
+
+def test_a_file_has_no_header_row_when_every_number_column_is_named_by_a_value():
     # A number column with a name of its own shows a header, with years among its names.
-    assert names({"id": numbers, "country": people, "1990": numbers}) == ["id", "country", "column 3"]
-    assert names({"country": people, "city": people}) == ["country", "city"]
-    headerless = {"Ines": people, "34": numbers, "left early": [None] * 20}
+    assert names({"id": NUMBERS, "country": PEOPLE, "1990": NUMBERS}) == ["id", "country", "column 3"]
+    assert names({"country": PEOPLE, "city": PEOPLE}) == ["country", "city"]
+    headerless = {"Ines": PEOPLE, "34": NUMBERS, "left early": [None] * 20}
     assert names(headerless) == ["column 1", "column 2", "column 3"]
     rename = block("rename", {"from": "Ines", "to": "person"})
     assert names(headerless, [rename]) == ["person", "column 2", "column 3"]
+
+
+@pytest.mark.parametrize(
+    ("first", "below"),
+    [
+        ("34.5", NUMBERS),
+        # Held as 1 and 0.
+        ("1", [0] * 20),
+        ("TRUE", ["FALSE"] * 20),
+        ("TRUE", ["FALSE", "NA"] * 10),
+        ("inf", NUMBERS),
+        ("2020-01-05", [f"2020-02-{1 + i:02}" for i in range(20)]),
+        # Held as text, each as the file writes it.
+        ("34.5", ["NA", "-", *range(18)]),
+        ("1,250", [f"{1 + i},300" for i in range(20)]),
+        ("31/12/2020", [f"{1 + i}/11/2020" for i in range(20)]),
+        ("2020-01-05", ["missing", *(f"2020-02-{1 + i:02}T10:00:00Z" for i in range(19))]),
+        ("5th January 2020", [f"{4 + i}th March 2020" for i in range(15)]),
+        ("1200 USD", [f"{1300 + i} USD" for i in range(20)]),
+    ],
+)
+def test_a_file_whose_one_number_or_date_column_is_named_by_a_value_has_no_header_row(first, below):
+    people = PEOPLE[: len(below)]
+    assert names({"Ines Duarte": people, first: below}) == ["column 1", "column 2"]
+    # The same column under a name of its own shows a header.
+    assert names({"Ines Duarte": people, "score": below, first: below}) == ["Ines Duarte", "score", "column 3"]
+
+
+def test_a_column_that_only_starts_with_numbers_or_dates_or_holds_nothing_shows_no_header_row_or_header():
+    dates = [f"{1900 + i}-01-05" for i in range(120)]
+    people = [f"Person-{i}" for i in range(121)]
+    assert names({"Ines": people, "2020-02-07": [*dates, "unknown"]}) == ["Ines", "column 2"]
+    # Missing words alone are no number, so the other column still settles it.
+    assert names({"Ines": ["NA"] * 20, "34.5": NUMBERS}) == ["column 1", "column 2"]
+    assert names({"Ines": ["NA"] * 20, "city": PEOPLE}) == ["Ines", "city"]
+
+
+def test_a_name_that_is_one_of_its_column_s_values_shows_a_file_with_no_header_row():
+    towns = ["Leeds", "York"] * 10
+    assert names({"Ines Duarte": PEOPLE, "Leeds": towns}) == ["column 1", "column 2"]
+    # Whatever a number column is called.
+    assert names({"Ines Duarte": PEOPLE, "Leeds": towns, "score": NUMBERS}) == ["column 1", "column 2", "column 3"]
+    assert names({"Ines Duarte": PEOPLE, "n.a.": ["n.a.", 1] * 10}) == ["column 1", "column 2"]
+    # As the column holds it: 5.0 is one of its numbers, and TRUE one of its ones.
+    assert names({"Ines Duarte": PEOPLE, "5.0": NUMBERS, "score": NUMBERS}) == ["column 1", "column 2", "column 3"]
+    truths = ["TRUE", "FALSE"] * 10
+    assert names({"Ines Duarte": PEOPLE, "TRUE": truths, "score": NUMBERS}) == ["column 1", "column 2", "column 3"]
+    # The value of another column, or part of a value, is no such name.
+    assert names({"Leeds": PEOPLE, "town": towns, "Yor": towns}) == ["Leeds", "town", "Yor"]
+    # A renamed column's name is the user's, even one of its values.
+    rename = block("rename", {"from": "Leeds", "to": "York"})
+    assert names({"Ines Duarte": PEOPLE, "Leeds": towns}, [rename]) == ["column 1", "York"]
+
+
+def test_a_name_pandas_numbered_because_the_file_repeats_it_is_still_one_of_its_column_s_values():
+    lines = ["Ines,Leeds,Leeds", *(f"Person-{i},York,{'Leeds' if i % 2 else 'Hull'}" for i in range(20))]
+    found = summary(load("\n".join(lines) + "\n"), dict.fromkeys(["Ines", "Leeds", "Leeds.1"], "text"), "meaning")
+    assert [column["name"] for column in found["columns"]] == ["column 1", "column 2", "column 3"]
 
 
 def test_a_withheld_name_counts_its_place_in_the_loaded_file_and_a_rename_is_the_user_s_own():
@@ -241,6 +325,39 @@ def test_a_withheld_name_counts_its_place_in_the_loaded_file_and_a_rename_is_the
         "1990q1",
         "1990m12",
         "1990q1.1",
+        "TRUE",
+        "false",
+        "True.1",
+        "inf",
+        "-Infinity",
+        "nan",
+        "Q1 1990",
+        "q1_1990",
+        "1Q1990",
+        "H2 2020",
+        "1990m12d3",
+        "5th January 2020",
+        "21st of March, 1976",
+        "January 5th, 2020",
+        "3rd Mar.1",
+        "Mon 5 Jan 2020",
+        "Monday, 05/01/2020",
+        "Wednesday 5th February 2020 10:00",
+        "Sun Jan 5 10:00:00 UTC 2020",
+        "2020-01-05 10:00 UTC",
+        "2020-01-05T10:00 UTC",
+        "20200105T101500Z",
+        "2020-01-05 10:00:00 GMT+1",
+        "10:30 CEST",
+        "3:04 p.m. EST",
+        "1200 USD",
+        "1,200.50eur",
+        "GBP 1,200",
+        "$1.2m",
+        "£30k",
+        "70 kg",
+        "170cm",
+        "-3.5 km",
     ],
 )
 def test_a_name_that_reads_as_a_number_or_a_date_is_withheld(name):
@@ -261,8 +378,6 @@ def test_a_name_that_reads_as_a_number_or_a_date_is_withheld(name):
         "may",
         "march",
         "decile",
-        "inf",
-        "nan",
         "e401k",
         "y1990",
         "wage.1",
@@ -271,6 +386,27 @@ def test_a_name_that_reads_as_a_number_or_a_date_is_withheld(name):
         "log(wage)",
         "marr1",
         "Unnamed: 1",
+        "true_income",
+        "info",
+        "q1_2",
+        "h1n1",
+        "mon1",
+        "sat_1_2",
+        "sun5",
+        "10yr",
+        "5th",
+        "4th_grade",
+        "2nd child",
+        "usd",
+        "usd2010",
+        "price_2010_usd",
+        "2010_usd",
+        "bmi 30 kg",
+        "pm10_jan",
+        "march5_income",
+        "sat 5",
+        "10:00 shift",
+        "kg2",
     ],
 )
 def test_a_name_that_only_holds_a_number_or_a_month_goes_as_it_is(name):
@@ -302,8 +438,6 @@ def test_a_column_fewer_than_10_rows_hold_a_value_of_has_no_count_and_no_statist
         "name": "x",
         "missing": 97,
         "distinct": 10,
-        "mean": 4.5,
-        "sd": 3.03,
     }
 
 
@@ -321,21 +455,66 @@ def test_a_column_with_nothing_in_it_and_a_frame_with_no_rows_have_no_statistics
     assert result["duplicates"] == {"rows": 10, "identifier": True}
 
 
-def test_a_mean_needs_a_number_column_with_3_values_and_10_rows():
+def test_a_mean_needs_a_number_column_with_3_values():
     def has_mean(values: list, kind: str) -> bool:
         found = one(values, kind)
         assert ("mean" in found) == ("sd" in found)
         return "mean" in found
 
-    assert has_mean([1, 2, 3] * 3 + [1], "numeric")
-    assert has_mean([1, 2, 3] * 3 + [1], "log")
-    assert not has_mean([1, 2, 3] * 3 + [None] * 5, "numeric")
+    assert has_mean([1, 2, 3] * 10, "numeric")
+    assert has_mean([1, 2, 3] * 10, "log")
     assert not has_mean([1, 2] * 20, "numeric")
     assert not has_mean([1, 2, 3] * 10, "binary")
     assert not has_mean([1, 2, 3] * 10, "categorical")
     assert not has_mean([1976, 1977, 1978] * 10, "date")
     # Typed numeric for a Mark as missing block that is off, so the column holds text.
     assert not has_mean(["1", "2", "3", "NA"] * 10, "numeric")
+
+
+@pytest.mark.parametrize(
+    ("values", "goes"),
+    [
+        # Times the rows, the mean would be the largest value.
+        ([0] * 990 + [1] * 9 + [123456789], False),
+        ([0] * 990 + [-1] * 9 + [-123456789], False),
+        # By size: the two large ones add up to nothing.
+        ([1, 2] * 100 + [5000, -5000], False),
+        ([0] * 990 + [1, 2] * 5, False),
+        ([1] * 90 + [10] * 8 + [9.5], True),
+        # Exactly half, then just over it.
+        ([1] * 90 + [10] * 9 + [0], True),
+        ([1] * 90 + [10] * 8 + [11, 0], False),
+        ([-1] * 90 + [10] * 8 + [-11, 0], False),
+        # The tenth largest counts among the rest.
+        ([1, 2] * 10 + [100] * 18, True),
+        # A sum of nothing is no total of nothing.
+        ([*range(-50, 51)], True),
+        ([None] * 50 + [0] * 990 + [1] * 9 + [123456789], False),
+        # 17 rows can't have half their total outside any 9 of them.
+        ([*range(100, 117)], False),
+        ([*range(100, 120)], True),
+    ],
+)
+def test_a_mean_carried_by_fewer_than_10_rows_is_left_out_with_its_standard_deviation(values, goes):
+    found = one(values, "numeric")
+    present = np.array([value for value in values if value is not None], dtype=float)
+    assert goes == (not carried_by_nine(present))
+    assert found["distinct"] == len(np.unique(present)) >= 3
+    assert {"mean", "sd"} & found.keys() == ({"mean", "sd"} if goes else set())
+    if goes:
+        assert (found["mean"], found["sd"]) == (float(f"{present.mean():.3g}"), float(f"{present.std(ddof=1):.3g}"))
+
+
+def test_single_precision_values_add_up_in_double_precision():
+    values = np.linspace(1e18, 2e20, 1000, dtype=np.float32)
+    file = BytesIO()
+    pd.DataFrame({"x": values}).to_stata(file, write_index=False)
+    dataset = ask("loadDataset", {"name": "survey.dta", "format": "dta"}, file.getvalue())["hash"]
+    assert protocol._datasets[dataset].table.frame["x"].dtype == np.float32
+    found = summary(dataset, {"x": "numeric"})["columns"][0]
+    exact = values.astype(np.float64)
+    assert {"mean", "sd"} <= found.keys()
+    assert (found["mean"], found["sd"]) == (float(f"{exact.mean():.3g}"), float(f"{exact.std(ddof=1):.3g}"))
 
 
 def test_an_infinity_leaves_no_mean_and_is_a_code_and_a_label_as_text():
@@ -395,14 +574,17 @@ def test_the_summary_leaves_the_engine_s_frames_as_they_were():
 
 def test_a_request_it_cannot_take_is_refused():
     dataset = load(survey())
-    refused = summary(dataset, KINDS, level="everything")
-    assert refused["kind"] == "bad-request"
-    assert "one of meaning, summaries" in refused["message"]
-    assert summary(dataset, {"wage": "numeric"}) == {
+    assert refusal(request(dataset, KINDS, level="everything")) == {
+        "kind": "bad-request",
+        "message": "The engine got a malformed request: level should be one of meaning, summaries.",
+    }
+    assert refusal(request(dataset, {"wage": "numeric"})) == {
         "kind": "bad-request",
         "message": "The data has no column called wage.",
     }
-    renamed = summary(dataset, {"area": "categorical"}, clean=[block("rename", {"from": "region", "to": "area"})])
-    assert renamed["kind"] == "bad-request"
-    assert summary(dataset, {"id": "number"})["kind"] == "bad-request"
-    assert summary(dataset, {})["kind"] == "bad-request"
+    rename = block("rename", {"from": "region", "to": "area"})
+    assert refusal(request(dataset, {"area": "categorical"}, clean=[rename]))["kind"] == "bad-request"
+    malformed = "The engine got a malformed request: columns"
+    kind = refusal(request(dataset, {"id": "number"}))
+    assert kind["message"] == f"{malformed}[0].kind should be one of numeric, log, binary, categorical, text, date."
+    assert refusal(request(dataset, {}))["message"] == f"{malformed} should be a list of at least one item."
