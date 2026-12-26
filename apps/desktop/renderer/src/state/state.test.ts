@@ -1857,7 +1857,7 @@ describe('the run on screen, which Model and Check share', () => {
     const rows = [
       { model: { ...spec(['educ', 'exper']), se: 'HC0' as const }, standard: true as const },
       { model: { ...spec(['educ', 'exper']), excludeRows: [0] }, standard: true as const },
-      // A row without a control the user marked debatable: theirs, but no model they put on screen.
+      // A row without a control the user marked debatable, which they never estimated themselves.
       { model: spec(['educ']), standard: undefined },
     ];
     const made = [];
@@ -1873,10 +1873,12 @@ describe('the run on screen, which Model and Check share', () => {
     await store.actions.closeProject();
     await store.actions.openProject(path);
     expect(shown(threadId)).toBe(a);
-    // Put on screen by hand, a row the app made is passed over, and lock refuses it.
-    for (const row of made.slice(0, 2)) {
+    // Put on screen by hand, a row the app made is passed over, and lock refuses a standard one.
+    for (const row of made) {
       store.actions.showRun(threadId, row);
       expect(shown(threadId)).toBe(a);
+    }
+    for (const row of made.slice(0, 2)) {
       // The store is imported afresh for each test, so its error class is matched by name.
       await expect(store.actions.lock(threadId, row, [])).rejects.toMatchObject({ name: 'AppMadeRunError', runId: row });
     }
@@ -2058,6 +2060,23 @@ describe('robustness rows', () => {
     expect(session().log.flatMap((e) => (e.type === 'run' && e.runId === row.id ? [e.standard] : []))).toEqual([true, undefined]);
     await store.actions.unlock(threadId);
     expect(await store.actions.lock(threadId, row.id, [])).toMatchObject({ visibility: 'revealed' });
+  });
+
+  it.each(['after the row', 'while the row is added'])('a row without a debatable control is logged as one, and is the user’s, shown and logged once more, when they estimate its model %s (5.8, 5.10)', async (when) => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+    await store.actions.lock(threadId, a, []);
+    const model = spec(['educ']);
+    const adding = store.actions.estimateAlternative(threadId, a, model);
+    if (when === 'after the row') await adding;
+    const own = await store.actions.estimate(threadId, draftOf(model));
+    const row = await adding;
+    expect(own.run.id).toBe(row?.id);
+    expect(store.shownRun(threadId)?.id).toBe(row?.id);
+    const flags = () => session().log.flatMap((e) => (e.type === 'run' && e.runId === row?.id ? [[e.standard, e.debatable]] : []));
+    expect(flags()).toEqual([[undefined, true], [undefined, undefined]]);
+    await expect(store.actions.estimate(threadId, draftOf(model))).resolves.toMatchObject({ reopened: true });
+    expect(flags()).toHaveLength(2);
   });
 
   it('a model the user estimates that so far is only an app-made row becomes theirs: logged, under rule 10 as a new run, counted', async () => {

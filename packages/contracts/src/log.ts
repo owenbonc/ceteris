@@ -31,6 +31,9 @@ export const logEntry = z.discriminatedUnion('type', [
     // standard: the app made the run for a standard robustness row (5.8). The user estimating it later logs it again
     // without the flag, and from then it is theirs, which the 5.10 label counts.
     standard: z.literal(true).optional(),
+    // debatable: the app made the run for a row without a debatable control (5.8), which the label counts; its panel is no
+    // choice of pooled OLS (P2.2) until the user estimates it, logged again as a standard one is.
+    debatable: z.literal(true).optional(),
     // Its estimate switched the estimand's small-sample rule on (rule 10), so a project reopens under it whatever was saved.
     smallSample: z.literal(true).optional(),
   }),

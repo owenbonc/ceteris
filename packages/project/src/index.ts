@@ -60,6 +60,7 @@ export {
   estimandMarking,
   locks,
   modelLabel,
+  rowMade,
   rowsOf,
   sampleChanges,
   threadLog,
@@ -678,7 +679,7 @@ export function lostRuns(project: Project, log: LogEntry[]): Set<string> {
   return new Set(log.flatMap((e, i) => (e.type === 'run' && !held.has(e.runId) && asked(e) && !again(e, log.slice(i + 1)) ? [e.runId] : [])));
 }
 
-const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, panel, parentId }: Run, now: string, { standard, smallSample }: { standard?: true; smallSample?: boolean }): LogEntry => ({
+const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, panel, parentId }: Run, now: string, { standard, debatable, smallSample }: { standard?: true; debatable?: true; smallSample?: boolean }): LogEntry => ({
   type: 'run',
   at: now,
   runId,
@@ -689,6 +690,7 @@ const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, panel, 
   panel,
   ...(parentId !== undefined && { parentId }),
   ...(standard && { standard }),
+  ...(debatable && { debatable }),
   ...(smallSample && { smallSample }),
 });
 
@@ -697,11 +699,11 @@ export const smallSampleIn = (log: LogEntry[], threadId: string): boolean => log
 
 /**
  * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
- * standard: the app made it for a standard robustness row (5.8). smallSample: its estimate switches the rule on (rule 10).
+ * standard, debatable: the app made it for a robustness row of that kind (5.8). smallSample: its estimate switches the rule on (rule 10).
  */
 export function addRun(
   project: Project,
-  { run, clean, terms, now, standard, smallSample }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string; standard?: true; smallSample?: boolean },
+  { run, clean, terms, now, ...made }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; now: string; standard?: true; debatable?: true; smallSample?: boolean },
 ): Change & { run: Run } {
   const existing = findRun(project, run);
   if (existing) return { ...unchanged(project), run: existing };
@@ -711,7 +713,7 @@ export function addRun(
     pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
     recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
   };
-  return { project: next, entries: [runEntry(run, now, { standard, smallSample })], run };
+  return { project: next, entries: [runEntry(run, now, made)], run };
 }
 
 const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
@@ -731,8 +733,8 @@ export function recordRun(
 }
 
 /**
- * The user estimates a run again and it is logged again. One the app made for a standard row becomes theirs, without the
- * standard flag, and its observation count n applies rule 10 as for a new run (5.10). panel: the one it is asked for
+ * The user estimates a run again and it is logged again. One the app made for a robustness row becomes theirs, without the
+ * row's flag, and its observation count n applies rule 10 as for a new run (5.10). panel: the one it is asked for
  * under now, in loaded-file names, which records the choice of pooled OLS on a panel declared since (P2.2).
  */
 export function claimRun(project: Project, { runId, n, panel, now }: { runId: string; n: number; panel: Panel | null; now: string }): Change & { run: Run } {
