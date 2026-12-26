@@ -54,9 +54,9 @@ test('forgetting removes the file, and forgetting again changes nothing', async 
 test.each([
   ['the keychain can’t open', () => writeFile(file, 'written by another keychain')],
   ['the disk won’t give up', () => mkdir(file)],
+  ['the disk can’t look for', () => writeFile(file, '').then(() => path.join(file, 'under-a-file'))],
 ])('a file %s reads as no key, and isn’t missing', async (_, leave) => {
-  await leave();
-  const store = keychainStore(file, keychain());
+  const store = keychainStore((await leave()) ?? file, keychain());
   expect(await store.read()).toBeNull();
   expect(await store.missing()).toBe(false);
 });
