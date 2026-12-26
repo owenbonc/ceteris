@@ -61,7 +61,7 @@ def agent_summary(
 
 def _headerless(loaded: pd.DataFrame) -> bool:
     """Whether the file's first row of values became its names: a column holds its own name as a value, or every column
-    of numbers or dates has a name that reads as data. A missing word, or pandas' name for a blank, settles neither."""
+    of numbers or dates has a name that reads as data, passing over a missing word and pandas' name for a blank."""
     if any(_holds_its_name(loaded, name) for name in loaded.columns):
         return True
     names = [
