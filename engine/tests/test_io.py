@@ -167,6 +167,7 @@ def test_a_csv_saved_in_a_windows_code_page_still_reads():
         "wage,educ\n3.5,12\n4,13\n",
         "wage;educ\n3.5;12\n4;13\n",
         "wage\teduc\n3.5\t12\n4\t13\n",
+        "wage|educ\n3.5|12\n4|13\n",
         "\n\nwage;educ\r\n3.5;12\r\n4;13\r\n",
         "wage,educ\n3.5,12,\n4,13,\n",
         "wage;educ\n3.5;12;\n4;13;\n",
@@ -205,8 +206,75 @@ def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
 
 
 def test_a_semicolon_file_whose_names_and_numbers_hold_commas_keeps_its_columns():
-    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n", "csv").frame
-    assert frame.to_dict("list") == {"Income, EUR": ["1,5"], "Age, years": ["2,5"]}
+    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n3;4,5\n", "csv").frame
+    assert frame.to_dict("list") == {"Income, EUR": ["1,5", "3"], "Age, years": ["2,5", "4,5"]}
+
+
+@pytest.mark.parametrize("first_row", [None, 2])
+def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_hold(first_row):
+    data = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\n"
+    frame = io.read_file(data, "csv", first_row=first_row).frame
+    assert frame.to_dict("list") == {"name": ["Ann; Bob", "Cy"], "pay (EUR; gross)": [12.5, 9.5], "educ": [16, 12]}
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        # Quotation marks show what they stand beside, and nothing inside them separates.
+        ('name,"pay; gross"\nAnn,"1; 2"\nBob,"3; 4"\n', {"name": ["Ann", "Bob"], "pay; gross": ["1; 2", "3; 4"]}),
+        ('"a,b";c\n"1,2";3\n', {"a,b": ["1,2"], "c": [3]}),
+        ('"a\nb;c",d;e\n1,2;\n', {"a\nb;c": [1], "d;e": ["2;"]}),
+        # A row shorter than the names fits no separator, and only one splits any.
+        ("a,b,note\n1,2,x;y\n3,4\n", {"a": [1, 3], "b": [2, 4], "note": ["x;y", None]}),
+        # Rows of separators above the names count, and those of another separator show it isn't this one.
+        (",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", {"name": ["Ann; Bob"], "pay; gross": [1], "educ": [2]}),
+        ('"","  "\n"a;b","c;d"\n"1;2","3;4"\n', {"a;b": ["1;2"], "c;d": ["3;4"]}),
+        ("a|b\n1|2,5\n", {"a": [1], "b": ["2,5"]}),
+        ("note\nx; y\nz\n", {"note": ["x; y", "z"]}),
+    ],
+)
+def test_quotes_and_each_row_s_count_show_the_separator(text, values):
+    table = io.read_file(text.encode(), "csv")
+    frame = table.frame
+    assert frame.astype(object).where(frame.notna(), None).to_dict("list") == values
+    again = io.read_file(text.encode(), "csv", first_row=table.reading["firstRow"])
+    assert again.frame.equals(frame)
+    assert again.reading == table.reading
+
+
+@pytest.mark.parametrize(
+    ("text", "separators"),
+    [
+        ("Income, EUR;Age, years\n1,5;2,5\n", "semicolons or at its commas"),
+        ("a;x,b;y\n1;2,3;4\n", "semicolons or at its commas"),
+        ("a;b|c\td,e\n1;2|3\t4,5\n", "tabs, at its semicolons, at its vertical bars or at its commas"),
+        # None fits every row, and two split the names and a row.
+        ("a;x,b;y\n1;2,3;4\n5\n", "semicolons or at its commas"),
+        # A title that one splits, over rows the other does.
+        ("Wages; 2020\nname,pay (EUR; gross)\nAnn,12\nBob,13\n", "semicolons or at its commas"),
+        # A row of commas over rows that only semicolons split.
+        (",,,\npay; gross\n1; 2\n", "semicolons or at its commas"),
+    ],
+)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
+def test_a_file_that_two_separators_could_split_is_refused_naming_them(text, separators, encoding):
+    with pytest.raises(EngineError) as raised:
+        io.read_file(text.encode(encoding), "csv", "wages.csv")
+    assert raised.value.kind == "unreadable-file"
+    assert str(raised.value) == (
+        f"wages.csv could be split at its {separators}, and nothing shows which one separates its columns. Put "
+        "quotation marks around each name and value that holds one of them, or save the file as an Excel workbook, "
+        "and load it again."
+    )
+
+
+@pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
+def test_a_title_over_the_names_is_refused_whatever_separates_the_rows(separator):
+    text = "Table 1\nname,pay\nAnn,1\nBob,2\n".replace(",", separator)
+    with pytest.raises(EngineError, match="delete the lines above the names if the file starts with a title"):
+        io.read_file(text.encode(), "csv")
+    frame = io.read_file(text.encode(), "csv", first_row=3).frame
+    assert frame.to_dict("list") == {"name": ["Ann", "Bob"], "pay": [1, 2]}
 
 
 def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_file():
