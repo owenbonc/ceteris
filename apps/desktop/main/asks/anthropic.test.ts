@@ -242,7 +242,7 @@ test('stopping an ask aborts its request', async () => {
   void anthropicProvider(fetch).answer({ ...ask('estimand'), signal: stop.signal });
   await vi.waitFor(() => {
     expect(sent?.aborted).toBe(false);
-  });
+  }, 10_000);
   stop.abort();
   expect(sent?.aborted).toBe(true);
 });

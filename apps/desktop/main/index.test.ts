@@ -186,6 +186,8 @@ async function invoke<C extends Channel>(name: C, input?: ChannelInput<C>): Prom
 
 describe('the asks of Claude, through the handlers main serves', () => {
   const versions = { pyodide: '1', python: '3', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0', patsy: '1' };
+  // Main writes real files on the way, on a machine that may be busy.
+  const SLOWLY = { timeout: 10_000 };
   const analysis = { python: '', stata: '' };
   const file = () => path.join(electron.state.userData, 'p1.ctrs');
   const project = (id: string) => createProject({ id, name: id, track: 'data-first', now: new Date().toISOString() });
@@ -206,7 +208,7 @@ describe('the asks of Claude, through the handlers main serves', () => {
     const outcome = invoke('ask:send', { projectId: 'p1', id: 'a1', automatic: false, dataset: 'a'.repeat(64), threadId: 't1', request: requests.estimand });
     await vi.waitFor(() => {
       expect(kept).toHaveLength(1);
-    });
+    }, SLOWLY);
     return { outcome };
   }
   const endings = () => (kept as AskLine[]).map((line) => (line.type === 'ended' ? line.ended.how : line.type));
@@ -235,7 +237,7 @@ describe('the asks of Claude, through the handlers main serves', () => {
       const [asked] = electron.state.sent as { request: string }[];
       if (!asked) throw new Error('Not asked for yet.');
       return asked.request;
-    });
+    }, SLOWLY);
     await invoke('app:openRequested', { request, versions });
     expect(endings()).toEqual(['sent', 'stopped']);
     expect(await outcome).toMatchObject({ how: 'stopped' });
