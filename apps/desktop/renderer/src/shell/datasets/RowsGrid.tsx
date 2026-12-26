@@ -14,8 +14,6 @@ const ROW = 35;
 const COLUMN = 124;
 /** Room for a digit, and a cell's padding on both sides. */
 const [DIGIT, PADDING] = [9, 20];
-/** The grid's space at each side of its card. */
-const EDGE = 18;
 const PAGE = 200;
 const OVERSCAN = 10;
 
@@ -24,7 +22,7 @@ type Page = { positions: number[]; values: (Cell | null)[][] };
 /** positions: only these rows of the frame, such as a health finding's, total being their count. */
 export function RowsGrid({ frame, columns, total, positions, label }: { frame: FrameKey; columns: string[]; total: number; positions?: number[]; label: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState({ top: 0, height: 600, width: 0 });
+  const [view, setView] = useState({ top: 0, height: 600 });
   const [pages, setPages] = useState(() => new Map<number, Page>());
   // Each column's longest whole number so far, in characters.
   const [longest, setLongest] = useState<number[]>([]);
@@ -32,11 +30,11 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   const [asks, setAsks] = useState(0);
   const asked = useRef(new Set<number>());
   const frameId = `${frame.dataset}/${frame.pipeline}/${frame.recipes}/${positions?.join(',') ?? ''}`;
-  // Wide enough for the last row's number.
-  const rowWidth = 32 + formatCount(total).length * DIGIT;
+  // Some of a file's rows still show their numbers in the whole file, past the count of them.
+  const lastRow = [...pages.values()].reduce((most, { positions }) => Math.max(most, (positions.at(-1) ?? 0) + 1), total);
+  const rowWidth = 32 + formatCount(lastRow).length * DIGIT;
   const widths = columns.map((_, c) => Math.max(COLUMN, PADDING + (longest[c] ?? 0) * DIGIT));
   const least = widths.reduce((sum, width) => sum + width, rowWidth);
-  const spare = Math.max(0, view.width - least) / columns.length;
 
   // A new frame starts from its first page; pages of the old one are dropped.
   useEffect(() => {
@@ -50,7 +48,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     const node = box.current;
     if (!node) return;
     const measure = () => {
-      setView({ top: node.scrollTop, height: node.clientHeight, width: node.clientWidth - 2 * EDGE });
+      setView({ top: node.scrollTop, height: node.clientHeight });
     };
     measure();
     const resized = new ResizeObserver(measure);
@@ -119,7 +117,8 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
         <colgroup>
           <col style={{ width: rowWidth }} />
           {columns.map((name, c) => (
-            <col key={name} style={{ width: (widths[c] ?? COLUMN) + spare }} />
+            // The columns with no width of their own share what the others leave.
+            <col key={name} style={{ width: (widths[c] ?? 0) > COLUMN ? widths[c] : undefined }} />
           ))}
         </colgroup>
         <thead>
@@ -155,7 +154,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
 }
 
 /** A whole number's length as the grid writes it, one held as text for its digits included; 0 for any other value. */
-const wholeLength = (value: Cell | null) => (/^-?\d{1,21}$/.test(String(value)) ? String(value).length : 0);
+const wholeLength = (value: Cell | null) => (/^-?\d+$/.test(String(value)) ? String(value).length : 0);
 
 const digits = (value: number) => String(value).replace(/e.*$|[-.]/g, '').replace(/^0+/, '').length;
 

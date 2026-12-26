@@ -1121,7 +1121,6 @@ describe('Model', () => {
     await onScreen('Run 2:');
     const gate = Promise.withResolvers<undefined>();
     held = { type: 'estimate', until: gate.promise };
-    await waitFor(() => { expect(seChip()).toBeTruthy(); });
     await pickSe('HC3');
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
@@ -1313,7 +1312,6 @@ describe('Model', () => {
     show(threadId);
     await onScreen('Run 2:');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
-    await waitFor(() => { expect(seChip()).toBeTruthy(); });
     await pickSe('HC0');
     await onScreen('Run 3:');
     const { se } = written?.runs[2]?.spec ?? {};
@@ -1679,7 +1677,6 @@ describe('Model', () => {
     await onScreen('Run 2:');
     const gate = Promise.withResolvers<undefined>();
     held = { type: 'estimate', until: gate.promise };
-    await waitFor(() => { expect(seChip()).toBeTruthy(); });
     await pickSe('HC0');
     await act(() => store.actions.unlock(threadId));
     await act(() => store.actions.lock(threadId, one?.id ?? '', []));
@@ -1786,7 +1783,6 @@ describe('Model', () => {
 
     const gate = Promise.withResolvers<undefined>();
     held = { type: 'estimate', until: gate.promise };
-    await waitFor(() => { expect(seChip()).toBeTruthy(); });
     await pickSe('Cluster by', 'wage');
     await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
     await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
@@ -1898,7 +1894,6 @@ describe('Model', () => {
     await onScreen('Run 2:');
     const gate = Promise.withResolvers<undefined>();
     held = { type: 'estimate', until: gate.promise };
-    await waitFor(() => { expect(seChip()).toBeTruthy(); });
     await pickSe('HC0');
     await act(() => store.actions.unlock(threadId));
     await act(() => store.actions.lock(threadId, second, []));

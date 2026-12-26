@@ -51,6 +51,7 @@ vi.mock('../../state', () => ({
 const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
 const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
+const { RowsGrid } = await import('./RowsGrid');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
 
@@ -76,7 +77,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
     case 'rows': {
       const values = [said.row ?? [3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]];
       const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
-      return { total: positions.length, positions, values: positions.map((p) => values[p]) };
+      return { total: positions.length, positions, values: positions.map((p) => values[p] ?? values[0]) };
     }
     case 'healthCheck':
       return said.health ?? { ...healthy, duplicates: { ...healthy.duplicates } };
@@ -300,6 +301,16 @@ describe('Data', () => {
     await user.click(field);
     await user.tab();
     expect(store.actions.describeColumn).not.toHaveBeenCalled();
+  });
+
+  test('the grid has room for its last row’s number, which a few rows from a long file still show, and for a whole number of any length', async () => {
+    said.row = ['123456789012345678901234', 1.131, 11];
+    render(<RowsGrid frame={{ dataset: hash, pipeline: 'p', recipes: 'r' }} columns={WAGE} total={1} positions={[99_999]} label="Rows" />);
+    await screen.findByText('100,000');
+    const [row, wage, lwage] = [...document.querySelectorAll('col')].map((col) => parseFloat(col.style.width));
+    expect(row).toBeGreaterThanOrEqual(20 + '100,000'.length * 9);
+    expect(wage).toBeGreaterThanOrEqual(20 + 24 * 9);
+    expect(lwage).toBeNaN();
   });
 
   test('lines pasted into a column’s description are saved as one paragraph', async () => {

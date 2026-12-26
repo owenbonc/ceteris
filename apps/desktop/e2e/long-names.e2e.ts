@@ -589,7 +589,8 @@ test('Summary prints a balanced panel’s unit and year as uncorrelated and its 
 
 test('Data shows long whole numbers and a long description whole, and Summary’s scatter plot names both its columns', async () => {
   // Past the 13 digits a column has room for; parcel is past 2⁵³ with gaps, so it is text.
-  const ids = ['wage,educ,person,account,balance,parcel,share,a,b,c', ...Array.from({ length: 30 }, (_, i) =>
+  const taxed = ['average_hourly_earnings_in_dollars_before_tax', 'average_hourly_earnings_in_dollars_after_tax'] as const;
+  const ids = [`wage,educ,person,account,balance,parcel,share,${taxed.join(',')},c`, ...Array.from({ length: 30 }, (_, i) =>
     [3 + i / 10, 8 + (i % 9), `12345678901${String(23456 + i)}`, `184467440737095${String(51600 + i)}`, `-98765432109${String(876 + i)}`, i % 5 ? `90071992547409${String(920 + i)}` : '', (i + 1) / 7, i, i * 2, i * 3].join(','))];
   const chosen = path.join(dir, 'ids.csv');
   await writeFile(chosen, ids.join('\n'));
@@ -623,6 +624,21 @@ test('Data shows long whole numbers and a long description whole, and Summary’
     expect.soft(await read('.su-pairhead .select .nm')).toEqual(['wage', 'educ', 'wage']);
     expect.soft(await beyond('.su-pair .su-plot', 'Height'), 'the plot runs over what is under it').toBeLessThanOrEqual(0);
   });
+  for (const [axis, name] of [['Vertical axis', taxed[0]], ['Horizontal axis', taxed[1]]] as const) {
+    await page.locator('.su-pair').getByRole('combobox', { name: axis }).click();
+    await page.getByRole('option', { name, exact: true }).click();
+    await expect(page.getByRole('listbox')).toBeHidden();
+    await expect(page.locator('.su-pair canvas')).toBeVisible();
+  }
+  const long = async () => {
+    const names = await read('.su-pairhead .select .nm');
+    expect.soft(names[0], 'two names read alike').not.toBe(names[1]);
+    expect.soft(await beyond('.su-pair .su-plot', 'Height'), 'the plot runs over what is under it').toBeLessThanOrEqual(0);
+  };
+  await atEach('scatter-long', long);
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
+  await expect.poll(() => page.evaluate('innerWidth')).toBe(512);
+  await test.step('at 200% zoom', long);
 });
 
 test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {
