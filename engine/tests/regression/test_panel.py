@@ -1530,8 +1530,8 @@ def test_a_pairs_correlation_is_the_same_in_any_units(kind):
     frame = pd.DataFrame({"nr": np.repeat(np.arange(100), 8), "year": np.tile(np.arange(1980.0, 1988), 100)})
     frame["lwage"] = np.random.default_rng(3).normal(size=800)
     found = []
-    for size in (1, 1e-50):
+    for size in (1, 1e-50, 1e50):
         [pair] = panel.diagnose(frame.assign(moves=moves * size), panel_spec(kind, ["year", "moves"]))["pairs"]
         found.append(pair["correlation"])
     assert found[0] != 0
-    assert found[1] == pytest.approx(found[0], rel=1e-2)
+    assert found[1:] == pytest.approx([found[0]] * 2, rel=1e-2)
