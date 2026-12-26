@@ -1,12 +1,21 @@
 import type { ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { expect, test } from 'vitest';
-import { atDummyValues, helperRequests } from './helperRequests';
+import { atDummyValues, helperRequests, recipeIn } from './helperRequests';
 
 const square = (of: string): TermRecipe => ({ id: `${of}2`, name: `${of}2`, kind: 'power', inputs: [of], params: { power: 2 } });
 const cube = (of: string): TermRecipe => ({ id: `${of}3`, name: `${of}3`, kind: 'power', inputs: [of], params: { power: 3 } });
 const rescale = (of: string): TermRecipe => ({ id: `${of}k`, name: `${of}k`, kind: 'rescale', inputs: [of], params: { factor: 0.01 } });
 const log = (of: string): TermRecipe => ({ id: `l${of}`, name: `l${of}`, kind: 'log', inputs: [of], params: { dropNonPositive: false } });
 const product = (a: string, b: string): TermRecipe => ({ id: `${a}_${b}`, name: `${a}_${b}`, kind: 'interaction', inputs: [a, b], params: {} });
+
+test.each(['constructor', 'toString', '__proto__', 'hasOwnProperty'])('a column named %s has only the recipe the data gives it', (name) => {
+  expect(recipeIn(name, [], {})).toBeUndefined();
+  const ln: TermRecipe = { ...log(name), name: 'ln' };
+  expect(helperRequests({ outcome: 'y', regressors: [name, 'x'] }, [], {}, name)).toEqual([]);
+  expect(helperRequests({ outcome: 'y', regressors: ['ln', 'x'] }, [ln], {}, 'x')).toEqual([{ kind: 'logs', term: 'ln' }]);
+  const loaded = Object.fromEntries<ColumnRecipe>([[name, { kind: 'power', inputs: ['x'], params: { power: 2 } }]]);
+  expect(helperRequests({ outcome: 'y', regressors: ['x', name] }, [], loaded, 'x')).toEqual([{ kind: 'quadratic', term: 'x', square: name }]);
+});
 
 test('an interaction with a 0/1 variable reads at 0 and at 1; one with a continuous variable keeps its mean', () => {
   const requests = helperRequests({ outcome: 'lwage', regressors: ['educ', 'female', 'exper', 'tenure', 'educ_female', 'exper_tenure'] }, [product('educ', 'female'), product('exper', 'tenure')], {}, 'educ');
