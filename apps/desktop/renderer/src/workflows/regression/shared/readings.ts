@@ -61,7 +61,7 @@ export async function judgedIn(project: Project, dataset: Dataset, run: Run, foc
   return {
     se: run.spec.se,
     reads,
-    ...(found.refused[0] && { refused: found.refused[0].why }),
+    ...(found.refused[0] && { why: found.refused[0].why }),
     ...(loggedAlone(found.level) && { perPercent: by?.view.kind === 'logs' ? [{ effect: by.view.effect, where: '', label: focus }] : reads }),
   };
 }
