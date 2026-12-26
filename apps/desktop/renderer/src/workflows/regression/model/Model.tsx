@@ -607,7 +607,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (!runNow || since?.equation) {
       setGrows({ from: null, chosen: kind, replaces: lockOf(thread) });
       actions.equationChanged(thread.id);
-      changed({ regressors: terms, estimator: kind, se: to });
       return;
     }
     setGrows(FROM_SCREEN);

@@ -3160,6 +3160,27 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
   });
 
+  test('a second estimator picked after one got no answer leaves the lock until Estimate gets its model (4.3, 5.5)', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Random effects');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await choose('Pooled OLS');
+    await settle();
+    expect(runs()).toHaveLength(1);
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    await estimate();
+    await waitFor(() => { expect(runs()?.[1]?.[0]).toBe('ols'); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
   test.each(['Retry', 'Estimate'])('%s after an estimator picked on a locked model got no answer leaves one locked since locked (5.5)', async (name) => {
     const threadId = await panel();
     show(threadId);
