@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample, pickVariable, type Launched } from './support';
+import { brokenWords, launch, openSample, pickVariable, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 let dir: string;
@@ -238,7 +238,24 @@ test('random effects from the results estimates at once, and its rejection reads
   await expect(page.getByRole('dialog').getByRole('row').nth(2)).toHaveText(/χ²\(3\) = 28\.12\s*< 0\.001/);
   await expect(page.getByRole('dialog')).toContainText('Evidence that what is fixed about each nr is related to a regressor');
   await shoot('8-hausman-re');
+  const detailed = page.getByRole('button', { name: 'Detailed explanations' });
   await page.keyboard.press('Escape');
+  await detailed.click();
+  await cards().filter({ hasText: 'Fixed or random effects' }).click();
+  await expect(page.locator('.hausman')).toBeVisible();
+  for (const [width, height] of [[1512, 945], [1280, 800], [1024, 700], [640, 400]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: path.join(shots, `panel-8-hausman-detailed-${String(width)}.png`) });
+    expect.soft(await brokenWords(page, '.hausman'), `${String(width)} px wide`).toEqual([]);
+    expect.soft(await page.evaluate<number>(`(({ scrollWidth, clientWidth }) => scrollWidth - clientWidth)(document.querySelector('.peek-main'))`), `${String(width)} px wide: sideways`).toBeLessThanOrEqual(0);
+  }
+  // A screen reader still gets a table of four columns where what a test assumes is under its name.
+  await expect(page.locator('.hausman').getByRole('columnheader')).toHaveText(['Test', 'Assumes', 'Statistic', 'p']);
+  await expect(page.locator('.hausman').getByRole('row').nth(2).getByRole('cell')).toHaveCount(4);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.keyboard.press('Escape');
+  await detailed.click();
 });
 
 const rowsUnder = () => page.locator('.rob-table tbody tr');

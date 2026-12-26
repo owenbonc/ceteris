@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, pickVariable, type Launched } from './support';
+import { brokenWords, launch, pickVariable, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 const UNIT = 'household_identifier_assigned_at_the_first_interview';
@@ -148,6 +148,18 @@ test('Check’s bar keeps its numbers whole at 200% zoom, and the lock takes foc
   expect.soft((values[1]?.[0] ?? 1), 'the SE').toBeLessThanOrEqual(values[1]?.[1] ?? 0);
   expect.soft(await sideways()).toEqual([]);
   await at('short');
+  await press('Detailed explanations');
+  await page.locator('.check-item').filter({ hasText: 'Fixed or random effects' }).click();
+  await expect(page.locator('.hausman')).toBeVisible({ timeout: 60_000 });
+  for (const size of ['short', 'narrow', 'zoomed'] as const) {
+    await at(size, '3-hausman');
+    // Only the unit's name, longer than its line, may break.
+    expect.soft((await brokenWords(page, '.hausman')).filter((word) => word !== UNIT), `${size}: the Hausman card's table`).toEqual([]);
+    expect.soft(await hidden('.peek-main', 'Width'), `${size}: the Hausman card`).toBeLessThanOrEqual(0);
+  }
+  await at('short');
+  await page.keyboard.press('Escape');
+  await press('Detailed explanations');
   await press('Lock and see result');
   await page.getByRole('alertdialog').getByRole('button', { name: /^Lock/ }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
