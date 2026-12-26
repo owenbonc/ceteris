@@ -764,7 +764,7 @@
   .hausman tbody tr:last-child {
     border-bottom: 0;
   }
-  .hausman :is(th, td) {
+  .hausman tr > :is(th, td) {
     border-bottom: 0;
   }
   .hausman :is(th, td):nth-child(2) {
