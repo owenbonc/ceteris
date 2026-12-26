@@ -963,7 +963,13 @@ def test_numbers_worked_out_or_stored_in_single_precision_are_built_from_the_foc
         assert built(frame, ["x"]) == ["stored"], level
     x, z = rng(39).normal(size=(2, ROWS))
     frame = pd.DataFrame({"x": x, "z": z, "worked": (x * z + 6).astype(np.float32).astype(float) - 6})
-    assert built(frame, ["x"]) == ["worked"]
+    # On 60 rows no two of its values are one, as if it were only stored in single precision.
+    assert built(frame, ["x"]) == built(frame[:60], ["x"]) == ["worked"]
+
+
+def test_a_level_that_leaves_a_double_few_digits_hides_no_copy():
+    x = rng(51).normal(size=ROWS)
+    assert built(pd.DataFrame({"x": x, "far": x + 1e15}), ["x"]) == ["far"]
 
 
 def test_a_near_copy_within_what_storage_in_single_precision_loses_is_not_built_from_a_focus_in_double():

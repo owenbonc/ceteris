@@ -753,7 +753,7 @@ def _step(here: np.ndarray) -> float:
             break
         left, errors = np.append(rest[more], step), np.append(errors[more], error)
     while True:
-        far = apart[apart * error < step**2 / 4].max()
+        far = apart[apart / step < step / error / 4].max()
         times = np.round(far / step)
         if not times or rounding / times >= error:
             break

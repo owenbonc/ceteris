@@ -1070,6 +1070,17 @@ def test_unrelated_columns_far_from_zero_carry_no_recipe(level):
     assert recipes(pd.DataFrame(draws + level * np.array([1, -0.7, 1.3, 0.2]), columns=list("abcd"))) == {}
 
 
+@pytest.mark.parametrize("rows", [12, 200, 5000])
+def test_the_step_between_a_columns_values_is_found_in_any_units_and_at_any_level(rows):
+    for seed in range(20):
+        draws = np.random.default_rng([19, seed]).uniform(0, 400, rows)
+        for unit in (1, 0.45359237, 1e-300, 1e290):
+            for step, level in ((0.01, 0), (0.01, 1e5), (1, 1e7), (1 / 3, 0)):
+                found = io._step((step * np.round(draws / step) + level) * unit)
+                assert found == pytest.approx(step * unit, rel=1e-6)
+            assert io._step(draws * unit) == 0
+
+
 def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
     """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
     x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)
