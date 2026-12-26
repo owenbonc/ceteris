@@ -1,6 +1,7 @@
 // Model on WAGE1 (Wooldridge Example 7.6): build the equation by keyboard and by dragging, estimate, add a specification
 // test, change the SE type, and fold a long equation. The estimand page is another builder's, so the project is seeded
 // with the domain's own functions and opened as a double-click on its file would.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, Project, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -59,6 +60,7 @@ async function seed(): Promise<string> {
     format: 'sample' as const,
     rows: 526,
     hash,
+    reading: READING,
     columns,
   };
   const created = createProject({
@@ -103,7 +105,7 @@ async function seed(): Promise<string> {
   });
   // The project opens on its last estimand, so the one on Model comes last.
   const project: Project = { ...ran.project, threads: [...ran.project.threads].reverse() };
-  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:create', { project: created, groupId: null, entries: [] });
   await invoke('project:addData', {
     projectId: created.id,
     hash,

@@ -108,6 +108,22 @@ describe('Robustness', () => {
     expect(looks().filter((e) => e.runId === earlier)).toHaveLength(1);
   });
 
+  test('two right-to-left names in what differs keep their order in the row, its tooltip and its accessible name (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    const { run: short } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    await kit.store.actions.promote(threadId, run.id, short.id);
+    await filled(threadId, 6);
+    const row = await screen.findByTitle('Without \u2068خبرة\u2069, \u2068عمر\u2069');
+    expect(row.textContent).toBe(row.title);
+    expect(row.closest('th')?.getAttribute('aria-label')).toBe(row.title);
+  });
+
   test('criterion 14: the standard rows are there when it first opens, the main result never changes, and the summary counts a sign flip and an insignificant row', async () => {
     const { threadId, main } = await locked();
     const before = state.log.length;
@@ -194,6 +210,15 @@ describe('Robustness', () => {
     expect(rowText(/^SE: HC2/)).toContain('Doesn’t hold');
     for (const name of [/^SE: classical/, /^SE: HC0/]) expect(rowText(name)).not.toContain('Doesn’t hold');
     expect(screen.getByText('Holds in 2 of 4 alternatives:')).toBeTruthy();
+  });
+
+  test('beside a term built from the variable of interest the count says it is by the coefficient alone (5.8)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'educsq'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showRobustness(threadId);
+    expect(await screen.findByText(/^The coefficient alone holds in \d of \d alternatives:$/)).toBeTruthy();
   });
 
   test('the plot is headed in words, with its axis’ minimum and maximum as tick labels at its ends', async () => {
@@ -337,6 +362,20 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t add/)).toBeNull();
   });
 
+  test('a refused row’s line goes once the same model is added from History', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(screen.getByText(/^Couldn’t add SE: HC2/)).toBeTruthy();
+    state.refuses = () => false;
+    await act(async () => {
+      const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2' }));
+      await kit.store.actions.promote(threadId, main, run.id);
+    });
+    await rowsIn(5);
+    expect(screen.queryByText(/^Couldn’t add/)).toBeNull();
+  });
+
   test('a row whose look can’t be logged is named with the reason and Retry, has no line until Retry adds it, and is looked at once', async () => {
     const { threadId } = await locked();
     let full = true;
@@ -366,6 +405,313 @@ describe('Robustness', () => {
     expect(new Set(looks().map((e) => e.runId)).size).toBe(6);
   });
 
+  async function pickEarlier(run = /^Run 1/) {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Add row' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^A run from History/ }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: run }));
+  }
+  const refusals = () => screen.queryAllByText(/Couldn’t add/).map((line) => /Couldn’t add ([^:]*)/.exec(line.textContent)?.[1]);
+  const adding = () => screen.queryByRole('row', { name: 'Adding a row' });
+
+  test('a run picked from History whose look can’t be logged once the user has left raises no notice, and is named with Retry when they are back', async () => {
+    const { threadId, main, earlier } = await locked();
+    const step = await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    step.unmount();
+    resolve(undefined);
+    await settle();
+    await settle();
+    expect(fail).not.toHaveBeenCalled();
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([]);
+
+    state.logs = () => undefined;
+    await filled(threadId, 5);
+    expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
+    await rowsIn(6);
+    expect(rowText(/^Without tenure/)).toContain('−0.123');
+    expect(screen.queryByText(/Couldn’t add/)).toBeNull();
+    // Still the user's own row, which the report's label counts.
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.objectContaining({ lockedRunId: main })]);
+    expect(promotions().filter((e) => e.runId === earlier)).toEqual([expect.not.objectContaining({ standard: true })]);
+  });
+
+  test('a run picked from History that fails on the step is named there with Retry, with no notice above the step', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await waitFor(() => {
+      expect(screen.getByText(/Couldn’t add Without tenure/).textContent).toContain('disk full');
+    });
+    expect(rowNames()).toHaveLength(6);
+    expect(fail).not.toHaveBeenCalled();
+  });
+
+  test('each run that couldn’t be added has one line, however often it was asked for, which goes once the run is added elsewhere', async () => {
+    const threadId = await ready(kit);
+    for (const regressors of [['educ', 'exper'], ['educ', 'tenure']]) await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors }));
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await pickEarlier();
+    await pickEarlier(/^Run 2/);
+    resolve(undefined);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Without exper']); });
+    expect(screen.getByText(/Couldn’t add Without exper/).closest('[aria-live="polite"]')).toBeTruthy();
+
+    state.logs = () => undefined;
+    const earlier = state.written?.runs[0]?.id ?? '';
+    await act(() => kit.store.actions.promote(threadId, main, earlier));
+    await rowsIn(6);
+    expect(refusals()).toEqual(['Without exper']);
+  });
+
+  test('Retry of one run that couldn’t be added leaves the other’s line, and a run on other data is named so', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+    await kit.store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '==', value: 1 } }]);
+    await kit.store.actions.estimate(threadId, draftOf(MAIN));
+    await kit.store.actions.changeClean(hash, () => []);
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    await filled(threadId, 5);
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    await waitFor(() => { expect(refusals()).toHaveLength(1); });
+    await pickEarlier(/^Run 2/);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Clean changed']); });
+    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry Without tenure' }).disabled).toBe(false); });
+    state.logs = () => undefined;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
+    await rowsIn(6);
+    expect(refusals()).toEqual(['Clean changed']);
+  });
+
+  test('a standard row that couldn’t be logged loses its line once the user adds its run from History', async () => {
+    const { threadId } = await locked();
+    let fails = 1;
+    state.logs = () => { if (fails-- > 0) throw new Error('disk full'); };
+    await filled(threadId, 4);
+    const [refusal] = refusals();
+    expect(refusals()).toHaveLength(1);
+    await pickEarlier(new RegExp(`^Run \\d+: ${refusal ?? ''}`));
+    await rowsIn(5);
+    expect(refusals()).toEqual([]);
+  });
+
+  test('back on the step while a picked run is still being added, it says so and then why it couldn’t be', async () => {
+    const { threadId } = await locked();
+    const step = await filled(threadId, 5);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    step.unmount();
+    showRobustness(threadId);
+    await waitFor(() => { expect(adding()).toBeTruthy(); });
+    resolve(undefined);
+    await waitFor(() => { expect(refusals()).toEqual(['Without tenure']); });
+    expect(adding()).toBeNull();
+  });
+
+  test('back on the step while its rows are still being filled in, it waits for them and asks for none twice (5.8)', async () => {
+    const { threadId } = await locked();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative');
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    // The first row lands, so the rows left are no longer those first asked for; the second waits for its look.
+    state.logs = () => { state.looking = promise; };
+    const step = showRobustness(threadId);
+    await waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); });
+    step.unmount();
+    showRobustness(threadId);
+    // The last line says a row is being added.
+    await waitFor(() => { expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', undefined]); });
+    await settle();
+    expect(adding()).toBeTruthy();
+    resolve(undefined);
+    await rowsIn(5);
+    expect(asked.mock.calls.map(([, , spec]) => spec.excludeRows ?? spec.se)).toEqual(['classical', 'HC0', 'HC2', 'HC3', [7, 9]]);
+  });
+
+  test('back on the step while its rows are still being filled in, Retry waits for them before the influential points are found too (5.8)', async () => {
+    const { threadId } = await locked();
+    state.refuses = (spec) => spec.se === 'classical';
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    state.looking = promise;
+    const step = showRobustness(threadId);
+    const retry = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' })?.disabled;
+    await waitFor(() => { expect(retry()).toBe(true); });
+    step.unmount();
+    const found = Promise.withResolvers<undefined>();
+    const request = kit.store.engine.request.bind(kit.store.engine);
+    vi.spyOn(kit.store.engine, 'request').mockImplementation(async (type, payload) => {
+      if (type === 'diagnose') await found.promise;
+      return request(type, payload);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(retry()).toBeDefined(); });
+    await settle();
+    expect(retry()).toBe(true);
+    expect(adding()).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => { expect(retry()).toBe(false); });
+    found.resolve(undefined);
+    await rowsIn(4);
+  });
+
+  test('two right-to-left names keep their order in the name of the Retry beside a row that couldn’t be added (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    await filled(threadId, 5);
+    state.logs = () => { throw new Error('disk full'); };
+    await pickEarlier();
+    expect(await screen.findByRole('button', { name: 'Retry Without \u2068خبرة\u2069, \u2068عمر\u2069' })).toBeTruthy();
+  });
+
+  const unadded = () => state.log.flatMap((e) => (e.type === 'rowRefused' ? [e] : []));
+
+  test('a row the app couldn’t add is logged with the reason Robustness gives, once however often it is tried for the same one (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId, main } = await locked();
+    await filled(threadId, 4);
+    expect(unadded()).toEqual([expect.objectContaining({ threadId, lockedRunId: main, spec: { ...MAIN, se: 'HC2' }, reason: 'The engine refuses this model.' })]);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: HC2' }));
+    await waitFor(() => { expect(screen.queryByRole('button', { name: 'Retry SE: HC2' })).toBeTruthy(); });
+    await rowsIn(4);
+    expect(unadded()).toHaveLength(1);
+  });
+
+  test('a row the log can’t take the refusal of keeps its line, the others are filled in, and a notice says the report won’t name it', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    window.ceteris.invoke = ((channel: string, input: { entries: { type: string }[] }) =>
+      channel === 'project:appendLog' && input.entries.some((e) => e.type === 'rowRefused') ? Promise.reject(new Error('the disk is full')) : invoke(channel as 'project:appendLog', input as never)) as typeof invoke;
+    const Failure = () => <p data-testid="notice">{kit.store.useFailure()}</p>;
+    show(kit, `${threadId}/robustness`, <><Robustness threadId={threadId} /><Failure /></>);
+    const notice = () => screen.getByTestId('notice').textContent || null;
+    await rowsIn(4);
+    expect(refusals()).toEqual(['SE']);
+    expect(notice()).toEqual('Ceteris couldn’t write to this project’s log, so the report won’t name the row it couldn’t add. Try again: the disk is full');
+    expect(unadded()).toEqual([]);
+    state.refuses = () => false;
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry SE: classical' }));
+    await rowsIn(5);
+    expect(notice()).toBeNull();
+  });
+
+  test('a refused row added from History as the same model with its terms in another order loses its line (5.8, 5.10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC2', regressors: [...MAIN.regressors].reverse() }));
+    const main = (await kit.store.actions.estimate(threadId, draftOf(MAIN))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    state.logs = () => { throw new Error('disk full'); };
+    showRobustness(threadId);
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: HC2' });
+    await waitFor(() => { expect(retry()).toBeTruthy(); });
+    await settle();
+    state.logs = () => undefined;
+    await pickEarlier();
+    await waitFor(() => { expect(rowNames()).toContain('SE: HC2'); });
+    await settle();
+    expect(retry()).toBeNull();
+  });
+
+  test('a row asked for while the others are being filled in is added after them', async () => {
+    const { threadId } = await locked();
+    const estimateAlternative = kit.store.actions.estimateAlternative.bind(kit.store.actions);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementation(async (...args) => {
+      if (args[2].se === 'HC0') await promise;
+      return estimateAlternative(...args);
+    });
+    showRobustness(threadId);
+    await waitFor(() => { expect(asked).toHaveBeenCalledTimes(2); });
+    await act(() => kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'exper' }] } })));
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(2);
+    resolve(undefined);
+    await rowsIn(6);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points', 'Without exper']);
+    expect(asked).toHaveBeenCalledTimes(6);
+  });
+
+  test('a row that couldn’t be added loses its line once the choice that asked for it is gone, and only then (5.8)', async () => {
+    state.refuses = (spec) => spec.se === 'cluster' || spec.se === 'HC2' || spec.excludeRows !== undefined || !spec.regressors.includes('exper');
+    const { threadId } = await locked();
+    const cards = async (groups: string | null, debatable: { column: string }[]) => {
+      await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups } }));
+      await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable } }));
+    };
+    await cards('female', [{ column: 'exper' }]);
+    await filled(threadId, 3);
+    await waitFor(() => { expect(refusals()).toEqual(['SE', 'SE', 'Without 2 influential points', 'Without exper']); });
+    expect(screen.getByRole('button', { name: 'Retry SE: clustered by female' })).toBeTruthy();
+    await act(() => cards(null, [{ column: 'exper' }]));
+    expect(screen.queryByRole('button', { name: 'Retry SE: clustered by female' })).toBeNull();
+    expect(refusals()).toEqual(['SE', 'Without 2 influential points', 'Without exper']);
+    await act(() => cards(null, []));
+    expect(refusals()).toEqual(['SE', 'Without 2 influential points']);
+  });
+
+  test('a refused HC3 row has its line, which goes once the small-sample rule prints HC3 in its own columns (5.8, rule 10)', async () => {
+    state.refuses = (spec) => spec.se === 'HC3';
+    const { threadId } = await locked();
+    const step = await filled(threadId, 4);
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: HC3' });
+    expect(retry()).toBeTruthy();
+    step.unmount();
+    state.n = 187;
+    await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'tenure'] }));
+    await filled(threadId, 4);
+    expect(within(table()).getByRole('columnheader', { name: 'HC3 SE' })).toBeTruthy();
+    expect(retry()).toBeNull();
+  });
+
+  test('a row refused before the project closed is tried again once it reopens', async () => {
+    state.refuses = (spec) => spec.se === 'HC2';
+    const { threadId } = await locked();
+    const step = await filled(threadId, 4);
+    expect(refusals()).toHaveLength(1);
+    step.unmount();
+    state.refuses = () => false;
+    await reopen(kit.store.actions.closeProject());
+    await filled(threadId, 5);
+    expect(refusals()).toEqual([]);
+  });
+
+  test.each(['a row the app fills in', 'a run from History'])('Retry of %s keeps keyboard focus in the table’s card as its line goes (5.8)', async (which) => {
+    const { threadId } = await locked();
+    if (which === 'a run from History') await filled(threadId, 5);
+    let fails = 1;
+    state.logs = () => { if (fails-- > 0) throw new Error('disk full'); };
+    if (which === 'a run from History') await pickEarlier();
+    else await filled(threadId, 4);
+    const retry = await screen.findByRole<HTMLButtonElement>('button', { name: /^Retry / });
+    await waitFor(() => { expect(retry.disabled).toBe(false); });
+    act(() => { retry.focus(); });
+    await userEvent.setup().keyboard('{Enter}');
+    await rowsIn(which === 'a run from History' ? 6 : 5);
+    expect(document.activeElement).toBe(table().closest('section'));
+  });
+
   /** Closes the project, then opens it again as saved. */
   async function reopen(closing: Promise<void>) {
     await act(() => closing);
@@ -390,13 +736,56 @@ describe('Robustness', () => {
     expect(screen.queryByText(/Couldn’t/)).toBeNull();
   });
 
+  test('a row refused as its project closes is logged nowhere, with no notice over the next one', async () => {
+    state.refuses = (spec) => spec.se === 'classical';
+    const { threadId } = await locked();
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    const invoke = window.ceteris.invoke.bind(window.ceteris);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    window.ceteris.invoke = (async (channel: string, input: unknown) => {
+      if (channel === 'project:close') await promise;
+      return invoke(channel as 'project:close', input as never);
+    }) as typeof invoke;
+    const refusing = vi.spyOn(kit.store.actions, 'refuseRow');
+    const closing = kit.store.actions.closeProject();
+    showRobustness(threadId);
+    await waitFor(() => { expect(refusing).toHaveBeenCalledOnce(); });
+    const reopening = reopen(closing);
+    resolve(undefined);
+    await reopening;
+    await settle();
+    await expect(refusing.mock.results[0]?.value).rejects.toThrow('The project was closed before this finished');
+    expect(fail).not.toHaveBeenCalled();
+    expect(unadded()).toEqual([]);
+  });
+
   test('a project reopened while the engine still holds a row asked for before it closed fills its rows in without waiting on that one', async () => {
     const { threadId } = await locked();
-    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockImplementationOnce(() => new Promise(() => undefined));
+    const { promise, resolve } = Promise.withResolvers<null>();
+    const asked = vi.spyOn(kit.store.actions, 'estimateAlternative').mockReturnValueOnce(promise);
     showRobustness(threadId);
     await waitFor(() => { expect(asked).toHaveBeenCalledOnce(); });
     await reopen(kit.store.actions.closeProject());
     await filled(threadId, 5);
+    // Answered at last, the old filling goes no further: the five rows of the reopened project were asked for once.
+    resolve(null);
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(6);
+  });
+
+  test('a picked run still being added when the project closes neither reads as refused nor keeps the reopened step waiting', async () => {
+    const { threadId } = await locked();
+    await filled(threadId, 5);
+    const { promise, reject } = Promise.withResolvers<never>();
+    vi.spyOn(kit.store.actions, 'promote').mockReturnValueOnce(promise);
+    await pickEarlier();
+    await reopen(kit.store.actions.closeProject());
+    const step = await filled(threadId, 5);
+    reject(new Error('The project was closed.'));
+    await settle();
+    step.unmount();
+    await filled(threadId, 5);
+    expect(refusals()).toEqual([]);
   });
 
   test('a row the data can’t test doesn’t hold and is counted in the line; it has no interval, and its reason is under the table (section 8)', async () => {
@@ -437,7 +826,7 @@ describe('Robustness', () => {
       return marked.map((cell) => [...within_.querySelectorAll('.no-se > p')].find((p) => p.id === cell.getAttribute('aria-describedby'))?.textContent);
     };
     expect(heard(document.body)).toEqual([`SE: classical: ${why}`]);
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Estimate on educ, other choices' }));
     expect(heard(await screen.findByRole('dialog'))).toEqual([`SE: classical: ${why}`]);
   });
 

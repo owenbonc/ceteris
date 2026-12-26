@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, panelOf, refOf, sameRef, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -12,6 +12,7 @@ import { clock, formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { draftLeft, leaveDraft, placeKey, useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
@@ -57,7 +58,8 @@ import {
   type ReasoningId,
   type Tests,
 } from './cards';
-import { ErrorSpread, Endogeneity, endogeneityFinding, Exclusion, exclusionFinding, Relevance, relevanceFinding, savedInstruments, spreadFinding, type IvModel } from './InstrumentCards';
+import { ivModel, type IvModel } from './answers';
+import { ErrorSpread, Endogeneity, endogeneityFinding, Exclusion, exclusionFinding, Relevance, relevanceFinding, savedInstruments, spreadFinding } from './InstrumentCards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, ivNotes, LIST_NOTES, panelNotes } from './notes';
@@ -127,6 +129,8 @@ export function Check({ threadId }: { threadId: string }) {
  */
 function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde']; label: string; weak: boolean }; names: MdeNames; digits: Precision }) {
   const { mde } = precision;
+  const named = [names.outcome, names.focus, names.outcomeLevel, names.focusLevel, ...('at' in mde ? Object.keys(mde.at ?? {}) : []), ...(names.gap ? [names.gap.of, names.gap.at] : [])];
+  const say = (text: string) => <Sentence text={text} names={named} />;
   // [label, what of it may end in an ellipsis, value, the tooltip's value]: the SE type after a long name always shows.
   const rows: [string, string, string, string?][] =
     'unavailable' in mde
@@ -144,12 +148,12 @@ function MdeRows({ precision, names, digits }: { precision: { mde: RunView['mde'
     <div className="check-mde-all">
       <dl className="tn check-mde-rows">
         {rows.map(([label, kept, value, full = value]) => (
-          <div key={label} className="check-mde-row" title={`${label}${kept}: ${full}`}>
+          <div key={label} className="check-mde-row" title={isolated(`${label}${kept}: ${full}`, named)}>
             <dt className="muted">
-              <span>{label}</span>
+              <span>{say(label)}</span>
               {kept}
             </dt>
-            <dd>{value}</dd>
+            <dd>{say(value)}</dd>
           </div>
         ))}
       </dl>
@@ -208,8 +212,7 @@ function CheckStep({
   const snapshot = { ...dataset, clean, terms: recipes };
   const declared = panelOf(snapshot, run.spec);
   const panel: PanelModel | null = declared && 'unit' in estimator ? { ...declared, kind: estimator.kind } : null;
-  const named = (name: string) => ({ name, ref: refOf(name, dataset.meta.columns, clean, recipes) ?? { column: name } });
-  const iv: IvModel | null = estimator.kind === '2sls' ? { endogenous: named(estimator.endogenous), instruments: estimator.instruments.map(named) } : null;
+  const iv = ivModel(run, snapshot);
   const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : iv ? IV_GROUPS : GROUPS;
   const kinds = panel ? PANEL_TESTS[panel.kind] : iv ? ivTests(iv.instruments.length) : DIAGNOSTICS;
   const order = groups.flatMap((group) => group.cards);
@@ -274,7 +277,7 @@ function CheckStep({
         if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
       },
     );
-    engine.request('applyPipeline', { dataset: dataset.meta.hash, clean, terms: recipes }).then(
+    engine.request('applyPipeline', { ...readAs(dataset.meta), clean, terms: recipes }).then(
       (next) => {
         if (live) setCleaned(next.meta.rows);
       },
@@ -395,13 +398,13 @@ function CheckStep({
     if (open !== null && popup && !popup.contains(document.activeElement)) landing.current?.focus();
   }, [open]);
 
-  // Up and down move between cards without closing, unless a control that uses those keys has focus.
+  // Up and down move between cards without closing, unless a control that uses those keys has focus, or a part that scrolls.
   useEffect(() => {
     if (open === null) return;
     const onKey = (event: KeyboardEvent) => {
       if ((event.key !== 'ArrowUp' && event.key !== 'ArrowDown') || event.altKey || event.metaKey || event.ctrlKey || expanded !== null) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
+      if (!target || scrolls(target) || target.closest('input, textarea, select, [role="radio"], [role="listbox"], [role="option"], [role="menu"], [role="menuitem"], [role="combobox"]')) return;
       event.preventDefault();
       go(event.key === 'ArrowDown' ? 1 : -1);
     };
@@ -420,7 +423,7 @@ function CheckStep({
     const route = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
     const model = placeKey(true, screenKey(route));
     const held = draftLeft(model, 'instruments') as InstrumentDraft | 'none' | undefined;
-    const endogenous = named(focus).ref;
+    const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
     // Instruments already chosen for it, but not estimated yet, stay.
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
     actions.navigate(route);
@@ -520,7 +523,7 @@ function CheckStep({
                         {cardOf(card).name}
                         {cardOf(card).subtitle && <span className="check-sub">{cardOf(card).subtitle}</span>}
                       </span>
-                      <span className="check-found tn">{found || (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
+                      <span className="check-found tn">{found ? <Sentence text={found} names={Object.keys(view?.rowsLost ?? {})} /> : (view ?? viewFailed ? '' : <Skeleton width={120} />)}</span>
                       <Icon name="chev" small />
                     </button>
                   );
@@ -629,7 +632,7 @@ function CheckStep({
             {open && ['mlr1', 'mlr3', 'mlr5', 'mlr6', 'influence', 'fe3', 're3', 'fe7', 'hausman', 'iv3', 'endogeneity'].includes(open) && (
               <IconButton
                 icon="expand"
-                label="Expand"
+                label={`Expand ${cardOf(open).name}`}
                 onClick={() => {
                   setExpanded('card');
                 }}
@@ -725,7 +728,7 @@ function CheckStep({
           <ul className="check-full pad">
             {order.map((card) => (
               <li key={card}>
-                <b>{cardOf(card).name}</b> <span className="tn">{finding(card, 'full')}</span>
+                <b>{cardOf(card).name}</b> <span className="tn"><Sentence text={finding(card, 'full')} names={Object.keys(view?.rowsLost ?? {})} /></span>
               </li>
             ))}
           </ul>
@@ -773,6 +776,8 @@ function CheckStep({
     </>
   );
 }
+
+const scrolls = (el: HTMLElement) => el.scrollHeight > el.clientHeight && ['auto', 'scroll'].includes(getComputedStyle(el).overflowY);
 
 /** MLR.4's, FE.4's or RE.4's reasoning cards as tabs: left and right move between them, as people expect of tabs. */
 function Tabs({ tabs, value, onChange }: { tabs: { id: Tab; name: string }[]; value: Tab; onChange: (tab: Tab) => void }) {

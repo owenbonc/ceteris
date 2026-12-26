@@ -173,7 +173,7 @@ export class Bridge {
     const context = contextOf(project, runId);
     const held = await this.#hold(context, session);
     const hidden = await this.#hidden(context, session);
-    const terms = helperTerms(helper);
+    const terms = helperTerms(helper, context.run.spec.regressors);
     const recipes = context.recipesNow;
     const key = JSON.stringify([helper, recipes]);
     let result = held.helpers.get(key);
@@ -277,7 +277,7 @@ export class Bridge {
   }
 
   #live(session: number): void {
-    if (session !== this.#session) throw new Error('Another project was opened before this finished.');
+    if (session !== this.#session) throw new Error('The project was closed before this finished, so nothing was changed.');
   }
 
   /** Rule 5's hidden set for a run, on the run's own frame, after the estimand's releases. */

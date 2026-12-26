@@ -28,6 +28,41 @@ def test_numeric_statistics_match_pandas_and_ignore_missing_values(wage2):
     assert histogram["shares"] == pytest.approx(native / wage2["feduc"].notna().sum(), rel=1e-12)
 
 
+@pytest.mark.parametrize("power", [-990, -530, 520, 990])
+def test_an_sd_and_a_correlation_are_the_same_in_any_units_beside_missing_values(wage2, power):
+    """A power of two changes no digit of a double, and the squares of these leave its range."""
+    frame = wage2[["feduc", "wage"]]
+    moved = frame.assign(feduc=np.ldexp(frame["feduc"] / 32, power))
+    kept, found = (summary.summarize(f, [{"name": "feduc", "kind": "numeric"}], list(f), []) for f in (frame, moved))
+    assert found["correlations"] == kept["correlations"]
+    assert found["columns"][0]["sd"] == np.ldexp(kept["columns"][0]["sd"] / 32, power)
+
+
+@pytest.mark.parametrize("size", [1e158, 1e161, -1.797e308])
+def test_a_number_far_out_never_reaches_a_correlation_whose_rows_leave_it_out(size):
+    a, b, c = np.random.default_rng(1).normal(size=(3, 50))
+    frame = pd.DataFrame({"a": a, "b": a + b, "c": c})
+    frame.loc[7, ["a", "b"]] = [size, np.nan]
+    matrix = summary.summarize(frame, [], list(frame), [])["correlations"]["matrix"]
+    kept = frame.drop(index=7).corr().to_numpy()
+    assert (matrix[0][1], matrix[1][0], matrix[1][2]) == pytest.approx((kept[0, 1], kept[0, 1], frame.b.corr(frame.c)))
+    assert matrix[0][0] == pytest.approx(1)
+
+
+@pytest.mark.parametrize("unit", [1e-155, 1e-161, 1e-200, 1e155, 1e200])
+def test_a_correlation_is_that_of_the_rows_a_pair_shares_however_far_they_lie_from_the_rest(unit):
+    x, error = np.random.default_rng(1).normal(size=(2, 30))
+    frame = pd.DataFrame({"x": [1, *x * unit], "y": [np.nan, *x + error]})
+    matrix = summary.summarize(frame, [], ["x", "y"], [])["correlations"]["matrix"]
+    assert matrix[0][1] == matrix[1][0] == pytest.approx(np.corrcoef(x, x + error)[0, 1], rel=1e-12)
+
+
+def test_a_mean_whose_sum_passes_a_doubles_range_is_given():
+    frame = pd.DataFrame({"x": np.ldexp([1.0, 1.25, 1.5, 1.75], 1023)})
+    column = summary.summarize(frame, [{"name": "x", "kind": "numeric"}], [], [])["columns"][0]
+    assert column["mean"] == np.ldexp(1.375, 1023)
+
+
 def test_a_log_column_gets_the_statistics_and_histogram_of_a_numeric_one(wage2):
     as_log, as_numeric = (
         summary.summarize(wage2, [{"name": "lwage", "kind": kind}], [], []) for kind in ("log", "numeric")
@@ -103,7 +138,7 @@ def test_summarize_answers_through_the_protocol_on_a_sample():
         return json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload})))["result"]
 
     dataset = ask("loadSample", {"name": "gpa1"})["meta"]["hash"]
-    held = ask("applyPipeline", {"dataset": dataset, "clean": [], "terms": []})
+    held = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     result = ask(
         "summarize",

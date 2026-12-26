@@ -2,6 +2,7 @@
 // the HC3 layout's estimate, SEs and interval are each a dozen characters wide. At 1280 the tests card moves under the
 // table and no column is cut off, on Model and on Result; in a window wide enough for both, the tests stay beside it.
 // Seeded with the domain's own functions on a synthetic file and opened as a double-click on its file would.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -48,7 +49,7 @@ async function seed(): Promise<string> {
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'revenue.csv', format: 'csv', rows: 200, hash, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'revenue.csv', format: 'csv', rows: 200, hash, reading: READING, columns }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const estimand = { text: question, outcome: { column: 'revenue' }, focus: { column: 'stores' }, unit: 'firm', reading: 'causal' as const, expected: { sign: '+' as const, at: at(3) } };
   project = editEstimand(project, { threadId: 't1', estimand, now: at(0) }).project;
@@ -61,7 +62,7 @@ async function seed(): Promise<string> {
   const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
   project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(5) }));
   project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
-  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:create', { project: created, groupId: null, entries: [] });
   await invoke('project:addData', { projectId: created.id, hash, name: 'revenue.csv', bytes });
   await invoke('project:appendLog', { projectId: created.id, entries });
   await invoke('project:write', { project });

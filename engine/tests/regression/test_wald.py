@@ -38,6 +38,7 @@ from ceteris_engine.regression.wald import (
     no_f,
     orthonormal,
     panel_ols,
+    shares_kept,
     unit_averages,
     wald_f,
     within_units,
@@ -262,7 +263,7 @@ def test_restrictions_that_mix_a_panels_regressors_of_any_scales_have_the_exact_
         if kind == "re":
             spec = {"outcome": "y", "regressors": regressors, "se": "classical"}
             model = panel._model(frame, spec | {"estimator": {"kind": "re", "unit": "firm"}})
-            design = design._replace(keep=panel._keep(design.groups, model.row_variance, model.unit_variance))
+            design = design._replace(keep=shares_kept(design.groups, model.spread))
         sds = design.x.std(axis=0)
         apart += sds.max() > 1e12 * sds.min()
         for se in ("classical", "cluster"):
@@ -474,7 +475,7 @@ def test_a_slope_whose_robust_se_is_exactly_zero_has_no_se_t_or_f_beside_a_row_o
         for se in ("HC0", "HC1", "HC2", "HC3"):
             assert exact.f(se) is None
             fit = given["ols"](design.y, _exog(design), se, None)
-            _, _, (told, *_) = given["combined"](fit, design.restrictions)
+            *_, (told, *_) = given["combined"](fit, design.restrictions)
             seen.append((spare, se, given["wald_f"](fit, design.restrictions), told))
     assert sum(1e-8 < spare < 1e-6 for spare, _, _, _ in seen) > len(seen) / 2
     assert not [case for case in seen if case[2] is not None or case[3]]
@@ -512,7 +513,7 @@ def test_beside_a_row_of_leverage_near_1_every_f_and_its_ses_are_the_exact_ones_
     for design, se, exact_f, exact_ses, leans in leaning:
         fit = given["ols"](design.y, _exog(design), se, design.groups)
         f = given["wald_f"](fit, design.restrictions, design.values)
-        _, ses, sound = given["combined"](fit, design.restrictions)
+        _, ses, _, sound = given["combined"](fit, design.restrictions)
         off = np.abs(ses / exact_ses - 1).max()
         seen["refused" if f is None else "given"] += leans > LEANING_ENVELOPE
         if leans < LEANING_ENVELOPE if f is None else abs(f - exact_f) > TOLERANCE * max(exact_f, 1) or off > TOLERANCE:

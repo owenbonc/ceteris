@@ -243,12 +243,21 @@ export function groupsOf(categories: readonly (readonly Cell[])[]): Cell[][] {
   return categories.reduce<Cell[][]>((groups, values) => groups.flatMap((group) => [...values].sort(byValue).map((value) => [...group, value])), [[]]);
 }
 
-/** A dummy's suggested name: region_south from one column, female1_married0 from several. */
-export function suggestDummyName(inputs: readonly string[], values: readonly Cell[]): string {
-  return plainName(inputs.length === 1 ? `${inputs[0] ?? ''}_${String(values[0])}` : inputs.map((input, i) => `${input}${String(values[i])}`).join('_'));
+/** Each group's name by groupKey: as typed, else suggested free: region_south from one column, female1_married0 from several. */
+export function dummyNames(inputs: readonly string[], groups: readonly Cell[][], typed: Record<string, string>, taken: ReadonlySet<string>): Record<string, string> {
+  const names = { ...typed };
+  const used = new Set([...taken, ...Object.values(typed)]);
+  for (const values of groups) {
+    const key = groupKey(values);
+    if (names[key] !== undefined) continue;
+    const name = freeName(plainName(inputs.length === 1 ? `${inputs[0] ?? ''}_${String(values[0])}` : inputs.map((input, i) => `${input}${String(values[i])}`).join('_')), used);
+    names[key] = name;
+    used.add(name);
+  }
+  return names;
 }
 
-/** A dummies recipe: one dummy per group but the base, each named as typed or as suggested. */
+/** A dummies recipe: one dummy per group but the base, each named as dummyNames has it. */
 export function dummiesRecipe({
   id,
   inputs,
@@ -270,7 +279,7 @@ export function dummiesRecipe({
     .filter((g) => groupKey(g) !== groupKey(base))
     .map((values) => ({
       id: newId(),
-      name: names[groupKey(values)] ?? suggestDummyName(inputs, values),
+      name: names[groupKey(values)] ?? '',
       values,
     }));
   return { id, name: plainName(inputs.join('_')), kind: 'dummies', inputs, params: { dummies, base }, ...(note ? { note } : {}) };

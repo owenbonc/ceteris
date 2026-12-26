@@ -12,7 +12,7 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import REFIT, corrected, lm_statistic, missed, ols, white_regressors, with_powers
+from .wald import CORRECT, REFIT, Ols, corrected, lm_statistic, ols, over, passes, scaled, white_regressors, with_powers
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
@@ -112,12 +112,12 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
         statistic, p, _, _ = jarque_bera(s.classical.residuals)
         result = {"statistic": float(statistic), "df": [2], "p": float(p)}
     else:
-        regressors, refused = (
-            white_regressors(s.classical, s.endog.to_numpy()) if kind == "white" else (s.classical.x, None)
-        )
+        y = s.endog.to_numpy()
+        regressors, refused = white_regressors(s.classical, y) if kind == "white" else (None, None)
         if refused:
             raise EngineError("no-test", refused)
-        (statistic, refused), df = lm_statistic(s.classical, regressors), regressors.shape[1] - 1
+        statistic, refused = lm_statistic(s.classical, y, regressors)
+        df = (s.classical.x if regressors is None else regressors).shape[1] - 1
         if refused:
             raise EngineError("no-test", refused)
         result = {"statistic": statistic, "df": [df], "p": float(stats.chi2.sf(statistic, df))}
@@ -139,15 +139,15 @@ def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
     ]
 
 
-def residual_plots(rows: pd.Index, fitted: np.ndarray, residuals: np.ndarray, left: int) -> dict:
-    """What an estimator without leverage gives Check: the residuals against the fitted values, their skewness and
-    kurtosis, and the Q-Q points of the residuals in standard deviations, on left degrees of freedom."""
-    _, _, skewness, kurtosis = jarque_bera(residuals)
-    qq = ProbPlot(residuals / np.sqrt(residuals @ residuals / left))
+def residual_plots(rows: pd.Index, fitted: np.ndarray, fit: Ols) -> dict:
+    """What an estimator without leverage gives Check: fit's residuals against the fitted values, in the data's units,
+    their skewness and kurtosis, and the Q-Q points of the residuals in standard deviations."""
+    _, _, skewness, kurtosis = jarque_bera(fit.residuals)
+    qq = ProbPlot(fit.residuals / np.sqrt(fit.variance))
     return {
         "rows": rows.tolist(),
         "fitted": fitted.tolist(),
-        "residuals": residuals.tolist(),
+        "residuals": np.ldexp(fit.residuals, fit.unit).tolist(),
         "qq": {"theoretical": qq.theoretical_quantiles.tolist(), "sample": qq.sample_quantiles.tolist()},
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
@@ -166,11 +166,11 @@ def inflation(x: np.ndarray) -> np.ndarray:
 
 
 class _Without(NamedTuple):
-    """What a fit to every row but one says of that row."""
+    """What a fit to every row but one says of that row, in the units of the outcome it was given."""
 
     gap: float
     spare: float
-    ssr: float
+    length: float  # the residuals' norm
     rounding: float
     level_rounding: float
 
@@ -178,20 +178,23 @@ class _Without(NamedTuple):
 def _without(x: np.ndarray, y: np.ndarray, row: int) -> _Without:
     others = np.delete(y, row)
     fit = ols(others, np.delete(x, row, axis=0), "classical", None)
-    own = solve_triangular(fit.triangle, x[row], trans="T")
-    own += solve_triangular(fit.triangle, missed(x[[row]], own[None], fit.triangle)[0], trans="T")
+    left = np.ldexp(x[[row]], -fit.powers)
+    own = over(left, fit.triangle, solve_triangular(fit.triangle, left.T, trans="T").T, 1)[0]
+    outcome = np.ldexp(y[row], -fit.unit)
     # Cook's distance divides by what the row's leverage leaves of 1, so it can be large while this is next to nothing.
-    scaled = (y[row] - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
+    adjusted = (outcome - fit.level - own @ fit.effects) / np.sqrt(1 + own @ own)
     # A row that nearly alone tells two regressors apart leaves them near copies without it, so rounding turns the
     # basis by up to 1e4 times what it does with every row.
-    fit, turn = corrected(fit, others, min(abs(scaled), np.linalg.norm(fit.residuals)))
-    own = solve_triangular(turn, own, trans="T")
+    enough = CORRECT * min(abs(adjusted), np.linalg.norm(fit.residuals))
+    fit = corrected(fit, others, passes(fit.condition, fit.length, enough))
+    if fit.turn is not None:
+        own = solve_triangular(fit.turn, own, trans="T")
     return _Without(
-        gap=y[row] - fit.level - own @ fit.effects,
+        gap=np.ldexp(outcome - fit.level - own @ fit.effects, fit.unit),
         spare=1 / (1 + own @ own),
-        ssr=fit.residuals @ fit.residuals,
-        rounding=np.finfo(float).eps * fit.length,
-        level_rounding=np.finfo(float).eps * abs(fit.level) * np.sqrt(len(others)),
+        length=np.ldexp(np.linalg.norm(fit.residuals), fit.unit),
+        rounding=np.ldexp(np.finfo(float).eps * fit.length, fit.unit),
+        level_rounding=np.ldexp(np.finfo(float).eps * abs(fit.level) * np.sqrt(len(others)), fit.unit),
     )
 
 
@@ -205,23 +208,25 @@ class _Influence(NamedTuple):
 def _influence(s: Sample) -> _Influence:
     """A row has no studentized residual estimated without it when the model fits every other row exactly, within
     rounding, or rounding leaves that unsure (section 8)."""
-    fit, y = s.classical, s.endog.to_numpy()
+    # The outcome in the fit's units, in which no square leaves a double's range.
+    fit, (y, _) = s.classical, scaled(s.endog.to_numpy())
     n, k = fit.x.shape
     residuals, spare = fit.residuals, 1 - fit.leverage
     ssr = residuals @ residuals
     gaps = residuals / spare  # each row's outcome less what the model fitted without the row gives it
     ssr_without_row = ssr - gaps * residuals
+    # Rounding can take a square below 0 only in a row fitted without below.
+    lengths = np.sqrt(np.maximum(ssr_without_row, 0))
     exact, unsure = [], []
     # With one degree of freedom every row leaves an exact fit, and only its leverage says whether to fit again.
     near = spare if fit.df == 1 else np.minimum(ssr_without_row / ssr, spare)
     for i in np.flatnonzero(near < REFIT):
         without = _without(fit.x, y, i)
-        gaps[i], spare[i], ssr_without_row[i] = without.gap, without.spare, without.ssr
-        length = np.sqrt(without.ssr)
+        gaps[i], spare[i], lengths[i] = without.gap, without.spare, without.length
         # Up to 1e6 times the fit's rounding plus 1e5 times the level's, the studentized residual can be over 1e-5 off.
-        if length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
+        if without.length <= 10 * (np.sqrt(n) * without.rounding + without.level_rounding):
             exact.append(i)
-        elif length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
+        elif without.length <= 1e6 * without.rounding + 1e5 * without.level_rounding:
             unsure.append(i)
     if fit.df == 1:
         none = np.ones(n, dtype=bool)
@@ -241,10 +246,10 @@ def _influence(s: Sample) -> _Influence:
             for rows, ending in zip((exact, unsure), endings, strict=True)
             if rows
         ]
-    scaled = gaps * np.sqrt(spare)
-    with_row = scaled / np.sqrt(ssr / fit.df)
+    adjusted = gaps * np.sqrt(spare)
+    with_row = adjusted / np.sqrt(ssr / fit.df)
     with np.errstate(divide="ignore", invalid="ignore"):
-        without_row = scaled / np.sqrt(ssr_without_row / (fit.df - 1))
+        without_row = adjusted / (lengths / np.sqrt(fit.df - 1))
     return _Influence(
         with_row,
         [None if gone else value for gone, value in zip(none, without_row.tolist(), strict=True)],
@@ -270,10 +275,11 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
+    regressors = pd.DataFrame(scaled(fit.x[:, 1:])[0], columns=terms)
     return {
         "rows": rows,
-        "fitted": fit.fitted.tolist(),
-        "residuals": fit.residuals.tolist(),
+        "fitted": np.ldexp(fit.fitted, fit.unit).tolist(),
+        "residuals": np.ldexp(fit.residuals, fit.unit).tolist(),
         "leverage": fit.leverage.tolist(),
         "cooks": cooks.tolist(),
         "studentized": influence.studentized_without_row,
@@ -282,6 +288,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
         "vif": vif_table(terms, inflation(fit.x)),
-        "pairs": closest_pairs(s.exog[terms].corr()),
+        "pairs": closest_pairs(regressors.corr()),
         **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

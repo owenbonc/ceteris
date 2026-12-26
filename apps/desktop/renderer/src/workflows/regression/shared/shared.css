@@ -32,7 +32,8 @@
 .res-table thead {
   position: sticky;
   top: 0;
-  z-index: 1;
+  /* Over a pinned Term column too. */
+  z-index: 2;
   background: var(--surface);
 }
 .res-table th[scope='row'] {
@@ -83,6 +84,17 @@
 @container (max-width: 780px) {
   .res-table :is(td, th):not(:first-child) {
     padding-inline: var(--space-1);
+  }
+}
+/* At 200% zoom the numbers scroll sideways, under the first column: the term, or what differs on Robustness. */
+@container work (max-width: 560px) {
+  :is(.res-table, .rob-table) :is(td, th):first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface);
+    /* Over the card's padding, where the numbers would show again. */
+    box-shadow: -18px 0 0 var(--surface);
   }
 }
 /* :is(th, td) outweighs the plain table's "no rule under the last row", since the focus row is its head's last. */

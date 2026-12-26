@@ -189,7 +189,7 @@ One family carries the whole interface on a tight scale (about 1.15 per step), s
 - **Window:** the sidebar (220 to 420px, 272px to start) or the collapsed rail (64px) on the left, and the main area on the right. The main area is a top bar (56px; navigation and the Explanations coin only), the step's body (24px padding) and, on steps with a decision, the decision bar pinned to the bottom (at least 68px; primary action at the right, going back on its left).
 - **Fit:** at 1512 by 945 every step fits with no page scroll; long content (the data grid, long tables, the report) scrolls inside its own card. Down to 1280 by 800 the body may scroll while the top bar and decision bar stay pinned.
 - **Spacing rhythm:** 4, 8, 12, 16, 24 and 32px, as `--space-1` to `--space-6`. Control paddings between the steps (7, 9, 10, 14 and 18px) are optical, set so text sits centred in a 32 to 36px control, and stay in their component's rule. Cards sit 16px apart; a card's content has 16px by 18px padding; card headers are at least 48px tall. More space above a heading than below it.
-- **Detailed:** one margin of notes (248px; 212px below 1400px wide) at the right of the body. The workbench keeps its layout beside it.
+- **Detailed:** one margin of notes (248px) at the right of the body. The workbench keeps its layout beside it. Where the main area is under 1000px wide the notes go under the body, in columns, at most 30 percent of its height, and scroll inside themselves.
 - **Overlays:** the side peek is half the window wide (at least 600px), from the right, over a step blurred by 2.5px. The expanded card and dialogs are centred over a step blurred by 7px and dimmed with plum at 20 percent.
 
 ## Elevation & Depth

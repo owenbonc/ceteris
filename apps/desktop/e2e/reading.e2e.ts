@@ -1,4 +1,4 @@
-// Result's one-line reading on WAGE1 with lwage, a log of wage (5.7, C12): with an interaction, a square or neither,
+// Result's one-line reading on WAGE1 with lwage, a log of wage (5.7, C12): with an interaction, a square, both or neither,
 // with wage in levels and lexper, a log of exper, read through a square or an interaction, and with a product of two 0/1 variables as the variable of interest. Each project is seeded with the domain's own
 // functions, one run locked and its look logged, and opened as a double-click on its file would; the engine refits it.
 import type { CeterisApi, ChannelInput, ColumnMeta, DatasetMeta, LogEntry, ModelSpec, Project, TermRecipe } from '@ceteris/contracts';
@@ -63,7 +63,7 @@ async function startEngine() {
 async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: string): Promise<string> {
   const { meta, bytes } = await ask<{ meta: DatasetMeta; bytes: string }>('loadSample', { name: 'wage1' });
   const columns = meta.columns.map((c): ColumnMeta => (c.name === 'lwage' ? { name: 'lwage', kind: 'log', recipe: lwage } : c));
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, clean: [], terms });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms });
   const key = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
   const created = createProject({ id: `reading-${name}`, name, track: 'data-first', now: at(0) });
   const added = addDataset(created, { dataset: { meta: { ...meta, format: 'sample', columns }, clean: [], terms, overlap: [], recipeHistory: [], panel: null }, now: at(1) });
@@ -89,7 +89,7 @@ async function seed(name: string, model: ModelSpec, terms: TermRecipe[], focus: 
   project = markLooked(locked.project, { runId: 'run1', at: at(8) });
   const entries: LogEntry[] = [...added.entries, ...asked.entries, ...recorded.entries, ...locked.entries, { type: 'look', at: at(8), runId: 'run1', threadId: 't1' }];
 
-  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:create', { project: created, groupId: null, entries: [] });
   await support.invoke(page, 'project:addData', { projectId: created.id, hash: meta.hash, name: 'wage1.csv', bytes: new Uint8Array(Buffer.from(bytes, 'base64')) });
   await support.invoke(page, 'project:appendLog', { projectId: created.id, entries });
   await support.invoke(page, 'project:write', { project });
@@ -171,6 +171,25 @@ test('with lwage, a square reads the exact percentage change at the mean of educ
   expect(headline).toMatch(/^\+10\.56% wage per one more educ at educ = 12\.563 \(its mean\) · /);
   expect(rows).toContain('One more educ at educ = 12.563 (its mean): exact % change');
   expect(rows).not.toContain('One more educ: exact % change');
+  await close();
+});
+
+test('with a square and an interaction of educ, the size, its verdict, its row and the detectable effect are all of the effect at the averages (5.7)', async () => {
+  test.setTimeout(180_000);
+  const terms = [recipe('fe', 'educ_female', 'interaction', ['educ', 'female']), recipe('sq', 'educ_sq', 'power', ['educ'])];
+  const { headline } = await readResult(await seed('averages', spec(['educ', 'female', 'educ_female', 'educ_sq', 'exper']), terms, 'educ'));
+  await shoot('averages');
+  // Native statsmodels: the combination is 0.0984 (SE 0.0079, t = 12.40), and educ's own coefficient −0.0087 with p = 0.787.
+  const means = 'at the share of female (0.479) and the average educ (12.563)';
+  expect(headline).toBe(`+10.34% wage per one more educ, ${means} · p < 0.001`);
+  await expect(page.getByText('Expected +, found +')).toBeVisible();
+  const row = page.getByRole('group', { name: 'Estimate on educ' }).getByRole('row').last();
+  await expect(row).toContainText('educ’s effect at the averages');
+  await expect(row.getByRole('cell').first()).toHaveText('0.098');
+  await expect(row.getByRole('cell').nth(2)).toHaveText('12.40');
+  await onCheck();
+  await page.locator('.decision-bar').getByRole('button', { name: 'Unlock' }).click();
+  await expect(page.locator('.check-mde-row').first()).toHaveText(`Smallest detectable effectabout 2.25% of wage per one more educ, ${means}`);
   await close();
 });
 

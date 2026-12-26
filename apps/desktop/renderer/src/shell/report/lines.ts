@@ -2,6 +2,7 @@
 import type { CleanBlock, Estimand, TestRequest, Thread } from '@ceteris/contracts';
 import { lastLock, type EstimandMarking, type ModelLabel } from '@ceteris/project';
 import { dateAndTime, formatPercent } from '../../ui/format';
+import { numberStyle } from '../datasets/logic';
 import { questionOf } from '../../workflows/regression/shared';
 
 const DIAGNOSTIC_NAMES = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White', jarqueBera: 'Jarque-Bera', hausman: 'Hausman', overid: 'Overidentification', endogeneity: 'Endogeneity' };
@@ -37,6 +38,8 @@ export function blockLine(block: CleanBlock): string {
       return `Drop missing: ${block.params.columns.join(', ')}`;
     case 'markMissing':
       return `Mark as missing: ${block.params.values.map(String).join(', ')} in ${block.params.columns.join(', ')}`;
+    case 'readNumber':
+      return `Read as number: ${block.params.columns.join(', ')}, ${numberStyle(block.params)}`;
     case 'dropDuplicates':
       return 'Drop duplicate rows';
     case 'rename':

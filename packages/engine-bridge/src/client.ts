@@ -26,7 +26,7 @@ export type Restore = {
   dataset(
     hash: string,
   ): Promise<{ type: 'loadDataset'; payload: Payload<'loadDataset'> } | { type: 'loadSample'; payload: Payload<'loadSample'> }>;
-  pipeline(key: FrameKey): Promise<{ clean: CleanBlock[]; terms: TermRecipe[] }>;
+  pipeline(key: FrameKey): Promise<{ firstRow: number | null; clean: CleanBlock[]; terms: TermRecipe[] }>;
 };
 
 /**
@@ -102,8 +102,7 @@ export class EngineClient {
           for (const hash of datasetsOf(payload)) await this.#resendDataset(hash);
         } else {
           for (const key of keysOf(payload)) {
-            const { clean, terms } = await this.#restore.pipeline(key);
-            await this.request('applyPipeline', { dataset: key.dataset, clean, terms });
+            await this.request('applyPipeline', { dataset: key.dataset, ...(await this.#restore.pipeline(key)) });
           }
         }
       }

@@ -94,7 +94,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
               />
               <IconButton
                 icon="expand"
-                label="Expand"
+                label="Expand comparison"
                 onClick={() => {
                   setExpanded(true);
                 }}
@@ -209,7 +209,7 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
         }

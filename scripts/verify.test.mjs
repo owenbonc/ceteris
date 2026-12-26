@@ -9,6 +9,17 @@ import { jobNames } from './merge-gate.mjs';
 const root = path.join(import.meta.dirname, '..');
 const read = (/** @type {string} */ file) => readFileSync(path.join(root, file), 'utf8');
 
+/** Waits for verify.sh to end, and fails with what its process group is still running if it doesn't. */
+const ended = async (/** @type {import('node:child_process').ChildProcess} */ verify) => {
+  try {
+    await vi.waitFor(() => expect(verify.exitCode ?? verify.signalCode).not.toBeNull(), 5000);
+  } catch {
+    const processes = spawnSync('ps', ['-axo', 'pgid,pid,ppid,stat,args'], { encoding: 'utf8' }).stdout.split('\n');
+    const group = processes.filter((line, i) => i === 0 || Number.parseInt(line) === verify.pid);
+    expect.fail(`verify.sh didn’t end, and its process group still runs:\n${group.join('\n')}`);
+  }
+};
+
 it('CI’s jobs together run every part of verify.sh, and every shard of the end-to-end suite', () => {
   const all = /^all='(.+)'$/m.exec(read('scripts/verify.sh'))?.[1]?.split(' ') ?? [];
   const run = jobNames(read('.github/workflows/ci.yml')).flatMap((name) => name.split(' '));
@@ -51,7 +62,7 @@ exec sleep 60
   try {
     await vi.waitFor(() => expect(pidFiles.every((file) => existsSync(file))).toBe(true), 5000);
     process.kill(group, 'SIGINT');
-    await once(verify, 'exit');
+    await ended(verify);
     for (const file of pidFiles) {
       await vi.waitFor(() => expect(() => process.kill(Number(readFileSync(file, 'utf8')), 0), file).toThrow('ESRCH'));
     }
@@ -83,8 +94,9 @@ it.each([
   // Notes every path verify.sh makes, because macOS's mktemp ignores TMPDIR.
   writeFileSync(path.join(dir, 'mktemp'), `#!/bin/sh\n/usr/bin/mktemp "$@" | tee -a "${made}"\n`, { mode: 0o755 });
   // Holds the scan's first look for the personal patterns until the signal comes.
+  // The sleep stays off the pipe: Ubuntu's ignores SIGPIPE as it starts, and would hold the scan open after sh is gone.
   const grep = `#!/bin/sh
-case " $* " in *' -f '*) [ -e "${scanning}" ] || { : >"${scanning}"; ${signal ? 'exec sleep 60' : ':'}; } ;; esac
+case " $* " in *' -f '*) [ -e "${scanning}" ] || { : >"${scanning}"; ${signal ? 'sleep 60 >/dev/null' : ':'}; } ;; esac
 exec /usr/bin/grep "$@"
 `;
   writeFileSync(path.join(dir, 'grep'), grep, { mode: 0o755 });
@@ -101,7 +113,6 @@ exec /usr/bin/grep "$@"
     stdio: 'ignore',
     env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PERSONAL_PATTERNS: patterns },
   });
-  const exited = once(verify, 'exit');
   const paths = () => readFileSync(made, 'utf8').trim().split('\n');
   try {
     let modes = [0o700];
@@ -110,10 +121,10 @@ exec /usr/bin/grep "$@"
       modes = paths().map((file) => statSync(file).mode & 0o777);
       process.kill(-Number(verify.pid), signal);
     }
-    const [code] = await exited;
+    await ended(verify);
     expect(existsSync(scanning)).toBe(true);
     expect(paths().filter((file) => existsSync(file))).toEqual([]);
-    expect(code).toBe(status);
+    expect(verify.exitCode).toBe(status);
     expect(new Set(modes)).toEqual(new Set([0o700]));
   } finally {
     try {

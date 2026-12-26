@@ -16,6 +16,7 @@ from reference import (
     PLAIN,
     YEARS,
     close,
+    detectable,
     panel_spec,
     printed,
     regions,
@@ -123,11 +124,13 @@ def test_fixed_effects_clusters_by_unit_as_xtreg_does(workers):
     for name in WITHIN:
         close(result["by"][name]["classicalSe"], classical.bse[name])
     assert (result["seType"], result["clusterBy"], result["f"]["robust"]) == ("cluster", "nr", True)
-    # 2.8 times the clustered SE, as a percentage since the outcome is a log.
+    # A multiple of the clustered SE, as a percentage since the outcome is a log.
     spec = panel_spec("fe", WITHIN)
     logged = {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
     mde = estimated(workers, spec, columns=logged)["mde"]
-    close(mde["value"], 100 * np.expm1(2.8 * np.sqrt(covariance.loc["union", "union"])))
+    close(
+        mde["value"], 100 * np.expm1(detectable(workers.nr.nunique() - 1) * np.sqrt(covariance.loc["union", "union"]))
+    )
 
 
 def test_a_fixed_effects_fit_block_counts_its_units_and_gives_the_within_r_squared(workers):
@@ -618,11 +621,11 @@ def variances(frame, regressors=EXAMPLE_144) -> tuple[float, float]:
     return e, max(0, ssr / (len(averages) - rank) - e / harmonic)
 
 
-def gls(frame, exog: pd.DataFrame, clusters: pd.Series | None = None):
+def gls(frame, exog: pd.DataFrame, clusters: pd.Series | None = None, regressors=EXAMPLE_144):
     """Random effects by another route: native OLS, classical and clustered (by unit, or by clusters), on data whitened
     by the errors' whole covariance, e on the diagonal plus u between any two rows of a unit. Not sm.GLS, whose scipy
     Cholesky factor (lower=True) is wrong from 64 rows on macOS's Accelerate."""
-    e, u = variances(frame)
+    e, u = variances(frame, regressors)
     units = frame.nr.to_numpy()
     covariance = e * np.eye(len(frame)) + u * (units[:, None] == units[None, :])
     root = np.linalg.cholesky(np.linalg.inv(covariance)).T
@@ -1326,6 +1329,50 @@ def test_the_helpers_read_the_models_coefficients_at_the_datas_own_values(few):
     close(logs["exact"]["estimate"], 100 * np.expm1(native.params["union"]))
 
 
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_the_effect_at_the_averages_and_the_detectable_effect_have_the_models_own_se_and_degrees_of_freedom(
+    few, script, kind, se
+):
+    """At the plain averages of the model's rows, not of what the transform leaves of them."""
+    terms = ["time", "square", "both", "union", "married"]
+    time = few.hours / 1000
+    frame = few.assign(time=time, square=time**2, both=time * few.married)
+    if kind == "fe":
+        native, clustered = dummies_covariance(frame, terms)
+        covariance = dummies(frame, terms).fit().cov_params().loc[terms, terms] if se == "classical" else clustered
+        params, df = native[terms], len(frame) - frame.nr.nunique() - len(terms)
+    else:
+        fits = gls(frame, with_constant(frame, terms), regressors=terms)
+        params, covariance = fits[se == "cluster"].params, fits[se == "cluster"].cov_params()
+    if kind == "re" or se == "cluster":
+        df = frame.nr.nunique() - 1
+    weights = pd.Series(0.0, params.index)
+    weights["time"], weights["square"], weights["both"] = 1, 2 * frame.time.mean(), frame.married.mean()
+    estimate, error = params @ weights, np.sqrt(weights @ covariance @ weights)
+    recipes = [
+        {"id": "s", "name": "square", "kind": "power", "inputs": ["time"], "params": {"power": 2}},
+        {"id": "b", "name": "both", "kind": "interaction", "inputs": ["time", "married"], "params": {}},
+    ]
+    spec, known = panel_spec(kind, terms, se), {"recipes": recipes, "columns": {}}
+    unit, held = pooled.mde_form(spec, "time", **known)
+    run = script["panel_fit"](frame, kind, "nr", "lwage", terms, se)
+    of = ("time", unit, [tuple(h) for h in held])
+    mde = estimated(frame, spec, "time", recipes)["mde"]
+    for found in (mde, script["estimate"](run, *of)["mde"]):
+        assert (found["se"], found["value"]) == pytest.approx((error, detectable(df) * error), rel=1e-6)
+        assert found["at"] == pytest.approx({"time": frame.time.mean(), "married": frame.married.mean()})
+    effect = panel.helper(frame, spec, {"kind": "average", "term": "time"}, **known)["effect"]
+    half = stats.t.ppf(0.975, df) * error
+    for found in (effect, *script["effects"](run, *of)):
+        assert (found["estimate"], found["se"], found["t"]) == pytest.approx(
+            (estimate, error, estimate / error), rel=1e-6
+        )
+        assert found["p"] == pytest.approx(2 * stats.t.sf(abs(estimate / error), df), rel=1e-5)
+        assert found["ci"] == pytest.approx([estimate - half, estimate + half], rel=1e-5)
+        assert found["conclusion"] == {"significant": bool(found["p"] < 0.05), "borderline": False}
+
+
 LOGGED = {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
 
 
@@ -1339,7 +1386,7 @@ def test_a_product_of_two_0_1_variables_is_the_extra_gap_though_fixed_effects_le
     for spec in (panel_spec("fe", ["both", "union"]), panel_spec("re", ["both", "union", "black"])):
         result = estimated(frame, spec, **of_both)
         assert (result.get("gap"), result["mde"]["unit"]) == (gap, "level")
-        close(result["mde"]["value"], 2.8 * result["by"]["both"]["se"])
+        close(result["mde"]["value"], detectable(result["df"]) * result["by"]["both"]["se"])
         read = panel.helper(frame, spec, {"kind": "gap", "term": "both"}, **known)
         close(read["effect"]["estimate"], result["by"]["both"]["estimate"])
     # The unit effects don't hold union, which changes, and random effects has none to hold black.
@@ -1361,7 +1408,7 @@ def test_a_percentage_too_large_for_a_number_reads_in_log_points(few, kind):
     frame, spec = few.assign(tiny=few.hours * 1e-9), panel_spec(kind, ["tiny", "union"])
     result = estimated(frame, spec, focus="tiny", columns=LOGGED)
     assert (result["mde"]["unit"], result["mde"]["percentTooLarge"]) == ("level", True)
-    close(result["mde"]["value"], 2.8 * result["by"]["tiny"]["se"])
+    close(result["mde"]["value"], detectable(result["df"]) * result["by"]["tiny"]["se"])
     read = panel.helper(frame, spec, {"kind": "logs", "term": "tiny"}, recipes=[], columns=LOGGED)
     assert "exact" not in read and read["percentTooLarge"] is True
 

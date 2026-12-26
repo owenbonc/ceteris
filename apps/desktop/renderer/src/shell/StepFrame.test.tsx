@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // The step's top bar (4.1): the step's name first, then where it is, with no stage word.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Project, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
@@ -23,7 +24,7 @@ const { TipProvider } = await import('../ui/buttons');
 const { StepFrame } = await import('./StepFrame');
 
 const hash = 'a'.repeat(64);
-const dataset: Dataset = { meta: { name: 'wage1.csv', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null };
+const dataset: Dataset = { meta: { name: 'wage1.csv', format: 'sample', rows: 526, hash, reading: READING, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null };
 const LONG = 'Among full-time workers in the 1976 Current Population Survey, how much does one more year of schooling raise hourly wages once experience, tenure and region are held fixed?';
 const thread = (text: string): Thread => ({
   id: 't1',

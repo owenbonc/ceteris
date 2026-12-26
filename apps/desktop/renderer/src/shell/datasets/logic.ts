@@ -155,6 +155,7 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
   dropMissing: 'Drop missing',
   filter: 'Filter',
   markMissing: 'Mark as missing',
+  readNumber: 'Read as number',
   dropDuplicates: 'Drop duplicates',
   rename: 'Rename',
 };
@@ -164,6 +165,21 @@ export const shown = (value: Cell) => (typeof value === 'string' ? `“${value}�
 
 type Op = Extract<CleanBlock, { kind: 'filter' }>['params']['op'];
 export const OP_SIGNS: Record<Op, string> = { '==': '=', '!=': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
+
+type NumberStyle = Extract<CleanBlock, { kind: 'readNumber' }>['params'];
+const SEPARATORS: Record<NonNullable<NumberStyle['thousands']>, string> = { ',': 'commas', '.': 'points', ' ': 'spaces', "'": 'apostrophes' };
+
+export const numberStyle = ({ decimal, thousands, currency, percent }: NumberStyle): string =>
+  [
+    `decimal ${decimal === ',' ? 'comma' : 'point'}`,
+    ...(thousands === null ? [] : [`${SEPARATORS[thousands]} for thousands`]),
+    ...(currency ? ['currency sign stripped'] : []),
+    ...(percent ? ['% stripped'] : []),
+  ].join(', ');
+
+/** The columns Data suggests Read as number for, as loaded, less those a block already names (5.1). */
+export const numbersToRead = ({ meta, clean }: Pick<Dataset, 'meta' | 'clean'>): string[] =>
+  meta.reading.suggested.filter((name) => !clean.some((block, i) => block.kind === 'readNumber' && block.params.columns.includes(columnName(name, clean.slice(0, i)))));
 
 /** What the block's settings say, for its row: "wage < 20", "income = −99", "tenure → job_tenure". */
 export function blockWords(block: CleanBlock): Words {
@@ -175,6 +191,8 @@ export function blockWords(block: CleanBlock): Words {
       return [{ name: block.params.column }, ` ${OP_SIGNS[block.params.op]} ${shown(block.params.value)}`];
     case 'markMissing':
       return [...names(block.params.columns), ` = ${block.params.values.map(shown).join(' or ')}`];
+    case 'readNumber':
+      return [...names(block.params.columns), `, ${numberStyle(block.params)}`];
     case 'dropDuplicates':
       return ['exact repeats'];
     case 'rename':

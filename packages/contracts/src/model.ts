@@ -58,12 +58,30 @@ export const columnMeta = z.discriminatedUnion('kind', [
 ]);
 export type ColumnMeta = z.infer<typeof columnMeta>;
 
+/** The first data row, counted as a spreadsheet counts it; null where the names aren't in a row, as in a .dta file (5.1). */
+export const firstRow = z.int().min(2).nullable();
+
+/** A column whose name the app changed, with the name the file gives, blank for none (5.1). */
+export const renamed = z.strictObject({ column: name, was: z.string() });
+
+/** What reading the file decided (5.1), by loaded-file names. */
+export const reading = z.strictObject({
+  firstRow,
+  textAbove: z.array(name),
+  renamed: z.array(renamed),
+  textNumbers: z.array(name),
+  keptText: z.array(z.strictObject({ column: name, why: z.enum(['leadingZero', 'longWhole']) })),
+  suggested: z.array(name),
+});
+export type Reading = z.infer<typeof reading>;
+
 export const datasetMeta = z.strictObject({
   name,
   format: z.enum([...fileFormat.options, 'sample']),
   rows: z.int().nonnegative(),
   hash: sha256,
   columns: z.array(columnMeta),
+  reading,
   source: z.string().optional(),
 });
 export type DatasetMeta = z.infer<typeof datasetMeta>;
@@ -81,6 +99,14 @@ export const cleanBlock = z.discriminatedUnion('kind', [
     ...block,
     kind: z.literal('markMissing'),
     params: z.strictObject({ columns, values: z.array(cell).min(1) }),
+  }),
+  // How the text is written, as the user says it (5.2); currency and percent: whether to strip a sign.
+  z.strictObject({
+    ...block,
+    kind: z.literal('readNumber'),
+    params: z
+      .strictObject({ columns, decimal: z.enum(['.', ',']), thousands: z.enum([',', '.', ' ', "'"]).nullable(), currency: z.boolean(), percent: z.boolean() })
+      .refine((p) => p.decimal !== p.thousands, 'a thousands separator other than the decimal mark'),
   }),
   z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) }),
   z.strictObject({ ...block, kind: z.literal('rename'), params: z.strictObject({ from: name, to: name }) }),
@@ -205,6 +231,8 @@ export const helperRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('quadratic'), term: name, square: name, at: z.number().optional() }),
   // The effect of term at chosen values of by; at by's sample mean when absent.
   z.strictObject({ kind: z.literal('interaction'), term: name, by: name, interaction: name, at: z.array(z.number()).min(1).optional() }),
+  // term's effect with every variable the terms built from it hold at its sample mean: when no one square or product is all of them.
+  z.strictObject({ kind: z.literal('average'), term: name }),
 ]);
 export type HelperRequest = z.infer<typeof helperRequest>;
 

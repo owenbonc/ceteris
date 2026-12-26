@@ -1,14 +1,17 @@
 // A frame's rows as a grid that scrolls inside its card. Only the rows in view are drawn and only their pages are asked
 // of the engine (5.1).
 import type { Cell, FrameKey } from '@ceteris/contracts';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { engine } from '../../state';
 import { Skeleton } from '../../ui/card';
 import { formatCount } from '../../ui/format';
+import { Cut } from '../../ui/name';
 import { failureOf, useAskedAgain, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 
 const ROW = 35;
+/** A column's least width: the widest ending a cut heading keeps, twelve capitals, and the cell's padding. */
+const COLUMN = 124;
 const PAGE = 200;
 const OVERSCAN = 10;
 
@@ -80,6 +83,17 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
     setAsks((n) => n + 1);
   });
 
+  // Kept while the rows scroll: each name is cut against every other.
+  const heads = useMemo(
+    () =>
+      columns.map((name) => (
+        <th key={name} scope="col" className="num" title={name} aria-label={name}>
+          <Cut name={name} among={columns} />
+        </th>
+      )),
+    [columns],
+  );
+
   const rows: { index: number; position: number | null; values: (Cell | null)[] | null }[] = [];
   for (let index = first; index < last; index++) {
     const page = pages.get(Math.floor(index / PAGE));
@@ -90,7 +104,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
   return (
     <div className="grid-scroll" ref={box} tabIndex={0} role="region" aria-label={label}>
       {error && <p className="grid-error" role="alert">{error.message} <TryAgain failure={error} /></p>}
-      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * 104 }}>
+      <table className="tbl grid" aria-rowcount={total + 1} style={{ minWidth: rowWidth + columns.length * COLUMN }}>
         <colgroup>
           <col style={{ width: rowWidth }} />
           {columns.map((name) => (
@@ -100,11 +114,7 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
         <thead>
           <tr aria-rowindex={1}>
             <th scope="col">Row</th>
-            {columns.map((name) => (
-              <th key={name} scope="col" className="num nm" title={name}>
-                {name}
-              </th>
-            ))}
+            {heads}
           </tr>
         </thead>
         <tbody>

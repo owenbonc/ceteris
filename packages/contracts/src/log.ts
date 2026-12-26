@@ -1,12 +1,15 @@
 // log.jsonl (5.11): one entry per line, appended and never edited. The 5.10 label and 5.4 marking are worked out from it alone.
 import { z } from 'zod';
-import { cleanBlock, isoTime, modelSpec, overlap, panel, sha256, variableRef } from './model';
+import { cleanBlock, firstRow, isoTime, modelSpec, overlap, panel, renamed, sha256, variableRef } from './model';
 
 const id = z.string().min(1);
 const at = { at: isoTime };
+const read = { dataset: sha256, name: id, firstRow, renamed: z.array(renamed), overlaps: z.array(overlap) };
 
 export const logEntry = z.discriminatedUnion('type', [
-  z.strictObject({ ...at, type: z.literal('datasetAdded'), dataset: sha256, name: id, overlaps: z.array(overlap) }),
+  z.strictObject({ ...at, type: z.literal('datasetAdded'), ...read }),
+  // The user set another first data row (5.1); overlaps: with every other dataset of the project, on the rows as read now.
+  z.strictObject({ ...at, type: z.literal('datasetReread'), ...read }),
   // from: the estimand Ask on another dataset copied.
   z.strictObject({ ...at, type: z.literal('estimandCreated'), threadId: id, dataset: sha256.nullable(), from: id.optional() }),
   // The outcome or the variable of interest as changed on the estimand's page (null: none), with whether its question is
@@ -33,6 +36,8 @@ export const logEntry = z.discriminatedUnion('type', [
   z.strictObject({ ...at, type: z.literal('unlock'), threadId: id, runId: id }),
   // lockedRunId: the locked run the row was added under; standard: the app filled the row in (5.8), not the user.
   z.strictObject({ ...at, type: z.literal('robustness'), threadId: id, runId: id, lockedRunId: id, standard: z.literal(true).optional() }),
+  // A row the app fills in that couldn't be added under lockedRunId, and why, which the report names (5.8).
+  z.strictObject({ ...at, type: z.literal('rowRefused'), threadId: id, lockedRunId: id, spec: modelSpec, reason: z.string() }),
   // The Estimand page's tick on a column the data show only by nesting (5.4): released false is a tick back, or with
   // cleared, the release cleared by a new variable of interest or dataset. dataset: the one whose column it is.
   z.strictObject({ ...at, type: z.literal('release'), threadId: id, dataset: sha256, column: id, released: z.boolean(), cleared: z.enum(['focus', 'dataset']).optional() }),

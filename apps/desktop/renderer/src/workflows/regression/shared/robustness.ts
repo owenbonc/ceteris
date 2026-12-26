@@ -23,11 +23,11 @@ export type RobustnessSummary = { lead: string; rest: string; holds?: (boolean |
 /**
  * The summary of the main result's variable of interest against each row's, or null with no rows yet. A row under
  * another SE type is there to show what that type says, so its own p judges it, never HC3's, given or not (rule 10's one
- * exception).
+ * exception). alone: the reading is of another size than the coefficient the rows are judged by, which the line then says.
  */
-export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSummary | null {
+export function robustnessSummary(main: Judged, rows: Judged[], alone = false): RobustnessSummary | null {
   if (rows.length === 0) return null;
-  if (!('conclusion' in main.coef)) return { lead: 'The main result can’t be tested,', rest: 'so there is no count of the alternatives it holds in' };
+  if (!('conclusion' in main.coef)) return { lead: `${alone ? 'The main result’s coefficient alone' : 'The main result'} can’t be tested,`, rest: 'so there is no count of the alternatives it holds in' };
   const { significant } = main.coef.conclusion;
   const holds = rows.map(({ coef, se }) => {
     const own = 'ownSignificant' in coef ? coef.ownSignificant : null;
@@ -38,7 +38,7 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
   const held = holds.filter(Boolean).length;
   const untested = holds.filter((h) => h === null).length;
   return {
-    lead: `Holds in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
+    lead: `${alone ? 'The coefficient alone holds' : 'Holds'} in ${String(held)} of ${String(rows.length)} alternative${rows.length === 1 ? '' : 's'}:`,
     rest: `${main.coef.estimate === 0 ? 'zero too' : 'same sign'}, ${significant ? '' : 'not '}significant at 5%${untested > 0 ? `; ${String(untested)} can’t be tested` : ''}`,
     holds,
   };
@@ -50,3 +50,10 @@ export const equationLine = ({ outcome, regressors, estimator }: ModelSpec): str
 
 /** A robustness row's label: what differs from the locked model (5.8). */
 export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });
+
+/** The names a run's name or a line about Clean can hold: the columns, before and after each rename, and the terms. */
+export const namesOf = ({ datasets, pipelines, runs }: Project): string[] => [
+  ...datasets.flatMap(({ meta }) => meta.columns.map((c) => c.name)),
+  ...[...datasets.map((d) => d.clean), ...Object.values(pipelines)].flat().flatMap((b) => (b.kind === 'rename' ? [b.params.from, b.params.to] : [])),
+  ...runs.flatMap(({ spec }) => [spec.outcome, ...spec.regressors, ...(spec.estimator.kind === '2sls' ? spec.estimator.instruments : [])]),
+];

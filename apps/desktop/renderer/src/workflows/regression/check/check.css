@@ -204,12 +204,37 @@
 .check-x-body > .shrink,
 .check-x-body > .check-tables,
 .check-x-body > .check-two {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-height: 0;
+}
+/* Zoomed to 200%, the column scrolls before a table is squeezed below its first row. */
+.peek-main > .shrink,
+.check-x-body > .shrink {
+  min-height: calc-size(max-content, min(size, 6rem));
+}
+.peek-main > .check-tables,
+.check-x-body > .check-tables {
+  min-height: calc-size(max-content, min(size, 8rem));
+}
+/* MLR.3's two tables: the longer gives way first, down to a few lines, and only then the shorter. */
+.peek-main > .shrink:has(~ .shrink),
+.peek-main > .shrink ~ .shrink {
+  min-height: calc-size(max-content, min(size, 9rem));
+}
+.peek-main > .shrink ~ .shrink {
+  flex-shrink: 1;
 }
 .shrink {
   display: flex;
   flex-direction: column;
+}
+/* A plot is drawn a little smaller only once what scrolls beside it has given way, hence the 999s. */
+.peek-main > .check-sec:has(> .plot) {
+  flex: 0 1 auto;
+  min-height: 150px;
+}
+.peek-main > .check-sec > .plot {
+  min-height: 0;
 }
 .shrink > .scroll {
   flex: 0 1 auto;
@@ -293,6 +318,8 @@
   flex-direction: column;
   gap: var(--space-4);
   overflow: auto;
+  /* Without the reserved room, fitting a table toggles this scrollbar, which rewraps its names and cuts a row. */
+  scrollbar-gutter: stable;
 }
 /* The panel would clip a ring drawn outside it. */
 .check-tables:focus-visible {
@@ -302,6 +329,7 @@
  * whole height or a long one's first rows; stacked in Detailed's narrower column. */
 .check-mlr5 {
   min-height: calc-size(max-content, min(size, 18rem));
+  grid-template-columns: minmax(0, 6fr) minmax(0, 7fr);
   grid-template-rows: minmax(0, 1fr);
 }
 /* Stacked, the floor holds the tests too. */
@@ -310,6 +338,10 @@
   min-height: calc-size(max-content, min(size, 32rem));
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+}
+/* Three SE types fit the panel's half in a window 1,024 px wide (5.6). */
+.check-peek .check-mlr5 :is(th, td):not(:first-child) {
+  padding-inline: var(--space-1);
 }
 /* "constant" stays whole beside the markers; a longer name still breaks. */
 .check-mlr5 td:first-child {
@@ -370,6 +402,13 @@
   width: 50%;
   min-width: 14ch;
 }
+/* Beside Detailed's notes a long name needs the bars' room, or its row is taller than the table. */
+.peek-cols .vif td:first-child {
+  width: 60%;
+}
+.peek-cols .vif td:last-child {
+  width: 10%;
+}
 /* Full-precision figures take the width there, so the bars narrow rather than crush the names. */
 .check-x .vif td:last-child {
   width: 20%;
@@ -386,7 +425,7 @@
   vector-effect: non-scaling-stroke;
 }
 
-/* the expanded view: padded, never scrolling as a whole; MLR.3 opens wide, its two tables side by side */
+/* the expanded view: padded; MLR.3 opens wide, its two tables side by side */
 .check-x .xcard-body {
   display: flex;
   flex-direction: column;
@@ -395,13 +434,15 @@
 .check-x .read {
   overflow-wrap: anywhere;
 }
+/* It scrolls as a whole only where its parts can't give way enough, as at 200% zoom. */
 .check-x-body {
   min-height: 0;
   flex: 0 1 auto;
+  overflow: auto;
 }
 /* A long reason scrolls inside itself, so nothing beside it moves; it keeps a few lines to read however little room is left. */
 :is(.peek-main, .check-x-body) > .check-said {
-  flex: 0 1 auto;
+  flex: 0 999 auto;
   min-height: calc-size(max-content, min(size, 4lh));
   overflow: auto;
 }
@@ -428,6 +469,20 @@
 .check-two > .shrink {
   max-height: 100%;
   min-height: 0;
+}
+
+/* At 200% zoom the window is this narrow: the tables stack, each with a few rows in view. */
+@media (max-width: 800px) {
+  .check-x-body > .check-two {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    flex: none;
+  }
+  .check-two > .shrink {
+    flex: none;
+    max-height: 240px;
+  }
 }
 
 /* formulas show their components (5.12) */

@@ -99,9 +99,10 @@ async function seed(): Promise<string> {
   const meta = await ask<DatasetMeta>('loadDataset', {
     name: 'earnings_and_schooling_survey.csv',
     format: 'csv',
+    firstRow: null,
     text,
   });
-  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+  const built = await ask<{ pipelineHash: string; recipeHash: string }>('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
   const key = {
     dataset: meta.hash,
     pipeline: built.pipelineHash,
@@ -186,6 +187,7 @@ async function seed(): Promise<string> {
   await support.invoke(page, 'project:create', {
     project: created,
     groupId: null,
+    entries: [],
   });
   await support.invoke(page, 'project:addData', {
     projectId: created.id,

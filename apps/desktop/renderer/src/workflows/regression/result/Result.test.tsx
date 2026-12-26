@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Result over the real store and bridge, the engine faked: rule 5 on the page (criterion 7), the expected sign beside
 // the result (criterion 5), the reading under rule 10, and hypothesis tests limited to the estimand.
+import type { HelperRequest } from '@ceteris/contracts';
 import { draftOf } from '@ceteris/project';
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -145,11 +146,184 @@ describe('Result', () => {
     expect(page()).not.toContain('borderline');
   });
 
+  test.each([
+    ['a square built here and a cube loaded', ['educ2', 'educ3']],
+    ['a loaded cube alone', ['educ3']],
+  ])('5.5: with %s of the variable of interest, the size, its verdict and its row are the effect at the averages, never the coefficient at 0', async (_, powers) => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: [...MAIN.regressors, ...powers] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('−21.87% wage per one more educ, at the average educ (12.560) · not significant at 5% (p = 0.211)');
+    });
+    expect(state.asked.filter((a) => a.type === 'helper').map((a) => a.payload.helper).filter((h) => (h as HelperRequest).term === 'educ')).toEqual([{ kind: 'average', term: 'educ' }]);
+    // The coefficient itself is positive and significant.
+    expect(screen.getByText(/^Expected/).textContent).toContain('Expected +, found −');
+    const row = within(screen.getByRole('group', { name: 'Estimate on educ' })).getAllByRole('row').at(-1);
+    expect([...(row?.children ?? [])].slice(0, 5).map((cell) => cell.textContent)).toEqual(['educ’s effect at the averages', '−0.247', '0.196', '−1.26', '0.211']);
+  });
+
+  test('5.7: read at 0 and at 1, each effect has its own row, and borderline names only the one it is of', async () => {
+    Object.assign(state, { n: 187, explanations: 'detailed' });
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} }]);
+    const column = (estimate: number, p: number) => ({ se: 0.02, t: estimate / 0.02, p, ci: [estimate - 0.04, estimate + 0.04] });
+    const effect = (at: number, estimate: number, ps: [number, number], conclusion: object) => ({ at, estimate, ...column(estimate, ps[0]), hc3: column(estimate, ps[1]), conclusion });
+    state.helps = ({ term }) =>
+      term === 'educ'
+        ? { kind: 'interaction', form: 'level', effects: [effect(0, 0.0912, [0.0001, 0.0002], { significant: true, borderline: false }), effect(1, 0.0401, [0.0461, 0.0533], { significant: false, borderline: true })] }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'female', 'educ_female'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+0.091 lwage per one more educ at female = 0, +0.040 at female = 1 · p < 0.001 (HC3) at female = 0, borderline at female = 1');
+    });
+    const rows = within(screen.getByRole('group', { name: 'Estimate on educ' })).getAllByRole('rowheader');
+    expect(rows.map((row) => row.textContent)).toEqual(['educ’s effect at female = 0', 'educ’s effect at female = 1']);
+    expect(document.querySelector('.result-warn')?.textContent).toContain('Borderline at female = 1: HC1 and HC3 disagree');
+    expect(page()).toContain('The data reject that educ has no effect at female = 0');
+    expect(page()).toContain('HC1 and HC3 disagree at the 5 percent level on the effect at female = 1');
+  });
+
+  test('5.7: an extra gap read at the averages is one in the reading and in the readings table', async () => {
+    Object.assign(state, { gap: { term: 'educ', of: 'tenure', at: 'female' }, averages: { exper: 17.02 } });
+    const threadId = await ready(kit);
+    const square = { id: 's', name: 'educ_exper', kind: 'interaction' as const, inputs: ['educ', 'exper'] as [string, string], params: {} };
+    await kit.store.actions.changeTerms(hash, () => [square, { ...square, id: 't', name: 'educ_exper_2', inputs: ['educ_exper', 'exper'] }]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'educ_exper', 'educ_exper_2'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('The gap between tenure = 1 and tenure = 0 is 0.247 lwage lower at female = 1 than at female = 0, at the average exper (17.020), other things equal');
+    });
+    expect(page()).toContain('Gap between tenure = 1 and tenure = 0, at female = 1 against female = 0, at the average exper (17.020)');
+  });
+
+  test('a right-to-left name in the reading is isolated, so the numbers around it keep their order', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
+    state.focus = 'عمر';
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['عمر', 'exper', 'tenure'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-headline')?.textContent).toContain('per one more عمر · p = 0.032');
+    });
+    expect(document.querySelector('.result-headline bdi')?.textContent).toBe('عمر');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Result' }));
+    expect(within(await screen.findByRole('dialog')).getByText('عمر', { selector: '.result-headline bdi' })).toBeTruthy();
+  });
+
+  test('two right-to-left regressors keep their order in the tooltip of the model’s line (section 10)', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'exper', to: 'خبرة' } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'عمر' } },
+    ]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'خبرة', 'عمر'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    expect(await screen.findByTitle('lwage on educ, \u2068خبرة\u2069, \u2068عمر\u2069')).toBeTruthy();
+  });
+
+  test('5.7: a variable named only for the average the effect is read at is isolated, and cut, like the model’s own', async () => {
+    const threadId = await ready(kit);
+    const long = 'years_of_tenure_at_the_current_employer';
+    await kit.store.actions.changeClean(hash, () => [
+      { id: 'r', enabled: true, kind: 'rename', params: { from: 'tenure', to: long } },
+      { id: 's', enabled: true, kind: 'rename', params: { from: 'exper', to: 'عمر' } },
+    ]);
+    const product = (by: string) => ({ id: by, name: `educ_${by}`, kind: 'interaction' as const, inputs: ['educ', by] as [string, string], params: {} });
+    await kit.store.actions.changeTerms(hash, () => [product(long), product('عمر')]);
+    state.averages = { [long]: 5.1, عمر: 17.02 };
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', `educ_${long}`, 'educ_عمر'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    await waitFor(() => {
+      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average عمر (17.020)`);
+    });
+    const names = [...document.querySelectorAll('.result-headline bdi')].map((name) => name.textContent);
+    expect(names).toHaveLength(2);
+    expect(names[0]?.length).toBeLessThanOrEqual(24);
+    expect(names[1]).toBe('عمر');
+  });
+
+  test('5.7: the reading shows as loading until the engine gives the size, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    const { promise, resolve } = Promise.withResolvers();
+    state.helping = () => promise;
+    showResult(threadId);
+    await screen.findByRole('table');
+    await settle();
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.getByLabelText('Loading the result')).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+  });
+
+  test('5.7: a size the engine can’t give is named with its reason in the reading’s place, never the coefficient alone', async () => {
+    const { threadId } = await locked();
+    state.helping = () => Promise.reject(new Error('You stopped it.'));
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('Couldn’t give a reading of educ: You stopped it.');
+    });
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+    // There is no reading to expand; the full table still has its own.
+    expect(screen.getAllByRole('button', { name: /^Expand/ })).toHaveLength(1);
+  });
+
+  test('5.7: a size of another variable the engine can’t give raises a notice and leaves the reading', async () => {
+    const { threadId } = await locked();
+    const fail = vi.spyOn(kit.store.actions, 'fail');
+    state.helping = (helper) => (helper.term === 'exper' ? Promise.reject(new Error('You stopped it.')) : Promise.resolve());
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+    expect(fail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: 'You stopped it.' }));
+    expect(screen.getAllByRole('button', { name: /^Expand/ })).toHaveLength(2);
+  });
+
+  test('5.7, rule 5: a locked model whose look isn’t logged points to Check; once it is, the reading waits for sizes read since', async () => {
+    const { threadId, runId } = await locked();
+    const saved = state.written;
+    if (!saved) throw new Error('not written');
+    await kit.store.actions.closeProject();
+    const unseen = { ...saved, runs: saved.runs.map(({ lookedAt: _at, ...run }) => run) };
+    state.opens = { project: unseen, path: '/projects/wages.ctrs', log: state.log.filter((e) => e.type !== 'look'), warnings: [], place: null };
+    await kit.store.actions.openProject('/projects/wages.ctrs');
+    showResult(threadId);
+    await waitFor(() => {
+      expect(page()).toContain('The result on educ shows once this model’s look is logged: lock it on Check.');
+    });
+    expect(screen.queryByLabelText('Loading the result')).toBeNull();
+    const { promise, resolve } = Promise.withResolvers();
+    // The bridge has the engine's answers already, so the wait is put before it.
+    const runHelper = kit.store.actions.runHelper;
+    vi.spyOn(kit.store.actions, 'runHelper').mockImplementation((...args) => promise.then(() => runHelper(...args)));
+    await act(() => kit.store.actions.lock(threadId, runId, []));
+    await settle();
+    expect(page()).toContain('0.432');
+    expect(page()).not.toContain('per one more educ');
+    expect(screen.getByLabelText('Loading the result')).toBeTruthy();
+    resolve(undefined);
+    await waitFor(() => {
+      expect(page()).toContain('+54.05% wage per one more educ · p = 0.032');
+    });
+  });
+
   test('P2.1: a percentage too large for a number reads in log points, and names the rescale that fixes it', async () => {
     state.percentTooLarge = true;
     const { threadId } = await locked();
     showResult(threadId);
-    // The log-point reading alone also shows while the helpers load; the hint is theirs.
     await waitFor(() => {
       expect(page()).toContain('+0.432 lwage per one more educ · p = 0.032. Rescale educ (for example per 100) to read this as a percentage.');
     });
@@ -182,6 +356,20 @@ describe('Result', () => {
     showResult(threadId);
     expect(await screen.findByText('The difference between female = 1 and female = 0 is exactly 0, other things equal.')).toBeTruthy();
     expect(page()).not.toContain('one more unit of female');
+  });
+
+  test('in Detailed a right-to-left name is isolated in the notes on a helper and on a test', async () => {
+    Object.assign(state, { explanations: 'detailed', focus: 'عمر' });
+    const threadId = await ready(kit);
+    await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'educ', to: 'عمر' } }]);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['عمر'] }));
+    await act(() => kit.store.actions.lock(threadId, run.id, []));
+    await kit.store.actions.runTest(run.id, { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: 0 });
+    showResult(threadId);
+    await waitFor(() => {
+      const notes = [...document.querySelectorAll('.readings ~ .teach, .tl-item .teach')];
+      expect(notes.map((note) => note.querySelector('bdi')?.textContent)).toEqual(['عمر', 'عمر']);
+    });
   });
 
   test('5.7: a column typed binary but coded 1 and 2 reads per one more of it, as the engine finds its values', async () => {
@@ -425,10 +613,12 @@ describe('a 2SLS model (P2.3)', () => {
   test('under an F of 10 the reading opens with the warning; an F the data can’t give has its reason, and no warning', async () => {
     state.firstF = 4.95;
     await lockedOn(['tenure']);
+    await waitFor(() => { expect(document.querySelector('.result-read')).not.toBeNull(); });
     expect(document.querySelector('.result-read')?.textContent).toMatch(/^Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s/);
     cleanup();
     state.firstF = 'The F can’t be given here.';
     await lockedOn(['tenure']);
+    await waitFor(() => { expect(document.querySelector('.result-read')).not.toBeNull(); });
     expect(document.querySelector('.result-read')?.textContent).not.toContain('Weak');
     expect(card(/^First stage/).querySelector('h3')?.textContent).toBe('First stage · F can’t be given');
     expect(within(card(/^First stage/)).getByText('The F can’t be given here.')).toBeTruthy();
@@ -440,13 +630,13 @@ describe('a 2SLS model (P2.3)', () => {
     cleanup();
     state.n = 150;
     await lockedOn(['tenure']);
-    expect(document.querySelector('.result-read')?.textContent).toContain('Small sample: a model here has under 250 rows, so read this 2SLS model’s p value and interval with more care');
+    await waitFor(() => { expect(document.querySelector('.result-read')?.textContent).toContain('Small sample: a model here has under 250 rows, so read this 2SLS model’s p value and interval with more care'); });
     expect(page()).not.toContain('HC3 · under 250 rows');
   });
 
   test('Detailed says whose effect it is', async () => {
     state.explanations = 'detailed';
     await lockedOn(['tenure']);
-    expect(page()).toContain('With instruments, the effect is the one for the units whose educ the instruments move.');
+    await waitFor(() => { expect(page()).toContain('With instruments, the effect is the one for the units whose educ the instruments move.'); });
   });
 });

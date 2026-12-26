@@ -2,6 +2,7 @@
 // assumption cards, move between them by keyboard, answer a reasoning card, lock with cards still open; then lock a
 // different model after a look and meet Why switch. Each project is seeded with the domain's own functions (the switch
 // one with its estimand and runs too) and opened as a double-click on its file would.
+import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Channel, ChannelInput, ColumnMeta, LogEntry, Project, Run, TermRecipe } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, unlock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Locator, type Page } from '@playwright/test';
@@ -75,7 +76,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     entries.push(...change.entries);
     return change.project;
   };
-  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
+  let project = step(addDataset(created, { dataset: { meta: { name: 'WAGE1', format: 'sample', rows, hash, reading: READING, columns }, clean: [], terms: [marital], overlap: [], recipeHistory: [], panel: null }, now: at(1) }));
   project = step(newEstimand(project, { threadId: 't1', text: question, dataset: hash, now: at(2) }));
   const atCheck = (to: Project) => reach(reach(setCard(to, { threadId: 't1', card: confirmCard(threadOf(to, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   if (state === 'regions') {
@@ -109,7 +110,7 @@ async function seed(name: string, state: 'asked' | 'switched' | 'regions' | 'gro
     project = step(recordRun(project, { run: { ...run('B', [...MODEL, 'nonwhite'], 7), parentId: 'A' }, clean: [], terms: [], n: 526, now: at(7) }));
     project = atCheck(project);
   }
-  await invoke('project:create', { project: created, groupId: null });
+  await invoke('project:create', { project: created, groupId: null, entries: [] });
   await invoke('project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke('project:appendLog', { projectId: id, entries });
   await invoke('project:write', { project });
@@ -170,7 +171,7 @@ const rowsCut = (tables: Locator) =>
   tables.evaluateAll((boxes: El[]) =>
     boxes.flatMap((box) => {
       const port = box.getBoundingClientRect();
-      const top = box.querySelector('thead')?.getBoundingClientRect().bottom ?? port.top;
+      const top = box.querySelector('thead th')?.getBoundingClientRect().bottom ?? port.top;
       return [...box.querySelectorAll('tbody tr')].filter((tr) => {
         const r = tr.getBoundingClientRect();
         return (r.top < top - 1 && r.bottom > top + 1) || (r.top < port.bottom - 1 && r.bottom > port.bottom + 1);
@@ -239,7 +240,7 @@ test('WAGE1: from Model to Check, the cards by keyboard, a reasoning card answer
   await expect(row('Influential points')).toContainText('above the cut-off');
   // Rule 5: the bar shows the precision only. educ's estimate in Example 7.6's sort of model is near 0.08; no estimate is offered.
   const bar = page.locator('.decision-bar');
-  // With the logged outcome, in the result's reading's units: 100(e^(2.8 × 0.007415) − 1), Example 7.6's HC1 SE of educ (5.5).
+  // With the logged outcome, in the result's reading's units: 100(e^(2.807 × 0.007415) − 1), the two t quantiles at 517 degrees of freedom times Example 7.6's HC1 SE of educ (5.5).
   await expect(bar.locator('.check-mde-row').first()).toHaveText('Smallest detectable effectabout 2.10% of wage per one more educ');
   await expect(bar.locator('.check-mde-row').nth(1)).toContainText('SE of educ (HC1)');
   await page.waitForTimeout(500);
@@ -391,7 +392,12 @@ test('WAGE1: locking a different model after a look asks Why switch, and the ans
     expect(await rowsCut(scrolls.first())).toBe(0);
     await scrolls.first().focus();
     await expect(scrolls.first()).toBeFocused();
-    // Up and down move between cards (5.6), so the table pages with Page Down, End and Home.
+    // While the table has focus the arrow keys scroll it, by whole rows, and the card stays (5.6).
+    await page.keyboard.press('ArrowDown');
+    await page.waitForTimeout(400);
+    await expect(peekTitle()).toContainText('MLR.3');
+    expect(await scrolls.first().evaluate((box: { scrollTop: number }) => box.scrollTop)).toBeGreaterThan(0);
+    expect(await rowsCut(scrolls.first())).toBe(0);
     for (let i = 0; i < 2; i++) {
       await page.keyboard.press('PageDown');
       await page.waitForTimeout(400);
@@ -514,7 +520,7 @@ test('MLR.5 shows every row of its SE table, the reasons under it, when the data
     await page.keyboard.press('Escape');
     await expect(page.locator('.xcard')).toHaveCount(0);
     // Focus is back on Expand, which shows its tooltip; the next press closes the panel all the same.
-    await expect(page.locator('.tip')).toHaveText('Expand');
+    await expect(page.locator('.tip')).toHaveText('Expand MLR.5 Homoskedasticity');
     await page.keyboard.press('Escape');
     await expect(peek()).toHaveCount(0);
   }
@@ -616,6 +622,29 @@ test('MLR.5 keeps why White’s test can’t be run clear of its standard errors
   await expect(peek().locator('.no-se p').last()).toBeInViewport({ ratio: 1 });
 });
 
+test('with Jarque-Bera alone failing at length, MLR.6 keeps its figures and its plot in view above its footer', async () => {
+  await page.evaluate(() => {
+    type Message = { id: string; type?: string; payload?: { test?: { kind: string } } };
+    const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: Message) => void } } };
+    const post = scope.Worker.prototype.postMessage;
+    scope.Worker.prototype.postMessage = function (this: { onmessage: (event: { data: string }) => void }, message) {
+      if (message.payload?.test?.kind !== 'jarqueBera') { post.call(this as never, message); return; }
+      const error = { kind: 'no-test', message: 'The engine stopped before it finished. '.repeat(200) };
+      setTimeout(() => { this.onmessage({ data: JSON.stringify({ id: message.id, ok: false, error }) }); });
+    };
+  });
+  await open(await seed('regions', 'regions'));
+  await expect(row('MLR.6 Normality').getByRole('img').first()).toHaveAccessibleName("Can't be tested", { timeout: 60_000 });
+  await row('MLR.6 Normality').click();
+  await expect(peek().locator('svg.plot')).toBeVisible();
+  for (const [w, h] of [[1024, 640], [1024, 700], [1280, 800]] as const) {
+    await size(w, h);
+    await neverScrollsAsAWhole();
+    await expect(peek().locator('svg.plot')).toBeInViewport({ ratio: 1 });
+    await expect(peek().getByRole('table')).toBeInViewport({ ratio: 1 });
+  }
+});
+
 test('a very long reason a test has no numbers scrolls to its end inside its own box, in the panel and expanded', async () => {
   await open(await seed('regions', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
@@ -634,6 +663,9 @@ test('a very long reason a test has no numbers scrolls to its end inside its own
     expect((await inPanel.boundingBox())?.height).toBeGreaterThan(50);
   }
   await inPanel.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(() => inPanel.evaluate((node: { scrollTop: number }) => node.scrollTop)).toBeGreaterThan(0);
+  await expect(peekTitle()).toContainText('MLR.1');
   await page.keyboard.press('End');
   await expect.poll(() => inPanel.evaluate((node: { scrollHeight: number; clientHeight: number; scrollTop: number }) => node.scrollHeight - node.clientHeight - node.scrollTop)).toBeLessThanOrEqual(1);
 

@@ -125,9 +125,9 @@ export function renameProject(project: Project, name: string): Project {
  * dataset (5.1). The project's first dataset is picked for every estimand still waiting for data (5.4).
  */
 export function addDataset(project: Project, { dataset, now }: { dataset: Dataset; now: string }): Change {
-  const { hash, name } = dataset.meta;
+  const { hash } = dataset.meta;
   if (project.datasets.some((d) => d.meta.hash === hash)) return unchanged(project);
-  const entries: LogEntry[] = [{ type: 'datasetAdded', at: now, dataset: hash, name, overlaps: dataset.overlap }];
+  const entries: LogEntry[] = [{ type: 'datasetAdded', at: now, ...readingEntry(dataset) }];
   let next: Project = { ...project, datasets: [...project.datasets, dataset], reached: { ...project.reached, [hash]: ['data'] } };
   if (project.datasets.length === 0) {
     for (const thread of project.threads.filter((t) => t.dataset === null)) {
@@ -136,6 +136,51 @@ export function addDataset(project: Project, { dataset, now }: { dataset: Datase
     }
   }
   return { project: next, entries };
+}
+
+const readingEntry = ({ meta: { hash, name, reading }, overlap }: Dataset) => ({ dataset: hash, name, firstRow: reading.firstRow, renamed: reading.renamed, overlaps: overlap });
+
+/**
+ * Why the dataset can't be read again from another first data row, or null while nothing is built on it (5.1): what is
+ * built holds for the rows and columns it was built on.
+ */
+export function readingFixed(project: Project, hash: string): string | null {
+  const { clean, terms, panel } = datasetOf(project, hash);
+  const threads = project.threads.filter((t) => t.dataset === hash);
+  if (threads.some((t) => estimated(project, t.id))) return 'a model has been estimated on this data';
+  if (threads.some(({ estimand }) => estimand.outcome ?? estimand.focus)) return 'an estimand names its variables';
+  if (terms.length > 0) return 'a variable is built from it';
+  if (panel) return 'a panel is declared on it';
+  return clean.length > 0 ? 'Clean has a step' : null;
+}
+
+/**
+ * The dataset read again from another first data row (5.1): its columns and types are the engine's afresh, with the
+ * source line and each description a column of that name had. overlap: with every other dataset, which then keep none
+ * with this one. A recipe a column had stays known for good, as any it leaves does (rule 5).
+ */
+export function rereadDataset(project: Project, { meta, overlap, now }: { meta: DatasetMeta; overlap: Dataset['overlap']; now: string }): Change {
+  const { hash } = meta;
+  const fixed = readingFixed(project, hash);
+  if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
+  const before = datasetOf(project, hash);
+  const was = new Map(before.meta.columns.map((c) => [c.name, c]));
+  const columns = meta.columns.map((c): ColumnMeta => {
+    const description = was.get(c.name)?.description;
+    return description === undefined ? c : { ...c, description };
+  });
+  const left = before.meta.columns.flatMap(({ name: column, recipe }) =>
+    recipe && !sameValue(recipe, columns.find((c) => c.name === column)?.recipe) ? [{ column, recipe }] : [],
+  );
+  const { source } = before.meta;
+  const read: Dataset = {
+    ...before,
+    meta: { ...meta, columns, ...(source !== undefined && { source }) },
+    overlap,
+    recipeHistory: [...before.recipeHistory, ...left.filter((l) => !before.recipeHistory.some((h) => sameValue(h, l)))],
+  };
+  const datasets = project.datasets.map((d) => (d.meta.hash === hash ? read : { ...d, overlap: d.overlap.filter((o) => o.with !== hash) }));
+  return { project: { ...project, datasets }, entries: [{ type: 'datasetReread', at: now, ...readingEntry(read) }] };
 }
 
 /**
@@ -156,8 +201,9 @@ export function changeClean(
 }
 
 /**
- * A text column Clean's Mark as missing leaves only numbers takes the type its frame shows, and so does one that is text
- * again once that block goes (5.1). before, after: the frames' columns under the pipeline replaced and the dataset's own.
+ * A text column Clean's Mark as missing leaves only numbers, or its Read as number reads, takes the type its frame shows,
+ * and so does one that is text again once that block goes (5.1). before, after: the frames' columns under the pipeline
+ * replaced and the dataset's own.
  */
 export function followKinds(project: Project, { dataset, clean, before, after }: { dataset: string; clean: CleanBlock[]; before: ColumnMeta[]; after: ColumnMeta[] }): Project {
   const own = datasetOf(project, dataset);
@@ -179,6 +225,8 @@ export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
   return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
 }
 
+export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow });
+
 /** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */
 export function renameLine(clean: CleanBlock[]): string | null {
   const renames = clean.flatMap((b) => (b.kind === 'rename' && b.enabled ? [`${b.params.from} → ${b.params.to}`] : []));
@@ -197,6 +245,8 @@ function rowWork({ meta }: Dataset, clean: CleanBlock[]): CleanBlock[] {
       case 'dropMissing':
         return [{ ...block, params: { columns: block.params.columns.map(loaded) } }];
       case 'markMissing':
+        return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
+      case 'readNumber':
         return [{ ...block, params: { ...block.params, columns: block.params.columns.map(loaded) } }];
       case 'dropDuplicates':
         return [block];
@@ -566,6 +616,7 @@ export function pickDataset(project: Project, { threadId, dataset, now }: { thre
 export function editEstimand(project: Project, { threadId, estimand, now }: { threadId: string; estimand: Estimand; now: string }): Change {
   const thread = threadOf(project, threadId);
   const before = thread.estimand;
+  if (sameValue(before, estimand)) return unchanged(project);
   const fixed =
     !sameRef(before.outcome, estimand.outcome) ||
     !sameRef(before.focus, estimand.focus) ||
@@ -593,22 +644,30 @@ const variablesOf = ({ outcome, regressors, estimator }: ModelSpec) => [outcome,
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash'>;
 
-/** Same estimand, snapshots, estimator, terms and sample, the terms as a set: only the SE type can differ. */
-function sameSnapshots(a: ModelKey, b: ModelKey): boolean {
-  return (
-    a.threadId === b.threadId &&
-    a.pipelineHash === b.pipelineHash &&
-    a.recipeHash === b.recipeHash &&
-    sameEstimator(a.spec, b.spec) &&
-    a.spec.outcome === b.spec.outcome &&
-    asSet(a.spec.regressors) === asSet(b.spec.regressors) &&
-    asSet(a.spec.excludeRows) === asSet(b.spec.excludeRows)
-  );
-}
+/** Same outcome, estimator, terms as a set, rows left out and SE type. */
+export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
+  a.outcome === b.outcome && sameEstimator(a, b) && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
 
 /** Run identity (5.10, P2.5): an existing run of the same model under the same SE type. */
 export function findRun(project: Project, key: ModelKey): Run | undefined {
-  return project.runs.find((r) => sameSnapshots(r, key) && seLabel(r.spec) === seLabel(key.spec));
+  return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameSpec(r.spec, key.spec));
+}
+
+/**
+ * The runs the log has and the project doesn't, no save after them having gone through (5.11), but for a model estimated
+ * again since. Its snapshots went with it, so any later run of the same spec counts, on the data as it then was; one
+ * whose estimand was lost too is estimated again under a new one. A row the app filled in counts only as one of the model
+ * now locked: Robustness fills it in again, and under no other model does anyone ask for it.
+ */
+export function lostRuns(project: Project, log: LogEntry[]): Set<string> {
+  const held = new Set(project.runs.map((r) => r.id));
+  const again = (lost: Extract<LogEntry, { type: 'run' }>, later: LogEntry[]) =>
+    later.some((e) => e.type === 'run' && held.has(e.runId) && sameSpec(e.spec, lost.spec) && (e.threadId === lost.threadId || !project.threads.some((t) => t.id === lost.threadId)));
+  const asked = ({ runId, threadId }: Extract<LogEntry, { type: 'run' }>) => {
+    const locked = project.threads.find((t) => t.id === threadId)?.lockedRunId;
+    return !appMade(log, runId) || log.some((e) => e.type === 'robustness' && e.runId === runId && e.lockedRunId === locked);
+  };
+  return new Set(log.flatMap((e, i) => (e.type === 'run' && !held.has(e.runId) && asked(e) && !again(e, log.slice(i + 1)) ? [e.runId] : [])));
 }
 
 const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, parentId }: Run, now: string, standard?: true): LogEntry => ({
@@ -893,6 +952,21 @@ export function promote(
     project: updateThread(project, threadId, (t) => ({ ...t, robustness: { ...t.robustness, [lockedRunId]: next } })),
     entries: [{ type: 'robustness', at: now, threadId, runId, lockedRunId, ...(standard && { standard }) }],
   };
+}
+
+/** The rows the app couldn't add under lockedRunId, added since or not, each once with its latest reason (5.8). */
+export function refusedRows(log: LogEntry[], threadId: string, lockedRunId: string): { spec: ModelSpec; reason: string }[] {
+  const refused = log.flatMap((e) => (e.type === 'rowRefused' && e.threadId === threadId && e.lockedRunId === lockedRunId ? [{ spec: e.spec, reason: e.reason }] : []));
+  return refused.filter(({ spec }, i) => !refused.slice(i + 1).some((later) => sameValue(later.spec, spec)));
+}
+
+/** Logs a row the app couldn't add with why; a retry that fails for the same reason says nothing new. */
+export function refuseRow(
+  project: Project,
+  { threadId, lockedRunId, spec, reason, now, log }: { threadId: string; lockedRunId: string; spec: ModelSpec; reason: string; now: string; log: LogEntry[] },
+): Change {
+  if (refusedRows(log, threadId, lockedRunId).some((row) => row.reason === reason && sameValue(row.spec, spec))) return unchanged(project);
+  return { project, entries: [{ type: 'rowRefused', at: now, threadId, lockedRunId, spec, reason }] };
 }
 
 /** Records a run's first look, once the bridge's reveal has logged it. */

@@ -8,14 +8,18 @@ import { Button, IconButton, cx } from '../../../ui/buttons';
 import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
+import { Name, Sentence } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, nullOf, oncePerSe, questionOf, requestOf, statOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
-const Beta = ({ term }: { term: string }) => (
+export const Beta = ({ term }: { term: string }) => (
   <span className="beta">
-    β<sub>{term}</sub>
+    β
+    <sub>
+      <Name>{term}</Name>
+    </sub>
   </span>
 );
 
@@ -196,7 +200,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && !e.defaultPrevented) {
+        if (e.key === 'Escape') {
           e.stopPropagation();
           onClose();
         }
@@ -330,7 +334,11 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
             {typeof request === 'string' ? <span className="small muted">H₀ appears once the test is filled in</span> : <Formula lines={formulaOf(request)} />}
             <span className="small muted">{seLabel === 'classical' ? seLabel : `${seLabel} · classical alongside`}</span>
           </div>
-          {typeof request !== 'string' && <Teach>{wordsOf(request, binary)}</Teach>}
+          {typeof request !== 'string' && (
+            <Teach>
+              <Sentence text={wordsOf(request, binary)} names={terms} />
+            </Teach>
+          )}
         </div>
       )}
       {note && <p className="small muted">{note}</p>}
@@ -370,6 +378,7 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
       {tests.map(({ request, view }) => {
         if (view.state !== 'shown') return null;
         const terms = view.terms ?? [];
+        const names = isRestrictionTest(request) ? termsOf(request) : terms;
         const stat = statOf(request);
         const none = 'unavailable' in view;
         // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
@@ -385,10 +394,16 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
         const oneSided = rows.some((row) => row.oneSidedP !== undefined);
         return (
           <li key={JSON.stringify(request)} className="tl-item">
-            <b>{questionOf(request, terms)}</b>
-            <span>{none ? view.unavailable : view.reading}</span>
+            <b>
+              <Sentence text={questionOf(request, terms)} names={names} />
+            </b>
+            <span>
+              <Sentence text={none ? view.unavailable : view.reading} names={names} />
+            </span>
             <Formula lines={nullOf(request, terms)} />
-            <Teach>{wordsOf(request, binary, terms)}</Teach>
+            <Teach>
+              <Sentence text={wordsOf(request, binary, terms)} names={names} />
+            </Teach>
             {!none && (
               <Table className="tl-stats">
                 <thead>

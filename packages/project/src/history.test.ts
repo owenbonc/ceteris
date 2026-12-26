@@ -18,6 +18,7 @@ import {
   threadOf,
   unlock,
   type EstimandMarking,
+  rereadDataset,
 } from './index';
 
 const educ = ['educ', 'exper'];
@@ -398,6 +399,14 @@ describe('planned or exploratory (5.4)', () => {
   it('judges a copy on the dataset it picks before its first estimate, not the one it was copied onto', () => {
     const story = pick(copied(wage2).dataset(fresh, 7), 't2', hash('e'), 8);
     expect(estimandMarking(story.log, 't2')).toEqual(planned);
+  });
+
+  it('compares a copy with its source on the rows as read last, once a first data row was set (5.1)', () => {
+    const story = new Story().dataset().dataset(fresh, 2);
+    story.apply(rereadDataset(story.project, { meta: fresh.meta, overlap: [{ with: hash('a'), share: 0.94, reverse: 0.9 }], now: at(2) }));
+    story.estimand('t1', 3).run('t1', 'A', educ, 4).lock('t1', 'A', 5);
+    story.apply(askOnAnotherDataset(story.project, { from: 't1', threadId: 't2', dataset: hash('e'), rename: {}, now: at(6), newId: () => 'copied' }));
+    expect(estimandMarking(story.log, 't2')).toEqual({ kind: 'exploratory', overlap: { from: 't1', share: 0.94 } });
   });
 
   it('counts a copy onto really new data as planned, even after the look that prompted it', () => {
