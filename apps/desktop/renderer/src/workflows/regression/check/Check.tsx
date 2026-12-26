@@ -175,6 +175,9 @@ function CheckStep({
 
   useEffect(() => {
     let live = true;
+    setView(null);
+    setViewFailed(null);
+    setAnswers({});
     const key = { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash };
     // The view first, so the bridge holds the run before the tests ask for it.
     void actions
@@ -182,7 +185,6 @@ function CheckStep({
       .then(async (next) => {
         if (!live) return;
         setView(next);
-        setViewFailed(null);
         await Promise.all(
           DIAGNOSTICS.map(async (kind) => {
             const test = await actions.runTest(run.id, { kind }).catch((error: unknown) => ({ state: 'failed' as const, message: plainMessage(error) }));
@@ -193,7 +195,6 @@ function CheckStep({
       .catch((error: unknown) => {
         // Once the user has left, the next step has nothing to do with this failure.
         if (!live) return;
-        setView(null);
         setViewFailed({ state: 'failed', message: plainMessage(error) });
         actions.fail(error);
       });
@@ -217,7 +218,7 @@ function CheckStep({
       live = false;
     };
     // A run's spec and snapshots never change, and the step remounts for another run. The small-sample rule changes the
-    // readings, which replace the ones here as they come, so an open card or lock dialog stays (5.6).
+    // readings, so none from before it stays, but an open card or lock dialog does (5.6).
   }, [thread.smallSample]);
 
   const verdicts = verdictsOf(tests);
@@ -629,9 +630,9 @@ function CheckStep({
             ))}
           </ul>
         )}
-        {expanded === 'mde' && precision && (
+        {expanded === 'mde' && (
           <div className="pad check-mde-full">
-            <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="full" />
+            {precision ? <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="full" /> : (viewFailed?.message ?? <Skeleton width={420} />)}
           </div>
         )}
         {expanded === 'card' && open && (

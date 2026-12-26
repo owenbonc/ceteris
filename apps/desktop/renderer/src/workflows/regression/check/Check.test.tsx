@@ -1503,7 +1503,7 @@ describe('Check', () => {
       gate.resolve(undefined);
       return (await act(() => estimating)).run.id;
     };
-    return { threadId, first, answers };
+    return { threadId, first, answers, estimating, release: () => { gate.resolve(undefined); } };
   }
   const named = () => document.querySelector('.check-list .res-run')?.textContent;
   /** Mounted once: a hook mounted inside waitFor changes the page, which asks waitFor again without end. */
@@ -1657,6 +1657,67 @@ describe('Check', () => {
     writing = null;
     release(undefined);
     await act(() => estimated);
+  });
+
+  test('a lock pressed while the run is fitted again under the small-sample rule counts no reading from before it as checked (rule 10)', async () => {
+    const { first, estimating, release } = await asked();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const user = userEvent.setup();
+    expect(row('MLR.1 Linear').textContent).toContain('0.500');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).not.toContain('MLR.1');
+    const gate = Promise.withResolvers<undefined>();
+    checking = gate.promise;
+    n = 100;
+    // Not awaited: the estimate ends once the refits and their tests, held here, do.
+    release();
+    await waitFor(() => {
+      expect(written?.threads[0]?.smallSample).toBe(true);
+    });
+    await waitFor(() => {
+      expect(statusOf('MLR.1 Linear')).toBe('Not checked');
+    });
+    expect(row('MLR.1 Linear').textContent).not.toContain('0.500');
+    expect(dialog.textContent).toContain('MLR.1');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.slice(0, 3)).toEqual([expect.any(String), first, expect.arrayContaining(['mlr1', 'mlr5'])]);
+    checking = null;
+    gate.resolve(undefined);
+    await act(() => estimating);
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+  });
+
+  test('an expanded detectable effect says why when the run gets no answer under the small-sample rule', async () => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    const wide = () => document.querySelector('.check-x')?.textContent;
+    expect(wide()).toContain('Smallest detectable effect');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    n = 100;
+    await answers();
+    await waitFor(() => {
+      expect(wide()).toContain('No answer came.');
+    });
+  });
+
+  test('a run whose first read failed shows its readings once the small-sample rule reads it again', async () => {
+    const threadId = await ready();
+    open(threadId, 'check');
+    const read = store.actions.runView;
+    const view = vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.1 Linear').textContent).toContain('finish');
+    });
+    view.mockImplementation(read);
+    n = 100;
+    await act(() => store.actions.estimate(threadId, model(['educ'])));
+    await settled();
+    expect(row('MLR.1 Linear').textContent).toContain('RESET p');
   });
 
   test('when the run gets no answer under the small-sample rule, its readings from before the rule go', async () => {
