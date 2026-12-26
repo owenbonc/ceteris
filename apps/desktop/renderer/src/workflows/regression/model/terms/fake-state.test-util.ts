@@ -86,14 +86,29 @@ export const actions = {
       update(change.project, change.entries);
     }),
   ),
-  addBuiltFrom: vi.fn((dataset: string, column: string, input: string) => run(() => { update(domain.addBuiltFrom(current(), { dataset, column, input })); })),
+  addBuiltFrom: vi.fn((dataset: string, column: string, input: string) =>
+    run(() => {
+      const change = domain.addBuiltFrom(current(), { dataset, column, input, now: new Date().toISOString() });
+      update(change.project, change.entries);
+    }),
+  ),
   release: vi.fn((threadId: string, column: string, released: boolean) =>
     run(() => {
       const change = domain.setReleased(current(), { threadId, column, released, now: new Date().toISOString() });
       update(change.project, change.entries);
     }),
   ),
-  setCard: vi.fn((threadId: string, change: (cards: CardState[]) => CardState) => run(() => { update(domain.setCard(current(), { threadId, card: change(domain.threadOf(current(), threadId).cards) })); })),
-  describeColumn: vi.fn((dataset: string, column: string, description: string) => run(() => { update(domain.describeColumn(current(), { dataset, column, description })); })),
+  setCard: vi.fn((threadId: string, change: (cards: CardState[]) => CardState) =>
+    run(() => {
+      const next = domain.setCard(current(), { threadId, card: change(domain.threadOf(current(), threadId).cards), now: new Date().toISOString() });
+      update(next.project, next.entries);
+    }),
+  ),
+  describeColumn: vi.fn((dataset: string, column: string, description: string) =>
+    run(() => {
+      const change = domain.describeColumn(current(), { dataset, column, description, now: new Date().toISOString() });
+      update(change.project, change.entries);
+    }),
+  ),
   reach: vi.fn((route: { threadId: string; step: 'model' }) => run(() => { update(domain.reach(current(), { threadId: route.threadId, step: route.step })); })),
 };

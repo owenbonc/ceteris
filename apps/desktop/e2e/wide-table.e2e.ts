@@ -60,7 +60,7 @@ async function seed(): Promise<string> {
   }
   const run: Run = { id: 'A', threadId: 't1', createdAt: at(5), spec, pipelineHash: empty, recipeHash: empty, tests: [] };
   project = step(recordRun(project, { run, clean: [], terms: [], n: 200, now: at(5) }));
-  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')), now: at(2) }).project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   await invoke('project:create', { project: created, groupId: null });
   await invoke('project:addData', { projectId: created.id, hash, name: 'revenue.csv', bytes });
   await invoke('project:appendLog', { projectId: created.id, entries });

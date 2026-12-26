@@ -106,7 +106,7 @@ async function seed(name: string, se: 'HC1' | 'classical', rows: number, product
   const run = (id: string, regressors: string[], minute: number): Run => ({ id, threadId: 't1', createdAt: at(minute), spec: { outcome: Y, regressors, estimator: instruments.length > 0 ? { kind: '2sls', endogenous: X, instruments } : { kind: 'ols' }, se }, pipelineHash: hashOf([]), recipeHash: hashOf(sets), tests: [] });
   project = step(recordRun(project, { run: run('A', regressors.slice(0, -1), 4), clean: [], terms: sets, n: rows, now: at(4) }));
   project = step(recordRun(project, { run: { ...run('B', regressors, 5), parentId: 'A' }, clean: [], terms: sets, n: rows, now: at(5) }));
-  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
+  project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')), now: at(2) }).project, { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   project = step(lock(project, { threadId: 't1', runId: 'B', openCards: [], now: at(6), log: entries }));
   entries.push({ type: 'look', at: at(6), runId: 'B', threadId: 't1' });
   project = markLooked(project, { runId: 'B', at: at(6) });

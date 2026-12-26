@@ -975,14 +975,15 @@ export const actions = {
 
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
   setColumnType: (dataset: string, column: string, type: domain.ColumnType): Promise<void> =>
-    edit((project) => domain.setColumnType(project, { dataset, column, type })),
+    persist((project) => domain.setColumnType(project, { dataset, column, type, now: now() })).then(() => undefined),
 
   /** What a column is built from, named on Data (5.1); null clears it. It changes no data and no run. */
   setColumnRecipe: (dataset: string, column: string, recipe: ColumnRecipe | null): Promise<void> =>
-    edit((project) => domain.setColumnRecipe(project, { dataset, column, recipe })),
+    persist((project) => domain.setColumnRecipe(project, { dataset, column, recipe, now: now() })).then(() => undefined),
 
   /** The Estimand page's Add a term (5.4): column is built from input too, keeping its type and form. */
-  addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> => edit((project) => domain.addBuiltFrom(project, { dataset, column, input })),
+  addBuiltFrom: (dataset: string, column: string, input: string): Promise<void> =>
+    persist((project) => domain.addBuiltFrom(project, { dataset, column, input, now: now() })).then(() => undefined),
 
   /**
    * The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. Fails with nothing
@@ -1005,7 +1006,7 @@ export const actions = {
 
   /** A column's plain-English description (5.1), from its details card; it changes no data and no run. */
   describeColumn: (dataset: string, column: string, description: string): Promise<void> =>
-    edit((project) => domain.describeColumn(project, { dataset, column, description })),
+    persist((project) => domain.describeColumn(project, { dataset, column, description, now: now() })).then(() => undefined),
 
   async newEstimand(text: string, dataset: string | null): Promise<void> {
     const threadId = newId();
@@ -1158,7 +1159,7 @@ export const actions = {
 
   /** change: from the cards as they are once every edit before it is in, so two quick answers never undo each other. */
   setCard: (threadId: string, change: (cards: CardState[]) => CardState): Promise<void> =>
-    edit((project) => domain.setCard(project, { threadId, card: change(domain.threadOf(project, threadId).cards) })),
+    persist((project) => domain.setCard(project, { threadId, card: change(domain.threadOf(project, threadId).cards), now: now() })).then(() => undefined),
 
   /**
    * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why

@@ -214,7 +214,7 @@ describe("the open project's tree", () => {
     const loaded = addDataset(createProject({ id: 'w', name: 'Returns to education', track: 'data-first', now: at }), { dataset: { meta: { name: 'WAGE1', format: 'sample', rows: 526, hash, columns: [] }, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const asked = newEstimand(reach(loaded.project, { dataset: hash, step: 'clean' }), { threadId: 't', text: page.text, dataset: hash, now: at });
     const filled = editEstimand(asked.project, { threadId: 't', estimand: page, now: at }).project;
-    const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t) }), filled);
+    const confirmed = filled.threads.reduce((p, t) => setCard(p, { threadId: t.id, card: confirmCard(t), now: at }).project, filled);
     return reach(reach(confirmed, { threadId: 't', step: 'model' }), { threadId: 't', step: 'check' });
   };
   let where: ReturnType<typeof useRoute> | null = null;

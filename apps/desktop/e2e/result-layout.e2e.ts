@@ -131,7 +131,7 @@ async function seed(): Promise<string> {
     reading: 'causal' as const,
     expected: { sign: '+' as const, at: at(3) },
   };
-  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')), now: at(2) }).project;
   let project: Project = reach(
     reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' }),
     {

@@ -86,7 +86,7 @@ async function seed(): Promise<string> {
     expected: { sign: '+' as const, at: at(3) },
   };
   /** No others on the estimand's page (5.4), as the user presses it before Model. */
-  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')) });
+  const confirmed = (p: Project) => setCard(p, { threadId: 't1', card: confirmCard(threadOf(p, 't1')), now: at(2) }).project;
   const women = newEstimand(reach(confirmed(editEstimand(asked.project, { threadId: 't1', estimand, now: at(0) }).project), { threadId: 't1', step: 'model' }), {
     threadId: 't2',
     text: 'Is the return to education higher for women?',
