@@ -3,7 +3,7 @@
 // first (rule 3), and Summary leads with the estimand's pair before any look.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { EngineError } from '@ceteris/engine-bridge';
-import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Project, Thread } from '@ceteris/contracts';
+import type { CleanBlock, ColumnMeta, Dataset, Reading, LogEntry, Panel, Project, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, createProject, datasetColumns } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -16,7 +16,7 @@ const store = vi.hoisted(() => ({
   actions: {
     setColumnType: vi.fn(() => Promise.resolve()),
     setColumnRecipe: vi.fn(() => Promise.resolve()),
-    setPanel: vi.fn((_dataset: string, _panel: { unit: string; time: string | null } | null) => Promise.resolve()),
+    setPanel: vi.fn((_dataset: string, _panel: Panel | null | ((panel: Panel | null) => Panel | null)) => Promise.resolve()),
     changeClean: vi.fn((_dataset: string, _update: (clean: CleanBlock[]) => CleanBlock[]) => Promise.resolve()),
     reach: vi.fn((_route: { screen: string; dataset: string; step: string }) => Promise.resolve()),
     navigate: vi.fn(),
@@ -1230,6 +1230,9 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
   };
   const UNIT = 'Unit: the person, firm or country each row belongs to';
   const TIME = 'Time: the period of each row';
+  /** The declaration once every change asked for so far has landed in turn on the one before it. */
+  const landed = (start: Panel | null) =>
+    store.actions.setPanel.mock.calls.reduce<Panel | null>((panel, [, change]) => (typeof change === 'function' ? change(panel) : change), start);
 
   test('names the pair the engine suggests, sets nothing by itself, and declares it on a press', async () => {
     const user = userEvent.setup();
@@ -1240,7 +1243,8 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(line()).toContain('nr and year together identify every row');
     expect(store.actions.setPanel).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Set as panel' }));
-    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Rows are' }));
     });
@@ -1287,7 +1291,38 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(screen.getByRole('combobox', { name: 'Rows are' }).textContent).toBe('the same units over time');
     expect(screen.getByRole('combobox', { name: TIME }).textContent).toBe('year');
     await pick(user, UNIT, 'nr');
-    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, { unit: 'nr', time: 'year' });
+    expect(store.actions.setPanel).toHaveBeenCalledExactlyOnceWith(hash, expect.anything());
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+  });
+
+  /** Every save waits, so the line still shows the declaration before it. */
+  const saving = () => {
+    store.actions.setPanel.mockReturnValue(new Promise(() => undefined));
+  };
+
+  test.each([
+    ['unit then time', [[UNIT, 'educ'], [TIME, 'none']]],
+    ['time then unit', [[TIME, 'none'], [UNIT, 'educ']]],
+  ] as const)('a unit and a time chosen while the first is still being saved both stand (%s)', async (_order, picks) => {
+    const user = userEvent.setup();
+    saving();
+    wagepan({ unit: 'nr', time: 'year' });
+    show(<Data dataset={hash} />);
+    for (const [picker, choice] of picks) await pick(user, picker, choice);
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'educ', time: null });
+  });
+
+  test('a time chosen while the first unit is still being saved joins it, and one per unit chosen then removes both', async () => {
+    const user = userEvent.setup();
+    saving();
+    wagepan(null);
+    show(<Data dataset={hash} />);
+    await pick(user, 'Rows are', 'the same units over time');
+    await pick(user, UNIT, 'nr');
+    await pick(user, TIME, 'year');
+    expect(landed(null)).toEqual({ unit: 'nr', time: 'year' });
+    await pick(user, 'Rows are', 'one per unit');
+    expect(landed(null)).toBeNull();
   });
 
   test('changes and removes a declaration, and says why the engine refused a time', async () => {
@@ -1297,12 +1332,12 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     show(<Data dataset={hash} />);
     expect(await screen.findByText('545 units · 8 periods · balanced')).toBeTruthy();
     await pick(user, TIME, 'none');
-    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, { unit: 'nr', time: null });
+    expect(landed({ unit: 'nr', time: 'year' })).toEqual({ unit: 'nr', time: null });
     store.actions.setPanel.mockRejectedValueOnce(new Error('educ can’t be the time column.'));
     await pick(user, TIME, 'educ');
     expect((await screen.findByRole('alert')).textContent).toBe('educ can’t be the time column.');
     await pick(user, 'Rows are', 'one per unit');
-    expect(store.actions.setPanel).toHaveBeenLastCalledWith(hash, null);
+    expect(landed({ unit: 'nr', time: 'year' })).toBeNull();
   });
 
   test('an unbalanced panel shows its fewest, average and most rows per unit', async () => {

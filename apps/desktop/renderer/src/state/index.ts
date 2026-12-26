@@ -1210,11 +1210,14 @@ export const actions = {
 
   /**
    * The dataset's panel in loaded-file names (P2.2); null removes it. It changes no data and no run. Fails with nothing
-   * stored when the engine can't read the time column as a time.
+   * stored when the engine can't read the time column as a time. A function runs on the panel as the queue reaches it, so
+   * it undoes no change queued earlier.
    */
-  setPanel: (dataset: string, panel: Panel | null): Promise<void> =>
+  setPanel: (dataset: string, next: Panel | null | ((panel: Panel | null) => Panel | null)): Promise<void> =>
     queuedHere(async () => {
-      const change = domain.setPanel(current().project, { dataset, panel, now: now() });
+      const { project } = current();
+      const panel = typeof next === 'function' ? next(domain.datasetOf(project, dataset).panel) : next;
+      const change = domain.setPanel(project, { dataset, panel, now: now() });
       const { meta, clean, terms } = domain.datasetOf(change.project, dataset);
       const declared = domain.panelNow({ clean, panel });
       if (declared?.time) {

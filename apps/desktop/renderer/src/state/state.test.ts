@@ -808,6 +808,19 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(engine.of('panelShape').at(-1)?.panel).toEqual({ unit: 'exper', time: 'schooling' });
   });
 
+  it('a change to the panel is made on the one before it, still being checked when it was asked for (P2.2)', async () => {
+    await ready();
+    await store.actions.setPanel(file, panel);
+    const held = holding('panelShape');
+    const first = store.actions.setPanel(file, (now) => now && { ...now, unit: 'lwage' });
+    await held.asked;
+    const second = store.actions.setPanel(file, (now) => now && { ...now, time: null });
+    held.answer();
+    await Promise.all([first, second]);
+    expect(session().project.datasets[0]?.panel).toEqual({ unit: 'lwage', time: null });
+    expect(session().log.flatMap((e) => (e.type === 'panelChange' ? [e.panel] : [])).slice(1)).toEqual([{ ...panel, unit: 'lwage' }, { unit: 'lwage', time: null }]);
+  });
+
   it('asks the panel about repeats only for the estimators they stop, so 2SLS on a panel never waits for it (P2.3)', async () => {
     const threadId = await ready();
     await store.actions.setPanel(file, panel);

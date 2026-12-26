@@ -34,17 +34,25 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
   const shape = useRequest('panelShape', cleaned.data && now && { key: cleaned.data.key, panel: now });
   const over = panel !== null || choosing;
   const rowsAre = useRef<HTMLButtonElement>(null);
+  // The last change asked for while it is being saved, with its unit: until then the line shows the panel before it.
+  const saving = useRef<{ unit: string | null } | null>(null);
 
-  const declare = async (next: Panel | null): Promise<boolean> => {
+  const declare = async (unit: string | null, change: (now: Panel | null) => Panel | null): Promise<boolean> => {
+    const mine = { unit };
+    saving.current = mine;
     setRefused(null);
     try {
-      await actions.setPanel(hash, next);
-      setChoosing(false);
-      setTime(null);
+      await actions.setPanel(hash, change);
+      if (saving.current === mine) {
+        setChoosing(false);
+        setTime(null);
+      }
       return true;
     } catch (error) {
       setRefused(plainMessage(error));
       return false;
+    } finally {
+      if (saving.current === mine) saving.current = null;
     }
   };
   const options = (except: string | null, kinds: ReadonlySet<string>) =>
@@ -73,7 +81,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
           onChange={(next) => {
             setRefused(null);
             if (next === 'panel') setChoosing(true);
-            else if (panel) void declare(null);
+            else if (panel || saving.current) void declare(null, () => null);
             else {
               setChoosing(false);
               setTime(null);
@@ -89,7 +97,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
                 value={panel?.unit ?? null}
                 placeholder="Choose a column"
                 options={options(chosenTime, UNITS)}
-                onChange={(unit) => void declare({ unit, time: chosenTime })}
+                onChange={(unit) => void declare(unit, (now) => ({ unit, time: now ? now.time : time }))}
               />
             </span>
             <span className="ds-rowspick">
@@ -100,8 +108,9 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
                 options={[{ value: NO_TIME, label: 'none' }, ...options(panel?.unit ?? null, TIMES)]}
                 onChange={(next) => {
                   const column = next === NO_TIME ? null : next;
-                  if (panel) void declare({ unit: panel.unit, time: column });
-                  else setTime(column);
+                  const unit = saving.current?.unit ?? panel?.unit;
+                  if (unit !== undefined) void declare(unit, (now) => ({ unit: now?.unit ?? unit, time: column }));
+                  if (!panel) setTime(column);
                 }}
               />
             </span>
@@ -115,7 +124,7 @@ export function RowsAre({ dataset }: { dataset: Dataset }) {
             <Button
               onClick={({ currentTarget }) => {
                 // The button goes with the suggestion, so focus moves to what it set, unless the user has moved it on.
-                void declare(pair).then((done) => {
+                void declare(pair.unit, () => pair).then((done) => {
                   if (done && [currentTarget, document.body].includes(document.activeElement as HTMLElement)) rowsAre.current?.focus();
                 });
               }}
