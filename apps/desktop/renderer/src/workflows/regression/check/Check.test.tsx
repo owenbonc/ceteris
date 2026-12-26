@@ -73,6 +73,8 @@ let rowsPerUnit = [8, 8, 8];
 let noTerms = false;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
+// The units or clusters the engine counts under clustered SEs.
+let clusters = 545;
 // Every entry appended to the project's log, and appends held, to act while a lock is in flight.
 let appended: LogEntry[] = [];
 let appending: Promise<void> | null = null;
@@ -114,7 +116,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         const F = (stat: number) => ({ stat, p: 0.00001, df: [instruments.length, 423], classical: { statistic: 55.4, df: [instruments.length, 1423], p: 0.00001 } });
         return {
           estimator: kind,
-          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: 545 }),
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
           n,
           df: n - coefs.length,
           rowsLost: {},
@@ -134,7 +136,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       }
       return {
         estimator: kind,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: 545 }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
         ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit, belowMost: 0, singletons: 0, absorbed: 545, unitShare: 0.5 } }),
         n,
         df: n - coefs.length,
@@ -252,6 +254,7 @@ beforeEach(async () => {
   zeroOne = ['female'];
   n = 526;
   mde = null;
+  clusters = 545;
   firstF = 49.53;
   noSe = {};
   sentRecipes = [];
@@ -2144,6 +2147,23 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(groups).not.toContain('Fix in Model');
   });
 
+  test.each([
+    ['nr', 39, 'Only 39 units: clustered SEs tend to be too small with under 40.'],
+    ['black', 39, 'Only 39 clusters: clustered SEs tend to be too small with under 40.'],
+    ['nr', 40, undefined],
+  ])('FE.5 and FE.6, handled by SEs clustered by %s, warn under 40 of them: %i (P2-6)', async (clusterBy, count, said) => {
+    hausman = BOTH;
+    clusters = count;
+    show(await panel('fe', { clusterBy }));
+    for (const name of [/FE\.5/, /FE\.6/]) {
+      const card = await openRow(name);
+      await waitFor(() => { expect(card.textContent).toContain(`Handled by the SEs clustered by ${clusterBy}.`); });
+      expect(card.querySelector('.res-few')?.textContent).toBe(said);
+      await userEvent.setup().keyboard('{Escape}');
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull(); });
+    }
+  });
+
   test('FE.4’s five questions are saved apart from MLR.4’s, and each is marked on its own', async () => {
     hausman = BOTH;
     show(await panel('fe'));
@@ -2267,6 +2287,17 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(chosen()).not.toContain('firm');
     expect(card.textContent).toContain('can’t be matched to your data: the grouping column in 2SLS.2 (firm)');
     expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
+  });
+
+  test.each([
+    [39, 'Only 39 clusters: clustered SEs tend to be too small with under 40.'],
+    [40, undefined],
+  ])('2SLS.5, handled by clustered SEs, warns under 40 clusters: %i (P2-6)', async (count, said) => {
+    clusters = count;
+    show(await iv(['tenure'], 'cluster'));
+    const card = await openRow(/2SLS\.5/);
+    await waitFor(() => { expect(card.textContent).toContain('Handled by the SEs clustered by firm.'); });
+    expect(card.querySelector('.res-few')?.textContent).toBe(said);
   });
 
   test('it has its own cards in their groups, runs only their tests, and none of the MLR ones', async () => {

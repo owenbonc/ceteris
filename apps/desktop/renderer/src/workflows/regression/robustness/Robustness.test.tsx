@@ -906,6 +906,24 @@ describe('Robustness', () => {
     expect(refusals()).toEqual([]);
   });
 
+  test.each([
+    [39, ['clustered by female only 39 units', 'clustered by numdep only 39 clusters', 'HC1']],
+    [40, ['clustered by female', 'clustered by numdep', 'HC1']],
+  ])('each clustered row over %i units or clusters says so under its SE type when that is under 40, one line under the table saying why (P2-6)', async (clusters, said) => {
+    const threadId = await ready(kit);
+    await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+    state.clusters = clusters;
+    const main = (await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }))).run.id;
+    await kit.store.actions.lock(threadId, main, []);
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'numdep' }), main);
+    await kit.store.actions.promote(threadId, main, run.id);
+    showRobustness(threadId);
+    await waitFor(() => { expect(rowText(/^SE: HC1/)).toContain('Holds'); });
+    await settle();
+    expect([/^Main result/, /^SE: clustered by numdep/, /^SE: HC1/].map((name) => cell(name, 'SE type'))).toEqual(said);
+    expect(screen.queryAllByText('Clustered SEs tend to be too small with under 40 units or clusters.')).toHaveLength(clusters < 40 ? 1 : 0);
+  });
+
   test('a grouping column saved under a bare name adds no row, and the step says so until it is chosen again (5.6)', async () => {
     const { threadId } = await locked();
     await kit.store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } }));
