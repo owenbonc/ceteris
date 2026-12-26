@@ -91,7 +91,8 @@ const electron = vi.hoisted(() => {
 vi.mock('electron', () => ({ ...electron.module, default: electron.module }));
 /** Every line kept of an ask, in order: asks.jsonl and the instructions are other modules', which these tests don't need. */
 const kept = vi.hoisted(() => [] as unknown[]);
-vi.mock('./projects/asks', () => ({
+vi.mock(import('./projects/asks'), async (original) => ({
+  ...(await original()),
   asksFiles: () => ({
     append: (_projectId: string, lines: unknown[]) => Promise.resolve(void kept.push(...lines)),
     read: () => Promise.resolve([]),
