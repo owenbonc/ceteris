@@ -509,7 +509,7 @@ def _plain(value: Any) -> Any:
 def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> dict[str, ColumnRecipe]:
     """Each target equal row by row to a square, cube, product or constant multiple of inputs, preferred in that
     order and then in file order, but for a form of its own multiple, which comes last: tried on a handful of rows,
-    then on the screened rows, then on every row. Columns are built from each other only as multiples."""
+    then on the screened rows, then on every row. None is built from itself through a power."""
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
     rows = _screen(len(values))
     screen, places = values[rows], _decimal_places(values[rows])
@@ -545,31 +545,33 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
                 )
 
     found: dict[str, ColumnRecipe] = {}
-    # Products last, and from the file's last column back: a product usually follows what it is of.
+    # Products last: a column equals its square times its reciprocal, and only the square says how it was made.
     for products in (False, True):
-        for target, column, ranked in reversed(list(zip(targets, columns, candidates, strict=True))):
+        for target, column, ranked in zip(targets, columns, candidates, strict=True):
             if target in found:
                 continue
             for recipe in fitted(column, ranked):
                 if recipe["kind"] == "interaction" and not products:
                     break
-                if not _in_a_loop(target, recipe, found):
+                if not _from_its_power(target, recipe, found):
                     found[target] = recipe
                     break
     return found
 
 
-def _in_a_loop(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
-    """Whether recipe builds target from itself through found, by more than multiples of one column."""
-    multiples, reached, left = recipe["kind"] == "rescale", set(), [*recipe["inputs"]]
+def _from_its_power(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
+    """Whether recipe builds target, through found's, from a power that is itself built from target."""
+    left = [(name, recipe["kind"] == "power") for name in recipe["inputs"]]
+    reached = set()
     while left:
-        name = left.pop()
-        if name == target:
-            return not multiples
-        if name in found and name not in reached:
-            reached.add(name)
-            left += found[name]["inputs"]
-            multiples = multiples and found[name]["kind"] == "rescale"
+        name, power = step = left.pop()
+        if step in reached:
+            continue
+        reached.add(step)
+        if name == target and power:
+            return True
+        if name != target and name in found:
+            left += [(source, power or found[name]["kind"] == "power") for source in found[name]["inputs"]]
     return False
 
 

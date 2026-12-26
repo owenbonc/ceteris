@@ -11,7 +11,7 @@ function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, C
   const recipe = recipeIn(term, recipes, loaded);
   if (!recipe || !['power', 'interaction', 'rescale'].includes(recipe.kind)) return [term];
   if (within.includes(term)) {
-    // A column the file holds in two units is a multiple of itself in the other (5.1), and one of them stands for both.
+    // One of a column’s units stands for them all, so terms of different ones still share a factor.
     const loop = within.slice(within.indexOf(term));
     if (term === loop.toSorted()[0] || loop.some((name) => recipeIn(name, recipes, loaded)?.kind !== 'rescale')) return [term];
   }

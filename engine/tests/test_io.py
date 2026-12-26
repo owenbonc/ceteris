@@ -894,18 +894,13 @@ def test_a_column_of_two_values_and_its_multiple_read_as_multiples_and_not_as_a_
     }
 
 
-def test_columns_each_the_product_of_the_others_read_as_the_last_one_of_the_rest():
-    """Two groups coded -1 and 1 and their product, a column with its square and its reciprocal, and an amount in two
-    currencies beside the rate and its inverse."""
-    rng = np.random.default_rng(2)
-    a, b = rng.choice([-1.0, 1.0], (2, 60))
-    assert recipes(pd.DataFrame({"b": b, "a": a, "ab": a * b})) == {"ab": ("interaction", ["b", "a"], {})}
-    x, rate = rng.uniform(1, 5, 60), rng.uniform(1, 1.4, 60)
-    assert recipes(pd.DataFrame({"square": x**2, "x": x, "inverse": 1 / x})) == {
-        "square": ("power", ["x"], {"power": 2})
+def test_a_column_with_its_square_and_its_reciprocal_is_not_built_from_its_square():
+    x = np.random.default_rng(2).uniform(1, 5, 60)
+    forms = {"square": x**2, "x": x, "inverse": 1 / x, "thousandths": x**2 / 1000}
+    assert recipes(pd.DataFrame(forms)) == {
+        "square": ("power", ["x"], {"power": 2}),
+        "thousandths": ("rescale", ["square"], {"factor": 0.001}),
     }
-    currencies = {"euros": x, "rate": rate, "inverse": 1 / rate, "dollars": x * rate}
-    assert recipes(pd.DataFrame(currencies)) == {"dollars": ("interaction", ["euros", "rate"], {})}
 
 
 def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):

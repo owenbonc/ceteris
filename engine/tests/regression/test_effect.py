@@ -494,16 +494,68 @@ def test_an_effect_is_read_at_the_mean_of_the_unit_its_terms_are_built_from_what
     reads_as(frame, model(["z", "xz"], "y"), "z", {"z": 1, "xz": frame.x.mean()}, {"x": frame.x.mean()}, **known)
 
 
-@pytest.mark.parametrize("order", [["rate", "x", "euros"], ["rate", "euros", "x"], ["x", "rate"]])
-def test_an_amount_in_two_currencies_moves_with_the_rate_it_is_made_with(order):
-    """Beside the rate's inverse each amount is a product with the other (5.1)."""
+def currencies() -> tuple[pd.DataFrame, dict[str, dict]]:
+    """An amount in two currencies beside the rate and its inverse, each amount the other's product (5.1)."""
     rng = np.random.default_rng(8)
-    euros, rate = rng.lognormal(1, 0.5, 120), rng.uniform(1, 1.4, 120)
-    frame = pd.DataFrame({"euros": euros, "rate": rate, "inverse": 1 / rate, "x": euros * rate})
-    frame["y"] = euros + rng.normal(size=120)
-    known = {"recipes": [], "columns": recipes_of(frame)}
-    mean = frame.euros.mean()
-    reads_as(frame, model(order, "y"), "rate", {"rate": 1, "x": mean}, {"euros": mean}, **known)
+    euros, rate, z = rng.lognormal(1, 0.5, 120), rng.uniform(1, 1.4, 120), rng.normal(size=120)
+    frame = pd.DataFrame({"euros": euros, "rate": rate, "inverse": 1 / rate, "dollars": euros * rate, "z": z})
+    frame["y"] = euros + z + rng.normal(size=120)
+    loaded = recipes_of(frame)
+    assert loaded["euros"]["inputs"] == ["inverse", "dollars"] and loaded["dollars"]["inputs"] == ["euros", "rate"]
+    return frame, loaded
+
+
+MADE = [log("lrate", "rate"), log("ldollars", "dollars"), recipe("square", "power", ["dollars"], power=2)]
+MADE += [recipe("euros_z", "interaction", ["euros", "z"]), recipe("dollars_z", "interaction", ["dollars", "z"])]
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        ["rate", "dollars"],
+        ["rate", "euros"],
+        ["lrate", "euros"],
+        ["dollars", "euros"],
+        ["dollars", "euros_z"],
+        ["ldollars", "euros_z"],
+        ["z", "dollars_z"],
+    ],
+)
+def test_an_effect_that_depends_on_which_column_was_made_from_which_is_refused_until_that_is_known(terms):
+    frame, loaded = currencies()
+    frame, _ = build_terms(frame, MADE)
+    spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False, "recipes": MADE}
+    with pytest.raises(EngineError, match="it can't be told which column was made from which") as raised:
+        estimate(frame, spec, columns=loaded, **known)
+    assert raised.value.kind == "bad-request"
+    for cleared in ("euros", "dollars"):
+        estimate(frame, spec, columns={n: r for n, r in loaded.items() if n != cleared}, **known)
+
+
+@pytest.mark.parametrize(
+    ("terms", "held"),
+    [
+        (["z", "dollars", "euros", "rate"], []),
+        (["dollars", "rate", "z"], []),
+        (["dollars", "square"], [("square", [2], {"dollars": 1})]),
+        (["ldollars", "square"], [("square", [2], {"dollars": 2})]),
+        (["ldollars", "dollars"], [("dollars", [1], {"dollars": 1})]),
+    ],
+)
+def test_an_effect_that_is_the_same_whichever_column_was_made_from_which_is_read(terms, held):
+    _, loaded = currencies()
+    assert mde_form(model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
+
+
+def test_two_groups_coded_minus_1_and_1_beside_their_product_are_refused_until_the_product_is_known():
+    a, b = np.random.default_rng(2).choice([-1.0, 1.0], (2, 60))
+    loaded = recipes_of(pd.DataFrame({"a": a, "ab": a * b, "b": b}))
+    assert loaded.keys() == {"a", "ab", "b"}
+    for order in (["a", "b", "ab"], ["a", "ab", "b"]):
+        with pytest.raises(EngineError, match=r"built from (b|ab) itself"):
+            mde_form(model(order, "y"), "a", recipes=[], columns=loaded)
+    one = {"ab": loaded["ab"]}
+    assert mde_form(model(["a", "b", "ab"], "y"), "a", recipes=[], columns=one)[1] == [("ab", [1], {"b": 1})]
 
 
 UNITS = {"tenths": 10, "fifths": 5, "x": 1}
