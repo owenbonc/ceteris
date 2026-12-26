@@ -25,7 +25,7 @@
   background: var(--surface);
   font: var(--text-md)/1.5 "Google Sans Flex", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: break-word; }
+body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: anywhere; }
 /* Only the columns that hold names may break inside a word, so the short columns keep theirs whole. */
 .tbl th[scope='row'], .rep-models-table td:is(:nth-child(2), :nth-child(4)) { overflow-wrap: anywhere; }
 h1 { font-size: var(--text-headline); margin: 0; }
@@ -40,8 +40,8 @@ body:has(#full:checked) .display, body:not(:has(#full:checked)) .full { display:
 .small { font-size: var(--text-sm); }
 .rep-sec { padding: var(--space-3) 0; border-bottom: 1px solid var(--line-soft); }
 .rep-list { list-style: none; padding: 0; margin: var(--space-1) 0; display: grid; gap: var(--space-1); }
-.rep-hash { display: block; overflow-wrap: anywhere; font-family: ui-monospace, monospace; font-size: var(--text-xs); }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; }
+.rep-hash { display: block; font-family: ui-monospace, monospace; font-size: var(--text-xs); }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; overflow-wrap: break-word; }
 th, td { text-align: left; vertical-align: top; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }
 thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--line-strong); }
 .num { text-align: right; white-space: nowrap; }

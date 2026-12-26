@@ -374,7 +374,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const exported = await readFile(html, 'utf8');
   expect(exported).toMatch(/^<!DOCTYPE html>/);
   expect(exported).toContain('Full precision');
-  for (const drawing of ['display', 'full'] as const) expect(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
+  for (const drawing of ['display', 'full'] as const) expect.soft(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
 
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
