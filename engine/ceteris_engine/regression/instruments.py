@@ -13,10 +13,11 @@ from ..built_from import _ROWS, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
 from .estimate import complete_rows, listed
 
-type _Relations = Callable[[list[str]], BuiltFromFocusResult]
+type _Relations = Callable[..., BuiltFromFocusResult]
 type _Inputs = dict[str, set[str]]  # each built variable's inputs, by every recipe it has or had
 
 _HIDDEN = "so the first stage would show the result that waits for the lock."
+_READS = "The data read as if"
 
 
 def _ancestors(name: str, inputs: _Inputs) -> set[str]:
@@ -33,7 +34,7 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
     whose relation 5.1 lets the user call chance."""
     built = set(sources)
     while True:
-        found = shown_by(sorted(built))
+        found = shown_by(sorted(built), any_units=True)
         shown = set(found["built"]) - (set() if releasable else set(found["releasable"]))
         grown = built | {name for name, own in inputs.items() if own & built} | shown
         if grown == built:
@@ -135,7 +136,7 @@ def refuse_bad_instruments(
     rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
     # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
     one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
-    shown_by = relations(frame.drop(columns=list(one_row)))
+    shown_by = relations(frame.drop(columns=list(one_row)), rounded_counts=True)
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
@@ -158,16 +159,16 @@ def refuse_bad_instruments(
             return made(name, other)
         if up & own:
             return f"{name} and {other} are both built from {listed(sorted(up & own))}"
-        return f"The data read as if {name} and {other} were built one from the other or from the same variable"
+        return f"{_READS} {name} and {other} were built one from the other or from the same variable"
 
     sources = {outcome, *_ancestors(outcome, inputs)}
     read = [name for name in sources if name in frame.columns]
     chance = set()
-    for name in shown_by(read)["releasable"]:
+    for name in shown_by(read, any_units=True)["releasable"]:
         nested = [found for source in read if (found := _by_chance(frame, name, source)) is not None]
         if nested and all(nested):
             chance.add(name)
-    holding = _built(lambda focus: shown_by(focus, chance), sources, inputs, releasable=True)
+    holding = _built(lambda focus, **how: shown_by(focus, chance, **how), sources, inputs, releasable=True)
 
     def shows_outcome(name: str) -> bool:
         if name in one_row:
@@ -183,15 +184,23 @@ def refuse_bad_instruments(
             or (outcome in found["built"] and outcome not in found["releasable"])
         )
 
+    def unless(like: str, name: str) -> str:
+        """What to do about name where only the data say it of like, as by chance they can of an unrelated variable."""
+        return (
+            f" If {like} weren't, nothing in the data can show it: leave {name} out, or estimate without instruments."
+        )
+
     def holds_outcome(name: str) -> str | None:
         if name == outcome:
             return f"It is the outcome, {_HIDDEN}"
-        if name in holding or shows_outcome(name):
-            return f"{related(name, outcome)}, {_HIDDEN}"
+        shows = name in holding or shows_outcome(name)
+        why = related(name, outcome)
+        if shows and not why.startswith(_READS):
+            return f"{why}, {_HIDDEN}"
         for source in frame.columns.intersection(list(_ancestors(name, inputs))):
             if shows_outcome(source):
-                return f"{made(name, source)}, which reads as a form of {outcome}, {_HIDDEN}"
-        return None
+                return f"{made(name, source)}, which reads as a form of {outcome}, {_HIDDEN}{unless(source, name)}"
+        return f"{why}, {_HIDDEN}{unless(name, name)}" if shows else None
 
     same = _built(shown_by, {endogenous}, inputs, releasable=False)
     for name in instruments if only is None else [only]:
