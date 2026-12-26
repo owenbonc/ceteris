@@ -1,6 +1,6 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
 import type { CleanBlock, DatasetMeta, Estimand, ModelSpec, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
-import { requestEnvelope, type RunResults } from '@ceteris/contracts/engine';
+import { requestEnvelope, requests, type RunResults } from '@ceteris/contracts/engine';
 import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -858,6 +858,51 @@ describe('the engine in Pyodide', () => {
     const columns = ['educ', 'union'].map((name) => ({ name, kind: 'numeric' as const }));
     const summary = await engineClient.request('summarize', { key, columns, correlate: [], scatter: [], unit: 'nr' });
     expect(summary.columns.map((c) => c.unitConstant)).toEqual([true, false]);
+  });
+
+  it('summarises for an ask within the contract: 3 significant figures, and nothing that stands for fewer than 10 rows (P3.2, rule 1)', async () => {
+    const engineClient = client(noRestore);
+    const { meta } = await engineClient.request('loadSample', { name: 'wage1' });
+    const built = await engineClient.request('applyPipeline', { dataset: meta.hash, clean: [], terms: [] });
+    const wage1 = { dataset: meta.hash, pipeline: built.pipelineHash, recipes: built.recipeHash };
+    const columns = [{ column: 'educ', kind: 'numeric' as const }, { column: 'female', kind: 'binary' as const }];
+    const { result } = requests.agentSummary;
+    const meaning = await engineClient.request('agentSummary', { key: wage1, columns, level: 'meaning' });
+    expect(result.parse(meaning)).toEqual({ level: 'meaning', columns: [{ column: 'educ', name: 'educ' }, { column: 'female', name: 'female', labels: [0, 1] }] });
+    const summaries = await engineClient.request('agentSummary', { key: wage1, columns, level: 'summaries' });
+    expect(result.parse(summaries)).toEqual({
+      level: 'summaries',
+      columns: [
+        { column: 'educ', name: 'educ', missing: 'none', distinct: 18, mean: 12.6, sd: 2.77 },
+        { column: 'female', name: 'female', labels: [0, 1], missing: 'none', distinct: 2 },
+      ],
+      codes: [],
+      duplicates: null,
+    });
+
+    // The last row 11 times, a code in 12 rows, a region in 9, a bonus in 3 and a note in none.
+    const row = (i: number) => `${String(5000 + 7 * i)},${i < 9 ? 'Lundy' : 'south'},${String(i < 12 ? -99 : 40 + i)},${i < 3 ? String(i) : ''},\n`;
+    const survey = new TextEncoder().encode(`3.1,area,hours,bonus,note\n${Array.from({ length: 60 }, (_, i) => row(Math.min(i, 49))).join('')}`);
+    const loaded = await engineClient.request('loadDataset', { name: 'survey.csv', format: 'csv', bytes: survey });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: loaded.hash, clean: [], terms: [] });
+    const found = await engineClient.request('agentSummary', {
+      key: { dataset: loaded.hash, pipeline: pipelineHash, recipes: recipeHash },
+      columns: [{ column: '3.1', kind: 'numeric' }, { column: 'area', kind: 'categorical' }, { column: 'hours', kind: 'numeric' }, { column: 'bonus', kind: 'numeric' }, { column: 'note', kind: 'text' }],
+      level: 'summaries',
+    });
+    expect(result.parse(found)).toEqual({
+      level: 'summaries',
+      columns: [
+        { column: '3.1', name: 'column 1', missing: 'none', distinct: 50, mean: 5200, sd: 113 },
+        { column: 'area', name: 'area', labels: ['south'], missing: 'none', distinct: 2 },
+        // Nine of the 12 rows with the code hold most of the spread, so no mean or standard deviation.
+        { column: 'hours', name: 'hours', missing: 'none', distinct: 39 },
+        { column: 'bonus', name: 'bonus', missing: 'all but fewer than 10 rows' },
+        { column: 'note', name: 'note', labels: [], missing: 'all', distinct: 0 },
+      ],
+      codes: [{ column: 'hours', value: -99, share: 20 }],
+      duplicates: { rows: 10, identifier: true },
+    });
   });
 
   it('gives Check’s studentized residuals exactly in 200,000 rows beside three huge ones', async () => {

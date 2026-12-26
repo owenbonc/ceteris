@@ -28,7 +28,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, export_stata, io, panel_data, summary, terms  # noqa: E402
+from . import EngineError, agent_summary, built_from, clean, export, export_stata, io, panel_data, summary, terms  # noqa: E402
 from .contracts import BuiltColumn, BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, iv, panel, refine  # noqa: E402
 
@@ -38,6 +38,7 @@ SE_TYPES = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
 DIAGNOSTICS = ("reset", "breuschPagan", "white", "jarqueBera")
 INSTRUMENT_TESTS = ("overid", "endogeneity")
 RESTRICTIONS = ("joint", "linear", "restrictions")
+LEVELS = ("meaning", "summaries")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 # shortcut: a fixed count of built frames, not a memory budget; measure memory with 100k-row datasets before raising it.
 _FRAMES_KEPT = 8
@@ -279,6 +280,14 @@ def _summarize(p: dict[str, Any]) -> Any:
     return result
 
 
+def _agent_summary(p: dict[str, Any]) -> Any:
+    level = _choice(p, "level", LEVELS)
+    _check(p.get("columns"), _ASKED, "columns")
+    held = _frame(p)
+    loaded = _dataset(_hash(_object(p, "key"), "dataset")).table.frame
+    return agent_summary.agent_summary(loaded, held.frame, held.blocks, p["columns"], level)
+
+
 def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
     return built_from.built_from(_frame(p).frame, _names(p, "focus"), _names(p, "released"))
 
@@ -398,6 +407,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "healthCheck": _health_check,
     "rows": _rows,
     "summarize": _summarize,
+    "agentSummary": _agent_summary,
     "builtFromFocus": _built_from_focus,
     "fixedEffectsTerms": _fixed_effects_terms,
     "judgeInstrument": _judge_instrument,
@@ -581,6 +591,8 @@ _ESTIMATORS: dict[str, dict[str, _Shape]] = {
 _RECORDED: _Shape = {"name": _NAME, "inputs": _Each(_NAME)}
 _TIME = _Is(lambda value: value is None or _NAME.ok(value), "a column's name or null")
 _PANEL: _Shape = {"unit": _NAME, "time": _TIME}
+_KIND = _one_of("numeric", "log", "binary", "categorical", "text", "date")
+_ASKED = _Each({"column": _NAME, "kind": _KIND})
 _HELPERS: dict[str, dict[str, _Shape]] = {
     "logs": {"term": _NAME},
     "gap": {"term": _NAME},
