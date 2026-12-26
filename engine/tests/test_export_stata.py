@@ -23,6 +23,7 @@ from test_export import (
     Fixture,
     few_identify,
     identified_by_few,
+    printed,
     readings,
     synthetic,
 )
@@ -256,7 +257,7 @@ def same_effects(printed: list[dict], run: dict, result: dict, effects: list[dic
         close(found if "se" in effect or one_alone(effect) else found[:1], effect, ("estimate", "se", "t", "p"))
         after = printed[place + 1 + one_alone(effect)] if printed[place + 1 + one_alone(effect) :] else {}
         assert ("exact" in after) == ("exact" in effect)
-        assert ("no exact percentage" in after.get("says", "")) == ("percentTooLarge" in effect)
+        assert (after.get("says") == NO_PERCENT) == ("percentTooLarge" in effect)
         if "exact" in effect:
             under = effect["exact"].get("hc3", {}) if effect not in effects else {}
             close(after["exact"], effect["exact"] | under, ("estimate", "se"))
@@ -1604,7 +1605,61 @@ def test_a_percentage_too_large_for_a_number_is_left_in_log_points(tmp_path, sma
     assert f.expected["run-0"]["result"]["mde"]["percentTooLarge"]
     assert "percentTooLarge" in f.expected["run-1"]["effects"][0]
     for number in (1, 2):
-        assert any("no exact percentage change" in e.get("says", "") for e in stata.runs[number])
+        assert any(e.get("says") == NO_PERCENT for e in stata.runs[number])
+    f.rerun()
+    (size,) = [e["detectable"][0] for e in stata.runs[1] if "detectable" in e]
+    why = "in log points, since the percentage is too large for a number"
+    assert f"\nSmallest detectable effect of rate: {size:.4g} {why}\n" in printed(f)
+
+
+def test_a_percentage_one_of_the_two_ses_takes_too_far_is_under_neither(tmp_path):
+    """The engine's rule on each side of its threshold: what the app leaves out, neither script gives, and both say
+    why in the same words."""
+    f = near_percent(tmp_path)
+    largest, beyond = np.log(np.finfo(float).max / 100), []
+    for run in f.expected:
+        (effect,) = f.expected[run]["effects"]
+        tops = [column["ci"][1] > largest for column in (effect, effect["hc3"])]
+        tiny = [100 * np.exp(effect["estimate"]) * c["se"] < np.finfo(float).tiny for c in (effect, effect["hc3"])]
+        beyond.append((tops, tiny))
+        assert ("percentTooLarge" in effect) == any(tops + tiny)
+    neither = [False, False]
+    assert beyond == [
+        (neither, neither),
+        ([False, True], neither),
+        ([True, False], neither),
+        (neither, [True, False]),
+    ]
+    _, stata = check(f)
+    for number, given in enumerate([2, 0, 0, 0], 1):
+        assert sum("exact" in e for e in stata.runs[number]) == given
+        assert sum(e.get("says") == NO_PERCENT for e in stata.runs[number]) == 2 - given
+    _, rerun = f.rerun()
+    assert [list(rerun[run]["effects"][0])[-1] for run in rerun] == ["exact", *["percentTooLarge"] * 3]
+    for number, shown in enumerate(re.split(r"\nRun \d: ", printed(f))[1:]):
+        assert ("    exactly " in shown, f"    {NO_PERCENT}\n" in shown) == (number == 0, number > 0)
+
+
+NO_PERCENT = "No exact percentage change: it is too large for a number, or its SE too close to zero."
+
+
+def near_percent(folder: Path) -> Fixture:
+    """Effects whose percentage is just within what a number holds, then beyond it under HC3 alone and under the
+    model's own SEs alone, and one whose SE is too close to zero under its own alone."""
+    rng = np.random.default_rng(7)
+    pay = np.exp(rng.normal(size=120))
+    wild = np.log(pay) / 700 + rng.normal(size=120) / 1e4
+    wild[0] += 0.004
+    calm = np.log(pay) / 700 + rng.normal(size=120) / 5e3 * (abs(np.log(pay)) < 1)
+    frame = pd.DataFrame({"pay": pay, "within": wild * 1.07, "hc3": wild * 1.06, "own": calm, "tiny": -wild * 0.88715})
+    log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
+    f = Fixture(folder)
+    data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
+    for name in ("within", "hc3", "own", "tiny"):
+        se = "classical" if name == "own" else "HC1"
+        spec = {"outcome": "lpay", "regressors": [name], "estimator": {"kind": "ols"}, "se": se}
+        f.run(f.thread(data, {"column": name}, small_sample=True), name, spec, terms=[log])
+    return f
 
 
 def beyond_percent(folder: Path, *, small: bool = False) -> Fixture:

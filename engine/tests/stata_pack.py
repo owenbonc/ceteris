@@ -27,6 +27,7 @@ from test_export_stata import (
     iv_frame,
     iv_spec,
     lone_tests,
+    near_percent,
     on_a_few,
     one_alone,
     small_panel,
@@ -222,8 +223,7 @@ def _sized(name: str, got: str, size: dict, column: str | None, keys: tuple[str,
 
 def _exact(name: str, effect: dict, column: str | None) -> list[Check]:
     if "percentTooLarge" in effect:
-        beyond = "missing(ceteris_exact, ceteris_exact_se, ceteris_exact_low, ceteris_exact_high)"
-        return [(f"{name}, no exact percentage", f"{beyond} | ceteris_exact_se < c(smallestdouble)", 1)]
+        return [(f"{name}, no exact percentage", "ceteris_withheld", 1)]
     return _sized(f"{name}, exact percentage", "ceteris_exact", effect["exact"], column, ("se",))
 
 
@@ -293,7 +293,7 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
             elif command.startswith("ceteris_effect"):
                 reading = _effect(effects, lines[i - 1].strip())
                 checks = _sized(reading[0], "ceteris_effect", reading[1], column, ("se", "t", "p")) if reading else []
-            elif command == "ceteris_percent" and reading and reading[1].keys() & {"exact", "percentTooLarge"}:
+            elif command.startswith("ceteris_percent") and reading and reading[1].keys() & {"exact", "percentTooLarge"}:
                 checks = _exact(*reading, column)
             elif command.startswith("ceteris_detectable") and (
                 # One of two branches where the variable of interest could be an extra gap, which has no percentage.
@@ -626,6 +626,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-panel": (_panel, 0),
         "edge-identified": (identified_by_few, 0),
         "edge-beyond-percent": (beyond_percent, 0),
+        "edge-near-percent": (near_percent, 0),
         "edge-read-number": (_written, 0),
         "edge-titled": (_titled, 0),
         "edge-sizes": (_sizes, 0),

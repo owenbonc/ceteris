@@ -990,13 +990,18 @@ def show(name, focus, unit, record, level=None):
             exact = effect["exact"]
             ses = "".join(f", SE ({se}) {column['se']:.4g}" for se, column in columns_of(exact) if "se" in column)
             print(f"    exactly {exact['estimate']:.4g} percent{ses}")
+        elif "percentTooLarge" in effect:
+            print("    No exact percentage change: it is too large for a number, or its SE too close to zero.")
     if "unavailable" in result["mde"]:
         print(f"Smallest detectable effect of {focus}: {result['mde']['unavailable']}")
     else:
         size = result["mde"]["value"]
         said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": per}
+        measure = said[result["mde"]["unit"]]
+        if "percentTooLarge" in result["mde"]:
+            measure = " in log points, since the percentage is too large for a number"
         where = at_means(result["mde"].get("at", {}))
-        print(f"Smallest detectable effect of {focus}: {size:.4g}{said[result['mde']['unit']]}{where and ', ' + where}")
+        print(f"Smallest detectable effect of {focus}: {size:.4g}{measure}{where and ', ' + where}")
     for key, title in (("firstStage", "First stage"), ("reducedForm", "Reduced form")):
         if key in result:
             f = result[key]["f"]

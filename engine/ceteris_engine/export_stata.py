@@ -665,20 +665,36 @@ program ceteris_effect_clustered
 end
 
 * The last effect, in log points of the outcome, as its exact percentage change: the SE by the delta method, and the
-* interval from the ends of the effect's.
+* interval from the ends of the effect's. beside: the same model's covariance under the other SEs Ceteris shows, since
+* it leaves the percentage out under both when a number of either can't be held.
 program ceteris_percent
+    args beside
     scalar ceteris_exact = 100 * expm1(ceteris_effect)
-    scalar ceteris_exact_se = 100 * exp(ceteris_effect) * ceteris_effect_se
-    scalar ceteris_exact_low = 100 * expm1(ceteris_effect_low)
-    scalar ceteris_exact_high = 100 * expm1(ceteris_effect_high)
-    local given = !missing(ceteris_effect_se)
-    if missing(ceteris_exact) | (`given' == 1 & (missing(ceteris_exact_se, ceteris_exact_low, ceteris_exact_high) | ///
-        ceteris_exact_se < c(smallestdouble))) {
-        display "Ceteris gives no exact percentage change: it is too large for a number, or its SE too close to zero."
+    scalar ceteris_withheld = missing(ceteris_exact)
+    scalar ceteris_other_se = .
+    if "`beside'" != "" {
+        matrix ceteris_spread = ceteris_weighed * `beside' * ceteris_weighed'
+        * One of 0 is no standard error, as where one row alone decides the effect under HC3.
+        scalar ceteris_other_se = cond(ceteris_spread[1, 1] > 0, sqrt(ceteris_spread[1, 1]), .)
+    }
+    * The effect's own SE comes last, so its numbers are the ones left to show.
+    foreach se in ceteris_other_se ceteris_effect_se {
+        if !missing(`se') {
+            scalar ceteris_exact_se = 100 * exp(ceteris_effect) * `se'
+            scalar ceteris_exact_low = 100 * expm1(ceteris_effect - invttail(e(df_r), 0.025) * `se')
+            scalar ceteris_exact_high = 100 * expm1(ceteris_effect + invttail(e(df_r), 0.025) * `se')
+            if missing(ceteris_exact_se, ceteris_exact_low, ceteris_exact_high) | ///
+                ceteris_exact_se < c(smallestdouble) {
+                scalar ceteris_withheld = 1
+            }
+        }
+    }
+    if ceteris_withheld == 1 {
+        display "No exact percentage change: it is too large for a number, or its SE too close to zero."
     }
     else {
         display "Exact percentage change = " %21.0g ceteris_exact
-        if `given' == 1 {
+        if !missing(ceteris_effect_se) {
             display "  SE = " %21.0g ceteris_exact_se
             display "  95% interval: " %21.0g ceteris_exact_low " to " %21.0g ceteris_exact_high
         }
@@ -1198,10 +1214,17 @@ def export_stata(project: Project) -> str:
         except _CannotWrite as reason:
             parts.append(_note(f"This run isn't in the do-file: {reason}"))
             continue
-        effect = _effect(run["spec"], _focus(thread, clean, terms), terms, _column_recipes(meta, clean), data.names)
+        hc3 = thread["smallSample"] and _takes_hc3(run["spec"])
+        focus, columns = _focus(thread, clean, terms), _column_recipes(meta, clean)
+        effect = _effect(run["spec"], focus, terms, columns, data.names, hc3)
         maybe_text = _long_numbers(project, meta, run, key)
-        parts.append("\n".join(_run(run, data.names, thread["smallSample"], maybe_text, effect)))
+        parts.append("\n".join(_run(run, data.names, hc3, maybe_text, effect)))
     return "\n".join(parts) + "\n"
+
+
+def _takes_hc3(spec: dict[str, Any]) -> bool:
+    """Whether a small sample gives the run a table under HC3 beside its own (rule 10)."""
+    return spec["estimator"]["kind"] == "ols" and spec["se"] not in {"cluster", "HC3"}
 
 
 def _variables(spec: dict[str, Any]) -> list[str]:
@@ -1881,11 +1904,12 @@ _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": 
 def _run(
     run: dict[str, Any],
     names: dict[str, str],
-    small_sample: bool,
+    hc3: bool,
     maybe_text: list[str],
     effect: tuple[list[str], list[str], list[str]],
 ) -> list[str]:
     averages, reading, detectable = effect
+    in_percent = any("ceteris_percent ceteris_beside" in line for line in reading)
     spec, kind = run["spec"], run["spec"]["estimator"]["kind"]
     panel, clustered = kind in _PANEL_ESTIMATORS, spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
@@ -1922,6 +1946,12 @@ def _run(
     elif kind == "2sls":
         lines += _ivregress(spec, names, kept)
     else:
+        if in_percent:
+            lines += [
+                "* Its SEs under HC3 too, since Ceteris leaves a percentage out when either SE takes it too far.",
+                f"quietly regress {model}{kept}, vce(hc3)",
+                "matrix ceteris_beside = e(V)",
+            ]
         hc0 = spec["se"] == "HC0"
         lines += [
             f"{'quietly ' if hc0 or clustered else ''}regress {model}{kept}{_vce(spec, names)}",
@@ -1937,8 +1967,12 @@ def _run(
     if clustered:
         # Before the tables, which post estimates that no longer hold the number of clusters.
         lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
-    hc3 = small_sample and kind == "ols" and spec["se"] not in {"cluster", "HC3"}
-    lines += [*averages, *reading, *([] if hc3 else detectable)]
+    lines += [
+        *averages,
+        *reading,
+        *(["matrix ceteris_beside = e(V)"] if in_percent else []),
+        *([] if hc3 else detectable),
+    ]
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
     for test in run["tests"]:
@@ -1976,6 +2010,7 @@ def _effect(
     recipes: list[TermRecipe],
     columns: dict[str, ColumnRecipe],
     names: dict[str, str],
+    hc3: bool,
 ) -> tuple[list[str], list[str], list[str]]:
     """The averages of the last model's rows that focus's effect is read at; that effect as its reading gives it (5.7),
     which a table under other SEs repeats; and its smallest detectable effect (5.5), under the SE conclusions follow."""
@@ -1985,7 +2020,7 @@ def _effect(
     size = f"* The effect of {own[0]}{' for 1 percent more of its level' if unit == 'perPercent' else ''}"
     program = "ceteris_effect_clustered" if spec["se"] == "cluster" else "ceteris_effect"
     detectable = [f"ceteris_detectable{' percent' if unit == 'percent' else ''}"]
-    exact = ["ceteris_percent"] if unit == "percent" else []
+    exact = [f"ceteris_percent{' ceteris_beside' if hc3 else ''}"] if unit == "percent" else []
     lines = []
     if unit == "percent" and (gap := _gap(spec, product_of(focus, **known), names)):
         lines += gap

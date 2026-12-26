@@ -132,8 +132,8 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
         ("edge-readings", "ceteris_effect x 1 x_d 1", "ceteris_effect x 1 x_d 0", "effect at 1, estimate"),
         (
             "edge-readings",
-            "scalar ceteris_exact_se = 100 * exp(ceteris_effect) * ceteris_effect_se",
-            "scalar ceteris_exact_se = 100 * ceteris_effect_se",
+            "scalar ceteris_exact_se = 100 * exp(ceteris_effect) * `se'",
+            "scalar ceteris_exact_se = 100 * `se'",
             "exact percentage, se",
         ),
         (
