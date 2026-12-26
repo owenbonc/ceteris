@@ -1,5 +1,5 @@
 // What Model, Check and Result each read of the run on screen through the store.
-import type { Run, TestRequest } from '@ceteris/contracts';
+import type { Run, RunView, TestRequest } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { sameValue } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
@@ -7,25 +7,65 @@ import { actions, plainMessage } from '../../../state';
 import { isRestrictionTest } from './hypothesis';
 import type { TestItem } from './tests';
 
+type Read = { of: string; view: RunView | null; failed: string | null };
+/** Keys a view to the run and its look, which shows more. */
+const readOf = (run: Run) => `${run.id} ${run.lookedAt ?? ''}`;
+
+/**
+ * The run's masked view, read again once its look is logged. failed: why there is none, until retry asks again (section
+ * 8). take: the view an estimate of the run answered with, so it never waits to be read again, or is lost by it.
+ */
+export function useRunView(run: Run | null): { view: RunView | null; failed: string | null; retry: () => void; take: (run: Run, view: RunView) => void } {
+  const [read, setRead] = useState<Read | null>(null);
+  const [asks, setAsks] = useState(0);
+  const of = run && readOf(run);
+  useEffect(() => {
+    if (!run || of === null) return;
+    let live = true;
+    actions.runView(run.id).then((view) => {
+      if (live) setRead({ of, view, failed: null });
+    }, (error: unknown) => {
+      if (live) setRead((now) => (now?.of === of && now.view ? now : { of, view: null, failed: plainMessage(error) }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [of, asks]);
+  const own = read?.of === of ? read : null;
+  return {
+    view: own?.view ?? null,
+    failed: own?.failed ?? null,
+    retry: () => {
+      setRead(null);
+      setAsks((n) => n + 1);
+    },
+    take: (taken, view) => {
+      setRead({ of: readOf(taken), view, failed: null });
+    },
+  };
+}
+
 /**
  * The run's hidden set (rule 5) as the bridge masks it, columns the engine finds built from the variable of interest
- * included (5.1); recorded, the set its recipes give, until the engine has answered.
+ * included (5.1); recorded, the set its recipes give, until the engine has answered. Asked for again once the run's
+ * view is there, so a set lost with the view comes back with its Retry; until then the view's place says why.
  */
-export function useHidden(run: Run | null, recorded: Set<string>): Set<string> {
+export function useHidden(run: Run | null, recorded: Set<string>, view: RunView | null): Set<string> {
   const [found, setFound] = useState<{ runId: string; hidden: Set<string> } | null>(null);
   const known = [...recorded].sort().join('\n');
+  const viewed = view !== null;
   useEffect(() => {
     if (!run) return;
     let live = true;
     actions.hidden(run.id).then((hidden) => {
       if (live) setFound({ runId: run.id, hidden });
     }, (error: unknown) => {
-      if (live) actions.fail(error);
+      if (live && viewed) actions.fail(error);
     });
     return () => {
       live = false;
     };
-  }, [run?.id, known]);
+  }, [run?.id, known, viewed]);
   return run && found?.runId === run.id ? found.hidden : recorded;
 }
 

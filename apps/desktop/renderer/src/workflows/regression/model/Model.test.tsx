@@ -1267,6 +1267,43 @@ describe('Model', () => {
     await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
   });
 
+  test('Retry of an Estimate beside the locked model leaves it locked, as that Estimate would have (5.5)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    const user = userEvent.setup();
+    held = { type: 'estimate', until: failing(await lost()) };
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    held = null;
+    await user.click(retry);
+    await onScreen('Run 2:');
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+  });
+
+  test.each([['not locked', false], ['locked', true]])('Retry of an SE type picked on a model %s leaves one locked since locked (5.5)', async (_what, before) => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    const lockOne = () => act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    if (before) await lockOne();
+    held = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('HC0');
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    held = null;
+    if (before) await act(() => store.actions.unlock(threadId));
+    await lockOne();
+    await userEvent.setup().click(retry);
+    await onScreen('Run 2:');
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+  });
+
   test('an SE type picked after starting from another run is the next estimate’s too (5.5)', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'classical' });
@@ -1422,8 +1459,178 @@ describe('Model', () => {
     await act(async () => { gate.reject(error); await Promise.resolve(); });
     held = null;
     await settle();
+    expect(document.querySelector('.res-card')?.textContent).toContain('No answer came');
+    expect(document.querySelector('.eq-line .card-note-warn')?.textContent).toContain('No answer came');
+    expect(over()).toBe('');
+  });
+
+  /** Every estimate after the first gets no answer: the refits under the small-sample rule. */
+  const refitsLost = async () => {
+    let calls = 0;
+    const gone = failing(await lost());
+    held = { type: 'estimate', get until() { calls += 1; return calls === 1 ? Promise.resolve() : gone; } };
+  };
+  /** Run 1 of 300 rows, locked and on screen. */
+  const lockedOne = async () => {
+    n = 300;
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    return threadId;
+  };
+
+  test('Estimate on changed data unlocks the locked model though a refit under the small-sample rule gets no answer (5.5, rule 10)', async () => {
+    await lockedOne();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f', kind: 'filter', enabled: true, params: { column: 'exper', op: '>', value: 1 } }]));
+    await refitsLost();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 2:');
+    await settle();
+    held = null;
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test('an SE type picked on a locked model unlocks it though a refit under the small-sample rule gets no answer (4.3, rule 10)', async () => {
+    await lockedOne();
+    n = 200;
+    await refitsLost();
+    await pickSe('HC3');
+    await onScreen('Run 2:');
+    await settle();
+    held = null;
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+    expect(written?.runs[1]?.parentId).toBe(written?.runs[0]?.id);
+  });
+
+  test('results that get no answer say so in their place, and Retry reads them again and keeps focus in the card (5.5, section 8)', async () => {
+    const threadId = await two();
+    render(<Said />);
+    const error = await lost();
+    const again = Promise.withResolvers<undefined>();
+    const { runView } = store.actions;
+    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(error).mockImplementation((id) => again.promise.then(() => runView(id)));
+    // The hidden set asked for beside the results ends with them, and is said once.
+    vi.spyOn(store.actions, 'hidden').mockRejectedValueOnce(error);
+    show(threadId);
+    const card = () => document.querySelector('.res-card') as HTMLElement;
+    await settle();
+    expect(card().textContent).toContain('No answer came.');
+    expect(screen.queryByLabelText('Loading results')).toBeNull();
+    expect(over()).toBe('');
+    await userEvent.setup().click(within(card()).getByRole('button', { name: 'Retry' }));
     expect(screen.getByLabelText('Loading results')).toBeTruthy();
-    expect(over()).toContain('No answer came');
+    again.resolve(undefined);
+    await within(card()).findByRole('table');
+    expect(card().textContent).not.toContain('No answer came.');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  test('an estimated model shows with its own answer, though reading its results again then gets none (section 8)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await screen.findByRole('table');
+    await add('female');
+    const again = Promise.withResolvers<never>();
+    vi.spyOn(store.actions, 'runView').mockReturnValue(again.promise);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 3:');
+    await screen.findByRole('table');
+    await act(async () => { again.reject(await lost()); });
+    await settle();
+    expect(document.querySelector('.res-card table')).not.toBeNull();
+    expect(document.querySelector('.res-card')?.textContent).not.toContain('No answer came');
+  });
+
+  test('the results on screen are the shown run’s alone: another’s are never under its name, nor a failure to read it (section 8)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    const { runView } = store.actions;
+    const reads: { id: string; gate: PromiseWithResolvers<undefined> }[] = [];
+    vi.spyOn(store.actions, 'runView').mockImplementation((id) => {
+      const gate = Promise.withResolvers<undefined>();
+      reads.push({ id, gate });
+      return gate.promise.then(() => runView(id));
+    });
+    const error = await lost();
+    const card = () => document.querySelector('.res-card') as HTMLElement;
+    const start = (run: string | undefined) => act(async () => { store.actions.showRun(threadId, run ?? ''); await Promise.resolve(); });
+    show(threadId);
+    expect(reads.map((r) => r.id)).toEqual([second?.id]);
+    await start(one?.id);
+    act(() => { reads[1]?.gate.resolve(undefined); });
+    await settle();
+    expect(card().querySelector('table')?.textContent).toContain('exper');
+    // Run 2's read, asked for before Run 1 was shown, fails late.
+    act(() => { reads[0]?.gate.reject(error); });
+    await settle();
+    expect(card().querySelector('table')?.textContent).toContain('exper');
+    // Run 2 again: until it is read, nothing of Run 1's stands under its name; then it fails with Run 1's view held.
+    await start(second?.id);
+    expect(card().querySelector('table')).toBeNull();
+    act(() => { reads[2]?.gate.reject(error); });
+    await settle();
+    expect(within(card()).getByRole('button', { name: 'Retry' })).toBeTruthy();
+  });
+
+  test('a look logged for the model on screen shows its result there (rule 5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    store.actions.showRun(threadId, second?.id ?? '');
+    show(threadId);
+    await onScreen('Run 2:');
+    await screen.findByRole('table');
+    expect(page()).not.toContain('43.21');
+    await act(() => store.actions.promote(threadId, one?.id ?? '', second?.id ?? ''));
+    await waitFor(() => { expect(page()).toContain('43.21'); });
+  });
+
+  test('a view asked for before the look that answers after it takes nothing off the screen (rule 5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    store.actions.showRun(threadId, second?.id ?? '');
+    const masked = await store.actions.runView(second?.id ?? '');
+    const late = Promise.withResolvers<typeof masked>();
+    vi.spyOn(store.actions, 'runView').mockReturnValueOnce(late.promise);
+    show(threadId);
+    await act(() => store.actions.promote(threadId, one?.id ?? '', second?.id ?? ''));
+    await waitFor(() => { expect(page()).toContain('43.21'); });
+    await act(async () => { late.resolve(masked); await Promise.resolve(); });
+    await settle();
+    expect(page()).toContain('43.21');
+  });
+
+  test('beside another model on screen, the decision bar names the locked one (5.5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    show(threadId);
+    const note = () => document.querySelector('.decision-note')?.textContent;
+    await waitFor(() => { expect(note()).toMatch(/^ ?Locked /); });
+    act(() => { store.actions.showRun(threadId, second?.id ?? ''); });
+    expect(note()).toMatch(/^ ?Run 1 locked /);
+  });
+
+  test('the builder closes with the run it asks on, so its failure and its next test are never another run’s (5.5)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'runTest', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    const builder = () => screen.queryByRole('dialog', { name: 'New test' });
+    await user.click(within(builder() as HTMLElement).getByRole('button', { name: 'tenure' }));
+    await user.click(within(builder() as HTMLElement).getByRole('button', { name: /Run test/ }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await onScreen('Run 1:');
+    await act(async () => { gate.reject(await lost()); });
+    held = null;
+    await settle();
+    expect(builder()?.textContent ?? '').not.toContain('No answer came');
   });
 
   test('an estimate with no answer says so though a variable it names was renamed meanwhile (5.5)', async () => {
