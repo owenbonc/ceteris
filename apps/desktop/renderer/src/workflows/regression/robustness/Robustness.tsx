@@ -491,8 +491,8 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
             </span>
           )}
         </th>
-        <Td className="rob-se">
-          {seOf(row.run.spec)}
+        <Td>
+          <span className="rob-se">{seOf(row.run.spec)}</span>
           {view && <FewClustersCell run={view} groups={row.groups} />}
         </Td>
         <Td num aria-describedby={whyOf(why)}>{why ? <NoSeMark /> : effect && f.value(effect.estimate)}</Td>

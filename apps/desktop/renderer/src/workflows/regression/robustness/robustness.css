@@ -84,9 +84,11 @@
   font-weight: 400;
   overflow-wrap: anywhere;
 }
-/* A long cluster column wraps, so the numbers after it stay in the card. */
+/* A long cluster column wraps, so the numbers after it stay in the card: over four lines or so, and a short one's no
+   wider than its first word, which the HC3 columns need. */
 .rob-se {
-  min-width: 14ch;
+  display: block;
+  min-width: calc-size(max-content, min(size, clamp(4.5em, size / 3, 8em)));
   overflow-wrap: anywhere;
 }
 .rob-main th[scope='row'] {
