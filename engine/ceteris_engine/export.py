@@ -839,8 +839,8 @@ def hausman(run, time=None):
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
-    both, compared = scaled_frame(x), []  # whose units no F depends on
-    means = averages(both[own], units)
+    data, compared = scaled_frame(x), []  # whose units no F depends on
+    both, means = data, averages(data[own], units)
     for name in own:
         added = pd.concat([both, means[name]], axis=1)
         if not collinear_sets(added):
@@ -858,8 +858,7 @@ def hausman(run, time=None):
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
     # An average rounds at its level, which only the choice above needs, so the averages tested are of less than that.
-    level_free = scaled_frame(x)[compared]
-    both = pd.concat([scaled_frame(x), averages(level_free - level_free.mean(), units)], axis=1)
+    both = pd.concat([data, averages(data[compared] - data[compared].mean(), units)], axis=1)
     robust = panel_ols(random.y, both, units, shares_kept(units, random.spread))
     robust = robust._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}

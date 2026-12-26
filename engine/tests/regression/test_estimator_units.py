@@ -203,6 +203,20 @@ def test_in_any_decimal_units_every_coefficient_and_se_is_the_exact_one(answer, 
             assert float((Fraction(coef["estimate"]) - estimate) ** 2 / variance) ** 0.5 < TOLERANCE, (seed, se, term)
 
 
+def test_the_hausman_tests_average_a_unit_whose_rows_add_up_past_the_largest_double(answer):
+    rng = np.random.default_rng(35)
+    units = np.repeat(np.arange(12), 40)
+    x = 4 + rng.uniform(size=(12, 3))[units] + rng.uniform(size=(480, 3))
+    y = x[:, 0] + rng.normal(size=12)[units] + rng.normal(size=480)
+    frame = framed(Design("long", y, x, units, np.eye(4)[1:], np.zeros(3), 1.0))[0].assign(region=units // 2)
+    kept = numbers(answer("re", frame, "unit")[1]["hausman"])
+    try:
+        found = numbers(answer("re", moved(frame, 0, [1020]), "unit")[1]["hausman"])
+    except np.linalg.LinAlgError:  # what an infinite average comes to
+        found = {}
+    assert found == pytest.approx(kept, rel=1e-9)
+
+
 # A column's level over its spread, up to where a double holds three digits of what is left.
 LEVELS = [1e6, 1e10, 1e13]
 

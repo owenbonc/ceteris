@@ -833,6 +833,18 @@ def test_random_effects_beside_a_near_copy_a_million_from_zero_has_the_exact_ses
     assert [result["by"][term]["se"] for term in ("x0", "x1")] == pytest.approx(exact, rel=1e-6)
 
 
+@pytest.mark.parametrize("level", [0, 0.3, 1990, 1e6])
+def test_a_prediction_with_one_average_in_every_unit_has_no_between_r_squared(panel_answer, level):
+    rng = np.random.default_rng(36)
+    units = np.repeat(np.arange(24), 5)
+    # Tenths in another order in each unit, so that rounding tells their averages apart.
+    rows = np.array([[0.1, 0.3], [0.2, 0.1], [0.3, 0.4], [0.4, 0.1], [0.6, 0.5]])
+    x = level + np.concatenate([rng.permutation(rows) for _ in range(24)])
+    y = 5 * x[:, 0] + rng.normal(size=24)[units] + rng.normal(size=120)
+    r2 = panel_answer(Design("one average", y, x, units, np.eye(3)[1:], np.zeros(2), 1.0), "re")["panel"]["r2"]
+    assert r2["between"] == 0 < r2["within"]
+
+
 def test_random_effects_between_regression_leaves_out_unit_averages_that_are_rounding():
     """A regressor taken from its unit averages has averages of rounding alone, which are no regressor between units."""
     rng = np.random.default_rng(0)
