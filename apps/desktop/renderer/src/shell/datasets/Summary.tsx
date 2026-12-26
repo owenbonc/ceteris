@@ -3,7 +3,7 @@
 // raw correlation lead and show before any look: a simple correlation is not the model's result, though with one
 // regressor it gives it (rule 5). Every number is the engine's.
 import type { ColumnSummary, SummaryResult } from '@ceteris/contracts';
-import { panelNow } from '@ceteris/project';
+import { isNumberKind, panelNow } from '@ceteris/project';
 import { Menu as Base } from '@base-ui/react/menu';
 import { useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../state';
@@ -19,7 +19,7 @@ import { ExpandView } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
 import { Histogram, Scatter } from './charts';
-import { frameKinds, isNumberKind, leadingPair } from './logic';
+import { frameKinds, leadingPair } from './logic';
 import { usePipeline, useRequest } from './requests';
 import { TryAgain } from './TryAgain';
 import './datasets.css';

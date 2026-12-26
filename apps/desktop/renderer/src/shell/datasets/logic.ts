@@ -1,20 +1,16 @@
 // The Datasets steps' rules over the project, kept out of the components so they are tested on their own: which block
 // a health finding offers, what each block did, which change rule 3 lists, and which pair Summary leads with.
 import type { Cell, CleanBlock, ColumnKind, ColumnMeta, Dataset, DatasetMeta, HealthReport, LogEntry, PanelShape, PipelineResult, Project } from '@ceteris/contracts';
-import { builtFrom, columnName, datasetColumns, variableName } from '@ceteris/project';
+import { NUMBER_KINDS, builtFrom, columnName, datasetColumns, isNumberKind, variableName } from '@ceteris/project';
 import { formatCount } from '../../ui/format';
 import type { Words } from '../../ui/name';
 import { datasetLabel } from '../tree';
-
-const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
 
 /** The types Data offers a column: the number kinds only for one that holds numbers, as loaded or after Clean (5.1). */
 export function typeOptions(...held: ColumnKind[]): ColumnKind[] {
   const other: ColumnKind[] = ['categorical', 'text', 'date'];
   return held.some(isNumberKind) ? [...NUMBER_KINDS, ...other] : other;
 }
-
-export const isNumberKind = (kind: ColumnKind) => NUMBER_KINDS.includes(kind);
 
 /** Larger than the target size (5.1: about 100,000 rows by 50 columns), so each step may be slow. */
 export const pastTarget = (meta: Pick<DatasetMeta, 'rows' | 'columns'>) => meta.rows > 100_000 || meta.columns.length > 50;
