@@ -217,8 +217,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [slot, setSlot] = useState<number | null>(null);
   const [said, setSaid] = useState('');
   const [entering, setEntering] = useState(false);
-  // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
   const [toInstruments, , openedRow] = useDraft(key, 'toInstruments', false);
+  // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
   const [toRow, setToRow] = useState(toInstruments);
   // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
   const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
@@ -257,11 +257,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const stillLocked = (lock: Grows['replaces']) => lock != null && sameValue(lock, lockOf(thread));
   /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
   const unitGone = (spec: ModelSpec) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
-  const stillName = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) !== null;
+  const variableIn = (name: string, { meta, clean, terms }: Dataset) => refOf(name, meta.columns, clean, terms);
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
-    const gone = namesIn(spec).find((name) => !stillName(name));
+    const gone = namesIn(spec).find((name) => variableIn(name, dataset) === null);
     if (gone !== undefined) return `It has no Retry, since ${gone} is no longer a variable’s name.`;
+    const other = of && namesIn(spec).find((name) => !sameRef(variableIn(name, of.dataset), variableIn(name, dataset)));
+    if (other) return `It has no Retry, since ${other} is another variable’s name now.`;
     if (spec.outcome !== outcome || !spec.regressors.includes(focus)) return 'It has no Retry, since the question has changed.';
     const unit = unitGone(spec);
     if (unit !== null) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
@@ -362,8 +364,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setSaid(said === words ? `${words}\u00a0` : words);
   };
 
-  /** Changing a locked model unlocks it (4.3); reordering keeps the same model. */
+  /** Changing a locked model unlocks it (4.3); reordering keeps the same model, and so does an instruments row that opens or closes empty (P2.3). */
   const changed = (to: Next) => {
+    if (sameValue(to.regressors, terms) && sameValue(to.estimator, estimator)) return;
     if (locked && changedFrom(locked, to).equation) attempt(actions.unlock(thread.id));
   };
   const setModel = (regressors: string[]) => {

@@ -159,6 +159,33 @@ test('2SLS runs each name their instruments and what they stand in for, and have
   expect(row(/^R-squared/)).toEqual(['none for 2SLS', 'none for 2SLS', '']);
 });
 
+test('each run’s R-squared stands only in its own estimator’s row once looked at, and no Instruments row without a 2SLS run (5.10, P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  for (const spec of [{ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: 'fe', unit: 'female' }, se: 'cluster', clusterBy: 'female' }, { ...MAIN, regressors: ['educ', 'exper'] }] as const) {
+    const { run } = await actions.estimate(threadId, draftOf({ ...spec, regressors: [...spec.regressors] }));
+    await actions.lock(threadId, run.id, []);
+  }
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  const filled = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => /^0\.\d+$/.test(td.textContent));
+  expect(filled(/^R-squared(?! \(within\))/)).toEqual([false, true]);
+  expect(filled(/^R-squared \(within\)/)).toEqual([true, false]);
+  expect(screen.queryByRole('row', { name: /^Instruments/ })).toBeNull();
+});
+
+test('a 2SLS run whose instruments are weak says so under its SE type, and one line says what that means (P2.3)', async () => {
+  const threadId = await ready(kit);
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  state.firstF = 6.32;
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] } }));
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect([...screen.getByRole('row', { name: /^SE type/ }).querySelectorAll('td')].map((td) => td.textContent)).toEqual(['HC1', 'HC1 weak instruments']);
+  expect(screen.getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
+});
+
 test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {
   const { compare } = await reopened();
   const error = await failure('internal');

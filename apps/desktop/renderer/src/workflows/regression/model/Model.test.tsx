@@ -1948,6 +1948,19 @@ describe('Model', () => {
     expect(await screen.findByText(FAILS.message)).toBeTruthy();
   });
 
+  test('an estimate with no answer has no Retry once a name it had is another variable’s, so none is estimated in its place (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    const rename = (id: string, from: string, to: string) => ({ id, enabled: true, kind: 'rename' as const, params: { from, to } });
+    await act(() => store.actions.changeClean(hash, () => [rename('a', 'exper', 'held'), rename('b', 'tenure', 'exper'), rename('c', 'held', 'tenure')]));
+    expect(line()).toEqual(['educ', 'tenure']);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since exper is another variable’s name now\.$/);
+  });
+
   test('an estimate with no answer has no Retry once the column it is clustered by was renamed (5.5)', async () => {
     show(await ready());
     await add('exper');
@@ -3157,6 +3170,61 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
   });
 
+  test.each(['Fixed effects', 'Random effects'])('an instruments row opened and closed after Pooled OLS picked on a locked %s model got no answer leaves the lock until Estimate gets its model (4.3, P2.3)', async (name) => {
+    const threadId = await panel();
+    show(threadId);
+    await choose(name);
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    const first = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, first, []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Pooled OLS');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    const press = async (button: string) => {
+      within(equation()).getByRole('button', { name: /^union[,.]/ }).focus();
+      await userEvent.keyboard('{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: button }));
+      await settle();
+    };
+    await press('Use instruments for union');
+    expect(screen.getByRole('group', { name: 'Instruments for union' })).toBeTruthy();
+    expect(written?.threads[0]?.lockedRunId).toBe(first);
+    await press('Stop using instruments');
+    expect(screen.queryByRole('group', { name: 'Instruments for union' })).toBeNull();
+    expect(written?.threads[0]?.lockedRunId).toBe(first);
+    await press('Use instruments for union');
+    await estimate();
+    await waitFor(() => { expect(runs()?.[1]?.[0]).toBe('ols'); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test('a term taken out after Pooled OLS picked on a locked model got no answer takes the lock off with it, its instruments row too (4.3, P2.3)', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await add('exper');
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Pooled OLS');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Use instruments for exper' }));
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    await userEvent.keyboard('{Escape}');
+    within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
+    await userEvent.keyboard('{Delete}');
+    expect(screen.queryByRole('group', { name: 'Instruments for exper' })).toBeNull();
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
+  });
+
   test('a second estimator picked after one got no answer leaves the lock until Estimate gets its model (4.3, 5.5)', async () => {
     const threadId = await panel();
     show(threadId);
@@ -3281,6 +3349,21 @@ describe('Model on a declared panel (P2.2)', () => {
     await pickSe('Classical');
     await onScreen('Run 2:');
     expect(said()).toBe('Estimated Run 2.');
+  });
+
+  test('a run is announced by its number within its own estimand', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.newEstimand('Again?', hash);
+    const again = written?.threads.at(-1)?.id ?? '';
+    await store.actions.editEstimand(again, { ...written?.threads[0]?.estimand, text: 'Again?' });
+    const thread = written?.threads.at(-1);
+    if (thread) await store.actions.setCard(again, () => confirmCard(thread));
+    show(again);
+    await add('tenure');
+    await estimate();
+    await onScreen('Run 1:');
+    expect(said()).toBe('Estimated Run 1.');
   });
 
   test('starting from a row the app filled in after a declaration chooses no pooled OLS for a locked model asked for under none', async () => {

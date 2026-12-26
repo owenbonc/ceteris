@@ -473,7 +473,7 @@ test('MLR.4’s Use an instrument puts the keyboard in the instruments row on Mo
   await page.keyboard.type('servocc');
   await page.keyboard.press('Enter');
   await expect(instruments.getByRole('button', { name: /^servocc\./ })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.eq').first().getByRole('list', { name: /^Equation/ })).not.toContainText('servocc');
+  await expect(page.getByRole('list', { name: /^Equation/ })).not.toContainText('servocc');
 });
 
 test('a model of one category’s dummies: MLR.1 says why RESET can’t be run, the lock doesn’t call it still checking, and the report prints the reason', async () => {
