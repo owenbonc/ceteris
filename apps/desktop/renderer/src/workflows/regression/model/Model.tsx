@@ -2,7 +2,7 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
 import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -167,7 +167,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
   const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
-  const [tests, setTests] = useRunTests(run);
+  const [tests, runTest] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
@@ -345,12 +345,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     chipBack.current = false;
     if (document.activeElement === document.body) chip.current?.focus();
   }, [shown]);
-
-  const runTest = async (test: TestRequest) => {
-    if (!run) return;
-    const result = await actions.runTest(run.id, test);
-    setTests((current) => [...current.filter((t) => JSON.stringify(t.request) !== JSON.stringify(test)), { request: test, view: result }]);
-  };
 
   const detailsHandlers: DetailsHandlers = {
     open: details.open,
