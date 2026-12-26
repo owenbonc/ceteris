@@ -22,6 +22,7 @@ jobs:
           - typecheck lint build test secrets
           - engine
           - engine:regression
+          - engine:wald
           - engine:fit
           - build e2e:1/4
           - build e2e:2/4

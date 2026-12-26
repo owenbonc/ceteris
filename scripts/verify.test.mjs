@@ -36,12 +36,13 @@ it('a part verify.sh doesn’t have is an error, never a pass', () => {
 
 it('Ctrl-C stops every part of the engine tests, which run side by side, and the parts after them', async () => {
   const bin = mkdtempSync(path.join(tmpdir(), 'verify-'));
-  const pidFiles = ['fit', 'regression', 'rest'].map((part) => path.join(bin, part));
+  const pidFiles = ['fit', 'wald', 'regression', 'rest'].map((part) => path.join(bin, part));
   // Stands in for uv: each part of the tests notes its pid and runs until it is stopped.
   const uv = `#!/bin/sh
 case "$*" in
   *--ignore=tests/regression) part=rest ;;
   *--ignore=*) part=regression ;;
+  *test_wald.py*) part=wald ;;
   *pytest*) part=fit ;;
   *) exit 0 ;;
 esac
@@ -50,7 +51,7 @@ exec sleep 60
 `;
   writeFileSync(path.join(bin, 'uv'), uv, { mode: 0o755 });
   // Its own process group, which is what Ctrl-C signals.
-  const verify = spawn('scripts/verify.sh', ['engine', 'engine:regression', 'engine:fit', 'lnit'], {
+  const verify = spawn('scripts/verify.sh', ['engine', 'engine:regression', 'engine:wald', 'engine:fit', 'lnit'], {
     cwd: root,
     detached: true,
     env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
