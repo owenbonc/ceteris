@@ -55,9 +55,9 @@ GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
 # double in two.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
-# The sections the reading rules cite, their code points and digits, the rows read at a time, and the sizes of the whole
-# numbers csv and an integer column take.
-GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63"}
+# The sections the reading rules cite, their code points and digits, the rows read at a time, the sizes of the whole
+# numbers csv and an integer column take, the longest an integer column's is written, and the two digits of an hour.
+GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63", "21", "02"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
