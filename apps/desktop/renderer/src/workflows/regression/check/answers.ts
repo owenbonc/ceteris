@@ -3,6 +3,7 @@
 import { variableRef, type CardState, type CleanBlock, type VariableRef } from '@ceteris/contracts';
 import { columnName, sameRef } from '@ceteris/project';
 import { z } from 'zod';
+import { isolated } from '../../../ui/name';
 
 const answersOf = (cards: CardState[], id: string): CardState['answers'] => cards.find((c) => c.card === id)?.answers ?? {};
 
@@ -22,35 +23,49 @@ export function groupingColumn(cards: CardState[], clean: CleanBlock[]): string 
   return column === null ? null : columnName(column, clean);
 }
 
-const perVariable = z.array(z.looseObject({ variable: variableRef }));
-type PerVariable = z.infer<typeof perVariable>;
+const about = z.looseObject({ variable: variableRef });
+const nameAlone = z.strictObject({ name: z.string() });
+/** The entries of a per-variable answer. A record by name gives each name alone, so it is still asked about once another is answered. */
+const entriesOf = (stored: unknown): unknown[] =>
+  Array.isArray(stored) ? stored : typeof stored === 'object' && stored !== null ? Object.keys(stored).map((name) => ({ name })) : [];
+const isAbout = (entry: unknown, variable: VariableRef) => sameRef(about.safeParse(entry).data?.variable ?? null, variable);
+
 /** What was answered about the variable under one of a card's answers, such as how it was recorded. */
-export const answersAbout = (stored: unknown, variable: VariableRef): Record<string, unknown> => perVariable.safeParse(stored).data?.find((a) => sameRef(a.variable, variable)) ?? {};
+export const answersAbout = (stored: unknown, variable: VariableRef): Record<string, unknown> => about.safeParse(entriesOf(stored).find((entry) => isAbout(entry, variable))).data ?? {};
 /** stored with these answers about the variable added, or in place of those it had. */
-export const withAnswers = (stored: unknown, variable: VariableRef, answers: Record<string, string>): PerVariable => [
-  ...(perVariable.safeParse(stored).data ?? []).filter((a) => !sameRef(a.variable, variable)),
+export const withAnswers = (stored: unknown, variable: VariableRef, answers: Record<string, string>): unknown[] => [
+  ...entriesOf(stored).filter((entry) => !isAbout(entry, variable)),
   { ...answersAbout(stored, variable), ...answers, variable },
 ];
 
-const bareName = (answer: unknown) => (typeof answer === 'string' && answer !== '' ? answer : null);
-const bareNames = (answer: unknown) => (typeof answer === 'object' && answer !== null && !Array.isArray(answer) ? Object.keys(answer) : []);
+const columnNames = (stored: unknown) => (typeof stored === 'string' && stored !== '' ? [stored] : []);
+const variableNames = (stored: unknown) => entriesOf(stored).flatMap((entry) => nameAlone.safeParse(entry).data?.name ?? []);
+/** Each card's answer that names variables, with the bare names in it, which a Rename may since have given to other columns (5.6). */
+const NAMING: Record<string, { key: string; what: string; names: (stored: unknown) => string[] }> = {
+  mlr2: { key: 'groups', what: 'the grouping column', names: columnNames },
+  'mlr4-proxy': { key: 'proxy', what: 'the proxy column', names: columnNames },
+  'mlr4-measurement': { key: 'recorded', what: 'how variables were recorded', names: variableNames },
+  'mlr4-bad': { key: 'controls', what: 'the questions about controls', names: variableNames },
+};
 
-/** The answers saved under a bare name, which a Rename may since have given to another column, so none can be matched (5.6). */
-export function unmatchedAnswers(cards: CardState[]): string[] {
-  const groups = bareName(answersOf(cards, 'mlr2').groups);
-  const proxy = bareName(answersOf(cards, 'mlr4-proxy').proxy);
-  const recorded = bareNames(answersOf(cards, 'mlr4-measurement').recorded);
-  const controls = bareNames(answersOf(cards, 'mlr4-bad').controls);
-  return [
-    ...(groups === null ? [] : [`the grouping column (${groups})`]),
-    ...(proxy === null ? [] : [`the proxy column (${proxy})`]),
-    ...(recorded.length > 0 ? [`how variables were recorded (${recorded.join(', ')})`] : []),
-    ...(controls.length > 0 ? [`the questions about controls (${controls.join(', ')})`] : []),
-  ];
+/** The card's answers that can't be matched to a variable, in words, or null when all can. */
+export function unmatchedIn(cards: CardState[], id: string): string | null {
+  const naming = NAMING[id];
+  const names = naming?.names(answersOf(cards, id)[naming.key]) ?? [];
+  return naming && names.length > 0 ? `${naming.what} (${names.map((name) => isolated(name, [name])).join(', ')})` : null;
+}
+export const unmatchedAnswers = (cards: CardState[]): string[] => Object.keys(NAMING).flatMap((id) => unmatchedIn(cards, id) ?? []);
+
+/** A card's answers once it is marked as reasoned through: without those that can't be matched, which its user has seen. */
+export function settled(id: string, answers: CardState['answers']): CardState['answers'] {
+  const naming = NAMING[id];
+  const stored = naming && answers[naming.key];
+  if (!naming || naming.names(stored).length === 0) return answers;
+  return { ...answers, [naming.key]: typeof stored === 'string' ? null : entriesOf(stored).filter((entry) => !nameAlone.safeParse(entry).success) };
 }
 
-/** Why no row clusters by the grouping column that was named, or null when it can be matched or none was. */
+/** Why Robustness has no row for the grouping column that was named, or null when it can be matched or none was. */
 export function unmatchedGrouping(cards: CardState[]): string | null {
-  const name = bareName(answersOf(cards, 'mlr2').groups);
-  return name === null ? null : `The grouping column was saved only as the name ${name}, which can’t be matched to a column of this data, so no row clusters by it. Choose it again in MLR.2 on Check.`;
+  const [name] = columnNames(answersOf(cards, 'mlr2').groups);
+  return name === undefined ? null : `The grouping column was saved only as the name ${isolated(name, [name])}, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in MLR.2 on Check.`;
 }

@@ -1,9 +1,10 @@
 // Bad controls asks once per variable (5.6), and what the cards store reads back for Robustness.
 import type { CardState, CleanBlock, ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { answersAbout, withAnswers } from './answers';
+import { answersAbout, settled, unmatchedAnswers, withAnswers } from './answers';
 import { controlRows, pairReason } from './controls';
-import { CARDS, debatableControls, groupingColumn, unmatchedAnswers, unmatchedGrouping } from './index';
+import { reasonedStatus } from './cards';
+import { CARDS, debatableControls, groupingColumn, unmatchedGrouping } from './index';
 
 const columns = ['wage', 'lwage', 'educ', 'exper', 'tenure', 'female', 'married'].map((name) => ({ name, kind: 'numeric' as const }));
 const clean: CleanBlock[] = [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'tenure', to: 'tenyears' } }];
@@ -28,6 +29,8 @@ const recipes: TermRecipe[] = [
 const loaded: Record<string, ColumnRecipe> = { lwage: { kind: 'log', inputs: ['wage'], params: {} }, tenuresq: { kind: 'power', inputs: ['tenyears'], params: { power: 2 } } };
 const frame = { columns, clean, recipes, loaded };
 
+const about = { column: 'tenure' };
+
 describe('Bad controls: one row per variable', () => {
   test("a variable's powers, logs and interactions, built or loaded, ride with it, a dummy set is one row, each with the variable's ref", () => {
     expect(controlRows(['expersq', 'exper', 'tensq', 'tenxexp', 'lwage', 'marrmale', 'marrfem', 'tenuresq'], frame)).toEqual([
@@ -42,6 +45,7 @@ describe('Bad controls: one row per variable', () => {
   test("a term the frame can't name stays a row of its own, with no ref", () => {
     // The log of a variable the data don't have: the answers are about the log itself.
     expect(controlRows(['lwage'], { ...frame, loaded: { lwage: { kind: 'log', inputs: ['pay'], params: {} } } })).toEqual([{ key: 'lwage', ref: null, about: { column: 'lwage' }, terms: ['lwage'] }]);
+    expect(controlRows(['tenyears'], { ...frame, loaded: { tenyears: { kind: 'log', inputs: ['pay'], params: {} } } })[0]).toMatchObject({ ref: null, about });
     expect(controlRows(['mystery'], frame)).toEqual([{ key: 'mystery', ref: null, about: { column: 'mystery' }, terms: ['mystery'] }]);
   });
 });
@@ -58,7 +62,6 @@ describe("MLR.3's closest pairs: why two terms move together", () => {
 });
 
 describe('what the cards store, read for other steps', () => {
-  const about = { column: 'tenure' };
   const card = (id: string, answers: Record<string, unknown>): CardState => ({ card: id, status: 'cant-test', answers });
 
   test('the controls marked debatable, as variable refs, and only well-formed ones', () => {
@@ -86,7 +89,7 @@ describe('what the cards store, read for other steps', () => {
     expect(answersAbout(stored, { term: 'mar', dummy: 'mm' })).toEqual({});
   });
 
-  test('each answer saved under a bare name is listed, and only the grouping column says no row clusters by it', () => {
+  test('each answer saved under a bare name is listed, and only the grouping column says Robustness adds no row for it', () => {
     const byName = [
       card('mlr2', { groups: 'south', cut: 'none' }),
       card('mlr4-proxy', { proxy: 'IQ', for: 'ability' }),
@@ -94,7 +97,7 @@ describe('what the cards store, read for other steps', () => {
       card('mlr4-bad', { controls: { tenure: { channel: 'maybe' } }, debatable: [about] }),
     ];
     expect(unmatchedAnswers(byName)).toEqual(['the grouping column (south)', 'the proxy column (IQ)', 'how variables were recorded (educ, wage)', 'the questions about controls (tenure)']);
-    expect(unmatchedGrouping(byName)).toMatch(/^The grouping column was saved only as the name south, .* no row clusters by it\./);
+    expect(unmatchedGrouping(byName)).toMatch(/^The grouping column was saved only as the name south, .* Robustness adds no row for it\./);
     const byRef = [
       card('mlr2', { groups: { column: 'south' } }),
       card('mlr4-proxy', { proxy: null }),
@@ -102,6 +105,30 @@ describe('what the cards store, read for other steps', () => {
       card('mlr4-bad', { controls: [{ variable: about, channel: 'no' }] }),
     ];
     for (const cards of [byRef, [], [card('mlr2', { groups: null })]]) expect([unmatchedAnswers(cards), unmatchedGrouping(cards)]).toEqual([[], null]);
+  });
+
+  test('the names that can’t be matched stay asked about as others are answered, until the card is marked again', () => {
+    const recorded = { educ: 'rounded', wage: 'estimated' };
+    const answered = withAnswers(recorded, about, { how: 'rounded' });
+    expect(answersAbout(answered, about).how).toBe('rounded');
+    const before = [{ ...card('mlr4-measurement', { recorded: answered }), status: 'reasoned' as const }];
+    expect(unmatchedAnswers(before)).toEqual(['how variables were recorded (educ, wage)']);
+    expect(reasonedStatus(before, 'mlr4-measurement')).toBe('cant-test');
+    const after = [{ ...card('mlr4-measurement', settled('mlr4-measurement', { recorded: answered, note: 'kept' })), status: 'reasoned' as const }];
+    expect(after[0]?.answers).toEqual({ recorded: [{ variable: about, how: 'rounded' }], note: 'kept' });
+    expect([unmatchedAnswers(after), reasonedStatus(after, 'mlr4-measurement')]).toEqual([[], 'reasoned']);
+    expect(settled('mlr2', { groups: 'south', cut: 'none' })).toEqual({ groups: null, cut: 'none' });
+    expect(settled('mlr2', { groups: { column: 'name' } })).toEqual({ groups: { column: 'name' } });
+  });
+
+  test('an entry that can’t be read hides no other answer, and the next one leaves it be', () => {
+    const stored = [{ variable: 3 }, { variable: about, how: 'rounded' }];
+    expect(answersAbout(stored, about).how).toBe('rounded');
+    expect(withAnswers(stored, { term: 'mar' }, { how: 'estimated' })).toEqual([...stored, { variable: { term: 'mar' }, how: 'estimated' }]);
+  });
+
+  test('names that can’t be matched keep the order they were saved in, right-to-left ones isolated', () => {
+    expect(unmatchedAnswers([card('mlr4-bad', { controls: { 'منطقة': {}, 'عمر': {} } })])).toEqual(['the questions about controls (\u2068منطقة\u2069, \u2068عمر\u2069)']);
   });
 
   test("the cards' ids and names, for the report", () => {

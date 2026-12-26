@@ -15,13 +15,13 @@ import { Icon } from '../../../ui/icons';
 import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
-import { answersAbout, columnIn, debatableControls, unmatchedGrouping, withAnswers } from './answers';
+import { answersAbout, columnIn, debatableControls, settled, unmatchedIn, withAnswers } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
-export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
+export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; unmatched: string | null; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
 
 /** The data's columns for a picker: each as loaded, which its answer keeps, under its name in the run's frame. */
 export type Columns = { value: string; label: string }[];
@@ -38,12 +38,14 @@ export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | Rea
     answers,
     reasoned,
     note,
+    unmatched: unmatchedIn(cards, id),
     save(change) {
+      const given = { ...answers, ...change.answers };
       const nextNote = (change.note ?? note).trim();
       const card: CardState = {
         card: id,
         status: (change.reasoned ?? reasoned) ? 'reasoned' : 'cant-test',
-        answers: { ...answers, ...change.answers },
+        answers: change.reasoned ? settled(id, given) : given,
         ...(nextNote && { note: nextNote }),
       };
       attempt(actions.setCard(threadId, card));
@@ -74,6 +76,10 @@ const unsure = (
     Unsure
   </>
 );
+
+/** The card's answers that can't be matched to a variable, until they are given again and the card is marked (5.6). */
+export const Unmatched = ({ saved }: { saved: Saved }) =>
+  saved.unmatched && <Notice>Saved under a name alone, so it can’t be matched to your data: {saved.unmatched}. Answer it again, then mark this card as reasoned through.</Notice>;
 
 /** The verdict a card's answers lead to, and the note the report carries beside it. */
 function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
@@ -113,7 +119,6 @@ export function MarkReasoned({ saved }: { saved: Saved }) {
 
 export function Selection({
   saved,
-  cards,
   view,
   loaded,
   cleaned,
@@ -121,7 +126,6 @@ export function Selection({
   fixInModel,
 }: {
   saved: Saved;
-  cards: CardState[];
   view: RunView | null;
   /** Rows in the file as loaded, and after the run's Clean pipeline (null until the engine answers). */
   loaded: number;
@@ -133,7 +137,6 @@ export function Selection({
   const missing = pick(saved.answers.missing, ['no', 'yes', 'unsure'] as const);
   const grouping = chosenIn(columns, saved.answers.groups);
   const groups = grouping?.label ?? null;
-  const unmatched = unmatchedGrouping(cards);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
   const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
   return (
@@ -213,7 +216,7 @@ export function Selection({
             </div>
           </div>
         </div>
-        {unmatched && <Notice>{unmatched}</Notice>}
+        <Unmatched saved={saved} />
         {groups !== null && (
           <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
             {clustered

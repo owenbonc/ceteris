@@ -4,6 +4,7 @@ import { TEST_NAMES } from '../shared/hypothesis';
 import type { CardState, DiagnoseResult, LogEntry, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
+import { unmatchedIn } from './answers';
 
 export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
 /** MLR.4's reasoning cards, each saved on its own and reasoned through on its own. */
@@ -103,9 +104,9 @@ export function cardWithoutNumbers(card: CardId, tests: Tests, diagnose: Diagnos
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);
 
-/** A reasoning card is reasoned through once the user marks it, whatever else was saved; otherwise it can't be tested. */
+/** A reasoning card is reasoned through once the user marks it, unless it holds an answer that can't be matched to a variable; otherwise it can't be tested. */
 export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'cant-test' {
-  return stored(cards, id)?.status === 'reasoned' ? 'reasoned' : 'cant-test';
+  return stored(cards, id)?.status === 'reasoned' && unmatchedIn(cards, id) === null ? 'reasoned' : 'cant-test';
 }
 
 /**

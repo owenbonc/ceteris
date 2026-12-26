@@ -858,11 +858,11 @@ describe('Robustness', () => {
     expect(refusals()).toEqual([]);
   });
 
-  test('a grouping column saved under a bare name clusters no row, and the step says so until it is chosen again (5.6)', async () => {
+  test('a grouping column saved under a bare name adds no row, and the step says so until it is chosen again (5.6)', async () => {
     const { threadId } = await locked();
     await kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'female' } });
     await filled(threadId, 5);
-    const said = () => screen.queryByText(/^The grouping column was saved only as the name female, .* no row clusters by it\./);
+    const said = () => screen.queryByText(/^The grouping column was saved only as the name female, .* Robustness adds no row for it\./);
     expect(said()).toBeTruthy();
     expect(state.written?.runs.some((r) => r.spec.se === 'cluster')).toBe(false);
     await act(() => kit.store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'female' } } }));

@@ -577,7 +577,7 @@ const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
   const answers = unmatchedAnswers(cards);
   return answers.length === 0
     ? []
-    : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check.`];
+    : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check, then mark each card as reasoned through.`];
 };
 
 /** Opens saved at route, or where its place lands once the log has decided its locks. */

@@ -21,7 +21,7 @@ import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firs
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
-import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard, type Columns } from './Reasoning';
+import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, Unmatched, savedCard, type Columns } from './Reasoning';
 import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence } from './TestCards';
 import './check.css';
 
@@ -709,10 +709,11 @@ function CardBody({
     case 'influence':
       return <Influence evidence={evidence} precision={precision} />;
     case 'mlr2':
-      return <Selection saved={selection} cards={thread.cards} view={evidence.view} loaded={loaded} cleaned={cleaned} columns={columns} fixInModel={fixInModel} />;
+      return <Selection saved={selection} view={evidence.view} loaded={loaded} cleaned={cleaned} columns={columns} fixInModel={fixInModel} />;
     case 'mlr4':
       return (
         <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
+          <Unmatched saved={reasoning} />
           {tab === 'mlr4-omitted' && <Omitted saved={reasoning} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-measurement' && <Measurement saved={reasoning} estimand={thread.estimand} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-proxy' && <Proxy saved={reasoning} focus={focus} outcome={outcome} columns={columns} />}

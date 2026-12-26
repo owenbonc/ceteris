@@ -849,12 +849,12 @@ describe('Report', () => {
     expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
   });
 
-  test('a grouping column saved under a bare name: the report and its file say no row clusters by it (5.6)', async () => {
+  test('a grouping column saved under a bare name: the report and its file say Robustness adds no row for it (5.6)', async () => {
     const threadId = await ready();
     await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
     await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
     await report(threadId);
-    const said = /The grouping column was saved only as the name south, which can’t be matched to a column of this data, so no row clusters by it\./;
+    const said = /The grouping column was saved only as the name south, which can’t be matched to a column of this data, so Robustness adds no row for it\./;
     expect(await screen.findByText(said)).toBeTruthy();
     await exportAs('report', session(), threadId);
     expect(saved.at(-1)?.content).toMatch(said);

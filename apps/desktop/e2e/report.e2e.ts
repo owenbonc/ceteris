@@ -184,7 +184,7 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** What an exported report cuts or runs past its place at Full precision, with the longest number a value can print in every cell of numbers. */
+/** What an exported report cuts, breaks across lines, leaves without its heading or runs past its place at Full precision, with the longest number a value can print in every cell of numbers. */
 const cutAtFullPrecision = (html: string) =>
   ceteris.evaluate(async ({ BrowserWindow }, { html, longest }) => {
     // A partition of its own: the app's session loads nothing but the app.
@@ -200,7 +200,9 @@ const cutAtFullPrecision = (html: string) =>
           for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
           while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
           const page = document.documentElement;
-          const cells = [...document.querySelectorAll('.full .stacked td')].filter((cell) => cell.scrollWidth > cell.clientWidth);
+          const wraps = (cell) => { const text = document.createRange(); text.selectNodeContents(cell); return text.getClientRects().length > 1; };
+          const headed = (cell) => getComputedStyle(cell, '::before').content.includes(cell.dataset.label);
+          const cells = [...document.querySelectorAll('.full .stacked td')].filter((cell) => cell.scrollWidth > cell.clientWidth || (cell.matches('.num') && wraps(cell)) || headed(cell) === cell.matches(':empty'));
           return [...(page.scrollWidth > page.clientWidth ? ['the page'] : []), ...cells.map((cell) => cell.dataset.label)].map((what) => what + ' at ${String(width)}');
         })()`)) as string[]);
       }

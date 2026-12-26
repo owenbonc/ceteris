@@ -1825,7 +1825,16 @@ describe('Check', () => {
     const selection = await screen.findByRole('dialog');
     expect(selection.textContent).toContain('cluster-robust SEs by employer suit this model');
     expect(within(selection).getByRole('combobox', { name: /Do observations come in groups\?/ }).textContent).toContain('employer');
-    expect(within(await tab('Proxy variables')).getByRole('combobox', { name: 'Proxy column' }).textContent).toContain('work');
+    const proxy = within(await tab('Proxy variables')).getByRole('combobox', { name: 'Proxy column' });
+    expect(proxy.textContent).toContain('work');
+    // Neither the outcome nor the variable of interest is offered as a proxy, under the names they have now.
+    proxy.focus();
+    await user.keyboard('{ArrowDown}');
+    const offered = (await screen.findAllByRole('option')).map((option) => option.textContent);
+    expect(offered).toEqual(expect.arrayContaining(['work', 'years', 'exper']));
+    expect(offered).not.toEqual(expect.arrayContaining(['schooling']));
+    expect(offered).not.toEqual(expect.arrayContaining(['logpay']));
+    await user.keyboard('{Escape}');
     const measured = await tab('Measurement error');
     const chosen = (question: string) => within(within(measured).getByRole('radiogroup', { name: question })).getByRole('radio', { checked: true }).textContent;
     expect(chosen('How was schooling recorded?')).toBe('Rounded');
@@ -1843,11 +1852,31 @@ describe('Check', () => {
     const user = userEvent.setup();
     await user.click(row('MLR.2 Random'));
     const peek = await screen.findByRole('dialog');
-    expect(peek.textContent).toContain('The grouping column was saved only as the name firm');
+    expect(peek.textContent).toContain('can’t be matched to your data: the grouping column (firm)');
+    expect(within(peek).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
     expect(peek.textContent).not.toContain('suit this model');
     await pick(user, /Do observations come in groups\?/, 'firm');
     await waitFor(() => { expect(screen.getByRole('dialog').textContent).toContain('cluster-robust SEs by firm suit this model'); });
-    expect(screen.getByRole('dialog').textContent).not.toContain('saved only as the name');
+    expect(screen.getByRole('dialog').textContent).not.toContain('can’t be matched');
+  });
+
+  test('answers saved by name leave their card open until it is marked again, the ones not given again still listed (5.6)', async () => {
+    const threadId = await ready();
+    await store.actions.setCard(threadId, { card: 'mlr4-measurement', status: 'reasoned', answers: { recorded: { educ: 'rounded', lwage: 'estimated' } } });
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.4 Zero'));
+    await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name: 'Measurement error' }));
+    const listed = 'can’t be matched to your data: how variables were recorded (educ, lwage)';
+    expect(screen.getByRole('dialog').textContent).toContain(listed);
+    await user.click(within(screen.getByRole('radiogroup', { name: 'How was educ recorded?' })).getByRole('radio', { name: 'Rounded' }));
+    await waitFor(() => { expect(within(screen.getByRole('radiogroup', { name: 'How was educ recorded?' })).getByRole('radio', { checked: true }).textContent).toBe('Rounded'); });
+    expect(screen.getByRole('dialog').textContent).toContain(listed);
+    await user.click(screen.getByRole('button', { name: 'Mark as reasoned through' }));
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Reasoned through' })).toBeTruthy(); });
+    expect(screen.getByRole('dialog').textContent).not.toContain('can’t be matched');
+    expect(written?.threads[0]?.cards.find((c) => c.card === 'mlr4-measurement')).toEqual({ card: 'mlr4-measurement', status: 'reasoned', answers: { recorded: [{ variable: { column: 'educ' }, how: 'rounded' }] } });
   });
 
   test('criterion 24: MLR.2 suggests cluster-robust SEs by the grouping column the user names, and No grouping column takes it back', async () => {

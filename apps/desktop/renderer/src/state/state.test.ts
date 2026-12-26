@@ -1784,7 +1784,7 @@ describe('log first', () => {
     await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
     await store.actions.setCard(threadId, { card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: 'IQ' } });
     await crashAndRestore();
-    const asks = (list: string) => `“${session().project.threads[0]?.estimand.text ?? ''}”: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${list}. Answer them again on Check.`;
+    const asks = (list: string) => `“${session().project.threads[0]?.estimand.text ?? ''}”: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${list}. Answer them again on Check, then mark each card as reasoned through.`;
     expect(session().warnings).toEqual([asks('the grouping column (south), the proxy column (IQ)')]);
     await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
     await crashAndRestore();
