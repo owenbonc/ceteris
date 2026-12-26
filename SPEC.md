@@ -143,6 +143,7 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
   - a product whose other factor isn't loaded: educ·z without z, educ²·tenure without any of its pairs loaded (educ², educ·tenure);
   - a product in other units, unless its other column takes two values: wage·hours in thousands. A total beside a rate and what it is a rate of reads the same (R&D beside sales, with R&D as a percentage of sales in the file), and hiding it would hide ordinary controls;
   - a column worked out in single precision at a level more than about 16 times its spread, then kept in double;
+  - a column rounded more than once on the way, as 3·wage to cents and then to tenths;
   - a rounded column with fewer than 100 steps from least to most, once a change of units has hidden its decimals, or with steps too fine for a double to show there, as cents in other units can be once ten billion is added to them;
   - a triple product without any of its pairs loaded: educ·exper·tenure without educ·exper, exper·tenure or educ·tenure;
   - a combination across two other columns without any of its pairs loaded: female·married·smsa without female·married, married·smsa or female·smsa, because the narrowing takes one column at a time and a search over pairs of columns for every dummy costs too much;
