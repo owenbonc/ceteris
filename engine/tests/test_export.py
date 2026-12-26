@@ -1339,6 +1339,8 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     # Fixed effects hold black, so its share is where their one effect is read.
     assert [len(found) for found in by_model[2]] == [2, 2, 2, 1, 1, 1, 2, 2, 2, 2]
     assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
+    # A share, though the model leaves black out.
+    assert f.expected["run-23"]["result"]["binary"] == ["black"]
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
