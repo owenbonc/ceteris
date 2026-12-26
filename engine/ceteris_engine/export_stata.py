@@ -1435,15 +1435,16 @@ def _recode(data: _Data, params: dict[str, Any]) -> list[str]:
             numbers.append(f"replace {x} = {after} if ceteris_was == {before} & !missing(ceteris_was){only}")
     typed = [f"assert !{_is_date(x)}"] if data.format in _TYPED else []
     truth = ["quietly count if !inlist(ceteris_was, 0, 1) & !missing(ceteris_was)", "local truth = r(N) == 0"]
-    numeric = [
-        *typed,
-        f"generate double ceteris_was = {x}",
-        *(truth if any(old in BOOLS for old, _ in pairs) else []),
-        *numbers,
-        "* Stata has no room for the largest numbers, and would make them missing.",
-        f"assert !missing({x}) if !missing(ceteris_was)",
-        "drop ceteris_was",
-    ]
+    if numbers:
+        numbers = [
+            f"generate double ceteris_was = {x}",
+            *(truth if any(old in BOOLS for old, _ in pairs) else []),
+            *numbers,
+            "* Stata has no room for the largest numbers, and would make them missing.",
+            f"assert !missing({x}) if !missing(ceteris_was)",
+            "drop ceteris_was",
+        ]
+    numeric = [*typed, *numbers]
     return [
         _known([x], compared=True),
         f"capture confirm string variable {x}",
@@ -1454,9 +1455,7 @@ def _recode(data: _Data, params: dict[str, Any]) -> list[str]:
         f"    ceteris_booleans {x}",
         f"    ceteris_numbers {x}, marked",
         "}",
-        "else {",
-        *(f"    {line}" for line in numeric),
-        "}",
+        *(["else {", *(f"    {line}" for line in numeric), "}"] if numeric else []),
     ]
 
 

@@ -488,6 +488,16 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "ceteris_known wage age tenure hours score sales region union firm",
         "duplicates drop wage age tenure hours score sales region union firm, force",
         "sort ceteris_row",
+        "ceteris_known region, compared",
+        "capture confirm string variable region",
+        "if _rc == 0 {",
+        "generate ceteris_was = region",
+        'replace region = "west" if ceteris_was == "south" & !missing(ceteris_was)',
+        'replace region = "south" if ceteris_was == "west" & !missing(ceteris_was)',
+        "drop ceteris_was",
+        "ceteris_booleans region",
+        "ceteris_numbers region, marked",
+        "}",
         "rename tenure years",
         "ceteris_finite wage",
         "generate double lwage = ln(wage) if wage > 0 & !missing(wage)",
@@ -602,10 +612,12 @@ def test_every_variable_a_command_names_was_made_earlier(everything):
     """The small Stata refuses a name no earlier line made, as this shows by leaving out each line that makes one."""
     script = export_stata(everything.project)
     made = [line for line in body(script, 1) if line.startswith(("generate", "rename"))]
-    assert len(made) == 9
+    assert len(made) == 10
     for line in made:
+        without = re.sub(rf"\n *{re.escape(line)}\n", "\n", script)
+        assert without != script
         with pytest.raises((AssertionError, KeyError)):
-            Stata(everything.folder).run(script.replace(f"\n{line}\n", "\n"))
+            Stata(everything.folder).run(without)
 
 
 def test_the_frame_and_sample_are_the_engines_row_by_row(everything):
