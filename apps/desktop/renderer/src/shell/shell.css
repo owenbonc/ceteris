@@ -40,6 +40,10 @@
   display: flex;
   flex-direction: column;
 }
+/* The step is no control, so it takes focus without a ring. */
+.work:focus {
+  outline: none;
+}
 
 /* ---------- sidebar ---------- */
 .side-wrap {
