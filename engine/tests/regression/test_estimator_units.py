@@ -417,3 +417,15 @@ def test_a_copy_among_cents_that_a_dta_file_stored_in_single_precision_is_refuse
                 for there in (loaded * unit, loaded.astype(float) * unit):
                     found = verdict(there)
                     assert (found is None) if reason is None else reason in (found or ""), (seed, unit, found)
+
+
+def test_a_rounded_product_of_the_endogenous_regressor_and_a_dummy_is_refused_in_any_units():
+    rng = np.random.default_rng(40)
+    x, w = rng.uniform(1, 9, 40) * rng.choice([-1, 1], 40), np.arange(40) % 2 * 1.0
+    # Every 16th row where the product isn't 0 is read first, and these are 1 step from 0, which rounding could make 0.
+    x[[1, 33]] = 1.2, -0.8
+    frame = pd.DataFrame({"y": rng.normal(size=40), "x": x, "w": w, "z": (x * w).round()})
+    assert frame.z.nunique() >= 10
+    for unit in (1, *UNITS):
+        found = verdict(frame.assign(x=x * unit)), verdict(frame.assign(z=frame.z * unit))
+        assert all(ENDOGENOUS in (each or "") for each in found), (unit, found)
