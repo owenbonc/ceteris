@@ -1248,9 +1248,26 @@ def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, mo
     monkeypatch.setitem(script, "DATA", tmp_path)
     (tmp_path / "h").mkdir()
     (tmp_path / "h" / "f").write_bytes(data)
-    pd.testing.assert_frame_equal(
-        script["load"]("h", "f", fmt, first_row), read_file(data, fmt, first_row=first_row).frame
-    )
+    app = read_file(data, fmt, first_row=first_row)
+    loaded = script["load"]("h", "f", fmt, app.reading["firstRow"], **(app.reading["csv"] or {}))
+    pd.testing.assert_frame_equal(loaded, app.frame)
+
+
+def test_the_script_splits_and_decodes_a_csv_as_the_project_says_and_never_chooses(script, tmp_path, monkeypatch):
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"wage": [3, 1, 2, 5], "age": [1, 2, 3, 5]})
+    data = f.dataset("w.csv", "csv", frame.to_csv(index=False, sep=";").encode("utf-16"))
+    spec = {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "classical"}
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
+    text = export_python(f.project)
+    assert f"dataset_1 = load('{data}', 'w.csv', 'csv', 2, separator=';', encoding='utf-16')" in text
+    assert "separator_of" not in text
+    # The app refuses this file, since either could split it.
+    monkeypatch.setitem(script, "DATA", tmp_path)
+    (tmp_path / "h").mkdir()
+    (tmp_path / "h" / "f").write_bytes("a, ä;b, c\n1,5;2,5\n".encode("cp1252"))
+    for separator, names in ((";", ["a, ä", "b, c"]), (",", ["a", " ä;b", " c"])):
+        assert list(script["load"]("h", "f", "csv", 2, separator=separator, encoding="cp1252")) == names
 
 
 @pytest.mark.parametrize("values", [[1e20, None], ["1,200", None], [None, None], []])

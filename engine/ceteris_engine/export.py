@@ -32,10 +32,8 @@ from .io import (
     PADDED,
     PADDED_CELL,
     PLAIN,
-    SEPARATORS,
     SIGNS,
     TOO_LONG,
-    Undecided,
     as_number,
     as_text,
     bare,
@@ -49,10 +47,9 @@ from .io import (
     opened,
     padded,
     quoted,
-    read_csv,
     read_excel,
+    read_separated,
     rows_above,
-    separator_of,
     unify,
     why_text,
     without_returns,
@@ -165,12 +162,10 @@ _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
 _READING = [
-    read_csv,
+    read_separated,
     without_returns,
     bare,
     quoted,
-    Undecided,
-    separator_of,
     opened,
     rows_above,
     filled,
@@ -250,11 +245,12 @@ DATA = Path(__file__).resolve().parent / "data"
 results = {}
 
 
-def load(hash, name, fmt, first_row):
-    """A dataset as Ceteris reads it, its data starting at first_row: only empty cells count as missing."""
+def load(hash, name, fmt, first_row, *, separator=None, encoding=None):
+    """A dataset as Ceteris reads it, its data starting at first_row and a CSV file's separator and encoding the ones
+    Ceteris read it with: only empty cells count as missing."""
     data = (DATA / hash / name).read_bytes()
     if fmt == "csv":
-        frame, _ = read_csv(data, first_row)
+        frame, _ = read_separated(data, encoding, separator, first_row)
     elif fmt in ("xlsx", "xls"):
         frame, _ = read_excel(data, first_row)
     else:
@@ -1041,7 +1037,7 @@ def export_python(project: Project) -> str:
                 [
                     f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
                     f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
-                    f"\nTOO_LONG = {TOO_LONG!r}\nSEPARATORS = {SEPARATORS!r}\n",
+                    f"\nTOO_LONG = {TOO_LONG!r}\n",
                     *map(inspect.getsource, _READING),
                 ]
             ).strip(),
@@ -1070,6 +1066,7 @@ def export_python(project: Project) -> str:
             dataset = loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
             source = ", ".join(map(_literal, (meta["hash"], stored_name(meta), fmt, meta["reading"]["firstRow"])))
+            source += "".join(f", {key}={_literal(value)}" for key, value in (meta["reading"]["csv"] or {}).items())
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
         for index, run in enumerate(runs, 1):
             clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]

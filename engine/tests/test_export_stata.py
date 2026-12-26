@@ -73,7 +73,7 @@ STATA_17 = {
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
 PROGRAMS += ["clustered", "basis", "grouped", "few_clusters", "few_identify", "identified", "level", "effect"]
-PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above"]
+PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above", "counts", "spare"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -95,7 +95,6 @@ FUNCTIONS = {
     "strpos",
     "strofreal",
     "ustrregexm",
-    "ustrinvalidcnt",
     "fileread",
     "frval",
     "char",
@@ -484,38 +483,16 @@ def test_a_csv_loads_as_text_by_position_and_stops_on_another_shape(everything):
     start = lines.index("frame create dataset_1")
     assert lines[start + 1] == "frame change dataset_1"
     options = "varnames(nonames) stringcols(_all) bindquotes(strict) maxquotedrows(unlimited)"
-    load = 'import delimited using `"`macval(file)\'"\', {}delimiters("`separator\'") ' + options
-    load += ' encoding("`encoding\'") clear'
+    load = f"""import delimited using `"`macval(file)'"', delimiters(",") {options} encoding("UTF-8") clear"""
     assert lines[start + 3 : lines.index("generate long ceteris_row = _n") + 1] == [
-        """scalar ceteris_file = fileread(`"`macval(file)'"')""",
-        'local encoding = cond(ustrinvalidcnt(ceteris_file) == 0, "UTF-8", "windows-1252")',
-        "if inlist(substr(ceteris_file, 1, 2), char(255) + char(254), char(254) + char(255)) {",
-        'local encoding "UTF-16"',
-        "}",
-        """if "`encoding'" != "UTF-8" {""",
-        """scalar ceteris_file = ustrfrom(ceteris_file, "`encoding'", 1)""",
-        "}",
-        'local found ""',
-        r'foreach separator in "\t" ";" "|" "," {',
-        load.format("rowrange(1:1) "),
-        'replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
-        'if c(k) > 1 & strtrim(v1[1]) == strtrim("wage") {',
-        """local found "`separator'\"""",
-        "}",
-        "}",
-        """assert "`found'" != \"\"""",
-        """local separator "`found'\"""",
-        load.format(""),
+        load,
         "drop in 1",
-        "if c(k) == 10 {",
-        'assert v10 == ""',
-        "drop v10",
-        "}",
-        "assert _N == 236 & c(k) == 9",
-        """scalar ceteris_rest = ustrregexra(ceteris_file, """
-        r"""`"(?<![^`separator'\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^`separator'\r\n])"', "")""",
+        "ceteris_spare 10",
+        "ceteris_counts 236 9",
+        """scalar ceteris_rest = ustrregexra(fileread(`"`macval(file)'"'), """
+        r"""`"(?<![^,\r\n\uFEFF])"[^"]*+(?:""[^"]*+)*+"(?![^,\r\n])"', "")""",
         'assert ceteris_rest != "" & strpos(ceteris_rest, char(34)) == 0',
-        "scalar drop ceteris_rest ceteris_file",
+        "scalar drop ceteris_rest",
         "rename (v1 v2 v3 v4 v5 v6 v7 v8 v9) (wage age tenure hours score sales region union firm)",
         "ceteris_booleans _all, csv",
         "ceteris_numbers _all, csv",
@@ -1235,8 +1212,8 @@ def test_a_run_after_one_left_out_on_another_dataset_rebuilds_its_data(tmp_path)
 
 def test_the_do_file_stops_when_stata_reads_another_shape_or_leaves_a_regressor_out(everything):
     script = export_stata(everything.project)
-    with pytest.raises(StataError, match="assertion is false"):
-        Stata(everything.folder).run(script.replace("assert _N == 236", "assert _N == 235"))
+    with pytest.raises(StataError, match="exit 459"):
+        Stata(everything.folder).run(script.replace("ceteris_counts 236", "ceteris_counts 235"))
     with pytest.raises(StataError, match="exit 459"):
         Stata(everything.folder).run(script.replace("generate double age2 = age^2", "generate double age2 = age * 2"))
 
@@ -1520,20 +1497,36 @@ def test_a_titled_csv_whose_names_or_rows_arent_the_apps_stops(tmp_path, blank_l
     script = export_stata(f.project)
     path = next(tmp_path.rglob("t.csv"))
     whole = path.read_text()
+    names, counts = "The rows above the data don't give column", "Ceteris read 236 rows and 5 columns"
     changed = {
-        "a name": whole.replace(",age,", ",years,"),
-        "a column with no name": whole.replace("pay,,pay,,", "pay,,pay,more,"),
-        "one row fewer": whole.rstrip("\n").rpartition("\n")[0],
-        "one row more": whole + "1,2,3,west,1\n",
-        "a value past the names": whole.rstrip("\n") + ",7\n",
+        "a name": (whole.replace(",age,", ",years,"), names),
+        "a column with no name": (whole.replace("pay,,pay,,", "pay,,pay,more,"), names),
+        "one row fewer": (whole.rstrip("\n").rpartition("\n")[0], names),
+        "one row more": (whole + "1,2,3,west,1\n", names),
+        "nothing above the data": ("\n".join(whole.splitlines()[4:]), names),
+        "too few rows": ("\n".join(whole.splitlines()[5:]), counts),
+        "a value past the names": (whole.rstrip("\n") + ",7\n", counts),
     }
-    for what, text in changed.items():
+    for what, (text, why) in changed.items():
         path.write_text(text)
         stata = Stata(tmp_path)
         stata.blank_lines = blank_lines
-        with pytest.raises(StataError, match="assertion is false"):
+        with pytest.raises(StataError, match="exit 459"):
             stata.run(script)
         assert not stata.runs.get(1), what
+        assert why in stata.runs[0][0]["error"], what
+
+
+def test_a_blank_line_stata_counts_among_a_titled_files_rows_stops_it_though_the_names_still_match(tmp_path):
+    f = Fixture(tmp_path)
+    rows = synthetic()[["wage", "age"]].to_csv(index=False, header=False).splitlines()
+    text = "\n".join(["Table 1", "wage,age", ",", *rows[:9], "", *rows[9:]]) + "\n"
+    f.run(f.thread(f.dataset("t.csv", "csv", text.encode(), 3), {"column": "age"}, small_sample=False), "age", AGE)
+    check(f)
+    stata = Stata(tmp_path)
+    stata.blank_lines = True
+    with pytest.raises(StataError, match="assertion is false: _N < 3"):
+        stata.run(export_stata(f.project))
 
 
 def test_an_excel_file_loads_from_its_first_data_row(tmp_path):
@@ -2048,13 +2041,13 @@ def test_every_read_of_a_file_is_checked_for_its_rows_and_columns(tmp_path, name
         {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": ["age"], "se": "HC1"},
     )
     script = export_stata(f.project)
-    parts = script.split("assert _N == 236 & c(k) == 2")
+    parts = script.split("ceteris_counts 236 2")
     assert len(parts) == (2 if name == "d.dta" else 3)
     for wrong in range(1, len(parts)):
         broken = parts[0]
         for i, part in enumerate(parts[1:], 1):
-            broken += ("assert _N == 235 & c(k) == 2" if i == wrong else "assert _N == 236 & c(k) == 2") + part
-        with pytest.raises(StataError, match="assertion is false"):
+            broken += ("ceteris_counts 235 2" if i == wrong else "ceteris_counts 236 2") + part
+        with pytest.raises(StataError, match="exit 459"):
             Stata(f.folder).run(broken)
 
 
@@ -2206,14 +2199,20 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
     tmp_path, encoding, separator, ending, quoting
 ):
     frame = synthetic()[["age", "wage", "region"]]
-    frame["note; or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
+    frame["note; or not"] = [["ø, å", "b; €", "d"][i % 3] for i in range(len(frame))]
     text = frame.to_csv(index=False, sep=separator, quoting=quoting)
     if ending:
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
-    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
+    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; €"])]
     spec = AGE | {"regressors": ["age", "first"]}
-    _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
+    script, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
+    # The imitation knows encodings by Python's names, and Stata only by these.
+    known = {"utf-16": "UTF-16", "cp1252": "windows-1252"}.get(encoding, "UTF-8")
+    assert set(re.findall(r'encoding\("(.*?)"\)|ustrfrom\(fileread\(.*?\), "(.*?)"', script)) <= {
+        (known, ""),
+        ("", known),
+    }
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
@@ -2229,7 +2228,7 @@ def test_a_csv_whose_first_column_has_no_name_or_the_one_pandas_gives_it_loads(t
 
 
 @pytest.mark.parametrize("first", ['the "real" id', " id ", "a;b", "a,b"])
-def test_a_first_name_that_holds_quotes_blanks_or_a_separator_still_shows_which_separator_it_is(tmp_path, first):
+def test_a_csv_whose_first_name_holds_quotes_blanks_or_a_separator_loads(tmp_path, first):
     frame = synthetic()[["tenure", "wage", "age"]].rename(columns={"tenure": first})
     check(csv_run(tmp_path, frame.to_csv(index=False).encode()))
 
@@ -2244,26 +2243,82 @@ def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_s
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
-def test_a_file_of_one_column_is_split_at_commas_only(tmp_path):
+# Files that load (SPEC 5.1), with the first data row the user set and the separator each is split at.
+SPLIT = [
+    (b"wage,educ\n3.5,12,\n4,13\n", None, ","),
+    (b"wage;educ\n1,5;12\n3,5;13\n", None, ";"),
+    (b"wage\teduc\n3.5\t12\n4\t13\n", None, "\t"),
+    (b"wage|educ\n3.5|12\n4|13\n", None, "|"),
+    (b"Income, EUR;Age, years\n1,5;2,5\n3;4\n5;6\n", None, ";"),
+    (b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\n", None, ","),
+    (b"a,b,note\n1,2,x;y\n3,4\n", None, ","),
+    (b"a;b;c, d\n1;2;\n3;4;5,6\n5;6;\n", None, ";"),
+    (b'"a,b";c\n"1,2";3\n', None, ";"),
+    (b"wage,note;x\n3.5,a;b;c\n", None, ","),
+    (b",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", None, ","),
+    (b';;\n"a","b"\n"1","2;"\n', None, ","),
+    (b"Survey, 2020\nwage;educ\n3.5;12\n4;13\n", 3, ";"),
+    (b"T, x, y\nz, z\npay, EUR;n\n1,5;2\n3;4\n5;6\n7;8\n", 4, ";"),
+    # The first column's name tells nothing where the app changed it, or where the names are in one column.
+    (b",Unnamed: 0,x\n0,0,3\n1,1,4\n", None, ","),
+    (b"a;b\n1\n2\n4\n", None, ","),
+    (b"note\nx; y\nz\n", None, ","),
+    (b";;\nid\n1;\n2;\n", None, ";"),
+    (b"||\nid\n1,5\n2\n", None, "|"),
+]
+
+
+@pytest.mark.parametrize(("data", "first_row", "separator"), SPLIT)
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-16"])
+def test_the_do_file_holds_the_table_the_app_read_whatever_else_could_split_it(
+    tmp_path, data, first_row, separator, encoding
+):
     f = Fixture(tmp_path)
-    f.dataset("one.csv", "csv", b"a;b\n1\n2\n4\n")
+    data = data.decode().encode(encoding)
+    f.dataset("d.csv", "csv", data, first_row)
+    app = read_file(data, "csv", first_row=first_row).frame
+    script, stata = loaded(f)
+    names = _names(f.project, f.project["datasets"][0]["meta"])
+    held = stata.data[[names[name] for name in app]].astype(object)
+    assert held.where(held.notna() & (held != ""), None).to_numpy().tolist() == (
+        app.astype(object).where(app.notna(), None).to_numpy().tolist()
+    )
+    options = [line.partition("delimiters(")[2].partition(")")[0] for line in script if line.startswith("import ")]
+    assert set(options) == {'"' + separator.replace("\t", "\\t") + '"'}
+
+
+def loaded(f: Fixture) -> tuple[list[str], Stata]:
+    """The commands that load a project's one dataset, and Stata once it has run them."""
     meta = f.project["datasets"][0]["meta"]
-    lines = commands("\n".join(_load(meta, _Data("dataset_1", "csv", {"a;b": "a_b"}, {"a;b": "numeric"}), set())))
-    assert 'local separator ","' in lines and not any("foreach" in line for line in lines)
-    stata = Stata(tmp_path).run(export_stata({"name": "", "threads": [], "runs": []}) + "\n".join(lines))
-    assert stata.data.a_b.tolist() == [1, 2, 4]
+    kinds = {column["name"]: column["kind"] for column in meta["columns"]}
+    lines = _load(meta, _Data("dataset_1", meta["format"], _names(f.project, meta), kinds), set())
+    opening = export_stata({"name": "", "threads": [], "runs": []})
+    return commands("\n".join(lines)), Stata(f.folder).run(opening + "\n".join(lines))
 
 
-def test_a_csv_that_no_separator_gives_the_first_name_or_with_values_past_its_names_stops(tmp_path):
-    f = csv_run(tmp_path, synthetic().to_csv(index=False).encode())
+def test_a_csv_stata_reads_with_other_rows_or_columns_stops_with_both_counts(tmp_path):
+    f = csv_run(tmp_path, synthetic()[["wage", "age", "region"]].to_csv(index=False).encode())
     script = export_stata(f.project)
-    with pytest.raises(StataError, match='assertion is false: "" != ""'):
-        Stata(tmp_path).run(script.replace('strtrim("wage")', 'strtrim("pay")'))
     path = next(tmp_path.rglob("d.csv"))
     header, first, *rest = path.read_text().splitlines()
-    path.write_text("\n".join([header, first + ",7", *(row + "," for row in rest)]) + "\n")
-    with pytest.raises(StataError, match="v10"):
-        Stata(tmp_path).run(script)
+    changed = {
+        "one row fewer": [header, *rest],
+        "one row more": [header, first, first, *rest],
+        "an empty line": [header, first, "", *rest],
+        "one column fewer": [line.rpartition(",")[0] for line in (header, first, *rest)],
+        "a value past the names": [header, first + ",7", *(row + "," for row in rest)],
+        "a value past an empty column": [header, first + ",,7", *rest],
+    }
+    for what, lines in changed.items():
+        path.write_text("\n".join(lines) + "\n")
+        stata = Stata(tmp_path)
+        stata.blank_lines = True
+        with pytest.raises(StataError, match="exit 459"):
+            stata.run(script)
+        assert not stata.runs.get(1), what
+        assert stata.runs[0][0]["error"] == (
+            'as error "Ceteris read 236 rows and 3 columns from this file, and Stata " _N " and " c(k) "."'
+        )
 
 
 @pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
