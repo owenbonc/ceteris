@@ -35,6 +35,11 @@
   overflow: auto;
   padding: 0 18px;
 }
+/* The expanded view scrolls as a whole, so its headings stay in view; its hidden labels are placed in here and scroll with it. */
+.rob-x {
+  position: relative;
+  padding: 0 18px;
+}
 .rob-table thead th {
   white-space: nowrap;
 }
@@ -53,6 +58,9 @@
   vertical-align: middle;
   padding: 10px 10px 10px 0;
   border-bottom: 1px solid var(--line-soft);
+}
+.rob-table tr:last-child th[scope='row'] {
+  border-bottom: 0;
 }
 .rob-table.tbl td {
   vertical-align: middle;

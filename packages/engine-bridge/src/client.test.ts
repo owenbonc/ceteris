@@ -122,7 +122,7 @@ describe('EngineClient', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const { engine } = client((request) => ({ id: request.id, ok: false, error: { kind: 'internal', fault: 'ValueError', message: 'no root near 61.25' } }));
     expect(await outcomes([engine.request('healthCheck', { key, panel: null })])).toEqual([
-      { kind: 'stopped', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. The fault is in the app, not in your data, and your work is kept.' },
+      { kind: 'stopped', message: 'Ceteris couldn’t read the engine’s answer, so it shows none. Try again, or leave this step and come back: the engine starts afresh. The fault is in the app, not in your data, and your work is kept.' },
     ]);
     expect(JSON.stringify(logged.mock.calls)).not.toContain('61.25');
   });
@@ -213,6 +213,26 @@ describe('EngineClient', () => {
     expect(workers).toHaveLength(1);
     void engine.request('init', {});
     expect(workers).toHaveLength(2);
+  });
+
+  it('never leaves a request waiting behind an answer to one that isn’t: every request fails, and asking again starts afresh', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { engine, workers } = client(null);
+    const first = engine.request('healthCheck', { key, panel: null });
+    const answered = { id: '1', ok: true, result: health };
+    workers[0]?.reply({ id: 'started', ok: true, result: null });
+    workers[0]?.reply(answered);
+    expect(await first).toEqual(health);
+    const pending = [engine.request('healthCheck', { key, panel: null }), engine.request('init', {})];
+    workers[0]?.reply(answered);
+    const unread = { kind: 'stopped', message: expect.stringContaining('couldn’t read the engine’s answer, so it shows none. Try again') as string };
+    expect(await outcomes(pending)).toEqual([unread, unread]);
+    expect(JSON.stringify(logged.mock.lastCall)).toContain('no request that waits');
+    const again = engine.request('healthCheck', { key, panel: null });
+    const [request] = workers[1]?.held ?? [];
+    if (!request) throw new Error('the request should be sent to a new worker');
+    workers[1]?.reply(ok(request, health));
+    expect(await again).toEqual(health);
   });
 
   it('keeps its worker when a Stop comes just after the answer, with nothing waiting', async () => {

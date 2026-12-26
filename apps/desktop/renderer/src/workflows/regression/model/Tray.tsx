@@ -7,7 +7,7 @@ import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObj
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
-import { Cut } from '../../../ui/name';
+import { Cut, isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 
 export type Section = 'numeric' | 'binary' | 'categorical' | 'built';
@@ -50,7 +50,7 @@ function TrayChip({ item, among, target, refused, onAdd, details }: { item: Tray
       ref={setNodeRef}
       type="button"
       className={cx('chip chip-button var', refused && 'term-refused', isDragging && 'var-lifted')}
-      aria-label={`${item.name}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}${refused ? ', refused as an instrument' : ''}. Enter adds it to ${target}`}
+      aria-label={`${isolated(item.name, [item.name])}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}${refused ? ', refused as an instrument' : ''}. Enter adds it to ${target}`}
       title={item.name}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
       onPointerDown={(e) => {
