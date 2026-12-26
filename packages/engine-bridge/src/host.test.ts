@@ -895,7 +895,8 @@ describe('the engine in Pyodide', () => {
       columns: [
         { column: '3.1', name: 'column 1', missing: 'none', distinct: 50, mean: 5200, sd: 113 },
         { column: 'area', name: 'area', labels: ['south'], missing: 'none', distinct: 2 },
-        { column: 'hours', name: 'hours', missing: 'none', distinct: 39, mean: 39.7, sd: 70.8 },
+        // Nine of the 12 rows with the code hold most of the spread, so no mean or standard deviation.
+        { column: 'hours', name: 'hours', missing: 'none', distinct: 39 },
         { column: 'bonus', name: 'bonus', missing: 'all but fewer than 10 rows' },
         { column: 'note', name: 'note', labels: [], missing: 'all', distinct: 0 },
       ],

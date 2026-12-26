@@ -119,7 +119,7 @@ def native(frame: pd.DataFrame, kinds: dict[str, str]) -> list[dict]:
         if kind in ("categorical", "text", "binary"):
             sizes = present.groupby(present).size()
             column["labels"] = sorted(sizes[sizes > 9].index, key=lambda label: (-sizes[label], label))[:50]
-        elif len(set(present)) > 2 and len(present) > 9 and not carried_by_nine(present) and not spread_by_nine(present):
+        elif len(set(present)) > 2 and len(present) > 9 and not (carried_by_nine(present) or spread_by_nine(present)):
             for statistic, value in (("mean", np.mean(present)), ("sd", np.std(present, ddof=1))):
                 column[statistic] = float(np.format_float_positional(value, precision=3, fractional=False))
         expected.append(column)
