@@ -107,6 +107,9 @@ export const state = {
   noTest: null as string | null,
   /** A 2SLS model's first-stage F of the instruments, its classical one beside it, or why the data can't give it. */
   firstF: 49.53 as number | string,
+  /** The units or clusters the engine counts under clustered SEs, and how many identify a test's 0/1 terms. */
+  clusters: 545,
+  identifyingUnits: null as number | null,
   /** What fixed effects can't hold of an equation on the panel (P2.2); a string: why neither panel estimator can use it, null: no answer. */
   unheld: { neverChange: [], collinear: [] } as FixedEffectsTerms | string | null,
   /** Holds the answer on what fixed effects can't hold until it settles. */
@@ -194,7 +197,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           binary: [],
           f: { stat: 65.43, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
           seType: spec.se,
-          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: state.clusters }),
           mde: { value: 0.0207, se: 0.0074, unit: 'level' },
           firstStage: {
             coefs: stage(0.2681),
@@ -224,7 +227,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           robust: true,
         },
         seType: spec.se,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: state.clusters }),
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }
@@ -244,6 +247,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         reading: 'The data reject educ = 0.1 at the 5 percent level.',
         terms: ['educ'],
         classical: { statistic: 3.5, df: [522], p: 0.0005 },
+        ...((payload.spec as ModelSpec).se === 'cluster' && { identifyingUnits: state.identifyingUnits }),
         conclusion: { significant: true, borderline: false },
       };
     }
@@ -380,6 +384,8 @@ export async function setUp(): Promise<Kit> {
     refuses: () => false,
     noSe: () => ({}),
     firstF: 49.53,
+    clusters: 545,
+    identifyingUnits: null,
     noTest: null,
     unheld: { neverChange: [], collinear: [] },
     weighing: Promise.resolve(),

@@ -565,6 +565,15 @@ describe('engine messages', () => {
     expect(requests.runTest.result.safeParse(none).success).toBe(false);
   });
 
+  it('counts the units or clusters under clustered SEs, and only there (P2.2)', () => {
+    const parses = (changes: object) => estimateResult.safeParse({ ...result, ...changes }).success;
+    const clustered = { seType: 'cluster', clusterBy: 'nr' };
+    expect(parses({ ...clustered, clusters: 25 })).toBe(true);
+    expect(parses(clustered)).toBe(false);
+    expect(parses({ clusters: 25 })).toBe(false);
+    for (const clusters of [-1, 4.5, '4']) expect(parses({ ...clustered, clusters })).toBe(false);
+  });
+
   it('counts the units that identify a test’s 0/1 terms, or says there is no such term, under clustered SEs only (P2.2)', () => {
     const joint = { test: 'joint', statistic: 4.2, df: [1, 40], p: 0.04, reading: 'union matters.', conclusion: { significant: true, borderline: false } };
     for (const counted of [joint, { ...joint, identifyingUnits: 4 }, { ...joint, identifyingUnits: null }]) expect(testResult.parse(counted)).toEqual(counted);

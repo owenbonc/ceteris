@@ -2238,7 +2238,7 @@ def test_an_error_cell_in_an_excel_column_that_a_run_uses_as_numbers_is_missing_
         f.run(thread, use["spec"]["regressors"][0], **use)
         f.run(thread, "age", AGE | {"se": "cluster", "clusterBy": "x"}, clean=[block("dropMissing", columns=["x"])])
         _, stata = check(f)
-        assert stata.runs[2][0]["n"] == 59, name
+        assert next(entry["n"] for entry in stata.runs[2] if "n" in entry) == 59, name
 
 
 TIME = {"kind": "hausman", "time": "year"}
@@ -2273,7 +2273,7 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:13] == [
+    assert body(script, 3)[:14] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
         "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
@@ -2281,6 +2281,7 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
         "quietly xtset ceteris_unit",
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
         "ceteris_complete",
+        "ceteris_few_clusters",
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
         "ceteris_shown",

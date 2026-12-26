@@ -136,6 +136,35 @@ describe('Result', () => {
     });
   });
 
+  test('under 40 units the reading and the table warn, each in its own words; at 40, or with no p value to doubt, the reading doesn’t (P2-6)', async () => {
+    const WARNING = 'Only 25 units: clustered SEs tend to be too small with under 40.';
+    const READING = 'Few units: with only 25, the clustered SEs tend to be too small, so the p value and interval may look surer than they are';
+    const open = async () => {
+      const threadId = await ready(kit);
+      await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
+      const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
+      await kit.store.actions.lock(threadId, run.id, []);
+      showResult(threadId);
+      await waitFor(() => { expect(document.querySelector('.result-headline')).not.toBeNull(); });
+    };
+    const warned = () => [...document.querySelectorAll('.result-warn, .res-few')].map((e) => e.textContent.trim());
+    state.clusters = 25;
+    await open();
+    expect(warned()).toEqual([READING, WARNING]);
+    await userEvent.click(screen.getByRole('button', { name: 'Expand Full table' }));
+    expect(warned()).toEqual([READING, WARNING, WARNING]);
+    cleanup();
+    state.clusters = 40;
+    await open();
+    expect(warned()).toEqual([]);
+    cleanup();
+    state.clusters = 25;
+    state.noSe = () => ({ own: 'The data can’t give it.' });
+    state.helps = () => ({ kind: 'logs', form: 'log-level', effect: { estimate: 43.21, unavailable: 'The data can’t give it.' } });
+    await open();
+    expect(warned()).toEqual([WARNING]);
+  });
+
   test('criterion 5: the reading leads with the size, and the expected sign shows beside the found one', async () => {
     const { threadId } = await locked();
     showResult(threadId);

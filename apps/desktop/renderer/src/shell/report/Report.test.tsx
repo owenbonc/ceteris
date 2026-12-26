@@ -67,6 +67,9 @@ let reduced: object = {};
 let neverChange: string[] = [];
 // While true, educ's estimate is exactly 0 in every model.
 let zero = false;
+// The units or clusters the engine counts under clustered SEs, and how many identify a test's 0/1 terms.
+let clusters = 545;
+let identifyingUnits: number | null = null;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
 let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
 const educsq = { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } };
@@ -149,7 +152,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       tested.push(payload.test);
       if ((payload.test as { kind: string }).kind === 'hausman')
         return { test: 'hausman', statistic: 9.96, df: [3, 544], p: 0.00002, reading: 'The fixed and random effects estimates differ.', terms: ['south'], textbook, conclusion: { significant: true, borderline: false } };
-      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 } }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+      return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 }, identifyingUnits }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     }
     case 'helper':
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], conclusion: { significant: true, borderline: false } }, ...square };
@@ -877,6 +880,29 @@ describe('Report', () => {
       expect(tested).toEqual([{ kind: 'hausman', time: 'female' }]);
       expect(project()).toEqual(before);
       expect(project().runs.find((r) => r.id === pooled)?.tests).toEqual([]);
+    });
+
+    test('under 40 units the reported model and every other one warn once each, the test in its own words, on the page and in the file (P2-6)', async () => {
+      const warnings = () => [...document.querySelectorAll('.res-few, .tl-few')].map((e) => e.textContent.trim());
+      const WARNING = 'Only 25 units: clustered SEs tend to be too small with under 40.';
+      clusters = 25;
+      identifyingUnits = 4;
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      const pooled = await under(threadId, { kind: 'ols' });
+      await store.actions.runTest(pooled, { kind: 'joint', terms: ['educ', 'tenure'] });
+      await under(threadId, { kind: 'ols' }, 'female');
+      await store.actions.lock(threadId, pooled, []);
+      await report(threadId);
+      expect(warnings()).toEqual([WARNING, 'Only 4 units identify these terms, so this clustered test tends to reject too often.', 'Only 25 clusters: clustered SEs tend to be too small with under 40.']);
+      await exportAs('report', session(), threadId);
+      expect(saved.at(-1)?.content).toContain(WARNING);
+      cleanup();
+      clusters = 40;
+      const enough = await under(threadId, { kind: 'fe', unit: 'south' });
+      await store.actions.lock(threadId, enough, []);
+      await report(threadId);
+      expect(warnings()).not.toContain('Only 40 units: clustered SEs tend to be too small with under 40.');
     });
 
     test('a textbook statistic that can’t be computed says so, and a test with nothing to compare gives the engine’s reason', async () => {

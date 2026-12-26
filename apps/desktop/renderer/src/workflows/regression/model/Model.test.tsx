@@ -251,7 +251,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         p: 0.00001,
         reading: 'tenure and tenursq matter together at the 5 percent level.',
         classical: { statistic: 19.32, df: [2, 522], p: 0.00001 },
-        ...((payload.spec as ModelSpec).se === 'cluster' && { identifyingUnits }),
+        ...((payload.spec as ModelSpec).se === 'cluster' && { ...(test.kind === 'joint' && { terms: test.terms }), identifyingUnits }),
         conclusion: { significant: true, borderline: false },
       };
     }
@@ -1578,6 +1578,31 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(runs()).toEqual([['ols', 'HC1', null, 'union'], ['ols', 'cluster', 'nr', 'union']]); });
   });
 
+  test('under 40 units the line beside the reason for the SEs warns, a test that few of them identify in its own words, and 40 units say nothing (P2-6)', async () => {
+    const WARNING = 'Only 39 units: clustered SEs tend to be too small with under 40.';
+    clusters = 39;
+    identifyingUnits = 9;
+    show(await panel());
+    await choose('Fixed effects');
+    await add('exper');
+    await estimate();
+    const few = () => [...document.querySelectorAll('.res-few')].map((e) => e.textContent);
+    expect(few()).toEqual([WARNING]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent.trim()).toBe('Only 9 units identify this term, so this clustered test tends to reject too often.'); });
+    await user.click(screen.getByRole('button', { name: 'Expand Results' }));
+    expect(few()).toEqual([WARNING, WARNING]);
+    await user.keyboard('{Escape}');
+    clusters = 40;
+    await choose('Random effects');
+    await waitFor(() => { expect(runs()).toHaveLength(2); });
+    await waitFor(() => { expect(few()).toEqual([]); });
+  });
+
   test('SEs clustered by the unit follow another declaration', async () => {
     show(await panel());
     await choose('Pooled OLS');
@@ -2063,7 +2088,7 @@ describe('instruments (P2.3)', () => {
     act(() => { chip('educ').focus(); });
     await add('exper');
     verdict = () => after;
-    const heard: string[] = [];
+    const heard: (string | undefined)[] = [];
     const listening = new MutationObserver(() => heard.push(said()));
     listening.observe(document.body, { subtree: true, childList: true, characterData: true });
     await release();
@@ -2073,6 +2098,23 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(after ? [] : ['tenure']);
     expect(screen.queryAllByRole('group', { name: COLLINEAR_ONE.message })).toHaveLength(after ? 1 : 0);
     expect(heard).not.toContain(after ? 'Added tenure to the instruments for educ.' : COLLINEAR_ONE.message);
+  });
+
+  test('one still judged when the SE type changes is judged again under the new SEs', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await screen.findByRole('button', { name: /Next: Check/ });
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    const release = holding();
+    await drop('female');
+    await waitFor(() => { expect(judgments().at(-1)).toMatchObject({ instrument: 'female', spec: { se: 'HC1' } }); });
+    await userEvent.click(seChip());
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^classical/i }));
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure', 'female']); });
+    expect(judgments().at(-1)).toMatchObject({ instrument: 'female', spec: { se: 'classical' } });
   });
 
   test.each(['tenure', 'wage'])('%s, still judged when its row gives way to another regressor’s, neither lands there nor is refused there', async (name) => {
