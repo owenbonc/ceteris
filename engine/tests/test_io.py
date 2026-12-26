@@ -268,6 +268,12 @@ def test_a_file_that_two_separators_could_split_is_refused_naming_them(text, sep
     )
 
 
+@pytest.mark.parametrize("title", ["Survey, 2020", '"Survey, 2020",', 'Bonn,"Koeln; Trier"'])
+def test_a_title_above_the_first_data_row_the_user_sets_never_decides_the_separator(title):
+    frame = io.read_file(f"{title}\nwage;educ\n3.5;12\n4;13\n".encode(), "csv", first_row=3).frame
+    assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
+
+
 @pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
 def test_a_title_over_the_names_is_refused_whatever_separates_the_rows(separator):
     text = "Table 1\nname,pay\nAnn,1\nBob,2\n".replace(",", separator)

@@ -303,8 +303,9 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             raise pd.errors.EmptyDataError
         above = re.sub(quoted(SEPARATORS), "", text[: first.start()])
         first_row = len(re.findall(r"\r\n?|\n", above)) + 2
-    # Every separator left stands between cells, and every line is a row.
+    # Every separator left stands between cells, and every line is a row. A title's row doesn't count.
     text = re.sub(quoted(SEPARATORS), '""', text)
+    text = re.sub(rf"\A(?:[^\r\n]*(?:\r\n?|\n)){{0,{first_row - 2}}}", "", text)
     fit, could = [], []
     for separator in found:
         others = SEPARATORS.replace(separator, "")
@@ -313,11 +314,11 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         _, _, head = opened(data, encoding, separator, first_row)
         names = len(names_row(head))
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
-        rows = set()
-        for number, line in enumerate(TextIOWrapper(BytesIO(text.encode()), "utf-8"), 1):
-            if number >= first_row and line.strip():
-                cells = line.count(separator) + 1
-                rows.add(cells - (cells == names + 1 and not line.rpartition(separator)[2].strip()))
+        rows, lines = set(), TextIOWrapper(BytesIO(text.encode()), "utf-8")
+        next(lines, None)
+        for line in filter(str.strip, lines):
+            cells = line.count(separator) + 1
+            rows.add(cells - (cells == names + 1 and not line.rpartition(separator)[2].strip()))
         if rows | empty == {names} != {1}:
             fit.append(separator)
         if (max(rows, default=1) > 1 and (names > 1 or len(rows) == 1)) or max(empty, default=1) > 1:
