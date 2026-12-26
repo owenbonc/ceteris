@@ -218,7 +218,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [said, setSaid] = useState('');
   const [entering, setEntering] = useState(false);
   // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
-  const [toRow, setToRow] = useState(false);
+  const [toInstruments, , openedRow] = useDraft(key, 'toInstruments', false);
+  const [toRow, setToRow] = useState(toInstruments);
   // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
   const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
   const drops = useRef(0);
@@ -257,16 +258,15 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
   const unitGone = (spec: ModelSpec) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
   const stillName = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) !== null;
-  /** Why the model an estimate was asked for can't be asked for again as the panel stands (P2.2), or null. */
+  /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
+    const gone = namesIn(spec).find((name) => !stillName(name));
+    if (gone !== undefined) return `It has no Retry, since ${gone} is no longer a variable’s name.`;
+    if (spec.outcome !== outcome || !spec.regressors.includes(focus)) return 'It has no Retry, since the question has changed.';
     const unit = unitGone(spec);
-    if (unit !== null && stillName(unit)) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
+    if (unit !== null) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
     return panel && !of?.dataset.panel ? `It has no Retry, since it was asked for under no panel.${estimator === null ? ' Choose an estimator first.' : ''}` : null;
   };
-  const stillNamed = (spec: ModelSpec) =>
-    spec.outcome === outcome &&
-    spec.regressors.includes(focus) &&
-    [...specVariables(spec), unitOf(spec) ?? [], spec.se === 'cluster' ? spec.clusterBy : []].flat().every(stillName);
   const estimated = runs.length > 0 && run !== null;
   const next: Next = { regressors: terms, estimator, se };
   /**
@@ -342,6 +342,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     });
   }, [estimated]);
 
+  // A link into the row, as from Check, puts the keyboard in it this once (P2.3).
+  useEffect(() => {
+    if (!toInstruments) return;
+    openedRow();
+    toSlot();
+  }, []);
+
   useEffect(() => {
     here.current = true;
     return () => {
@@ -390,6 +397,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     const to = estimatorWith(latestTerms.current, held);
     return { regressors: latestTerms.current, estimator: to, se: kindOf(to) === kindOf(estimator) ? se : startSe(to) };
   };
+  const toSlot = () => rowCard.current?.querySelector<HTMLElement>('.iv-slot')?.focus();
   const openRow = (name: string) => {
     const endogenous = refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
     if (!endogenous) return;
@@ -397,7 +405,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setToRow(true);
     announce(`Instruments for ${name}: Enter on a variable adds it here.`);
     // Once the details card has closed and given its focus back.
-    requestAnimationFrame(() => requestAnimationFrame(() => rowCard.current?.querySelector<HTMLElement>('.iv-slot')?.focus()));
+    requestAnimationFrame(() => requestAnimationFrame(toSlot));
   };
   /** The row with the item's terms in it that it and the equation lack, or null when there is nothing to add or no row. */
   const rowWith = (item: TrayItem) => {
@@ -545,7 +553,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       if (first) setEntering(true);
       toResults.current = true;
       // History says a reopened run itself.
-      announce([...(result.reopened ? [] : [`Estimated Run ${String(runs.length + 1)}.`]), ...result.warnings].join(' '));
+      announce([...(result.reopened ? [] : [`Estimated Run ${String(result.number)}.`]), ...result.warnings].join(' '));
       return true;
     } catch (error) {
       top.current = null;
@@ -713,7 +721,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
-  const change = runNow ? describeChange(next, runNow, panel !== null, nowChosen) : '';
+  const change = runNow && describeChange(next, runNow, panel !== null, nowChosen);
   const chipFor = (shown: ReturnType<typeof kindOf>, onPanel: boolean) =>
     panel && (
       <EstimatorChip
@@ -835,7 +843,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             failure={failure}
             spec={asked.spec}
             why={noRetry(asked)}
-            onRetry={noRetry(asked) === null && stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), stillLocked(asked.replaces), askedAs) : undefined}
+            onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), stillLocked(asked.replaces), askedAs) : undefined}
           />
         )}
       </div>
@@ -863,8 +871,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   if (since && stale)
     notice = (
       <CardNote>
-        {since.equation && since.data ? 'Equation and data' : since.data ? 'Data' : 'Equation'} changed since Run {number(run)}
-        {since.equation && change && <> (<Sentence text={change} names={namesOf(project)} />)</>}. Showing Run {number(run)}.
+        {since.equation && change ? `${change.what}${since.data ? ' and data' : ''}` : 'Data'} changed since Run {number(run)}
+        {since.equation && change?.how && <> (<Sentence text={change.how} names={namesOf(project)} />)</>}. Showing Run {number(run)}.
       </CardNote>
     );
   else if (shown?.visibility === 'estimate')
@@ -880,6 +888,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       </CardNote>
     );
 
+  const modelChips = run && runNow && (
+    <>
+      {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
+      {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
+      <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
+    </>
+  );
   const results = run && runNow && (
     <Card
       ref={resultsCard}
@@ -929,13 +944,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           units={[unitOf(run.spec)]}
           groups={[groupedBy(run)]}
           classical={classical}
-          controls={
-            <>
-              {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
-              {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
-            </>
-          }
+          controls={modelChips}
           footer={
             <Helpers
               helpers={helpers}
@@ -955,7 +964,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }
         />
       ) : unread !== null ? (
-        <NoAnswer reason={unread} onRetry={readAgain} />
+        <>
+          <p className="res-sample small">{modelChips}</p>
+          <NoAnswer reason={unread} onRetry={readAgain} />
+        </>
       ) : (
         <div className="res-loading" aria-label="Loading results">
           {[70, 90, 80, 60].map((w) => (
@@ -1267,7 +1279,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 }
 
 /** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. nowChosen: its estimator is a choice the run didn't make. */
-function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): string {
+function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator'; how: string } {
   const kind = kindOf(estimator);
   const then = before.estimator;
   const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
@@ -1276,14 +1288,16 @@ function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPa
   const added = regressors.filter((t) => !before.regressors.includes(t));
   const removed = before.regressors.filter((t) => !regressors.includes(t));
   const instruments = (names: string[]) => `${names.length === 1 ? 'instrument' : 'instruments'}: ${names.join(', ')}`;
-  return [
+  const other = kind && (nowChosen || kind !== then.kind) && estimatorName(kind, onPanel);
+  const parts = [
     added.length > 0 && `+ ${added.join(', ')}`,
     removed.length > 0 && `without ${removed.join(', ')}`,
-    kind && (nowChosen || kind !== then.kind) && `estimator: ${estimatorName(kind, onPanel)}`,
+    other && `estimator: ${other}`,
     now && was && now.endogenous !== was.endogenous && `instruments for ${now.endogenous}`,
     gained.length > 0 && `+ ${instruments(gained)}`,
     lost.length > 0 && `without ${instruments(lost)}`,
-  ].filter(Boolean).join('; ');
+  ].filter(Boolean);
+  return other && parts.length === 1 ? { what: 'Estimator', how: other } : { what: 'Equation', how: parts.join('; ') };
 }
 
 /** The end of a regressor's details card (P2.3): instruments for it, or why it can't have them now. */
@@ -1315,12 +1329,14 @@ function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: stri
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
-/** The model an estimate gave no answer for, and why (5.5). onRetry: none once a name it had is gone, or for the reason in why. */
+/** Every variable a model names. */
+const namesIn = (spec: ModelSpec) => [...specVariables(spec), unitOf(spec), spec.se === 'cluster' ? spec.clusterBy : null].filter((name) => name !== null);
+
+/** The model an estimate gave no answer for, and why (5.5). why: the reason it has no Retry, when it has none. */
 function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {
-  const names = [...specVariables(spec), unitOf(spec), spec.se === 'cluster' ? spec.clusterBy : null].filter((name) => name !== null);
   return (
     <CardNote tone="warn" actions={onRetry && <Retry onRetry={onRetry} />}>
-      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={names} />
+      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={namesIn(spec)} />
     </CardNote>
   );
 }

@@ -1277,16 +1277,17 @@ export const actions = {
    * new run and no new look (5.10), except that one the app made for a robustness row becomes the user's, as a new
    * run would (5.10). A locked model whose data changed, or, with changes, that this estimate changes (4.3), is unlocked
    * in the one write that keeps the run, so nothing that ends the estimate after it leaves the old lock (5.5). warnings:
-   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back; number: the run's in the estimand's History.
    * Fails with DraftRefusedError when the draft makes no model.
    */
-  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
+  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes ? lockOf(domain.threadOf(current().project, threadId)) : null, async () => {
       const opened = sessions;
       const thread = domain.threadOf(current().project, threadId);
       const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
+      const numberOf = ({ id }: Run) => current().project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === id) + 1;
       const locked = current().project.runs.find((r) => r.id === thread.lockedRunId);
       const moved = locked && domain.changedSince(current().project, own, locked, wanted(threadId, draft));
       const lock = moved && (moved.data || (changes && moved.equation)) ? lockOf(thread) : null;
@@ -1334,7 +1335,7 @@ export const actions = {
           return run;
         }, { opened });
         answered(threadId, run.id);
-        return { run, view, warnings, reopened: true };
+        return { run, number: numberOf(run), view, warnings, reopened: true };
       }
 
       const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
@@ -1370,7 +1371,7 @@ export const actions = {
           }
         }
         answered(threadId, run.id);
-        return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
+        return { run, number: numberOf(run), view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
       }, { opened });
     })),
 

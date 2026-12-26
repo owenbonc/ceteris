@@ -1502,6 +1502,7 @@ describe('Model', () => {
     if (thread) await act(() => store.actions.setCard(threadId, () => confirmCard(thread)));
     expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since the question has changed\.$/);
   });
 
   test('an estimate the log could not take can be asked for again (5.5)', async () => {
@@ -1959,7 +1960,7 @@ describe('Model', () => {
     await screen.findByRole('button', { name: 'Retry' });
     await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(document.querySelector('.card-note-warn')?.textContent).toContain('No answer came');
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since tenure is no longer a variable’s name\.$/);
   });
 
   const refusal = () => document.querySelector('.card-note-warn')?.textContent ?? '';
@@ -2822,7 +2823,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await act(async () => { gate.reject(await lost()); });
     heldRequest = null;
     await settle();
-    expect(screen.getByText(/estimator: fixed effects/)).toBeTruthy();
+    expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
   });
 
   test('a fixed effects refusal takes focus from the control that asked, and from nothing else (P2.2)', async () => {
@@ -3257,6 +3258,35 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(seChip().textContent).toBe('SE: classical'); });
   });
 
+  test('a run asked for under no panel that gets no answer once the project is open again keeps its chips, so an estimator can be chosen (P2.2, section 8)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(await lost());
+    show(threadId);
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(chip().textContent).toBe('OLS');
+    expect(seChip().getAttribute('aria-disabled')).toBe('true');
+    await choose('Random effects');
+    await waitFor(() => { expect(runs()?.at(-1)?.[0]).toBe('re'); });
+    expect(await screen.findByRole('table')).toBeTruthy();
+    expect(document.activeElement).toBe(chip());
+  });
+
+  test('a row’s model that the user estimates is announced by its own number (5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
+    show(threadId);
+    await onScreen('Run 1:');
+    await pickSe('Classical');
+    await onScreen('Run 2:');
+    expect(said()).toBe('Estimated Run 2.');
+  });
+
   test('starting from a row the app filled in after a declaration chooses no pooled OLS for a locked model asked for under none', async () => {
     columns = PANEL;
     focus = 'union';
@@ -3555,7 +3585,7 @@ describe('Model on a declared panel (P2.2)', () => {
     heldRequest = null;
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]));
-    expect(note()).toMatch(/No answer came\.$/);
+    expect(note()).toMatch(/No answer came\. It has no Retry, since nr is no longer a variable’s name\.$/);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
@@ -3573,7 +3603,7 @@ describe('Model on a declared panel (P2.2)', () => {
     within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
     await userEvent.keyboard('{Delete}');
     expect(line()).toEqual(['union']);
-    expect(screen.getByText('Equation changed since Run 1 (estimator: pooled OLS). Showing Run 1.')).toBeTruthy();
+    expect(screen.getByText('Estimator changed since Run 1 (pooled OLS). Showing Run 1.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
     await estimate();
     await waitFor(() => { expect(seChip().getAttribute('aria-disabled')).toBe('false'); });
@@ -3764,7 +3794,7 @@ describe('Model on a declared panel (P2.2)', () => {
       await estimate();
       await choose('Fixed effects');
       await waitFor(() => { expect(document.activeElement).toBe(line_()); });
-      expect(screen.getByText(/Equation changed since Run 1 \(estimator: fixed effects\)/)).toBeTruthy();
+      expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
       expect(chip().textContent).toBe('Pooled OLS');
       expect(estimateButton()).toBeTruthy();
       expect(runs()).toHaveLength(1);
