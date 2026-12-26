@@ -338,9 +338,10 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         # Only the names hold one, as those of a file of one column may.
         raise Undecided(*splits, *([""] if len(splits) == 1 else []))
     if len({*could, *splits}) > 1:
-        # The text without the cells that each quotes, between its own separators or at an end of a row.
+        # The text without the cells that each quotes, between its own separators or at an end of a row. A quoted cell
+        # with more after it is stepped over whole and kept, or its last quotation mark could open another.
         outside = {
-            mark: titles.sub("", re.sub(rf'{quoted(mark)}(?<=")(?=[{mark}\r\n]|\Z)', '""', text))
+            mark: titles.sub("", re.sub(rf'{quoted(mark)}(?<=")(?=[{mark}\r\n]|\Z)|({quoted(mark)})', r'""\1', text))
             for mark in {*could, *splits}
         }
 
@@ -348,7 +349,8 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             return outside[other].count(mark) < outside[mark].count(mark)
 
         def yields(mark: str, other: str) -> bool:
-            return cuts(mark, other) and (other in fits or mark not in outside[other])
+            settled = other in fits or mark not in outside[other]
+            return settled and cuts(mark, other) and not cuts(other, mark)
 
         doubts = [mark for mark in splits if mark not in could and any(cuts(other, mark) for other in could)]
         could = [mark for mark in could if not any(yields(mark, other) for other in could)] or could

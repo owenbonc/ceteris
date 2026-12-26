@@ -231,11 +231,13 @@ def watch():
         time.sleep(0.02)
 
 
-def cell(draw, separator, share):
+def cell(draw, separator, share, edges=True):
     others = [other for other in ",;\t|" if other != separator]
     text = draw.choice(PARTS)
     for _ in range(draw.choice([1, 1, 2]) if draw.random() < share else 0):
         text += draw.choice(["", "", " "]) + draw.choice(others) + draw.choice(PARTS)
+    if edges and draw.random() < share / 5:
+        text = draw.choice([draw.choice(others) + text, text + draw.choice(others)])
     if draw.random() < 0.08:
         text += draw.choice([separator, "\n", '"', separator + '"', '"' + draw.choice(others)]) + "z"
     return text
@@ -281,7 +283,7 @@ for seed in range(int(sys.argv[1])):
         name = cell(draw, separator, share) if width > 1 else "note"
         name = name.replace("a", "a\n", draw.random() < 0.1)
         names += [name] if name not in names else []
-    table = [names, *([cell(draw, separator, share) for _ in names] for _ in range(rows))]
+    table = [names, *([cell(draw, separator, share, width > 1) for _ in names] for _ in range(rows))]
     lines = [separator.join(written(draw, value, separator, quoted) for value in row) for row in table]
     if draw.random() < 0.2 and width > 1:
         lines = [lines[0], *(line + separator for line in lines[1:])]
