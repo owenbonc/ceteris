@@ -1075,7 +1075,7 @@ def formatted(number: float, form: str) -> str:
 
 def held(value):
     """A result that isn't a number, or is too large for one, is missing."""
-    return np.where(np.isfinite(value), value, np.nan)[()]
+    return np.where(np.abs(value) <= MAX_DOUBLE, value, np.nan)[()]
 
 
 class Expression:
