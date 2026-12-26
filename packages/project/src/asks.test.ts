@@ -1,11 +1,15 @@
 import {
   ASK_LIMITS,
   agentSummary,
+  askAnswer,
   askJobs,
   askRequest,
   askedFrom,
   datasetMeta,
+  suggestion,
   type AgentSummary,
+  type AskAnswer,
+  type AskEnd,
   type AskJob,
   type AskRequest,
   type CardState,
@@ -14,11 +18,12 @@ import {
   type Estimator,
   type ModelSpec,
   type Project,
+  type SuggestionTarget,
   type TermRecipe,
 } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { Story, at, hash } from './fixtures.test-util';
-import { buildAsk, recordRun, renameColumn, setCard, summaryRequest, type AskSubject } from './index';
+import { buildAsk, confirmCard, dismissSuggestion, readAnswer, recordRun, renameColumn, setCard, suggestionsAt, summaryRequest, type AskSubject } from './index';
 import wage1File from './wage1.fixture.json';
 
 // A panel of workers whose every number from the data is one nothing else holds, so a search finds it wherever it goes.
@@ -484,6 +489,449 @@ describe('a card’s own words', () => {
   });
 });
 const SUBJECTS_OLS = { ...SUBJECTS.review, cards: [] };
+
+const why = { reason: 'By its name', confidence: 'high' } as const;
+type Answers = { [J in AskJob]: Omit<Extract<AskAnswer, { job: J }>, 'job'> };
+type AnswerOf<J extends AskJob> = Answers[J];
+/** The id a request gives a column, by its name. */
+const idIn = (request: AskRequest, name: string) => request.columns.find((c) => c.name === name)?.id ?? 'c999';
+
+/**
+ * Asks the job on the project and reads the answer that `say` words with the request's ids. before: what the user did
+ * while Claude answered.
+ */
+function answered<J extends AskJob>(project: Project, subject: AskSubject & { job: J }, say: (id: (name: string) => string) => AnswerOf<J>, { before, change, askId = 'ask1' }: { before?: (project: Project) => Project; change?: Partial<Summaries>; askId?: string } = {}) {
+  const summary = summarise(project, subject, change);
+  const request = buildAsk(project, { subject, summary });
+  const answer = askAnswer.parse({ job: subject.job, ...say((name) => idIn(request, name)) });
+  let made = 0;
+  const read = readAnswer(before ? before(project) : project, {
+    subject,
+    summary,
+    request,
+    askId,
+    end: { at: at(20), how: 'answered', answer, tokens: { in: 1, out: 1 } },
+    newId: () => `${askId}-${String((made += 1))}`,
+    now: at(20),
+  });
+  // What the project stores passes its schema, whatever the answer said.
+  for (const one of read.project.suggestions) expect(suggestion.safeParse(one).error).toBeUndefined();
+  return { ...read, said: read.project.suggestions.map(({ target, value }) => ({ target, value })) };
+}
+const onWorkers = { dataset: hash('a') };
+
+describe('an ask that ended', () => {
+  const { project } = locked('ols');
+  const describeExper = (id: (name: string) => string) => ({ descriptions: [{ column: id('exper'), description: 'Years of work', ...why }], types: [], builtFrom: [] });
+
+  it('adds what was answered, each with its reason and confidence, and one log entry', () => {
+    const { project: next, entries } = answered(project, SUBJECTS.columns, describeExper);
+    expect(next.suggestions).toEqual([{ id: 'ask1-1', askId: 'ask1', target: { kind: 'description', ...onWorkers, column: 'exper' }, value: 'Years of work', ...why }]);
+    expect(entries).toEqual([{ type: 'ask', at: at(20), askId: 'ask1', job: 'columns', how: 'answered' }]);
+    expect({ ...next, suggestions: [] }).toEqual(project);
+  });
+
+  it('any other way leaves the project, its waiting suggestions included, and is logged', () => {
+    const waiting = answered(project, SUBJECTS.columns, describeExper).project;
+    const summary = summarise(waiting, SUBJECTS.columns);
+    const request = buildAsk(waiting, { subject: SUBJECTS.columns, summary });
+    const tokens = { in: 1, out: 1 };
+    const ends: AskEnd[] = [
+      { at: at(21), how: 'declined', tokens },
+      { at: at(21), how: 'unreadable', reason: 'cutOff', tokens },
+      { at: at(21), how: 'failed', reason: 'offline' },
+      { at: at(21), how: 'stopped' },
+    ];
+    for (const end of ends) {
+      const read = readAnswer(waiting, { subject: SUBJECTS.columns, summary, request, askId: 'ask2', end, newId: () => 'x', now: at(21) });
+      expect(read).toEqual({ project: waiting, entries: [{ type: 'ask', at: at(21), askId: 'ask2', job: 'columns', how: end.how }] });
+    }
+  });
+
+  it('with an answer to another job is a fault', () => {
+    const summary = summarise(project, SUBJECTS.columns);
+    const request = buildAsk(project, { subject: SUBJECTS.columns, summary });
+    const end: AskEnd = { at: at(20), how: 'answered', answer: { job: 'terms', terms: [] }, tokens: { in: 1, out: 1 } };
+    expect(() => readAnswer(project, { subject: SUBJECTS.columns, summary, request, askId: 'ask1', end, newId: () => 'x', now: at(20) })).toThrow();
+  });
+
+  it('replaces what waits from the same job in the same place, and nothing else', () => {
+    const points = (text: string) => () => ({ points: [{ question: 'q1', point: text, ...why }] });
+    let next = answered(project, SUBJECTS.points, points('old'), { askId: 'a' }).project;
+    next = { ...next, suggestions: next.suggestions.flatMap((s) => (s.target.kind === 'point' ? [s, { ...s, id: 'pinned', kept: true as const }] : [s])) };
+    next = answered(next, { ...SUBJECTS.points, card: 'iv2' }, points('another card'), { askId: 'b' }).project;
+    next = answered(next, SUBJECTS.columns, describeExper, { askId: 'c' }).project;
+    next = answered(next, SUBJECTS.points, points('new'), { askId: 'd' }).project;
+    expect(next.suggestions.map((s) => [s.id, s.value])).toEqual([['pinned', 'old'], ['b-1', 'another card'], ['c-1', 'Years of work'], ['d-1', 'new']]);
+    // An answer with nothing to suggest replaces them too.
+    expect(answered(next, SUBJECTS.points, () => ({ points: [] })).project.suggestions.map((s) => s.id)).toEqual(['pinned', 'b-1', 'c-1']);
+  });
+
+  it('keeps text as characters, cut to its length, and drops a suggestion with no words or no reason', () => {
+    const long = '📈'.repeat(600);
+    const markup = '<img src=x onerror=alert(1)> [link](https://example.com)';
+    const { project: next } = answered(project, SUBJECTS.columns, (id) => ({
+      descriptions: [
+        { column: id('exper'), description: ` ${long}`, reason: long, confidence: 'low' as const },
+        { column: id('female'), description: markup, ...why },
+        { column: id('region'), description: ' \n', ...why },
+        { column: id('occ'), description: 'Occupation', reason: ' ', confidence: 'low' as const },
+      ],
+      types: [],
+      builtFrom: [],
+    }));
+    expect(next.suggestions.map((s) => s.value)).toEqual(['📈'.repeat(300), markup]);
+    expect(next.suggestions[0]?.reason).toBe('📈'.repeat(500));
+  });
+});
+
+describe('an answer about the columns', () => {
+  const { project } = locked('ols');
+
+  it('describes only a column without a description that the ask carried, each once', () => {
+    const { said } = answered(project, SUBJECTS.columns, (id) => ({
+      descriptions: ['c99', 'wage', id('wage'), id('exper'), id('exper')].map((column, i) => ({ column, description: `text ${String(i)}`, ...why })),
+      types: [],
+      builtFrom: [],
+    }));
+    expect(said).toEqual([{ target: { kind: 'description', ...onWorkers, column: 'exper' }, value: 'text 3' }]);
+  });
+
+  it('types a column only as another type Data offers it', () => {
+    const type = (id: string, to: Extract<AskAnswer, { job: 'columns' }>['types'][number]['type']) => ({ column: id, type: to, ...why });
+    const { said } = answered(project, SUBJECTS.columns, (id) => ({
+      descriptions: [],
+      types: [type(id('nr'), 'categorical'), type(id('year'), 'numeric'), type(id('lwage'), 'numeric'), type(id('occ'), 'numeric'), type(id('region'), 'text'), type(id('female'), 'numeric')],
+      builtFrom: [],
+    }));
+    expect(said.map(({ target, value }) => ['column' in target && target.column, value])).toEqual([['nr', 'categorical'], ['region', 'text'], ['female', 'numeric']]);
+  });
+
+  it('builds a column as one of 5.1’s recipes, in loaded names and the data’s own values', () => {
+    const plain = columns.map((c) => ({ name: c.name, kind: c.kind === 'log' ? ('numeric' as const) : c.kind }));
+    const bare = locked('ols', { ...workers, meta: { ...workers.meta, columns: plain } }).project;
+    const built = (column: string, form: Extract<AskAnswer, { job: 'columns' }>['builtFrom'][number]['form'], of: string[], more: { factor?: string; categories?: string[] } = {}) => ({ column, form, of, factor: null, categories: [], ...more, ...why });
+    const { said } = answered(bare, SUBJECTS.columns, (id) => ({
+      descriptions: [],
+      types: [],
+      builtFrom: [
+        built(id('lwage'), 'log', [id('wage')]),
+        built(id('wage100'), 'rescale', [id('wage')], { factor: '100' }),
+        built(id('femsouth'), 'dummy', [id('female'), id('region')], { categories: ['1', 'south'] }),
+        built(id('exper'), 'other', [id('year'), id('educ')]),
+        built(id('wage'), 'square', [id('educ')]),
+        built(id('nr'), 'interaction', [id('educ'), id('female')]),
+      ],
+    }));
+    expect(said.map(({ target, value }) => ['column' in target && target.column, value])).toEqual([
+      ['lwage', { kind: 'log', inputs: ['wage'], params: {} }],
+      ['wage100', { kind: 'rescale', inputs: ['wage'], params: { factor: 100 } }],
+      ['femsouth', { kind: 'dummies', inputs: ['female', 'region'], params: { values: [1, 'south'] } }],
+      ['exper', { kind: 'other', inputs: ['year', 'educ'], params: {} }],
+      ['wage', { kind: 'power', inputs: ['educ'], params: { power: 2 } }],
+      ['nr', { kind: 'interaction', inputs: ['educ', 'female'], params: {} }],
+    ]);
+    const none = (...items: [string, Parameters<typeof built>[1], string[], Parameters<typeof built>[3]?][]) =>
+      items.map(([column, form, of, more]) => answered(bare, SUBJECTS.columns, (id) => ({ descriptions: [], types: [], builtFrom: [built(id(column), form, of.map(id), more)] })).said);
+    expect(
+      none(
+        ['wage', 'square', ['wage']],
+        ['wage', 'square', []],
+        ['wage', 'square', ['educ', 'exper']],
+        ['wage', 'interaction', ['educ']],
+        ['wage', 'interaction', ['educ', 'educ']],
+        ['wage', 'other', ['educ', 'unknown']],
+        ['wage', 'other', []],
+        ['occ', 'log', ['educ']],
+        ['wage', 'rescale', ['educ']],
+        ['wage', 'rescale', ['educ'], { factor: 'a hundred' }],
+        ['wage', 'rescale', ['educ'], { factor: '0' }],
+        ['wage', 'rescale', ['educ'], { factor: '1' }],
+        ['wage', 'dummy', ['region'], { categories: ['west'] }],
+        ['wage', 'dummy', ['region'], { categories: [] }],
+        ['wage', 'dummy', ['region'], { categories: ['south', 'north'] }],
+      ).flat(),
+    ).toEqual([]);
+    // A column whose recipe the user has named keeps it.
+    expect(answered(project, SUBJECTS.columns, (id) => ({ descriptions: [], types: [], builtFrom: [built(id('lwage'), 'other', [id('educ')])] })).said).toEqual([]);
+  });
+});
+
+describe('an answer about the findings', () => {
+  const { project } = locked('ols');
+  const code = (id: string, verdict: 'notRecorded' | 'realValue') => ({ code: id, verdict, ...why });
+  const markMissing = (column: string, value: string | number) => ({ kind: 'markMissing', enabled: true, params: { columns: [column], values: [value] } });
+
+  it('gives each its verdict, and readies a block for a code not recorded and a record entered twice', () => {
+    const { said } = answered(project, SUBJECTS.findings, () => ({ codes: [code('f1', 'notRecorded'), code('f2', 'realValue'), code('f9', 'notRecorded'), code('f1', 'realValue'), code('f2', 'notRecorded')], duplicates: { verdict: 'sameRecord' as const, ...why } }));
+    expect(said).toEqual([
+      { target: { kind: 'finding', ...onWorkers, finding: 'code:exper:-99' }, value: 'notRecorded' },
+      { target: { kind: 'block', ...onWorkers, finding: 'code:exper:-99' }, value: { id: expect.any(String) as string, ...markMissing('exper', -99) } },
+      { target: { kind: 'finding', ...onWorkers, finding: 'code:occ:None' }, value: 'realValue' },
+      { target: { kind: 'finding', ...onWorkers, finding: 'duplicates' }, value: 'sameRecord' },
+      { target: { kind: 'block', ...onWorkers, finding: 'duplicates' }, value: { id: expect.any(String) as string, kind: 'dropDuplicates', enabled: true, params: {} } },
+    ]);
+  });
+
+  it('readies no block for duplicate rows that are different records, and says nothing of ones the ask didn’t carry', () => {
+    const different = () => ({ codes: [], duplicates: { verdict: 'differentRecords' as const, ...why } });
+    expect(answered(project, SUBJECTS.findings, different).said).toEqual([{ target: { kind: 'finding', ...onWorkers, finding: 'duplicates' }, value: 'differentRecords' }]);
+    expect(answered(project, SUBJECTS.findings, different, { change: { duplicates: null } }).said).toEqual([]);
+  });
+
+  it('marks the value the data hold, in a renamed column, however long its text', () => {
+    const story = locked('ols');
+    story.apply(renameColumn(story.project, { dataset: hash('a'), column: 'occ', to: 'job', blockId: 'b1', pipelineHash: hash('d'), now: at(9) }));
+    const value = 'not known '.repeat(12);
+    const { said } = answered(story.project, SUBJECTS.findings, () => ({ codes: [code('f1', 'notRecorded')], duplicates: null }), { change: { codes: [{ column: 'occ', value, share: 5 }] } });
+    expect(said.map((s) => s.target)).toContainEqual({ kind: 'block', ...onWorkers, finding: `code:occ:${value}` });
+    expect(said[1]?.value).toMatchObject(markMissing('job', value));
+  });
+
+  it('says nothing of a finding the user’s pipeline already handles', () => {
+    const clean: Dataset['clean'] = [
+      { id: 'b1', enabled: true, kind: 'markMissing', params: { columns: ['exper'], values: [-99] } },
+      { id: 'b2', enabled: true, kind: 'dropDuplicates', params: {} },
+    ];
+    const handled = (project_: Project): Project => ({ ...project_, datasets: project_.datasets.map((d) => ({ ...d, clean })) });
+    const { said } = answered(project, SUBJECTS.findings, () => ({ codes: [code('f1', 'notRecorded')], duplicates: { verdict: 'sameRecord' as const, ...why } }), { before: handled });
+    expect(said).toEqual([]);
+  });
+});
+
+describe('an answer about the estimand', () => {
+  const blank = new Story().dataset(workers).blank('t1', 2).set('t1', 2, { text: 'Does schooling raise wages?' });
+  const full = (id: (name: string) => string): AnswerOf<'estimand'> => ({
+    outcome: { column: id('wage'), ...why },
+    focus: { columns: [id('educ')], ...why },
+    unit: { unit: ` ${'p'.repeat(90)}`, ...why },
+    reading: { reading: 'causal', ...why },
+    builtFromFocus: ['educ', 'wage', 'nr', 'nr', 'year', 'lwage', 'exper', 'female', 'region', 'occ'].map((name) => ({ column: id(name), ...why })),
+  });
+  const fields = (said: { target: SuggestionTarget; value: unknown }[]) => said.map(({ target, value }) => [target.kind === 'estimandField' && target.field, value]);
+
+  it('fills each empty field, and names five columns at most built from the variable of interest', () => {
+    expect(fields(answered(blank.project, SUBJECTS.estimand, full).said)).toEqual([
+      ['outcome', { column: 'wage' }],
+      ['focus', { column: 'educ' }],
+      ['unit', 'p'.repeat(80)],
+      ['reading', 'causal'],
+      ...['nr', 'year', 'lwage', 'exper', 'female'].map((column) => ['builtFromFocus', { column }]),
+    ]);
+  });
+
+  it('reads two columns as their interaction, and drops a variable of interest it can’t name', () => {
+    const focus = (...names: string[]) => fields(answered(blank.project, SUBJECTS.estimand, (id) => ({ ...full(id), focus: { columns: names.map(id), ...why }, unit: null, reading: null, builtFromFocus: [{ column: id('year'), ...why }] })).said).slice(1);
+    expect(focus('educ', 'female')).toEqual([['focus', { interaction: ['educ', 'female'] }], ['builtFromFocus', { column: 'year' }]]);
+    for (const names of [[], ['educ', 'nothing'], ['educ', 'educ'], ['educ', 'female', 'exper'], ['wage'], ['educ', 'wage']]) expect(focus(...names), names.join()).toEqual([]);
+  });
+
+  it('names only number columns, as the Estimand page offers them', () => {
+    const only = (outcome: string, ...focus: string[]) => fields(answered(blank.project, SUBJECTS.estimand, (id) => ({ outcome: { column: id(outcome), ...why }, focus: { columns: focus.map(id), ...why }, unit: null, reading: null, builtFromFocus: [] })).said);
+    expect(only('region', 'occ')).toEqual([]);
+    expect(only('occ', 'educ', 'region')).toEqual([]);
+    expect(only('lwage', 'female')).toEqual([['outcome', { column: 'lwage' }], ['focus', { column: 'female' }]]);
+  });
+
+  it('never goes over the user’s own, filled while Claude answered included', () => {
+    const filled = (project: Project) => new Story(project).set('t1', 5, { outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'a worker', reading: 'association' }).project;
+    expect(fields(answered(blank.project, SUBJECTS.estimand, full, { before: filled }).said)).toEqual(['educ', 'wage', 'nr', 'year', 'female'].map((column) => ['builtFromFocus', { column }]));
+  });
+
+  it('names no column already recorded as built from it, nor any once the user pressed No others', () => {
+    const recorded = (project: Project): Project => ({ ...project, datasets: project.datasets.map((d) => ({ ...d, recipeHistory: [{ column: 'nr', recipe: { kind: 'other', inputs: ['educ'], params: {} } }] })) });
+    const chosen = new Story(blank.project).set('t1', 5, { focus: { column: 'educ' } }).project;
+    const built = (project: Project) => fields(answered(project, SUBJECTS.estimand, full).said).flatMap(([field, value]) => (field === 'builtFromFocus' ? [value] : []));
+    expect(built(recorded(chosen))).toEqual(['year', 'lwage', 'exper', 'female', 'region'].map((column) => ({ column })));
+    const thread = chosen.threads[0];
+    if (!thread) throw new Error('no estimand');
+    expect(built(setCard(chosen, { threadId: 't1', card: confirmCard(thread) }))).toEqual([]);
+  });
+
+  it('suggests nothing the first estimate fixed', () => {
+    const story = new Story(blank.project).set('t1', 5, { outcome: { column: 'lwage' }, focus: { column: 'educ' } }).run('t1', 'run1', ['educ'], 6);
+    expect(fields(answered(story.project, SUBJECTS.estimand, (id) => ({ ...full(id), builtFromFocus: [] })).said)).toEqual([['unit', 'p'.repeat(80)]]);
+  });
+
+  it('as questions holds five, each with an outcome and a variable of interest the ask carried', () => {
+    const empty = new Story().dataset(workers).blank('t1', 2);
+    const question = (text: string, outcome: string, focus: string[]) => ({ question: text, outcome, focus, ...why });
+    const ask_ = (project: Project, before?: (project: Project) => Project) =>
+      answered(
+        project,
+        SUBJECTS.questions,
+        (id) => ({
+          questions: [
+            question('Unknown outcome?', 'c99', [id('educ')]),
+            question('No variable?', id('wage'), []),
+            question('Text outcome?', id('occ'), [id('educ')]),
+            question('Category of interest?', id('wage'), [id('region')]),
+            question('Itself?', id('wage'), [id('wage')]),
+            question(' ', id('wage'), [id('educ')]),
+            question('By sex?', id('wage'), [id('educ'), id('female')]),
+            question('By sex?', id('wage'), [id('educ')]),
+            ...[1, 2, 3, 4, 5].map((n) => question(`Question ${String(n)}?`, id('lwage'), [id('educ')])),
+          ],
+        }),
+        { ...(before && { before }) },
+      ).said;
+    const said = ask_(empty.project);
+    expect(said[0]).toEqual({ target: { kind: 'question', threadId: 't1' }, value: { text: 'By sex?', outcome: { column: 'wage' }, focus: { interaction: ['educ', 'female'] } } });
+    expect(said.map((s) => (s.value as { text: string }).text)).toEqual(['By sex?', 'Question 1?', 'Question 2?', 'Question 3?', 'Question 4?']);
+    expect(ask_(empty.project, (project) => new Story(project).set('t1', 5, { text: 'My own?' }).project)).toEqual([]);
+  });
+});
+
+describe('an answer about the model', () => {
+  type Form = Extract<AskAnswer, { job: 'terms' }>['terms'][number]['form'];
+  const more: ColumnMeta[] = [
+    { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
+    { name: 'expersq2', kind: 'numeric', recipe: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
+    { name: 'state', kind: 'categorical' },
+    { name: 'union', kind: 'binary' },
+    { name: 'hired', kind: 'date' },
+    ...['a1', 'a2', 'a3', 'a4', 'a5', 'a6', 'a7', 'a8', 'a9'].map((name): ColumnMeta => ({ name, kind: 'numeric' })),
+  ];
+  const wide: Dataset = { ...workers, meta: { ...workers.meta, columns: [...columns, ...more] } };
+  const { project } = locked('2sls', wide);
+  const iv = { ...SUBJECTS.terms, draft: { ...SUBJECTS.terms.draft, estimator: ESTIMATORS['2sls'] } } as typeof SUBJECTS.terms;
+  const suggest = (subject: typeof SUBJECTS.terms, ...terms_: [Form, string][]) =>
+    answered(project, subject, (id) => ({ terms: terms_.map(([form, name]) => ({ form, column: id(name), ...why })) })).said.map(({ value }) => value);
+
+  it('suggests controls of the four forms, eight at most, each once', () => {
+    expect(suggest(iv, ['column', 'a1'], ['log', 'a1'], ['square', 'a1'], ['dummies', 'state'], ['column', 'a1'], ['column', 'nothing'], ...['a2', 'a3', 'a4', 'a5', 'a6'].map((name): [Form, string] => ['column', name]))).toEqual([
+      { form: 'column', column: 'a1' },
+      { form: 'log', column: 'a1' },
+      { form: 'square', column: 'a1' },
+      { form: 'dummies', column: 'state' },
+      ...['a2', 'a3', 'a4', 'a5'].map((column) => ({ form: 'column', column })),
+    ]);
+  });
+
+  it('only a form its column takes', () => {
+    const all = (column: string) => suggest(SUBJECTS.terms, ['column', column], ['log', column], ['square', column], ['dummies', column]).map((value) => (value as { form: Form }).form);
+    expect(all('a1')).toEqual(['column', 'log', 'square']);
+    expect(all('state')).toEqual(['dummies']);
+    expect(all('union')).toEqual(['column']);
+    expect(all('occ')).toEqual([]);
+    expect(all('hired')).toEqual([]);
+    // A panel's time column makes period dummies.
+    expect(all('year')).toEqual(['column', 'log', 'square', 'dummies']);
+  });
+
+  it('never the outcome, the variable of interest, a term built from it or an instrument, in any form', () => {
+    expect(suggest(iv, ['column', 'lwage'], ['column', 'wage'], ['log', 'wage'], ['column', 'wage100'], ['column', 'educ'], ['square', 'educ'], ['dummies', 'educ'], ['column', 'educsq'], ['column', 'nearc4'], ['dummies', 'nearc4'], ['dummies', 'year'])).toEqual([]);
+    // nearc4 is an ordinary column of a model without instruments.
+    expect(suggest(SUBJECTS.terms, ['column', 'nearc4'])).toEqual([{ form: 'column', column: 'nearc4' }]);
+  });
+
+  it('never the set of dummies the variable of interest is one of', () => {
+    const story = new Story().dataset(workers).estimand('t1', 2).set('t1', 3, { focus: { term: 'r2', dummy: 'd1' } });
+    expect(answered(story.project, SUBJECTS.terms, (id) => ({ terms: [{ form: 'dummies' as const, column: id('region'), ...why }] })).said).toEqual([]);
+  });
+
+  it('nothing the model holds already, as built in Model or as loaded', () => {
+    expect(suggest(SUBJECTS.terms, ['column', 'exper'], ['square', 'exper'], ['column', 'expersq2'], ['dummies', 'region'], ['log', 'exper'], ['dummies', 'year'])).toEqual([{ form: 'log', column: 'exper' }, { form: 'dummies', column: 'year' }]);
+  });
+
+  it('survives a rename made while Claude answered', () => {
+    const before = (now: Project) => renameColumn(now, { dataset: hash('a'), column: 'exper', to: 'experience', blockId: 'b1', pipelineHash: hash('d'), now: at(9) }).project;
+    for (const job of ['terms', 'omitted'] as const) {
+      const read = job === 'terms' ? answered(project, SUBJECTS.terms, (id) => ({ terms: [{ form: 'column' as const, column: id('a1'), ...why }] }), { before }) : answered(project, SUBJECTS.omitted, (id) => ({ candidates: [{ name: 'a', effectOnOutcome: '+' as const, movesWithFocus: '+' as const, column: id('a1'), proxy: null, ...why }] }), { before });
+      expect(read.said, job).toHaveLength(1);
+    }
+  });
+});
+
+describe('an answer on a card', () => {
+  const { project } = locked('2sls');
+  const place = { threadId: 't1' };
+
+  const candidate = (name: string, column: string | null = null, proxy: string | null = null) => ({ name, effectOnOutcome: '+' as const, movesWithFocus: '-' as const, column, proxy, ...why });
+
+  it('names six candidates at most, none the card has already', () => {
+    const { said } = answered(project, SUBJECTS.omitted, () => ({
+      candidates: [candidate(' Ability '), candidate('Unknown', 'c99'), candidate('Unknown proxy', null, 'c99'), candidate(' '), candidate('Family'), candidate('family'), ...['n'.repeat(90), 'Health', 'Luck', 'Thrift', 'Networks', 'Seventh'].map((name) => candidate(name))],
+    }));
+    expect(said).toEqual(
+      ['Family', 'n'.repeat(80), 'Health', 'Luck', 'Thrift', 'Networks'].map((name) => ({
+        target: { kind: 'candidate', ...place, card: 'mlr4-omitted' },
+        value: { name, effectOnOutcome: '+', movesWithFocus: '-', column: null, proxy: null },
+      })),
+    );
+  });
+
+  it('keeps a candidate without a column or a stand-in that can’t join the equation', () => {
+    const more: ColumnMeta[] = [
+      { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
+      { name: 'iq', kind: 'numeric' },
+      { name: 'state', kind: 'categorical' },
+    ];
+    const story = locked('2sls', { ...workers, meta: { ...workers.meta, columns: [...columns, ...more] } });
+    const named_ = (name: string) => {
+      const read = (['column', 'proxy'] as const).map((as) =>
+        answered(story.project, SUBJECTS.omitted, (id) => ({ candidates: [as === 'column' ? candidate('Talent', id(name)) : candidate('Talent', null, id(name))] })).said.map(({ value }) => (value as { column: string | null; proxy: string | null })[as]),
+      );
+      expect(read[0], name).toEqual(read[1]);
+      return read[0];
+    };
+    // The outcome, what it is the log of, the variable of interest, its square, an instrument, two in the equation and a text column.
+    for (const name of ['lwage', 'wage', 'educ', 'educsq', 'nearc4', 'exper', 'region', 'occ']) expect(named_(name), name).toEqual([null]);
+    expect(named_('iq')).toEqual(['iq']);
+    expect(named_('state')).toEqual(['state']);
+  });
+
+  it('gives each control its verdict under the card’s own key, once', () => {
+    const verdict = (control: string, said: 'fine' | 'channel' | 'causedByOutcome') => ({ control, verdict: said, ...why });
+    const { said } = answered(project, SUBJECTS.badControls, () => ({ controls: [verdict('t2', 'channel'), verdict('t1', 'fine'), verdict('t2', 'fine'), verdict('t4', 'fine')] }));
+    expect(said).toEqual([
+      { target: { kind: 'point', ...place, card: 'mlr4-bad', control: 'regions' }, value: 'channel' },
+      { target: { kind: 'point', ...place, card: 'mlr4-bad', control: 'exper' }, value: 'fine' },
+    ]);
+  });
+
+  it('puts five points at most under the questions they bear on', () => {
+    const point = (question: string, text: string) => ({ question, point: text, ...why });
+    const { said } = answered(project, SUBJECTS.points, () => ({ points: [point('q3', 'Nowhere'), point('q2', 'One'), point('q2', 'One'), ...['Two', 'Three', 'Four', 'Five', 'Six'].map((text) => point('q1', text))] }));
+    expect(said.map(({ target, value }) => ['question' in target && target.question, value])).toEqual([['missing', 'One'], ...['Two', 'Three', 'Four', 'Five'].map((text) => ['cut', text])]);
+  });
+
+  it('points eight concerns at most at a card that was reviewed or a step', () => {
+    const concern = (text: string, about: Extract<AskAnswer, { job: 'review' }>['concerns'][number]['about']) => ({ concern: text, about, ...why });
+    const { said } = answered(project, SUBJECTS.review, () => ({ concerns: [concern('Not reviewed', 'fe1'), concern('A channel', 'mlr4-bad'), concern('A channel', 'mlr4-bad'), ...Array.from({ length: 9 }, (_, i) => concern(`Concern ${String(i)}`, 'model'))] }));
+    expect(said).toHaveLength(8);
+    expect(said[0]).toEqual({ target: { kind: 'concern', ...place, about: { card: 'mlr4-bad' } }, value: 'A channel' });
+    expect(said[1]?.target).toEqual({ kind: 'concern', ...place, about: { step: 'model' } });
+  });
+
+  it('changes no answer, note or status of the card (rule 7)', () => {
+    const { project: next } = answered(project, SUBJECTS.points, () => ({ points: [{ question: 'q1', point: 'One', ...why }] }));
+    expect(next.threads).toEqual(project.threads);
+  });
+});
+
+describe('a waiting suggestion', () => {
+  const { project } = locked('ols');
+  const both = answered(project, SUBJECTS.columns, (id) => ({
+    descriptions: [{ column: id('exper'), description: 'Years of work', ...why }, { column: id('occ'), description: 'Occupation', ...why }],
+    types: [{ column: id('exper'), type: 'text' as const, ...why }],
+    builtFrom: [],
+  })).project;
+
+  it('is found by its place, as much of it as is given', () => {
+    const at_ = (place: Partial<SuggestionTarget>) => suggestionsAt(both, place).map((s) => s.value);
+    expect(at_({ kind: 'description', dataset: hash('a'), column: 'exper' })).toEqual(['Years of work']);
+    expect(at_({ dataset: hash('a'), column: 'exper' })).toEqual(['Years of work', 'text']);
+    expect(at_({ dataset: hash('b') })).toEqual([]);
+  });
+
+  it('goes when dismissed, with its log entry, and once', () => {
+    const dismissed = dismissSuggestion(both, { suggestionId: 'ask1-1', now: at(21) });
+    expect(dismissed.project).toEqual({ ...both, suggestions: both.suggestions.slice(1) });
+    expect(dismissed.entries).toEqual([{ type: 'suggestion', at: at(21), suggestionId: 'ask1-1', askId: 'ask1', kind: 'description', became: 'dismissed' }]);
+    expect(dismissSuggestion(dismissed.project, { suggestionId: 'ask1-1', now: at(22) })).toEqual({ project: dismissed.project, entries: [] });
+  });
+});
 
 describe('on the bundled WAGE1 sample, as the engine reads and summarises it', () => {
   const meta = datasetMeta.parse(wage1File.meta);

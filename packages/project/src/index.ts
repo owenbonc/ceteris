@@ -27,9 +27,9 @@ import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
 import { confirmed, datasetOf, estimated, runOf, sameValue, threadOf, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { NUMBER_KINDS, builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, isNumberKind, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { confirmCard, confirmed, datasetOf, estimated, sameValue, threadOf, type Change } from './project';
-export { buildAsk, dismissSuggestion, readAnswer, summaryRequest, type AskSubject, type AskedQuestion, type ReviewedQuestion } from './asks';
+export { buildAsk, dismissSuggestion, readAnswer, suggestionsAt, summaryRequest, type AskSubject, type AskedQuestion, type ReviewedQuestion } from './asks';
 export { instructionsFor } from './instructions';
 export {
   DraftRefusedError,

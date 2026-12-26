@@ -2,7 +2,7 @@
 // the original data to the rows used. Every block turns off, moves (drag or keyboard) and deletes; the original data never
 // changes. A change after an estimand's first look says first that the report lists it as a sample change (rule 3).
 import type { Cell, CleanBlock, Dataset } from '@ceteris/contracts';
-import { columnName, namesOnly } from '@ceteris/project';
+import { columnName, isNumberKind, namesOnly } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton, Tip, cx } from '../../ui/buttons';
@@ -17,7 +17,7 @@ import { Menu, MenuItem } from '../../ui/menu';
 import { Cut, Line, Name, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
-import { KIND_NAMES, OP_SIGNS, afterLook, article, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
+import { KIND_NAMES, OP_SIGNS, afterLook, article, blockWords, filtersOutcome, findingKey, findings, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
 import { useAsLoaded, usePipeline, useRequest, type Answer, type Failure } from './requests';
 import { TryAgain } from './TryAgain';
 import { RowsGrid } from './RowsGrid';

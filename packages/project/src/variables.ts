@@ -1,4 +1,4 @@
-import type { CleanBlock, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
+import type { CleanBlock, ColumnKind, ColumnMeta, ColumnRecipe, Dataset, Estimator, ModelSpec, Project, Run, TermRecipe, VariableRef } from '@ceteris/contracts';
 
 /**
  * The name a variable has in a frame built by this Clean pipeline and recipe snapshot: a column after the enabled
@@ -59,6 +59,10 @@ function recipeIn(recipe: ColumnRecipe, clean: CleanBlock[]): ColumnRecipe {
 /** The loaded columns' current recipes (5.1), by their names after the pipeline's Rename blocks, inputs renamed too. */
 export const columnRecipes = (columns: readonly ColumnMeta[], clean: CleanBlock[]): Record<string, ColumnRecipe> =>
   Object.fromEntries(columns.flatMap((c) => (c.recipe ? [[columnName(c.name, clean), recipeIn(c.recipe, clean)]] : [])));
+
+/** The kinds of a column that holds numbers, the only loaded columns a model takes as its outcome or a term (5.5). */
+export const NUMBER_KINDS: ColumnKind[] = ['numeric', 'log', 'binary'];
+export const isNumberKind = (kind: ColumnKind) => NUMBER_KINDS.includes(kind);
 
 export type BuiltColumn = { name: string; inputs: readonly string[] };
 
