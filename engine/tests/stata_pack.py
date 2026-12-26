@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 import wooldridge
 from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions
-from test_export import MARRIAGE, Fixture
+from test_export import MARRIAGE, Fixture, readings
 from test_export_stata import (
     ALL_SE,
     IV_SE,
@@ -192,6 +192,20 @@ def _expected(run: dict, expected: dict) -> tuple[list[list[Check]], list[tuple[
     return tables, others
 
 
+def _effect(effects: list[dict], shown: str, column: str | None) -> list[Check]:
+    """What the effect printed under the line shown is: one of the two at 0 and at 1, or the one at the averages. A line
+    in a branch that Stata doesn't take has none."""
+    at = {"= 0": 0, "= 1": 1}.get(shown.removesuffix(':"')[-3:]) if shown.startswith('display "At ') else None
+    if len(effects) != (1 if at is None else 2):
+        return []
+    name, effect = "effect at the averages" if at is None else f"effect at {at}", effects[at or 0]
+    given = effect[column] if column else effect
+    checks = [(f"{name}, estimate", "ceteris_effect", effect["estimate"])]
+    if "unavailable" in given:
+        return [*checks, (f"{name}, no SE", "ceteris_rest > 0", 1)]
+    return checks + [(f"{name}, {key}", f"ceteris_effect_{key}", given[key]) for key in ("se", "t", "p")]
+
+
 def checked(f: Fixture, script: str) -> tuple[str, int]:
     """The do-file with its comparisons, and how many there are."""
     for command, kept in _KEPT.items():
@@ -208,7 +222,10 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
     assert prelude.count(start) == 1
     count, parts = 0, [prelude.replace(start, start + _CHECK)]
     for number, (run, text) in enumerate(zip(f.project["runs"], runs, strict=True), 1):
-        tables, others = _expected(run, f.expected[run["id"]])
+        expected = f.expected[run["id"]]
+        tables, others = _expected(run, expected)
+        effects = expected.get("effects", [])
+        hc3 = "hc3" in expected["result"]["coefs"][0] and run["spec"]["se"] != "HC3"
         lines, out, refused = text.split("\n"), [], False
         for i, line in enumerate(lines):
             command, indent = line.strip(), line[: len(line) - len(line.lstrip())]
@@ -237,9 +254,12 @@ def checked(f: Fixture, script: str) -> tuple[str, int]:
                 checks = _next(others, "estat")
             elif command.startswith("display "):
                 shown = [part.strip(" ,") for part in re.split(r'"[^"]*"', command.removeprefix("display "))]
-                wanted = _next(others, "display")
-                got = [part for part in shown if part]
-                checks = [(label, own, want) for (label, _, want), own in zip(wanted, got, strict=True)]
+                if got := [part for part in shown if part]:
+                    wanted = _next(others, "display")
+                    checks = [(label, own, want) for (label, _, want), own in zip(wanted, got, strict=True)]
+            elif command.startswith("ceteris_effect"):
+                # The HC3 table is the last one.
+                checks = _effect(effects, lines[i - 1].strip(), "hc3" if hc3 and not tables else None)
             for label, got, want in checks:
                 out.append(f"{indent}scalar ceteris_got = {got}")
                 out.append(f'{indent}ceteris_check "run {number}, {label}" {float(want)!r}')
@@ -521,6 +541,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-alone": (_alone, 0),
         "edge-few": (_few, 0),
         "edge-iv": (_instruments, 0),
+        "edge-readings": (readings, 0),
         "edge-panel": (_panel, 0),
         **_files(),
     }

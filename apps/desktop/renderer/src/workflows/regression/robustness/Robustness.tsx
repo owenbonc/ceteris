@@ -2,6 +2,7 @@
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
 import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { EngineError } from '@ceteris/engine-bridge';
 import { frameOf, panelNow, panelOf, sameValue, unitOf } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
@@ -17,7 +18,8 @@ import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { formats, listed, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { NoSeMark, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type ShownCoef } from '../shared';
+import { unmatchedGrouping } from '../check';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
 import './robustness.css';
@@ -35,7 +37,10 @@ export function Robustness({ threadId }: { threadId: string }) {
 }
 
 type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run };
-type Row = { run: Run; label: string; coef: ShownCoef | null; view: RunView | undefined };
+/** What the bridge and the engine answered of a run; judged: null until its look; failed: no answer came, and judged says why. */
+type Answer = { view?: RunView | undefined; judged: Judged | null; failed?: true };
+const shown = (answer: Answer | undefined) => answer?.view?.visibility === 'revealed' && !answer.failed;
+type Row = { run: Run; label: string; judged: Judged | null; view: RunView | undefined };
 type Found<T> = { state: 'finding' } | ({ state: 'found' } & T) | { state: 'failed'; message: string };
 
 /** The rows still being filled in, by locked run, and the work that ends with the last of them. */
@@ -114,13 +119,14 @@ function pick(threadId: string, lockedId: string, run: Run): Promise<void> {
 }
 
 function RobustnessStep({ project, thread, dataset, locked }: Props) {
-  const [views, setViews] = useState<Record<string, RunView>>({});
+  const [answers, setAnswers] = useState<Record<string, Answer>>({});
   const [pending, setPending] = useState(0);
   const [influence, setInfluence] = useState<Found<{ rows: number[] }>>({ state: 'finding' });
   const [tries, setTries] = useState(0);
   const [panel, setPanel] = useState<Found<{ answer: PanelAnswer | undefined }>>({ state: 'finding' });
   const [panelTries, setPanelTries] = useState(0);
   const [retries, setRetries] = useState(0);
+  const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
   const runs = project.runs.filter((r) => r.threadId === thread.id);
   // The locked model's own rows: those added under another locked model stay with it (5.8).
@@ -140,21 +146,26 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
 
   const looked = [locked, ...rowRuns].map((r) => `${r.id}:${r.lookedAt ?? ''}`).join();
   useEffect(() => {
-    let live = true;
-    // An answer is kept though a row was added since, so the rows show as they are filled in.
-    Promise.all([locked.id, ...rowIds].map((id) => actions.runView(id))).then((read) => {
-      setViews((current) => {
-        const next = { ...current };
-        for (const view of read) if (current[view.runId]?.visibility !== 'revealed') next[view.runId] = view;
-        return next;
-      });
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
-    return () => {
-      live = false;
+    const ask = async () => {
+      let stopped: EngineError | undefined;
+      // One at a time, since a run that stops the engine fails every request that waits (section 8).
+      for (const run of [locked, ...rowRuns].filter(({ id }) => !shown(answers[id]) && !answers[id]?.failed)) {
+        let view: RunView | undefined;
+        let answer: Answer;
+        try {
+          if (stopped) throw stopped;
+          view = await actions.runView(run.id);
+          answer = { view, judged: await judgedIn(project, dataset, run, focusIn(project, thread, dataset, run), view) };
+        } catch (error) {
+          if (error instanceof EngineError && error.failure.kind === 'cancelled') stopped = error;
+          answer = { view, judged: unread(run, plainMessage(error)), failed: true };
+        }
+        // An answer is kept though a row was added since, so the rows show as they are filled in.
+        setAnswers((current) => (shown(current[run.id]) ? current : { ...current, [run.id]: answer }));
+      }
     };
-  }, [looked]);
+    void ask();
+  }, [looked, asks]);
 
   const key = { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash };
   const frame = frameOf(project, dataset, locked);
@@ -191,34 +202,33 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     };
   }, [locked.id, tries]);
 
-  const rowOf = (run: Run, label: string): Row => {
-    const view = views[run.id];
-    const focus = focusIn(project, thread, dataset, run);
-    const coef = view?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
-    return { run, label, coef, view };
-  };
+  const rowOf = (run: Run, label: string): Row => ({ run, label, judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
   const names = namesOf(project);
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
-  const ready = main.coef !== null && rows.every((row) => row.coef !== null);
+  const ready = main.judged !== null && rows.every((row) => row.judged !== null);
   const focus = focusIn(project, thread, dataset, locked) ?? '';
-  const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : [])), readBeyondCoefficient(project, dataset, locked, focus)) : null;
+  const coef = main.view?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
+  const summary = main.judged && ready ? robustnessSummary(main.judged, rows.flatMap(({ judged }) => judged ?? [])) : null;
   const answer = panel.state === 'found' ? panel.answer : undefined;
-  const inputs = { ...rowInputs(project, thread, dataset, locked, focus, main.coef), panel: answer };
+  const inputs = { ...rowInputs(project, thread, dataset, locked, focus, coef), panel: answer };
   const { debatable, grouping } = inputs;
   const standsOn = panelOf(frame, locked.spec);
   const cannotExist = answer && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
+  // On a panel the unit is the grouping, and no card asks for a column.
+  const unmatched = standsOn ? null : unmatchedGrouping(thread.cards, locked.spec.estimator.kind);
 
-  // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
+  // The standard rows and the debatable controls' rows, filled in once the rows there are have their answers, so none is
+  // fitted beside another (5.8).
   useEffect(() => {
-    if (!main.coef || influence.state === 'finding' || panel.state === 'finding') return;
+    if (!coef || !ready || influence.state === 'finding' || panel.state === 'finding') return;
     const influential = influence.state === 'found' ? influence.rows : [];
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const rows = automaticRows({ ...inputs, influential }, taken);
     // Without the panel's answer, which terms another panel estimator can hold isn't known.
     const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo));
-  }, [locked.id, main.coef !== null, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
+  }, [locked.id, coef !== null, ready, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
   const added = rowRuns.map((r) => r.spec);
   const refusals = (refused.get(locked.id) ?? []).filter((r) => (r.run ? !rowIds.includes(r.run.id) : stillRefused(inputs, [r], added).length > 0)).map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...locked, id: '', spec: refusal.spec }, locked) }));
 
@@ -231,7 +241,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
       label="Add a robustness row"
       align="end"
       trigger={
-        <Button variant="quiet" icon="plus" disabled={!main.coef}>
+        <Button variant="quiet" icon="plus" disabled={!coef}>
           Add row
         </Button>
       }
@@ -337,6 +347,23 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
               </p>
             ))}
             <div className="rob-refusals" aria-live="polite">
+              {unmatched && <p className="rob-refused small muted">{unmatched}</p>}
+              {ready && Object.values(answers).some(({ failed }) => failed) && (
+                <p className="rob-refused small muted">
+                  Some rows got no answer.{' '}
+                  <Button
+                    variant="quiet"
+                    aria-label="Retry the rows that got no answer"
+                    onClick={(event) => {
+                      focusPart(event.currentTarget);
+                      setAnswers((current) => Object.fromEntries(Object.entries(current).filter(([, { failed }]) => !failed)));
+                      setAsks((n) => n + 1);
+                    }}
+                  >
+                    Retry
+                  </Button>
+                </p>
+              )}
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">
                   Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />{' '}
@@ -369,7 +396,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
         <Margin>
           <Teach title="The first line">
             It counts the alternatives that keep the main result’s sign and stay significant at 5 percent, or stay not significant, so you see at once whether
-            the result held up or hung on one choice. A row under another SE type is judged by its own p. The standard rows are the same for every model and the others are your own choices, so the line is no
+            the result held up or hung on one choice. Each row is read as the main result is: with a square or an interaction, that is the effect at the mean of the row’s own
+            observations, or at 0 and at 1 of a 0/1 variable, with its own SE and p. A row under another SE type is judged by its own p. The standard rows are the same for every model and the others are your own choices, so the line is no
             search for significance.
           </Teach>
           <Teach title="The main result stays">
@@ -414,54 +442,66 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   );
 }
 
-/**
- * The main result first, then each row: what differs, its SE type, then the estimate, SE, p and interval under that
- * type, and HC3's SE and p in their own columns wherever rule 10 puts them. Why the data can't give an SE is under it.
- */
-function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
+function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
   const f = formats(precision);
+  const { models, whereOf } = asTable([mainRow, ...rowsUnder].map((row) => row.judged));
+  const table = [mainRow, ...rowsUnder].map((row, i) => ({ ...row, judged: models[i] ?? null }));
+  const mains = table[0]?.judged?.reads ?? [];
+  const nameOf = ({ label, judged }: Row, read: Read | undefined) => (read && judged && judged.reads.length > 1 ? `${label}, ${read.where}` : label);
   const { reasons, whyOf } = noSeReasons(
     useId(),
-    [main, ...rows].map(({ label, coef }) => ({ name: label, ses: coef ? [seIn(coef), coef.hc3 && seIn(coef.hc3)] : [] })),
+    table.flatMap((row) => [
+      ...(row.judged?.why ? [{ name: row.label, ses: [{ unavailable: row.judged.why }] }] : []),
+      ...(row.judged?.reads ?? []).map((read) => ({ name: nameOf(row, read), ses: [seIn(read.effect), read.effect.hc3 && seIn(read.effect.hc3)] })),
+    ]),
     names,
   );
-  const coefs = [main, ...rows].flatMap((row) => (row.coef ? [row.coef] : []));
-  const intervals = coefs.flatMap((c) => ('unavailable' in c ? [] : [c.ci]));
+  const effects = table.flatMap((row) => (row.judged?.reads ?? []).map(({ effect }) => effect));
+  const intervals = effects.flatMap((effect) => ('unavailable' in effect ? [] : [effect.ci]));
   // The main estimate's line is drawn even when its own interval can't be given.
-  const ends = [...intervals.flat(), ...(main.coef ? [main.coef.estimate] : [])];
+  const ends = [...intervals.flat(), ...mains.map(({ effect }) => effect.estimate)];
   const domain: [number, number] = [Math.min(...ends), Math.max(...ends)];
-  const hc3 = coefs.some((c) => c.hc3 !== undefined);
+  const hc3 = effects.some((effect) => effect.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
-  const labels = [main, ...rows].map((row) => isolated(row.label, names));
-  const line = (row: Row, kept: boolean | null | undefined) => {
+  const labels = table.map((row) => isolated(row.label, names));
+  const line = (row: Row, isMain: boolean, read: Read | undefined, at: number, kept: boolean | null | undefined) => {
+    const { view, judged } = row;
     const label = isolated(row.label, names);
-    const isMain = row === main;
-    const { coef, view } = row;
-    const own = coef && !('unavailable' in coef) ? coef : null;
-    const small = coef?.hc3 && !('unavailable' in coef.hc3) ? coef.hc3 : null;
+    const effect = read?.effect;
+    const own = effect && !('unavailable' in effect) ? effect : null;
+    const small = effect?.hc3 && !('unavailable' in effect.hc3) ? effect.hc3 : null;
+    const where = read ? whereOf(read) : '';
+    const why = judged?.why === undefined ? undefined : { unavailable: judged.why };
     return (
-      <tr key={row.run.id} className={isMain ? 'rob-main' : undefined}>
-        <th scope="row" aria-label={label}>
-          <span className="rob-what">
-            {isMain && <Icon name="lock" small />}
-            <span className="nm" title={label}>
-              <Cut name={label} among={labels} />
+      <tr key={`${row.run.id}:${String(at)}`} className={isMain ? 'rob-main' : undefined}>
+        <th scope="row" aria-label={where ? `${label}, ${isolated(where, names)}` : label}>
+          {at === 0 && (
+            <span className="rob-what">
+              {isMain && <Icon name="lock" small />}
+              <span className="nm" title={label}>
+                <Cut name={label} among={labels} />
+              </span>
             </span>
-          </span>
+          )}
+          {where && (
+            <span className="rob-where small muted" title={isolated(where, names)}>
+              <Sentence text={where} names={names} />
+            </span>
+          )}
         </th>
         <Td>{seOf(row.run.spec)}</Td>
-        <Td num>{coef && f.value(coef.estimate)}</Td>
-        <Td num aria-describedby={whyOf(coef ? seIn(coef) : undefined)}>{coef && seCell(seIn(coef), f.value)}</Td>
+        <Td num aria-describedby={whyOf(why)}>{why ? <NoSeMark /> : effect && f.value(effect.estimate)}</Td>
+        <Td num aria-describedby={whyOf(effect ? seIn(effect) : undefined)}>{effect && seCell(seIn(effect), f.value)}</Td>
         <Td num>{own && f.p(own.p)}</Td>
         <Td num>{own && f.value(own.ci[0])}</Td>
         <Td num>{own && f.value(own.ci[1])}</Td>
         {hc3 && (
           <>
-            <Td num aria-describedby={whyOf(coef?.hc3 && seIn(coef.hc3))}>{coef?.hc3 && seCell(seIn(coef.hc3), f.value)}</Td>
+            <Td num aria-describedby={whyOf(effect?.hc3 && seIn(effect.hc3))}>{effect?.hc3 && seCell(seIn(effect.hc3), f.value)}</Td>
             <Td num>{small && f.p(small.p)}</Td>
           </>
         )}
-        <Td num>{view && coef && formatCount(view.n)}</Td>
+        <Td num>{view && judged && formatCount(view.n)}</Td>
         <Td className="rob-holds">
           {kept === null && <span className="res-waits muted">can’t be tested</span>}
           {typeof kept === 'boolean' && (
@@ -471,9 +511,14 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
             </span>
           )}
         </Td>
-        <Td className="rob-plot">{own && main.coef && <Interval estimate={own.estimate} ci={own.ci} main={main.coef.estimate} domain={domain} />}</Td>
+        <Td className="rob-plot">{own && read && <Interval estimate={own.estimate} ci={own.ci} mains={against(mains, read).map(({ effect: of }) => of.estimate)} domain={domain} />}</Td>
       </tr>
     );
+  };
+  // One the engine refused, or not answered yet, still has its line.
+  const linesOf = (row: Row, i: number) => {
+    const reads = row.judged?.reads ?? [];
+    return (reads.length > 0 ? reads : [undefined]).map((read, at) => line(row, i === 0, read, at, i === 0 ? undefined : holds?.[i - 1]?.[at]));
   };
   return (
     <>
@@ -520,8 +565,7 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
           </tr>
         </thead>
         <tbody>
-          {line(main, undefined)}
-          {rows.map((row, i) => line(row, holds?.[i]))}
+          {table.map(linesOf)}
           {adding && (
             <tr aria-label="Adding a row">
               <td colSpan={columns}>
@@ -529,7 +573,7 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
               </td>
             </tr>
           )}
-          {rows.length === 0 && !adding && (
+          {rowsUnder.length === 0 && !adding && (
             <tr>
               <td colSpan={columns} className="rob-empty small muted">
                 No alternatives yet. Add row adds a run from History.
@@ -543,13 +587,14 @@ function RowsTable({ main, rows, holds, adding, names, precision }: { main: Row;
   );
 }
 
-/** Each row's interval against the main estimate's dashed line, on one scale; the numbers are in the row's cells. */
-function Interval({ estimate, ci, main, domain }: { estimate: number; ci: [number, number]; main: number; domain: [number, number] }) {
+function Interval({ estimate, ci, mains, domain }: { estimate: number; ci: [number, number]; mains: number[]; domain: [number, number] }) {
   const [lo, hi] = domain;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;
   return (
     <svg className="rob-interval" viewBox="0 0 120 16" aria-hidden="true">
-      <line className="rob-ref" x1={x(main)} x2={x(main)} y1={1} y2={15} />
+      {mains.map((main, i) => (
+        <line key={i} className="rob-ref" x1={x(main)} x2={x(main)} y1={1} y2={15} />
+      ))}
       <line className="rob-ci" x1={x(ci[0])} x2={x(ci[1])} y1={8} y2={8} />
       <circle className="rob-dot" cx={x(estimate)} cy={8} r={3} />
     </svg>

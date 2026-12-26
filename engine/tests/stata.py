@@ -239,7 +239,7 @@ class Stata:
         elif command == "local":
             name, _, value = rest.partition(" = " if " = " in rest else " ")
             value = self.value(value)
-            local[name] = value if is_text(value) else f"{value:g}"
+            local[name] = value if is_text(value) else "." if np.isnan(value) else f"{value:.16g}"
         else:
             getattr(self, f"do_{command}")(rest)
 
@@ -320,6 +320,11 @@ class Stata:
     def do_count(self, rest: str) -> None:
         self.r = {"N": float(self.rows(self.split(rest)[1]).sum())}
 
+    def do_summarize(self, rest: str) -> None:
+        name, condition, _ = self.split(rest)
+        assert self.data[name].dtype != object, f"{name} is text, which has no average"
+        self.r = {"mean": float(self.data.loc[self.rows(condition), name].mean())}
+
     def do_display(self, rest: str) -> None:
         if rest.startswith("as error"):
             return self.print(error=rest)
@@ -330,6 +335,8 @@ class Stata:
         if rest.startswith('"FAIL') or rest.startswith('"PASS'):
             return self.print(says=rest)
         numbers = [float(self.value(part)) for part in re.split(r'"[^"]*"', rest) if part.strip()]
+        if rest.startswith('"Effect = '):
+            return self.print(effect=numbers)
         if not numbers:
             return self.print(says=rest.strip('"'))
         self.print(display=numbers)
@@ -1079,7 +1086,14 @@ class Expression:
             self.at += 1
             value = self.signed()
             return {"-": lambda: -value, "+": lambda: value, "!": lambda: (value == 0) * 1.0}[op]()
-        return self.level({"^": lambda a, b: a**b}, self.atom)
+        return self.level({"^": self.raised}, self.atom)
+
+    @staticmethod
+    def raised(a, b):
+        """A result that isn't a number, or is too large for one, is missing."""
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            value = np.power(np.asarray(a, dtype=float), b)
+        return np.where(np.isfinite(value), value, np.nan)[()]
 
     def atom(self):
         token = self.tokens[self.at]

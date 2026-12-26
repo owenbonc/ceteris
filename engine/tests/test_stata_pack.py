@@ -109,6 +109,11 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
     assert stages | {"run 3, first stage, instruments, df_r"} <= labels["edge-iv"]
     assert {f"run {run}, hausman command, chi2" for run in (3, 4)} <= labels["edge-panel"]
     assert "run 1, hausman command, not run" in labels["wagepan"]
+    effects = [part for part in labels["edge-readings"] if "effect at" in part]
+    assert {f"run 1, effect at the averages, {part}" for part in ("estimate", "se", "t", "p")} <= set(effects)
+    assert {f"run 11, effect at {at}, p" for at in (0, 1)} | {"run 43, effect at 1, no SE"} <= set(effects)
+    checked = (pack / "edge-readings" / "checked.do").read_text(encoding="utf-8")
+    assert [checked.count(f'"run {run}, effect at the averages, p"') for run in (1, 2, 3)] == [2, 1, 1]
 
 
 @pytest.mark.parametrize(
@@ -117,6 +122,13 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
         ("edge-alone", "local left = e(df_r)", "local left = 1000", "x, p"),
         ("edge-alone", "local f = colnumb(ceteris_V_all, word(\"`given'\", `i'))", "local f = `i'", "z, SE"),
         ("edge-alone", "if ceteris_rest == 1 {", "if ceteris_rest == 3 {", "own, no SE"),
+        (
+            "edge-readings",
+            "scalar ceteris_average1 = r(mean)",
+            "scalar ceteris_average1 = 1",
+            "effect at the averages, p",
+        ),
+        ("edge-readings", "ceteris_effect x 1 x_d 1", "ceteris_effect x 1 x_d 0", "effect at 1, estimate"),
         ("edge-panel", "scalar ceteris_own_chi2 = r(chi2)", "scalar ceteris_own_chi2 = .", "hausman command, chi2"),
     ],
 )

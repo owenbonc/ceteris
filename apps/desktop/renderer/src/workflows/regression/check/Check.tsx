@@ -64,7 +64,7 @@ import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, ivNotes, LIST_NOTES, panelNotes } from './notes';
 import { HandledBySes, handledFinding, Hausman, hausmanRow, StrictExogeneity, UntestedShape, useLeftOut, type LeftOut, type PanelModel } from './PanelCards';
-import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
+import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, Unmatched, savedCard, type Columns } from './Reasoning';
 import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence } from './TestCards';
 import './check.css';
 
@@ -308,7 +308,7 @@ function CheckStep({
   const status = (card: AnyCardId): Status | null =>
     isPanelCard(card) ? panelContext && panelCardStatus(card, panelContext) : isIvCard(card) ? ivContext && ivCardStatus(card, ivContext) : cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
-  const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
+  const columns = dataset.meta.columns.map((c) => ({ value: c.name, label: columnName(c.name, clean) }));
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, viewFailed, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
@@ -839,7 +839,7 @@ function CardBody({
   thread: Thread;
   loaded: number;
   cleaned: number | null;
-  columns: string[];
+  columns: Columns;
   controls: ControlRow[];
   /** The declared panel's unit, a pooled OLS model's too. */
   unit: string | null;
@@ -893,8 +893,9 @@ function CardBody({
     case 're4':
       return (
         <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
+          <Unmatched saved={saved} />
           {(tab === 'mlr4-omitted' || tab === 'fe4-omitted') && <Omitted saved={saved} focus={focus} outcome={outcome} over={panel?.unit} onInstrument={tab === 'mlr4-omitted' ? useInstrument : undefined} />}
-          {(tab === 'mlr4-measurement' || tab === 'fe4-measurement') && <Measurement saved={saved} focus={focus} outcome={outcome} />}
+          {(tab === 'mlr4-measurement' || tab === 'fe4-measurement') && <Measurement saved={saved} estimand={thread.estimand} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-proxy' && <Proxy saved={saved} focus={focus} outcome={outcome} columns={columns} />}
           {(tab === 'mlr4-bad' || tab === 'fe4-bad') && <BadControls saved={saved} focus={focus} outcome={outcome} controls={controls} />}
           {(tab === 'fe4-feedback' || tab === 'fe4-lagged' || tab === 're4-unit') && <StrictExogeneity saved={saved} id={tab} focus={focus} outcome={outcome} unit={unit ?? ''} />}

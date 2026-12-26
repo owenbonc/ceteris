@@ -36,6 +36,7 @@ from .io import (
     TOO_LONG,
     as_number,
     as_text,
+    bare,
     dates_of,
     excel_cell,
     filled,
@@ -51,11 +52,13 @@ from .io import (
     separator_of,
     unify,
     why_text,
+    without_returns,
 )
 from .panel_data import by_date
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
+    built_by_name,
     collinear_sets,
     collinear_within,
     identifying_units,
@@ -156,9 +159,9 @@ _RULE += [exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_
 _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
-_READING = [read_csv, separator_of, opened, rows_above, filled, names_row, named, why_text, padded, read_excel]
-_READING += [excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of, by_date]
-_READING += [comparable, held, meant, without, numbers_if_all, read_number]
+_READING = [read_csv, without_returns, bare, separator_of, opened, rows_above, filled, names_row, named]
+_READING += [why_text, padded, read_excel, excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of]
+_READING += [comparable, held, meant, without, numbers_if_all, read_number, by_date]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -183,7 +186,7 @@ import re
 import sys
 import warnings
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from math import frexp, fsum, gcd, lcm, sumprod
@@ -225,8 +228,8 @@ if isinstance(sys.stdout, TextIOWrapper):
 
 DATA = Path(__file__).resolve().parent / "data"
 # Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
-# the run lists its tests, and that effects, where terms built from the variable of interest are in the model, are its
-# effect as Ceteris reads it.
+# the run lists its tests, and that effects are the variable of interest's effect as Ceteris reads it, where that isn't
+# its coefficient as it stands.
 results = {}
 
 
@@ -535,11 +538,51 @@ def divided_by_zero(focus, means, held):
     return f"The mean of {name} is 0, and {focus}'s effect at the averages divides by it, so there is no such effect."
 
 
-def effects(run, focus, unit, held, by=None):
-    """The variable of interest's effect as the result's reading gives it when terms built from it are in the model,
-    with its own SE, t, p, interval and conclusion, in the outcome's units, per 1 percent when unit says so: at 0 and
-    at 1 of the other variable of its one interaction (by) when that is 0/1, else at the means. None where
-    there is no effect at the means."""
+def exact_percent(effect):
+    """The exact percentage change of an effect in log points, 100(e^b - 1), its SE by the delta method and its interval
+    from the ends of the effect's; or that one of them is too large, or an SE too close to zero, for a number."""
+
+    def under(column):
+        if "unavailable" in column:
+            return {"unavailable": column["unavailable"]}
+        se = float(100 * np.exp(effect["estimate"]) * column["se"])
+        return {"se": se, "ci": (100 * np.expm1(column["ci"])).tolist()}
+
+    with np.errstate(over="ignore"):
+        exact = {"estimate": float(100 * np.expm1(effect["estimate"])), **under(effect)}
+        if "hc3" in effect:
+            exact["hc3"] = under(effect["hc3"])
+    given = [column for column in (exact, exact.get("hc3", {})) if "se" in column]
+    numbers = [exact["estimate"], *(number for column in given for number in (column["se"], *column["ci"]))]
+    if np.isfinite(numbers).all() and all(column["se"] >= np.finfo(float).tiny for column in given):
+        return {"exact": exact}
+    return {"percentTooLarge": True}
+
+
+def zero_one(x):
+    """The columns whose values are exactly 0 and 1."""
+    return [name for name in x.columns if set(x[name].unique()) == {0, 1}]
+
+
+def extra_gap(run, product):
+    """Whether the variable of interest is the product of two 0/1 variables that are both in the model, as fixed
+    effects' unit effects hold one that never changes within a unit."""
+    held = zero_one(run.x)
+    if run.estimator == "fe":
+        absent = run.frame.loc[run.x.index, [v for v in product if v not in run.x and v in run.frame]]
+        held += [v for v in zero_one(absent) if not changing(absent[[v]], run.units)]
+    return bool(product) and set(product) <= set(held)
+
+
+def effects(run, focus, unit, held, product=(), by=None):
+    """The variable of interest's effect as the result's reading gives it, with its own SE, t, p, interval and
+    conclusion, in the outcome's units, per 1 percent when unit says so, and with its exact percentage change when the
+    outcome is logged: at 0 and at 1 of the other variable of its one interaction (by) when that is 0/1, else at the
+    means of what the terms built from it hold. None where there is no effect at the means, or where the reading is
+    its coefficient as it stands."""
+    percent = unit == "percent" and not extra_gap(run, product)
+    if not held and not percent and unit != "perPercent":
+        return []
     if by is not None and set(run.x[by].unique()) == {0, 1}:
         rows = [(run.x.columns == focus) + value * (run.x.columns == held[0][0]) for value in (0, 1)]
         ats = [{by: 0}, {by: 1}]
@@ -547,7 +590,7 @@ def effects(run, focus, unit, held, by=None):
         weights, means = at_means(run, focus, held)
         if divided_by_zero(focus, means, held):
             return []
-        rows, ats = [weights.to_numpy()], [means]
+        rows, ats = [weights.to_numpy()], [means if by is None else {by: float(run.x[by].mean())}]
     rows = np.array(rows, dtype=float) * (0.01 if unit == "perPercent" else 1)
     estimates, *_ = combined(run.model, rows)
     found = []
@@ -555,9 +598,7 @@ def effects(run, focus, unit, held, by=None):
         effect = {"at": at, "estimate": float(estimates[i]), **column}
         if run.hc3 is not None:
             effect["hc3"] = columns(run.hc3, rows)[i]
-        if "p" in effect and "p" in effect.get("hc3", effect):
-            effect["conclusion"] = conclusion(effect)
-        found.append(effect)
+        found.append({**effect, **verdicts(effect), **(exact_percent(effect) if percent else {})})
     return found
 
 
@@ -590,14 +631,17 @@ def mde(run, focus, unit, held):
     }
 
 
-def zero_one(x):
-    """The columns whose values are exactly 0 and 1."""
-    return [name for name in x.columns if set(x[name].unique()) == {0, 1}]
+def verdicts(column):
+    """What a p says at 5 percent: by itself, which is how a robustness row under another SE type is judged, and as the
+    conclusion, when the data can give every SE that rests on."""
+    if "p" not in column:
+        return {}
+    own = {"ownSignificant": column["p"] < 0.05}
+    return own if "p" not in column.get("hc3", column) else {**own, "conclusion": conclusion(column)}
 
 
 def coefficient_table(run):
-    """Each term's estimate with its SEs, t, p and interval. A coefficient has a conclusion when the data can give every
-    SE it rests on."""
+    """Each term's estimate with its SEs, t, p, interval and verdicts."""
     each = np.eye(run.x.shape[1])
     estimates, *_ = combined(run.model, each)
     classical, hc3 = columns(run.classical, each), None if run.hc3 is None else columns(run.hc3, each)
@@ -607,12 +651,7 @@ def coefficient_table(run):
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        if "p" in coef:
-            # A robustness row under another SE type is judged by its own p, not by the HC3 the conclusion follows.
-            coef["ownSignificant"] = coef["p"] < 0.05
-            if "p" in coef.get("hc3", coef):
-                coef["conclusion"] = conclusion(coef)
-        coefs.append(coef)
+        coefs.append({**coef, **verdicts(coef)})
     return coefs
 
 
@@ -633,19 +672,14 @@ def instrument_numbers(run):
 
 
 def estimate(run, focus, unit, held, product=()):
-    """The coefficient table, the 0/1 regressors, R-squared, the overall F and the minimum detectable effect, and
-    what a panel model says of its units or 2SLS of its instruments. product: the two variables the variable of
-    interest is the product of. When both are 0/1 and in the model, its coefficient is the extra gap: how much one's
-    gap differs between the other's groups, in the outcome's units. Fixed effects' unit effects hold a variable that
-    never changes within a unit."""
-    binary = zero_one(run.x)
-    held_groups = binary
-    if run.estimator == "fe":
-        absent = run.frame.loc[run.x.index, [v for v in product if v not in run.x and v in run.frame]]
-        held_groups = binary + [v for v in zero_one(absent) if not changing(absent[[v]], run.units)]
-    gap = None
-    if product and set(product) <= set(held_groups):
-        gap = {"term": focus, "of": product[1], "at": product[0]}
+    """The coefficient table, the 0/1 ones of the regressors and of the variables the effect is read at the mean of,
+    R-squared, the overall F and the minimum detectable effect, and what a panel model says of its units or 2SLS of its
+    instruments. product: the two variables the variable of interest is the product of. When it is the extra gap, its
+    coefficient is how much one's gap differs between the other's groups, in the outcome's units."""
+    rows = run.frame.loc[run.x.index]
+    read_at = list(dict.fromkeys(v for _, _, powers in held for v in powers if v not in run.x))
+    binary = zero_one(run.x) + zero_one(rows[read_at])
+    gap = {"term": focus, "of": product[1], "at": product[0]} if extra_gap(run, product) else None
     result = {
         "n": len(run.y),
         "df": run.model.df,
@@ -900,8 +934,9 @@ def show_coefs(coefs, se):
         print(f"{', '.join(terms)}: {reason}")
 
 
-def show(name, focus, record):
-    """Prints a run's results to 4 significant figures; results holds them in full."""
+def show(name, focus, unit, record, level=None):
+    """Prints a run's results to 4 significant figures; results holds them in full. level: the variable of interest
+    before its log, which a 1 percent change is of."""
     result = record["result"]
     print(f"\\n{name}")
     if "panel" in result:
@@ -922,21 +957,38 @@ def show(name, focus, record):
         term, of, at = (result["gap"][key] for key in ("term", "of", "at"))
         gap = f"{of} = 1 against {of} = 0, at {at} = 1 against {at} = 0"
         print(f"{term} is the extra gap: {gap}, in the outcome's units")
-    per = " per 1 percent" if result["mde"].get("unit") == "perPercent" else ""
+
+    def at_means(at):
+        said = [f"the {'share of' if v in result['binary'] else 'average'} {v} ({x:.4g})" for v, x in at.items()]
+        return f"at {', '.join(said[:-1])} and {said[-1]}" if len(said) > 1 else f"at {said[0]}" if said else ""
+
+    def columns_of(effect):
+        # An HC3 model's own SEs are HC3's, so they print once.
+        beside = [("HC3", effect["hc3"])] if "hc3" in effect and result["seType"] != "HC3" else []
+        return [(result["seType"], effect), *beside]
+
+    per = f" per 1 percent more {level}" if unit == "perPercent" else ""
     for effect in record["effects"]:
-        at = " and ".join(f"{name} = {value:.4g}" for name, value in effect["at"].items())
-        print(f"{focus}'s effect{per} at {at}: {effect['estimate']:.4g}")
-        for se, under in ((result["seType"], effect), ("HC3", effect.get("hc3"))):
-            if under and "unavailable" in under:
+        # Two are at 0 and at 1 of a 0/1 variable; one is at the means.
+        at = " and ".join(f"at {name} = {value}" for name, value in effect["at"].items())
+        where = at if len(record["effects"]) == 2 else at_means(effect["at"])
+        print(f"{focus}'s effect{per}{where and ' ' + where}: {effect['estimate']:.4g}")
+        for se, under in columns_of(effect):
+            if "unavailable" in under:
                 print(under["unavailable"])
-            elif under:
+            else:
                 print(f"    SE ({se}) {under['se']:.4g}, t = {under['t']:.4g}, p = {under['p']:.4g}")
+        if "exact" in effect:
+            exact = effect["exact"]
+            ses = "".join(f", SE ({se}) {column['se']:.4g}" for se, column in columns_of(exact) if "se" in column)
+            print(f"    exactly {exact['estimate']:.4g} percent{ses}")
     if "unavailable" in result["mde"]:
         print(f"Smallest detectable effect of {focus}: {result['mde']['unavailable']}")
     else:
-        size, unit = result["mde"]["value"], result["mde"]["unit"]
-        said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": " per 1 percent"}
-        print(f"Smallest detectable effect of {focus}: {size:.4g}{said[unit]}")
+        size = result["mde"]["value"]
+        said = {"level": "", "percent": " percent", "elasticity": ", an elasticity", "perPercent": per}
+        where = at_means(result["mde"].get("at", {}))
+        print(f"Smallest detectable effect of {focus}: {size:.4g}{said[result['mde']['unit']]}{where and ', ' + where}")
     for key, title in (("firstStage", "First stage"), ("reducedForm", "Reduced form")):
         if key in result:
             f = result[key]["f"]
@@ -1012,7 +1064,8 @@ def export_python(project: Project) -> str:
             unit, held = mde_form(run["spec"], focus, **known)
             reading = [focus, unit, [tuple(h) for h in held]]
             by, product = interaction_by(run["spec"], focus, **known), product_of(focus, **known)
-            parts.append(_run(index, run, built[key], reading, by, product, thread["smallSample"]))
+            level = built_by_name(**known)[focus]["inputs"][0] if unit == "perPercent" else None
+            parts.append(_run(index, run, built[key], reading, by, product, level, thread["smallSample"]))
     return "\n".join(parts) + "\n"
 
 
@@ -1174,9 +1227,11 @@ def _run(
     reading: list[Any],
     by: str | None,
     product: tuple[str, str] | None,
+    level: str | None,
     small_sample: bool,
 ) -> str:
-    """reading: how the variable of interest reads, its name first; estimate takes it and product, effects it and by."""
+    """reading: how the variable of interest reads, its name first; estimate and effects take it, product, and by;
+    show, level."""
     spec = run["spec"]
     estimator = spec["estimator"]
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
@@ -1206,16 +1261,17 @@ def _run(
     tests = [f"tested({_literal(test['kind'])}, {_test(test, spec)})" for test in run["tests"]]
     held = f"results[{_literal(run['id'])}]"
     reads = ", ".join(map(_literal, reading))
-    effects = f"effects(run, {reads}{f', {_literal(by)}' if by else ''})" if reading[2] else "[]"
+    pair = f", {_literal(product)}" if product else ""
+    named = f", {_literal(level)}" if level else ""
     lines = [
         "\n" + _comment(title),
         f"run = {function}({', '.join([frame, *arguments])})",
         f"{held} = {{",
-        f'    "result": estimate(run, {reads}{f", {_literal(product)}" if product else ""}),',
-        f'    "effects": {effects},',
+        f'    "result": estimate(run, {reads}{pair}),',
+        f'    "effects": effects(run, {reads}{pair}{f", by={_literal(by)}" if by else ""}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
-        f"show({_literal(title)}, {_literal(reading[0])}, {held})",
+        f"show({_literal(title)}, {_literal(reading[0])}, {_literal(reading[1])}, {held}{named})",
     ]
     return "\n".join(lines)
 

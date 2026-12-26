@@ -12,7 +12,7 @@ import pandas as pd
 import pytest
 from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, unbalanced
 from stata import Stata, StataError
-from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, synthetic
+from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, readings, synthetic
 from test_io import XLS, xlsx
 
 from ceteris_engine import EngineError
@@ -51,11 +51,11 @@ STATA_17 = {
     "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "levelsof", "lincom",
     "local",
     "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
-    "sort", "syntax", "tempname", "tempvar", "test", "use", "version", "xtreg", "xtset",
+    "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "xtreg", "xtset",
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped"]
+PROGRAMS += ["clustered", "basis", "grouped", "effect", "effect_clustered"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -168,6 +168,8 @@ def check(f: Fixture) -> tuple[str, Stata]:
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result = expected["result"]
         panel = run["spec"]["estimator"]["kind"]
+        same_effects(printed, run, expected)
+        printed = [e for e in printed if "effect" not in e]
         if panel == "2sls":
             same_2sls(printed, run, expected)
             continue
@@ -216,6 +218,17 @@ def check(f: Fixture) -> tuple[str, Stata]:
 
 
 NO_TEST = "Ceteris gives no test here"
+
+
+def same_effects(printed: list[dict], run: dict, expected: dict) -> None:
+    """The effects the reading gives, under the model's SEs and then under HC3 where that has a table of its own."""
+    effects, beside = expected.get("effects", []), run["spec"]["se"] != "HC3"
+    wanted = [*effects, *(e | e["hc3"] for e in effects if beside and "hc3" in e)]
+    found = [e["effect"] for e in printed if "effect" in e]
+    assert len(found) == len(wanted)
+    for own, effect in zip(found, wanted, strict=True):
+        numbers = [effect[key] for key in ("estimate", "se", "t", "p") if key in effect]
+        assert own == pytest.approx(numbers, rel=1e-6, abs=1e-12)
 
 
 def one_alone(coef: dict) -> bool:
@@ -2330,6 +2343,39 @@ def test_an_unbalanced_panel_with_missing_values_units_known_by_text_and_rows_le
     assert body(script, 2)[-2:] == ["drop ceteris_kept", "drop ceteris_unit"]
     # Every regressor both models share is compared, so Stata's own command gives the textbook test too.
     assert all(sum("hausman" in entry for entry in stata.runs[i]) == 1 for i in stata.runs)
+
+
+def test_every_reading_under_every_estimator_is_in_the_do_file(tmp_path):
+    f = readings(tmp_path)
+    script, stata = check(f)
+    runs = {
+        name: next(i for i, run in enumerate(f.project["runs"], 1) if name in run["spec"]["regressors"])
+        for name in ("xsq", "x_d", "own", "luv", "x_w", "lx_d")
+    }
+    first = body(script, runs["xsq"])
+    at = first.index("summarize x if e(sample)")
+    effect = "ceteris_effect x 1 xsq `ceteris_weight1'"
+    assert first[at : at + 4] == [
+        "summarize x if e(sample)",
+        "scalar ceteris_average1 = r(mean)",
+        "local ceteris_weight1 = (2) * ceteris_average1",
+        effect,
+    ]
+    assert first[-1] == effect and first.count(effect) == 2
+    assert first.count("summarize x if e(sample)") == 1
+
+    # An average may be of a column that no other line of the run uses.
+    assert "ceteris_known w" in body(script, runs["x_w"])
+    assert "ceteris_effect lx 0.01 lx_d 0.01" in body(script, runs["lx_d"])
+
+    def said(run: int) -> list[str]:
+        return [e.get("says", "effect") for e in stata.runs[run] if "effect" in e or "says" in e]
+
+    assert said(runs["x_d"]) == ["At d = 0:", "effect", "At d = 1:", "effect"] * 2
+    alone = said(runs["own"] + 2)
+    assert alone[-6:-3] == ["At own = 0:", "effect", "At own = 1:"]
+    assert NO_TEST in alone[-3] and alone[-1] == "effect"
+    assert said(runs["luv"]) == ["Ceteris gives no effect at these averages: it would divide by one that is 0."] * 2
 
 
 def small_panel(seed: int, units: int = 40, periods: int = 5) -> pd.DataFrame:
