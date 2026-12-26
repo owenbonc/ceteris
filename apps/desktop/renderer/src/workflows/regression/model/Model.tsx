@@ -72,8 +72,7 @@ export function Model({ threadId }: { threadId: string }) {
   return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
-/** Another SE type is a new estimate, for which the user has chosen no estimator on the panel (P2.2). */
-const SE_OFF = 'Off: this run was asked for under no panel. Estimate it with an estimator first.';
+const seOff = ({ estimator }: ModelSpec) => `Off: this run was asked for under no panel. ${estimator.kind === '2sls' ? 'Choose Pooled OLS, then name its instruments again.' : 'Estimate it with an estimator first.'}`;
 
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
@@ -169,11 +168,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [chosen, setChosen] = useDraft<Kind>(key, 'estimator', null);
   const panel = panelNow(dataset);
   const base = panel ? (chosen ?? withoutInstruments(start.estimator)) : 'ols';
-  /** The model's estimator with these terms and this row: 2SLS while the row holds an instrument, and only on a pooled model (P2.3). */
-  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => {
-    const now = base === 'ols' ? instrumentsNow(held, names, dataset) : null;
-    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : base;
+  const pooledWith = (names: string[], held: InstrumentDraft | 'none'): Exclude<Next['estimator'], null> => {
+    const now = instrumentsNow(held, names, dataset);
+    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : 'ols';
   };
+  /** The model's estimator with these terms and this row: 2SLS while the row holds an instrument, and only on a pooled model (P2.3). */
+  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => (base === 'ols' ? pooledWith(names, held) : base);
   const iv = base === 'ols' ? instrumentsNow(row, terms, dataset) : null;
   const estimator = estimatorWith(terms, row);
   /** The SEs a model starts with: the shown run's under its own estimator, a new model's under another (P2.2). */
@@ -245,12 +245,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const next: Next = { regressors: terms, estimator, se };
   /**
    * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
-   * the run on screen, the draft is still that run's model, with its SEs while the panel's start is all that differs (P2.2).
+   * the run on screen, the draft is still OLS or 2SLS by its own row, with that run's SEs while the panel's start is all that differs (P2.2).
    */
   const changedFrom = (r: Run, to: Next) => {
     const earlier = to.estimator === null ? runNow : null;
     const draft = { outcome, ...to };
-    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: draftOf(earlier).estimator, se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
+    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: pooledWith(to.regressors, row), se: sameValue(to.se, start.se) ? draftOf(earlier).se : to.se } : draft, 0);
     if ('spec' in made) {
       if (!followsUnit(project, dataset, r)) return changedSince(project, dataset, r, made.spec);
       // A pooled model that only follows the panel's unit has the same equation.
@@ -562,10 +562,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const startFrom = (from: Run) => {
     const shown = appMade(log, from.id) ? from.parentId : from.id;
     // Pooled OLS is chosen where the model the row was made under chose it: the row's own panel is no such choice (P2.2).
-    const { panel: asked } = runs.find((r) => r.id === shown) ?? from;
+    const { panel: panelOfShown } = runs.find((r) => r.id === shown) ?? from;
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
-    const from_ = startingModel(project, dataset, { ...from, panel: asked });
+    const from_ = startingModel(project, dataset, { ...from, panel: panelOfShown });
     const spec = specNow(project, dataset, from);
     setTerms(spec.regressors);
     setRow(rowOf(spec));
@@ -912,7 +912,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             <>
               {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
               {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={start.estimator === null ? SE_OFF : null} busy={busy} onChange={(to) => void changeSe(to)} />
+              <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={start.estimator === null ? seOff(runNow) : null} busy={busy} onChange={(to) => void changeSe(to)} />
             </>
           }
           footer={

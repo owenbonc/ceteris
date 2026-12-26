@@ -1967,7 +1967,7 @@ describe('Check', () => {
 describe('a panel model’s cards (P2-7, P2-9)', () => {
   const BOTH = { terms: ['union', 'married'], textbook: { statistic: 28.12, df: 3, p: 0.000003 } };
   /** WAGEPAN's shape, estimated by kind on union (or educ), married and what else is named. */
-  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster', clusterBy = 'nr' } = {}): Promise<string> {
+  async function panel(kind: 'ols' | 'fe' | 're', { regressors = ['union', 'married'], se = 'cluster', clusterBy = 'nr' } = {}, time: string | null = 'year'): Promise<string> {
     columns = [
       ...['nr', 'year', 'lwage', 'educ', 'married', 'union', 'black'].map((name) => ({ name, kind: 'numeric' })),
       ...[1981, 1982].map((year) => ({ name: `d${String(year - 1900)}`, kind: 'binary', recipe: { kind: 'dummies', inputs: ['year'], params: { values: [year] } } })),
@@ -1976,7 +1976,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     n = 4360;
     zeroOne = [];
     const threadId = await ready();
-    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    await store.actions.setPanel(hash, { unit: 'nr', time });
     const spec = { outcome: 'lwage', regressors, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy } : { se }) } as ModelSpec;
     await store.actions.estimate(threadId, draftOf(spec));
     return threadId;
@@ -2129,6 +2129,18 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     await waitFor(() => { expect(rowsOf()[2]?.[2]).toBe('No evidence that they differ'); });
     expect(tests()).toEqual([{ kind: 'hausman', time: 'year' }]);
     await waitFor(() => { expect(card.textContent).toContain('the period dummies, which are the same for every nr in a year.'); });
+    await userEvent.setup().keyboard('{ArrowDown}');
+    await waitFor(() => { expect(card.textContent).toContain('Yes, by nr, the panel’s unit'); });
+  });
+
+  test('a run asked for under no time column leaves out no period dummies of one declared since', async () => {
+    hausman = BOTH;
+    const threadId = await panel('fe', { regressors: ['union', 'married', 'd81', 'd82'] }, null);
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    const card = await openRow(/Fixed or random effects/);
+    await waitFor(() => { expect(rowsOf()[2]?.[2]).toBe('No evidence that they differ'); });
+    expect(card.textContent).not.toContain('period dummies');
   });
 
   test('the notes beside a random effects model’s cards are of random effects and of its SEs', async () => {

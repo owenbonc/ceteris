@@ -32,10 +32,7 @@ export type PeriodSet = { name: string; recipe: string | null; dummies: { value:
 
 const same = (a: Cell | undefined, b: Cell | undefined) => a !== undefined && b !== undefined && String(a) === String(b);
 
-/**
- * Null without a time column or while no period has a dummy. A period takes the file's dummy, else the one made last.
- * time: the one declared now, or the one a run records.
- */
+/** Null without a time column or while no period has a dummy. A period takes the file's dummy, else the one made last. */
 export function periodSet(dataset: Dataset, periods: Cell[], time = panelNow(dataset)?.time): PeriodSet | null {
   if (!time) return null;
   const inFile = Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, recipe]) =>

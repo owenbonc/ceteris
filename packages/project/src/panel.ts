@@ -156,7 +156,7 @@ export function followsUnit(project: Project, dataset: Dataset, run: Run): boole
 
 type HausmanRequest = Extract<TestRequest, { kind: 'hausman' }>;
 
-/** A run's Hausman test, over the panel the run records, so a period declared since gives it no second one (P2.2). */
+/** A run's Hausman test, over the panel the run records, so a time column declared since gives it no second one (P2.2). */
 export const hausmanOf = ({ panel }: Pick<Run, 'panel'>): HausmanRequest => ({ kind: 'hausman', ...(panel?.time && { time: panel.time }) });
 
 /** The Hausman test the report prints under a fixed or random effects model none was run of (P2.2). */

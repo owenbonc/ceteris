@@ -209,9 +209,8 @@ function CheckStep({
   const outcome = run.spec.outcome;
   const { estimator } = run.spec;
   const snapshot = frameOf(project, dataset, run);
-  // Its own panel, whatever is declared since (P2.2).
   const panel: PanelModel | null = run.panel && 'unit' in estimator ? { ...run.panel, kind: estimator.kind } : null;
-  // The group rows come in, for MLR.2 and FE.2: another model's is the one declared now.
+  // An OLS or 2SLS run's rows come in the groups declared now.
   const unit = (panel ?? panelNow(snapshot))?.unit ?? null;
   const iv = ivModel(run, snapshot);
   const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : iv ? IV_GROUPS : GROUPS;
