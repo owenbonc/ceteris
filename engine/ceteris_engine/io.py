@@ -135,10 +135,10 @@ def _text_above(values: pd.Series, first: int) -> bool:
     top = values[first]
     if pd.isna(top) or top.strip().lower() in MISSING_TEXT or _LIKE_A_NUMBER.fullmatch(top):
         return False
-    rest = values.drop(first).dropna()
+    rest = values.drop(first)
     # A few values settle most text columns at a fraction of the cost.
-    parts = (rest.head(100), rest)
-    return len(rest) > 0 and all(pd.to_numeric(part, errors="coerce").notna().all() for part in parts)
+    parts = (rest.head(100).dropna(), rest.dropna())
+    return len(parts[1]) > 0 and all(pd.to_numeric(part, errors="coerce").notna().all() for part in parts)
 
 
 def _like_numbers(values: pd.Series) -> bool:
@@ -146,10 +146,9 @@ def _like_numbers(values: pd.Series) -> bool:
     missing."""
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return False
-    present = values.dropna()
     # A few values settle most text columns at a fraction of the cost.
-    for part in (present.head(100), present):
-        distinct = pd.Series(part.unique()).astype("str")
+    for part in (values.head(100), values):
+        distinct = pd.Series(part.dropna().unique()).astype("str")
         distinct = distinct[~distinct.str.strip().str.lower().isin(MISSING_TEXT)]
         if not distinct.str.fullmatch(_LIKE_A_NUMBER).all():
             return False
@@ -305,7 +304,7 @@ def why_text(values: pd.Series) -> str | None:
 
 
 def padded(values: pd.Series) -> bool:
-    return any(map(PADDED.match, values.dropna()))
+    return any(map(PADDED.match, values.dropna().unique()))
 
 
 def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -318,10 +317,10 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
     for name in names:
         values = frame[name] = frame[name].mask(frame[name] == "")
         present = values.dropna()
-        kinds = set(map(type, present))
+        kinds = set(map(type, present.tolist()))
         if kinds <= {int, float, bool}:
             # As whole numbers, the cells hold no -0.
-            present = present.astype(float) + 0.0
+            present = present.astype(float) + 0
             if not values.hasnans and (present == present.round()).all() and (present.abs() < 2**63).all():
                 present = present.astype(int)
             frame[name] = present.reindex(values.index)

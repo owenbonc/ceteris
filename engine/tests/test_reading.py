@@ -95,6 +95,7 @@ def reading(reader, data: bytes, fmt: str, first_row: int | None):
 def assert_read_alike(data: bytes, fmt: str, first_row: int | None = None) -> None:
     quick, plain = (reading(reader, data, fmt, first_row) for reader in (engine_io, reading_reference))
     if not isinstance(plain, Table):
+        assert not isinstance(quick, Table)
         assert quick == plain
         return
     pd.testing.assert_frame_equal(quick.frame, plain.frame, check_exact=True, check_freq=True)
