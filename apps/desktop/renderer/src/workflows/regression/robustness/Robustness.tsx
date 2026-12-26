@@ -290,8 +290,8 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
-            {unmatched && <Notice>{unmatched}</Notice>}
             <div className="rob-refusals" aria-live="polite">
+              {unmatched && <p className="rob-refused small muted">{unmatched}</p>}
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">
                   Couldn’t add <Sentence text={label} names={names} />: {reason}{' '}
