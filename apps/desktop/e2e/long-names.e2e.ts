@@ -532,6 +532,37 @@ test('at 200% zoom the start screen never scrolls sideways with a long-named dat
   for (const label of ['Start', `Remove ${name}`]) await expect.soft(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
 });
 
+test('Summary prints a balanced panel’s unit and year as uncorrelated and its years as years, and no number on its scatter plot covers another', async () => {
+  const chosen = path.join(dir, 'panel.csv');
+  const rows = Array.from({ length: 320 }, (_, i) => {
+    const [unit, year] = [Math.floor(i / 8) + 1, 1976 + (i % 8)];
+    return [123_456_789_012 + unit * 311, year].join(',');
+  });
+  await writeFile(chosen, ['unit,year', ...rows].join('\n'));
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, chosen);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('button', { name: 'Next: Clean', exact: true }).click({ timeout: 60_000 });
+  await page.getByRole('button', { name: 'Next: Summary', exact: true }).click();
+  const correlations = page.getByRole('group', { name: 'Correlations' });
+  await expect(correlations.locator('tbody tr').first()).toHaveText('unit1.0000.000', { timeout: 60_000 });
+  await expect(page.getByRole('group', { name: 'Summary statistics' }).locator('tbody tr').nth(1)).toHaveText('year32001979.5002.29519761977.7501979.5001981.2501983');
+  await page.getByRole('button', { name: 'Scatter plot of any pair' }).click();
+  await expect(page.locator('.su-pair canvas')).toBeVisible();
+  type Box = { left: number; right: number; top: number; bottom: number };
+  for (const [width, height] of [[1024, 700], [1280, 800]] as const) {
+    await size(width, height);
+    const boxes = await page.locator('.su-pair :is(.tick, .su-foot)').evaluateAll((all: { textContent: string; getBoundingClientRect: () => Box; scrollWidth: number; clientWidth: number }[]) =>
+      all.map((el) => ({ text: el.textContent, cut: el.scrollWidth > el.clientWidth && el.clientWidth > 0, ...(({ left, right, top, bottom }) => ({ left, right, top, bottom }))(el.getBoundingClientRect()) })));
+    expect(boxes).toHaveLength(5);
+    const covered = boxes.flatMap((a, i) => boxes.slice(i + 1).filter((b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom).map((b) => `${a.text} and ${b.text}`));
+    expect.soft(covered, `at ${String(width)}`).toEqual([]);
+    expect.soft(boxes.filter((box) => box.cut).map((box) => box.text), `at ${String(width)}`).toEqual([]);
+  }
+});
+
 test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {
   await zoomed();
   for (const name of ['Result', 'Model', 'Check']) {
