@@ -53,7 +53,7 @@ const summaries = {
     { id: 'f1', column: 'c3', code: '-99', share: 4 },
     { id: 'f2', column: 'c5', code: 'None', share: 2 },
   ],
-  duplicates: { rows: 12, tellsApart: false },
+  duplicates: { rows: 12, identifier: false },
 };
 const expersq = { kind: 'square', of: ['c4'] };
 const regions = { kind: 'dummies', of: ['c5'] };
@@ -106,6 +106,26 @@ const answers: Record<AskJob, Record<string, unknown>> = {
   points: { points: [{ question: 'q1', point: 'The survey may miss casual workers', ...why }] },
   review: { concerns: [{ concern: 'Ability is left out', about: 'mlr4-omitted', ...why }] },
 };
+
+// What a summary says of a column whose values few rows hold, or none does, and whether P3.2 lets it (rule 1).
+const FEW = 'all but fewer than 10 rows';
+const MISSING: [numbers: object, allowed: boolean][] = [
+  [{ missing: FEW }, true],
+  [{ missing: FEW, distinct: 5 }, false],
+  [{ missing: FEW, mean: 5.9 }, false],
+  [{ missing: FEW, sd: 3.69 }, false],
+  [{ missing: 'all', distinct: 0 }, true],
+  [{ missing: 'all', distinct: 1 }, false],
+  [{ missing: 'all' }, false],
+  [{ missing: 'all', distinct: 0, mean: 5.9 }, false],
+  [{ missing: 'all', distinct: 47, mean: 5.9 }, false],
+  [{ missing: 'all', distinct: 47, sd: 3.69 }, false],
+  [{ missing: 'none' }, false],
+  [{ missing: 'fewer than 10 rows' }, false],
+  [{ missing: 50 }, false],
+  [{ missing: 50, distinct: 5 }, true],
+  [{ distinct: 5 }, false],
+];
 
 // main parses a request inside ask:send with askRequest, and the domain a job's with askJobs: both must refuse.
 function refused(request: unknown): boolean {
@@ -275,7 +295,8 @@ describe('the numbers from the data', () => {
 
   describe.each(DATA_JOBS)('in %s', (job) => {
     const inFirst = (numbers: object) => change(job, 'columns.0', { ...summarised[0], ...numbers });
-    const withRows = (rows: number, first: object, rest: object = { codes: [], duplicates: null }) => ({ job, dataset: { rows }, columns: [{ id: 'c1', name: 'wage', type: 'numeric', distinct: 47, ...first }], ...rest });
+    const wage = { id: 'c1', name: 'wage', type: 'numeric' };
+    const withRows = (rows: number, first: object, rest: object = { codes: [], duplicates: null }) => ({ job, dataset: { rows }, columns: [{ ...wage, distinct: 47, ...first }], ...rest });
 
     it('are no extremes, a missing share in whole percent and 3 significant figures', () => {
       for (const numbers of [{ min: 0.53 }, { max: 24.98 }, { median: 4.65 }, { missing: 3 / 526 }, { missing: 101 }, { missing: -1 }, { missing: '3 rows' }, { mean: 5.8961 }, { sd: 3.6931 }, { distinct: 4.5 }, { distinct: -1 }])
@@ -289,7 +310,7 @@ describe('the numbers from the data', () => {
           expect(refused(withRows(526, { type, missing: 'none', ...number })), type).toBe(!allowed);
         expect(refused(withRows(526, { type: 'log', missing: 'none', ...number }))).toBe(false);
         for (const [distinct, allowed] of [[2, false], [3, true]] as const) expect(refused(withRows(526, { distinct, missing: 'none', ...number }))).toBe(!allowed);
-        for (const [rows, missing, allowed] of [[9, 'none', false], [10, 'none', true], [100, 91, false], [100, 90, true]] as const)
+        for (const [rows, missing, allowed] of [[9, 'none', false], [10, 'none', true], [100, 90, true]] as const)
           expect(refused(withRows(rows, { missing, ...number })), `${String(missing)} of ${String(rows)}`).toBe(!allowed);
       }
     });
@@ -300,11 +321,19 @@ describe('the numbers from the data', () => {
         expect(refused(withRows(rows, { missing: 'none' }, code(share))), `${String(share)}% of ${String(rows)}`).toBe(!allowed);
         expect(refused(withRows(rows, { missing: share })), `${String(share)}% of ${String(rows)}`).toBe(!allowed);
       }
+      // A missing share stands for the rows that hold a value too.
+      for (const [rows, missing, allowed] of [[300, 98, false], [100, 91, false], [100, 90, true], [1999, 100, false], [2000, 100, true]] as const)
+        expect(refused(withRows(rows, { missing })), `${String(missing)}% of ${String(rows)}`).toBe(!allowed);
+      expect(refused(withRows(100, { missing: 'none' }, code(100)))).toBe(false);
       for (const share of [-1, 100.5, 101]) expect(refused(withRows(100_000, { missing: 'none' }, code(share)))).toBe(true);
     });
 
+    it('say nothing of the few rows that hold a value, or of none', () => {
+      for (const [numbers, allowed] of MISSING) expect(refused({ job, dataset: { rows: 300 }, columns: [{ ...wage, ...numbers }], codes: [], duplicates: null }), JSON.stringify(numbers)).toBe(!allowed);
+    });
+
     it('are duplicate rows only when there are 10, or none', () => {
-      for (const [rows, allowed] of [[0, false], [2, false], [9, false], [10, true], [10.5, false]] as const) expect(refused(change(job, 'duplicates', { rows, tellsApart: true }))).toBe(!allowed);
+      for (const [rows, allowed] of [[0, false], [2, false], [9, false], [10, true], [10.5, false]] as const) expect(refused(change(job, 'duplicates', { rows, identifier: true }))).toBe(!allowed);
       expect(refused(change(job, 'duplicates', null))).toBe(false);
     });
 
@@ -563,7 +592,7 @@ describe('the engine’s agentSummary', () => {
   const asked = { key: { dataset: hash('a'), pipeline: hash('b'), recipes: hash('c') }, columns: [{ column: 'educ', kind: 'numeric' }], level: 'summaries' };
   const column = { column: '3.1', name: 'column 1', labels: [0, 'south'] };
   const summarisedColumn = { ...column, missing: 'fewer than 10 rows', distinct: 18, mean: 12.6, sd: 2.77 };
-  const full = { level: 'summaries', columns: [summarisedColumn], codes: [{ column: 'educ', value: -99, share: 4 }], duplicates: { rows: 10, tellsApart: false } };
+  const full = { level: 'summaries', columns: [summarisedColumn], codes: [{ column: 'educ', value: -99, share: 4 }], duplicates: { rows: 10, identifier: false } };
   const inResult = (path: string, to: unknown) => takes(result, put(full, path, to));
 
   it('is asked of the columns and their types alone, never an outcome or a model (rule 4)', () => {
@@ -582,6 +611,7 @@ describe('the engine’s agentSummary', () => {
       const labels = (n: number) => put(level, 'columns.0.labels', Array.from({ length: n }, (_, i) => i));
       expect([50, 51].map((n) => takes(result, labels(n)))).toEqual([true, false]);
     }
+    for (const [numbers, allowed] of MISSING) expect(inResult('columns.0', { ...column, ...numbers }), JSON.stringify(numbers)).toBe(allowed);
     for (const share of [-1, 4.5, 101]) for (const path of ['codes.0.share', 'columns.0.missing']) expect(inResult(path, share), path).toBe(false);
     expect([0, 9, 10].map((rows) => inResult('duplicates.rows', rows))).toEqual([false, false, true]);
     expect(inResult('duplicates', null)).toBe(true);

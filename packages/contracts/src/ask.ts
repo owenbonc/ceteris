@@ -94,17 +94,22 @@ const carried = z.strictObject({
 
 /** A share of rows to the nearest whole percent. */
 export const percent = z.int().min(0).max(100);
-const missingShare = z.union([z.enum(['none', 'fewer than 10 rows']), percent]);
+const FEW_HOLD_A_VALUE = 'all but fewer than 10 rows';
+const missingShare = z.union([z.enum(['none', 'fewer than 10 rows', FEW_HOLD_A_VALUE, 'all']), percent]);
 /** A mean or standard deviation, which leaves the engine at 3 significant figures; a raw number is refused. */
 const rounded = z.number().refine((value) => Number(value.toPrecision(3)) === value, 'at most 3 significant figures');
-/** What a summary says of a column (P3.2). */
-export const columnNumbers = { missing: missingShare, distinct: count, mean: rounded.optional(), sd: rounded.optional() };
-type Moments = { distinct?: number | undefined; mean?: number | undefined; sd?: number | undefined };
-const hasMoments = ({ mean, sd }: Moments) => mean !== undefined || sd !== undefined;
-/** Two values and their mean give away how many rows hold each. */
-export const momentsFit = (column: Moments) => !hasMoments(column) || (column.distinct ?? 0) >= 3;
-/** rows: how many rows are duplicates; tellsApart: whether any column holds a different value on every row. */
-export const duplicateRows = z.strictObject({ rows: z.int().min(MIN_ROWS), tellsApart: z.boolean() });
+/** What a summary says of a column (P3.2), as numbersFit allows it. */
+export const columnNumbers = { missing: missingShare, distinct: count.optional(), mean: rounded.optional(), sd: rounded.optional() };
+type ColumnNumbers = { missing: z.infer<typeof missingShare>; distinct?: number | undefined; mean?: number | undefined; sd?: number | undefined };
+/**
+ * Whether a column's numbers describe 10 rows or more: no distinct count where fewer hold a value, 0 where none does, and
+ * a mean only of 3 different values, since with two it gives away how many rows hold each.
+ */
+export const numbersFit = ({ missing, distinct, mean, sd }: ColumnNumbers) =>
+  (missing === FEW_HOLD_A_VALUE) === (distinct === undefined) && (missing !== 'all' || distinct === 0) && ((mean === undefined && sd === undefined) || (distinct ?? 0) >= 3);
+export const NUMBERS_FIT = 'numbers that describe 10 rows or more';
+/** identifier: whether some column holds a different value on every row once each set of duplicate rows is counted once. */
+export const duplicateRows = z.strictObject({ rows: z.int().min(MIN_ROWS), identifier: z.boolean() });
 
 const columnList = <Column extends z.ZodType<{ id: string }>>(column: Column) => z.array(column).min(1).max(ASK_LIMITS.columns).refine(inOrder, IN_ORDER);
 
@@ -116,7 +121,7 @@ const dataset = z.strictObject({
 const meaning = { dataset, columns: columnList(carried) };
 const summaries = {
   dataset,
-  columns: columnList(carried.extend(columnNumbers)),
+  columns: columnList(carried.extend(columnNumbers).refine(numbersFit, NUMBERS_FIT)),
   codes: z
     .array(z.strictObject({ id: numbered('f'), column: columnId, code: label, share: percent }))
     .max(ASK_LIMITS.codes)
@@ -151,7 +156,7 @@ const reviewedCard = z.strictObject({
 
 type Carrier = {
   dataset: z.infer<typeof dataset>;
-  columns: (z.infer<typeof carried> & Moments & { missing?: z.infer<typeof missingShare> })[];
+  columns: (z.infer<typeof carried> & Partial<ColumnNumbers>)[];
   codes?: z.infer<typeof summaries.codes>;
   estimand?: { outcome: AskTerm | null; focus: AskTerm | null };
   model?: { estimator: z.infer<typeof estimator> | null; terms: AskTerm[] };
@@ -187,10 +192,8 @@ function holdsTogether({ dataset: { rows, panel }, columns, codes = [], estimand
     if (column.builtFrom) named([...path, 'builtFrom'], column.builtFrom);
     if (column.labels && !['categorical', 'text', 'binary'].includes(column.type)) refuse([...path, 'labels'], 'labels only of categories');
     if (column.labels && column.labels.length * MIN_ROWS > rows) refuse([...path, 'labels'], 'labels of 10 rows or more each');
-    const missing = typeof column.missing === 'number' ? column.missing : 0;
-    if (typeof column.missing === 'number' && !enoughRows(missing)) refuse([...path, 'missing'], 'a share of 10 rows or more');
-    if (hasMoments(column) && !(['numeric', 'log'].includes(column.type) && momentsFit(column) && enoughRows(100 - missing)))
-      refuse(path, 'a mean only of a number column with 3 values and 10 rows or more');
+    if (typeof column.missing === 'number' && !(enoughRows(column.missing) && enoughRows(100 - column.missing))) refuse([...path, 'missing'], 'a share that leaves 10 rows or more on each side');
+    if ((column.mean !== undefined || column.sd !== undefined) && !(['numeric', 'log'].includes(column.type) && rows >= MIN_ROWS)) refuse(path, 'a mean only of a number column with 10 rows or more');
   });
   codes.forEach(({ column, share }, i) => {
     named(['codes', i, 'column'], column);
