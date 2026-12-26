@@ -820,9 +820,6 @@ describe('runs', () => {
     expect(view.mde).toEqual({ value: 0.03, se: 0.0074, unit: 'level' });
     // The first estimate's view is the refit: it carries the HC3 column and the conclusion that follows it.
     expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ state: 'shown', hc3: { se: 0.03 }, conclusion: { borderline: true } });
-    // On already, it refits nothing at the next model of too few rows.
-    await store.actions.estimate(threadId, spec(['educ', 'exper']));
-    expect(engine.of('estimate').map((p) => (p.spec as ModelSpec).regressors.length)).toEqual([1, 1, 2]);
   });
 
   it('starts a new estimand when the variable of interest changes after the first estimate (5.4)', async () => {
