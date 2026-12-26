@@ -65,9 +65,12 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         )
         raise EngineError("unreadable-file", message) from error
     except Undecided as error:
-        *others, last = (f"at its {_CALLED[mark]}" for mark in error.args)
+        *others, last = (f"at its {_CALLED[mark]}" for mark in error.args if mark)
+        which = f"{', '.join(others)} or {last}, and nothing shows which one separates its columns"
+        if "" in error.args:
+            which = f"{last} or hold a single column, and nothing shows which"
         message = (
-            f"{name} could be split {', '.join(others)} or {last}, and nothing shows which one separates its columns. "
+            f"{name} could be split {which}. "
             "Put quotation marks around each name and value that holds one of them, or save the file as an Excel "
             "workbook, and load it again."
         )

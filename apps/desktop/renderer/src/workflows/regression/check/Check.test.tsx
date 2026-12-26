@@ -4,7 +4,7 @@
 // content (criterion 13) and MLR.2's cluster suggestion (criterion 24).
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { channels, type Channel, type LogEntry, type ModelSpec, type NoSe, type Project, type RunView, type TestRequest } from '@ceteris/contracts';
-import { confirmCard, draftOf } from '@ceteris/project';
+import { confirmCard, draftOf, threadOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -71,6 +71,8 @@ let hausman: { terms: string[]; textbook: unknown } = { terms: [], textbook: nul
 let asked: TestRequest[] = [];
 let rowsPerUnit = [8, 8, 8];
 let noTerms = false;
+// The next models' fits held, to act while one is estimated.
+let fitting: Promise<undefined> | null = null;
 // Writes of the working copy held, to see the step while a change is half made.
 let writing: Promise<void> | null = null;
 // The units or clusters the engine counts under clustered SEs.
@@ -94,6 +96,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       // Each pipeline and recipe list of another length hashes apart, as the engine's do.
       return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: String((payload.clean as unknown[]).length).repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
+      if (fitting) await fitting;
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
       const hc3 = (se: number) => (payload.smallSample ? { hc3: { se: se * 1.5, t: 1.5, p: 0.2, ci: [0.01, 0.02] } } : {});
@@ -260,6 +263,7 @@ beforeEach(async () => {
   sentRecipes = [];
   pairs = [{ terms: ['exper', 'tenure'], correlation: 0.4991 }];
   checking = null;
+  fitting = null;
   writing = null;
   appended = [];
   appending = null;
@@ -288,6 +292,9 @@ const heard = (cell: Element | null | undefined) => document.getElementById(cell
 
 const model = (regressors: string[]): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1' });
 
+/** Opens the estimand's step in the store: an estimate's model comes on screen on Model alone (5.5). */
+const open = (threadId: string, step: 'model' | 'check') => { store.actions.navigate({ screen: 'estimand', threadId, step }); };
+
 async function ready(reading: 'causal' | 'association' = 'causal'): Promise<string> {
   await store.actions.start({ question: 'Does schooling raise wages?', dataset: { file: { name: 'wage1.csv', format: 'csv', bytes: new Uint8Array([1]) } }, groupId: null });
   const threadId = written?.threads[0]?.id ?? '';
@@ -299,9 +306,14 @@ async function ready(reading: 'causal' | 'association' = 'causal'): Promise<stri
     reading,
     expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' },
   });
+  await store.actions.setCard(threadId, () => confirmCard(threadOf(written as Project, threadId)));
+  open(threadId, 'model');
   await store.actions.estimate(threadId, draftOf(model([focus, 'exper', 'tenure'])));
   return threadId;
 }
+
+/** The cards answered on Check: the estimand's page saves one of its own. */
+const answered = () => written?.threads[0]?.cards.filter((c) => c.card !== 'built-from');
 
 function show(threadId: string) {
   return render(
@@ -1542,6 +1554,144 @@ describe('Check', () => {
     expect(lock.mock.calls[0]?.[1]).toBe(a);
   });
 
+  /** Check on Run 1 with Run 2 (+ female) asked for on Model just before: answers lets it in. */
+  async function asked() {
+    const threadId = await ready();
+    const first = store.shownRun(threadId)?.id ?? '';
+    const gate = Promise.withResolvers<undefined>();
+    fitting = gate.promise;
+    const estimating = store.actions.estimate(threadId, draftOf(model(['educ', 'exper', 'tenure', 'female'])), { parentId: first });
+    open(threadId, 'check');
+    show(threadId);
+    await settled();
+    const answers = async () => {
+      gate.resolve(undefined);
+      return (await act(() => estimating)).run.id;
+    };
+    return { threadId, first, answers, estimating, release: () => { gate.resolve(undefined); } };
+  }
+  const named = () => document.querySelector('.check-list .res-run')?.textContent;
+  /** Mounted once: a hook mounted inside waitFor changes the page, which asks waitFor again without end. */
+  const route = () => renderHook(() => store.useRoute()).result;
+
+  test('5.6, rule 5: a model estimated while the lock dialog is open leaves it open on the run it names, and that is the run locked', async () => {
+    const { threadId, first, answers } = await asked();
+    const at = route();
+    const user = userEvent.setup();
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Run 1: educ, exper, tenure');
+    const second = await answers();
+    expect(second).not.toBe(first);
+    expect(screen.getByRole('alertdialog')).toBe(dialog);
+    expect(dialog.textContent).toContain('Run 1: educ, exper, tenure');
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    expect(screen.getByText('Run 2 is ready. Showing Run 1.')).toBeTruthy();
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+    expect(appended.flatMap((e) => (e.type === 'look' ? [e.runId] : []))).toEqual([first]);
+    await waitFor(() => {
+      expect(at.current).toEqual({ screen: 'estimand', threadId, step: 'result' });
+    });
+  });
+
+  test('5.6: the first model, asked for on Model and answered on Check, is just the one shown', async () => {
+    const threadId = await ready();
+    await store.actions.unlock(threadId);
+    open(threadId, 'check');
+    show(threadId);
+    await act(() => store.actions.estimate(threadId, draftOf(model([focus, 'exper', 'tenure']))));
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    expect(screen.queryByText(/is ready/)).toBeNull();
+  });
+
+  test.each(['card', 'lock dialog'])('5.6, rule 10: an open %s stays open when the new model switches the small-sample rule on, and the readings follow it', async (what) => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    expect(bar()).toContain('0.021 of lw');
+    if (what === 'card') await user.click(row('MLR.5 Homoskedasticity'));
+    else await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const opened = await screen.findByRole(what === 'card' ? 'dialog' : 'alertdialog');
+    n = 100;
+    await answers();
+    expect(screen.queryByRole(what === 'card' ? 'dialog' : 'alertdialog')).toBe(opened);
+    expect(named()).toBe('Run 1: educ, exper, tenure');
+    await waitFor(() => {
+      expect(bar()).toContain('0.031 of lw');
+    });
+  });
+
+  test('4.3: a Why switch reason typed for one run is not offered for the next one shown', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, store.shownRun(threadId)?.id ?? '', []);
+    await store.actions.unlock(threadId);
+    const [two, three] = [(await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])))).run.id, (await store.actions.estimate(threadId, draftOf(model(['educ'])))).run.id];
+    show(threadId);
+    const user = userEvent.setup();
+    const why = async (runId: string) => {
+      act(() => { store.actions.showRun(threadId, runId); });
+      await settled();
+      await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+      return within(await screen.findByRole('alertdialog')).getByRole('textbox', { name: /Why switch/ });
+    };
+    await user.type(await why(two), 'exper belongs');
+    await user.click(screen.getByRole('button', { name: 'Back to the assumptions' }));
+    expect(await why(three)).toHaveProperty('value', '');
+    await user.click(screen.getByRole('button', { name: 'Back to the assumptions' }));
+    expect(await why(two)).toHaveProperty('value', 'exper belongs');
+  });
+
+  test('5.6: an open card stays open on its run when another model is ready, and Show moves Check to that one', async () => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    await user.click(row('MLR.5 Homoskedasticity'));
+    await screen.findByRole('dialog');
+    mde = { value: 0.0999, se: 0.0074, unit: 'level' };
+    const second = await answers();
+    expect(peekTitle()).toContain('MLR.5');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
+    await user.click(await screen.findByRole('button', { name: 'Show Run 2' }));
+    expect(named()).toBe('Run 2: + female');
+    expect(screen.queryByText(/is ready/)).toBeNull();
+    expect(document.activeElement).toBe(document.querySelector('.check-list'));
+    await settled();
+    expect(bar()).toContain('0.100 of lw');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain('Run 2: + female');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(second);
+    });
+  });
+
+  test.each(['left Check', 'shown another run there'])('5.6: a lock made once the user has %s opens nothing over them', async (how) => {
+    const { threadId, first, answers } = await asked();
+    const second = await answers();
+    const gate = Promise.withResolvers<undefined>();
+    appending = gate.promise;
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    await user.click(await screen.findByRole('button', { name: 'Lock anyway' }));
+    if (how === 'left Check') act(() => { open(threadId, 'model'); });
+    else await user.click(await screen.findByRole('button', { name: 'Show Run 2' }));
+    const at = route();
+    const was = at.current;
+    await act(async () => {
+      gate.resolve(undefined);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(at.current).toEqual(was);
+    expect(store.shownRun(threadId)?.id).toBe(second);
+  });
+
   test('5.6: after a Clean change Check says its run is on the old data, in Model’s words, and points to Model', async () => {
     const threadId = await ready();
     show(threadId);
@@ -1572,6 +1722,81 @@ describe('Check', () => {
     writing = null;
     release(undefined);
     await act(() => estimated);
+  });
+
+  test('a lock pressed while the run is fitted again under the small-sample rule counts no reading from before it as checked (rule 10)', async () => {
+    const { first, estimating, release } = await asked();
+    const lock = vi.spyOn(store.actions, 'lock');
+    const user = userEvent.setup();
+    expect(row('MLR.1 Linear').textContent).toContain('0.500');
+    await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
+    const dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).not.toContain('MLR.1');
+    const gate = Promise.withResolvers<undefined>();
+    checking = gate.promise;
+    n = 100;
+    // Not awaited: the estimate ends once the refits and their tests, held here, do.
+    release();
+    await waitFor(() => {
+      expect(written?.threads[0]?.smallSample).toBe(true);
+    });
+    await waitFor(() => {
+      expect(statusOf('MLR.1 Linear')).toBe('Not checked');
+    });
+    expect(row('MLR.1 Linear').textContent).not.toContain('0.500');
+    expect(dialog.textContent).toContain('MLR.1');
+    await user.click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.slice(0, 3)).toEqual([expect.any(String), first, expect.arrayContaining(['mlr1', 'mlr5'])]);
+    checking = null;
+    gate.resolve(undefined);
+    await act(() => estimating);
+    await waitFor(() => {
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
+    });
+  });
+
+  test('an expanded detectable effect says why when the run gets no answer under the small-sample rule', async () => {
+    const { answers } = await asked();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Expand the minimum detectable effect' }));
+    const wide = () => document.querySelector('.check-x')?.textContent;
+    expect(wide()).toContain('Smallest detectable effect');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    n = 100;
+    await answers();
+    await waitFor(() => {
+      expect(wide()).toContain('No answer came.');
+    });
+  });
+
+  test('a run whose first read failed shows its readings once the small-sample rule reads it again', async () => {
+    const threadId = await ready();
+    open(threadId, 'check');
+    const read = store.actions.runView;
+    const view = vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    show(threadId);
+    await waitFor(() => {
+      expect(row('MLR.1 Linear').textContent).toContain('finish');
+    });
+    view.mockImplementation(read);
+    n = 100;
+    await act(() => store.actions.estimate(threadId, draftOf(model(['educ']))));
+    await settled();
+    expect(row('MLR.1 Linear').textContent).toContain('RESET p');
+  });
+
+  test('when the run gets no answer under the small-sample rule, its readings from before the rule go', async () => {
+    const threadId = await ready();
+    open(threadId, 'check');
+    show(threadId);
+    await settled();
+    expect(bar()).toContain('0.021');
+    vi.spyOn(store.actions, 'runView').mockRejectedValue(new Error('No answer came.'));
+    n = 200;
+    await act(() => store.actions.estimate(threadId, draftOf(model(['educ']))));
+    await waitFor(() => {
+      expect(bar()).not.toContain('0.021');
+    });
   });
 
   test("5.6: MLR.1 keeps Wooldridge's name, with the quiet subtitle on its row and its card", async () => {
@@ -2228,7 +2453,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(card.textContent).toContain('Feedback from lwage: the estimate is biased');
     await user.click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
     await waitFor(() => {
-      expect(written?.threads[0]?.cards).toEqual([{ card: 'fe4-feedback', status: 'reasoned', answers: { answer: 'yes' } }]);
+      expect(answered()).toEqual([{ card: 'fe4-feedback', status: 'reasoned', answers: { answer: 'yes' } }]);
     });
     expect(rowsOf()[4]?.[2]).toBe('1 of 5 reasoned');
   });
@@ -2323,7 +2548,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     let card = await openRow(/2SLS\.2/);
     const user = userEvent.setup();
     await pick(user, /Do observations come in groups\?/, 'firm');
-    await waitFor(() => { expect(written?.threads[0]?.cards).toEqual([{ card: 'iv2', status: 'cant-test', answers: { groups: { column: 'firm' } } }]); });
+    await waitFor(() => { expect(answered()).toEqual([{ card: 'iv2', status: 'cant-test', answers: { groups: { column: 'firm' } } }]); });
     before.unmount();
 
     await store.actions.changeClean(hash, () => Object.entries({ firm: 'employer', female: 'firm', tenure: 'years' }).map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } })));
@@ -2446,7 +2671,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(found('2SLS.4')).toEqual(["Can't be tested", '0 of 2 reasoned']);
     await user.click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
     await waitFor(() => { expect(found('2SLS.4')).toEqual(['Reasoned through', '2 of 2 reasoned']); });
-    expect(written?.threads[0]?.cards).toEqual([
+    expect(answered()).toEqual([
       {
         card: 'iv4',
         status: 'reasoned',
@@ -2505,7 +2730,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     answer(sample, 'Could rows be missing for a reason?', 'No');
     held.resolve(undefined);
     await waitFor(() => {
-      expect(written?.threads[0]?.cards.map((c) => c.answers)).toEqual([
+      expect(answered()?.map((c) => c.answers)).toEqual([
         {
           instruments: [
             expect.objectContaining({ instrument: { column: 'tenure' }, only: 'yes', unrelated: 'yes' }),
@@ -2603,7 +2828,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(within(card).queryByRole('radio', { checked: true })).toBeNull();
     await userEvent.setup().click(within(card).getByRole('button', { name: 'Mark as reasoned through' }));
     await waitFor(() => { expect(found('2SLS.4')).toEqual(['Reasoned through', '1 of 1 reasoned']); });
-    expect(written?.threads[0]?.cards[0]?.answers.instruments).toEqual([...answers.instruments, { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, reasoned: true }]);
+    expect(answered()?.[0]?.answers.instruments).toEqual([...answers.instruments, { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, reasoned: true }]);
   });
 
   test('Use an instrument keeps those already chosen on Model', async () => {

@@ -98,9 +98,12 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
         )
         raise EngineError("unreadable-file", message) from error
     except Undecided as error:
-        *others, last = (f"at its {_CALLED[separator]}" for separator in error.args)
+        *others, last = (f"at its {_CALLED[separator]}" for separator in error.args if separator)
+        which = f"{', '.join(others)} or {last}, and nothing shows which one separates its columns"
+        if "" in error.args:
+            which = f"{last} or hold a single column, and nothing shows which"
         message = (
-            f"{name} could be split {', '.join(others)} or {last}, and nothing shows which one separates its columns. "
+            f"{name} could be split {which}. "
             "Put quotation marks around each name and value that holds one of them, or save the file as an Excel "
             "workbook, and load it again."
         )
@@ -290,13 +293,15 @@ def quoted(separators: str) -> str:
 
 
 class Undecided(ValueError):
-    """Two or more separators could split a CSV, its arguments, and nothing shows which one does."""
+    """Two or more separators could split a CSV, its arguments, and nothing shows which one does. An empty one stands
+    for a file of one column."""
 
 
 def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str, int | None]:
-    """What separates a CSV's columns, and the first data row where its rows had to be read to tell (5.1): the one that
-    gives the names and every row as many values, unless another does so for half the rows. Where none fits, the only
-    one that splits the names and a row, or every row alike, else the comma. Quotation marks break a tie."""
+    """What separates a CSV's columns, and the first data row where its rows had to be read to tell (5.1): the only one
+    that splits the names and a row, or every row alike, else the comma where no other splits the names. Quotation
+    marks break a tie, and one that doesn't split the names gives way to one that gives them and every row as many
+    values."""
     found = [separator for separator in SEPARATORS if separator.encode() in data]
     if found in ([], [","]):
         return ",", first_row
@@ -309,8 +314,9 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             raise pd.errors.EmptyDataError
         above = re.sub(quoted(SEPARATORS), "", text[: first.start()])
         first_row = len(re.findall(r"\r\n?|\n", above)) + 2
-    titles = re.compile(rf"\A(?:[^\r\n]*(?:\r\n?|\n)){{0,{first_row - 2}}}")
-    could, rivals, fits = [], [], []
+    could, splits, fits = [], [], []
+    # The text from the names on, as each separator reads the rows above them.
+    under = {}
     for separator in found:
         _, _, head = opened(data, encoding, separator, first_row)
         names = len(names_row(head))
@@ -319,8 +325,10 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
         # A line of tabs alone is blank.
         empty = set() if separator == "\t" else empty
+        titles = rf"(?:(?:{quoted(separator)}|[^\r\n])*+(?:\r\n?|\n)){{0,{first_row - 2}}}"
+        under[separator] = text[re.match(titles, text).end() :]
         # Without its quoted cells, each line is a row and each separator splits it, as the reader does.
-        kept = titles.sub("", re.sub(quoted(separator), '""', text))
+        kept = re.sub(quoted(separator), '""', under[separator])
         rows, lines = [], TextIOWrapper(BytesIO(kept.encode()), "utf-8")
         next(lines, None)
         for line in filter(str.strip, lines):
@@ -329,24 +337,44 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         some = max(rows, default=names) > 1
         if (some and (names > 1 or len(set(rows)) == 1)) or max(empty, default=1) > 1:
             could.append(separator)
-        if names > 1 and empty <= {names} and 0 < len(rows) <= rows.count(names) * 2:
-            rivals.append(separator)
-            if rows.count(names) == len(rows):
+        if names > 1 and rows:
+            splits.append(separator)
+            if set(rows) | empty == {names}:
                 fits.append(separator)
-    if len(could) > 1:
+    if not could:
+        if splits in ([], [","]):
+            return ",", first_row
+        # Only the names hold one, as those of a file of one column may.
+        raise Undecided(*splits, *([""] if len(splits) == 1 else []))
+    pool = [mark for mark in found if mark in could or mark in splits]
+    if len(pool) > 1:
+        if len({len(under[mark]) for mark in pool}) > 1:
+            raise Undecided(*pool)
+        # The text without the cells that each quotes, between its own separators or ends of a row. A quoted cell with
+        # more after it is stepped over whole and kept, or its last quotation mark could open another.
+        outside = {
+            mark: re.sub(rf'{quoted(mark)}(?<=")(?=[{mark}\r\n]|\Z)|({quoted(mark)})', r"\1", under[mark])
+            for mark in pool
+        }
 
-        def outside(separators: str) -> str:
-            cells = rf'{quoted(separators)}(?<=")(?=[{separators}\r\n]|\Z)'
-            return titles.sub("", re.sub(cells, '""', text))
+        def cuts(mark: str, other: str) -> bool:
+            return outside[other].count(mark) < under[other].count(mark)
 
-        # One that stands in a quoted cell between others gives way to one that doesn't.
-        whole = outside(SEPARATORS)
-        could = [mark for mark in could if outside(mark).count(mark) == whole.count(mark)] or could
-        if any(separator in could for separator in fits):
-            could = [separator for separator in could if separator in rivals]
+        def loses(mark: str, other: str) -> bool:
+            return cuts(mark, other) and not cuts(other, mark)
+
+        def yields(mark: str, other: str) -> bool:
+            # The file's own separator stands outside every value another quotes: after its first name, at the least.
+            return (cuts(mark, other) and mark not in outside[other]) or (loses(mark, other) and other in fits)
+
+        doubts = [mark for mark in splits if mark not in could and any(cuts(other, mark) for other in could)]
+        could = [mark for mark in could if not any(yields(mark, other) for other in could)] or could
+        fits = [mark for mark in fits if mark in could and not any(loses(mark, other) for other in could)]
+        could = [mark for mark in could if mark in splits or not fits]
+        could += doubts
     if len(could) > 1:
         raise Undecided(*could)
-    return (could or [","])[0], first_row
+    return could[0], first_row
 
 
 def opened(data: bytes, encoding: str, separator: str, first_row: int | None) -> tuple[Any, Any, list[list[str]]]:

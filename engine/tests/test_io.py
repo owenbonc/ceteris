@@ -205,17 +205,18 @@ def test_a_csv_whose_rows_hold_more_values_than_it_has_names_is_refused(text):
     )
 
 
-def test_a_semicolon_file_whose_names_and_numbers_hold_commas_keeps_its_columns():
-    frame = io.read_file(b"Income, EUR;Age, years\n1,5;2,5\n3;4\n5;6\n", "csv").frame
-    assert frame.to_dict("list") == {"Income, EUR": ["1,5", "3", "5"], "Age, years": ["2,5", "4", "6"]}
+def test_a_semicolon_file_whose_names_hold_commas_keeps_its_columns():
+    frame = io.read_file(b"Income, EUR;Age, years\n1.5;2.5\n3;4\n5;6\n", "csv").frame
+    assert frame.to_dict("list") == {"Income, EUR": [1.5, 3, 5], "Age, years": [2.5, 4, 6]}
 
 
 @pytest.mark.parametrize("first_row", [None, 2])
-def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_hold(first_row):
-    data = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\n"
+@pytest.mark.parametrize(("pay", "ann"), [("pay (EUR; gross)", "Ann"), ("pay", "Ann; Bob")])
+def test_a_separator_that_only_the_names_or_only_the_rows_hold_does_not_split_a_file_another_fits(pay, ann, first_row):
+    data = f"name,{pay},educ\n{ann},12.5,16\nCy,9.5,12\nDi,8,11\n".encode()
     frame = io.read_file(data, "csv", first_row=first_row).frame
-    assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
-    assert frame.to_numpy().tolist() == [["Ann; Bob", 12.5, 16], ["Cy", 9.5, 12], ["Di", 8, 11]]
+    assert list(frame) == ["name", pay, "educ"]
+    assert frame.to_numpy().tolist() == [[ann, 12.5, 16], ["Cy", 9.5, 12], ["Di", 8, 11]]
 
 
 @pytest.mark.parametrize(
@@ -227,8 +228,8 @@ def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_h
         ('"a\nb;c",d;e\n1,2;\n', {"a\nb;c": [1], "d;e": ["2;"]}),
         # A row shorter than the names fits no separator, and only one splits any.
         ("a,b,note\n1,2,x;y\n3,4\n", {"a": [1, 3], "b": [2, 4], "note": ["x;y", None]}),
-        # Rows of separators above the names count, and those of another separator show it isn't this one.
-        (",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", {"name": ["Ann; Bob"], "pay; gross": [1], "educ": [2]}),
+        # Rows of separators above the names count.
+        (",,\nname,pay,educ\nAnn; Bob,1,2\n", {"name": ["Ann; Bob"], "pay": [1], "educ": [2]}),
         ('"","  "\n"a;b","c;d"\n"1;2","3;4"\n', {"a;b": ["1;2"], "c;d": ["3;4"]}),
         (';;\n"a","b"\n"1","2;"\n', {"a": [1], "b": ["2;"]}),
         ('"\nid";b\n1;2\n3;4\n', {"\nid": [1, 3], "b": [2, 4]}),
@@ -240,8 +241,9 @@ def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_h
         ('name,"pay; gross"\nAnn,"1; 2"\nBob\n', {"name": ["Ann", "Bob"], "pay; gross": ["1; 2", None]}),
         ('n,"a;b",c\nAnn,"1;2"\nBob,"3;4"\n', {"n": ["Ann", "Bob"], "a;b": ["1;2", "3;4"], "c": [None, None]}),
         # A blank line is no row, and a separator left at the end of a row adds no value.
-        ("name;pay, EUR\nAnn;1,5\n\nBob;2\nCy;3\n", {"name": ["Ann", "Bob", "Cy"], "pay, EUR": ["1,5", "2", "3"]}),
-        ("a;b;c, d\n1;2;\n3;4;5,6\n5;6;\n", {"a": [1, 3, 5], "b": [2, 4, 6], "c, d": [None, "5,6", None]}),
+        ("name;pay\nAnn;1,5\n\nBob;2,5\n", {"name": ["Ann", "Bob"], "pay": ["1,5", "2,5"]}),
+        ("a;b;c\n1,5;2;\n3,5;4;5\n", {"a": ["1,5", "3,5"], "b": [2, 4], "c": [None, 5]}),
+        ("name;pay\nAnn;1,5;\nBob;2,5;\n", {"name": ["Ann", "Bob"], "pay": ["1,5", "2,5"]}),
         # One that opens inside a value and never closes settles nothing either.
         ('a;b\n1;x,"y\n2;z\n3;w\n', {"a": [1, 2, 3], "b": ['x,"y', "z", "w"]}),
         ('"Name, first";pay, EUR\n"Smith, J";12,5\n', {"Name, first": ["Smith, J"], "pay, EUR": ["12,5"]}),
@@ -256,7 +258,30 @@ def test_the_separator_that_fits_every_row_is_used_whatever_the_first_two_rows_h
         ('n;size 5,"\nAnn;1\nBob;2\n', {"n": ["Ann", "Bob"], 'size 5,"': [1, 2]}),
         # Each stands in a quoted cell beside the other, so the marks settle nothing and only semicolons fit.
         ('"1,2";\n"a;",;\n', {"1,2": ["a;,"], "Unnamed: 1": [None]}),
+        # A quotation mark that closes one value before another opens quotes nothing between them.
+        (
+            'id,tags,more\n1,"|a|b|","|c|"\n2,"|x|y|","|z|"\n',
+            {"id": [1, 2], "tags": ["|a|b|", "|x|y|"], "more": ["|c|", "|z|"]},
+        ),
+        (
+            'id;first;last\n1;"x,";",y"\n2;"z,";",w"\n',
+            {"id": [1, 2], "first": ["x,", "z,"], "last": [",y", ",w"]},
+        ),
+        # One that stands only in values the other quotes is text, though text between two of those looks quoted by it.
+        ('a,"b|q"\nx,"|cd|"\nab,"|ab|"\n', {"a": ["x", "ab"], "b|q": ["|cd|", "|ab|"]}),
+        ('id,"b|q",c\n1,"|a|","|b|"\n2,"|c|"\n', {"id": [1, 2], "b|q": ["|a|", "|c|"], "c": ["|b|", None]}),
+        ('n\t";"\n1\t";"\nd\t";"\n', {"n": ["1", "d"], ";": [";", ";"]}),
+        (
+            ',\tyear\t,year\n","\ta,\t,a\n","\tc,\t,c\n',
+            {",": [",", ","], "year": ["a,", "c,"], ",year": [",a", ",c"]},
+        ),
         ("note\nx; y\nz\n", {"note": ["x; y", "z"]}),
+        # A separator that only the names hold stays text, whatever stands beside a quoted value.
+        ('pay, EUR;place\n5;"Paris; France"\t\n6;Rome\n', {"pay, EUR": [5, 6], "place": ["Paris; France\t", "Rome"]}),
+        ("\na;b\n1,5;2\n2,5;3\n", {"a": ["1,5", "2,5"], "b": [2, 3]}),
+        ('a;b\n1,5;"x;y"\n2,5;z\n', {"a": ["1,5", "2,5"], "b": ["x;y", "z"]}),
+        # Commas alone in the names split them, whatever the rows hold.
+        ("city, state\nBoston\nParis; TX\n", {"city": ["Boston", "Paris; TX"], " state": [None, None]}),
     ],
 )
 def test_quotes_and_each_row_s_count_show_the_separator(text, values):
@@ -274,7 +299,13 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ("Income, EUR;Age, years\n1,5;2,5\n", "semicolons or at its commas"),
         ("a;x,b;y\n1;2,3;4\n", "semicolons or at its commas"),
         ("a;b|c\td,e\n1;2|3\t4,5\n", "tabs, at its semicolons, at its vertical bars or at its commas"),
-        # One fits every row, and the other half of them or more: the rest may be short, long or a note.
+        # One fits every row, and the other splits some: the rest may be cut short, long or a note.
+        ("id;city, st;n\n1;A, B;9\n2;C, D\n3;E, F\n4;G, H\n", "semicolons or at its commas"),
+        ("name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\n", "semicolons or at its commas"),
+        ("a, x;b\n1,5;2;9\n3,5;4;9\n", "semicolons or at its commas"),
+        # A separator and a blank cell more at the end of every row.
+        ('a, x;b\n1,5;2;""\n3,5;4;""\n', "semicolons or at its commas"),
+        ("a, x;b\n1,5;2; \n3,5;4; \n", "semicolons or at its commas"),
         ("Income, EUR;Age, years\n1,5;2,5\n3;4,5\n", "semicolons or at its commas"),
         ("id;city, st;n\n1;Boston, MA;3\n2;Paris, TX\n", "semicolons or at its commas"),
         ("a;b, c\n1;2,5\n3;4,5\nSource: BLS, 2020\n", "semicolons or at its commas"),
@@ -286,6 +317,29 @@ def test_quotes_and_each_row_s_count_show_the_separator(text, values):
         ('id\ta, b\n1\tTom,"x\n2\tAnn,"y\n', "tabs or at its commas"),
         # None fits every row, and two split the names and a row.
         ("a;x,b;y\n1;2,3;4\n5\n", "semicolons or at its commas"),
+        # Both split the names, and neither any row.
+        ("a, x;b\n1\n2\n", "semicolons or at its commas"),
+        # One quoted value that one would cut doesn't settle it for another that fits no better.
+        ('wage, hourly;educ\n5;12\n6;13\nSource,"BLS; 2020"\n', "semicolons or at its commas"),
+        ('pay, EUR;place\n5;"Paris; France",\n6;Rome\n', "semicolons or at its commas"),
+        ('wage, hourly;place\n5;"Paris; France"\t\n6,5;Rome\n', "semicolons or at its commas"),
+        # Each fits every row and would cut a value the other quotes.
+        ('p, q, r;s\n"a;b",x;"c,d"\n', "semicolons or at its commas"),
+        # A quotation mark that closes one value before another opens quotes nothing between them.
+        ('z,x;y,z\n"b;",";b"\n"a",";b",a\n', "semicolons or at its commas"),
+        ('y,z,x|y\n"|a|",a|\n"|a|",a|,2\n', "vertical bars or at its commas"),
+        ('educ|"\t"\ny\t5|"\t"|" "\nb\t5|"\t"|" "\nb\tc|"\t"|" "\n', "tabs or at its vertical bars"),
+        ('|,b,",c",d\n|1,"22\n",1|,"|""22"\n|1,""\n', "vertical bars or at its commas"),
+        # A row of semicolons above the names, over names and a quoted value that show no more.
+        (';\n\ta\n";\n"\n', "semicolons or at its tabs"),
+        # Semicolons fit every row but stand only in quoted values, which settles nothing between the other two.
+        ('aab,";",";ab""","1a"\n1a|,";;a|"\n', "vertical bars or at its commas"),
+        # One that would cut a value which another in the names quotes.
+        ('id;"pay, x\n(EUR)"\n7\n8,5\n', "commas or at its semicolons"),
+        ('a,b\nx;"1,2"\n', "semicolons or at its commas"),
+        # A row of either above the names shows no more than the rows under them.
+        (",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", "semicolons or at its commas"),
+        (",\na, x;b\n1,5;2\n2,5;3\n", "semicolons or at its commas"),
         # A title that one splits, over rows the other does.
         ("Wages; 2020\nname,pay (EUR; gross)\nAnn,12\nBob,13\n", "semicolons or at its commas"),
         # A row of commas over rows that only semicolons split.
@@ -304,15 +358,24 @@ def test_a_file_that_two_separators_could_split_is_refused_naming_them(text, sep
     )
 
 
+@pytest.mark.parametrize(("mark", "called"), [("\t", "tabs"), (";", "semicolons"), ("|", "vertical bars")])
+@pytest.mark.parametrize("pay", ["pay", '"pay\n(EUR)"'])
+@pytest.mark.parametrize("rows", ["1\n2\n", "1\n2,5\n"])
+def test_a_file_split_nowhere_but_in_its_names_is_refused_unless_only_commas_split_them(mark, called, pay, rows):
+    with pytest.raises(EngineError) as raised:
+        io.read_file(f"id{mark}{pay}\n{rows}".encode(), "csv", "wages.csv")
+    assert raised.value.kind == "unreadable-file"
+    assert str(raised.value) == (
+        f"wages.csv could be split at its {called} or hold a single column, and nothing shows which. Put quotation "
+        "marks around each name and value that holds one of them, or save the file as an Excel workbook, and load it "
+        "again."
+    )
+
+
 @pytest.mark.parametrize("data", [b";;\n;;\n", b'"";\n'])
 def test_a_file_of_nothing_but_separators_is_empty(data):
     with pytest.raises(EngineError, match=r"^The CSV file is empty\.$"):
         io.read_file(data, "csv")
-
-
-def test_a_separator_that_cuts_a_quoted_value_is_not_used_though_it_fits_every_row():
-    with pytest.raises(EngineError, match="rows hold more values than its first line has names"):
-        io.read_file(b'a,b\nx;"1,2"\n', "csv")
 
 
 def test_names_with_a_line_break_and_no_rows_under_them_are_refused():
@@ -331,11 +394,14 @@ def test_a_title_above_the_first_data_row_the_user_sets_never_decides_the_separa
     assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
 
 
-@pytest.mark.parametrize("titles", [["T"], ["T", "x"], ["T, x, y", "z, z"], ['"Pay; gross",2020']])
-def test_titles_count_neither_as_names_nor_as_rows(titles):
-    lines = [*titles, "pay, EUR;n", "1,5;2", "3;4", "5;6", "7;8"]
+@pytest.mark.parametrize(
+    "titles", [["T"], ["T, x"], ["T, x", "y, z"], ["T; x; y", "z, z"], ['"Pay; gross",2020'], ['"T\nx, y"']]
+)
+@pytest.mark.parametrize(("pay", "values"), [("pay", ["1,5", "3,5"]), ("pay, EUR", [1, 3])])
+def test_titles_count_neither_as_names_nor_as_rows(titles, pay, values):
+    lines = [*titles, f"{pay};n", f"{values[0]};2", f"{values[1]};4"]
     frame = io.read_file("\n".join(lines).encode(), "csv", first_row=len(titles) + 2).frame
-    assert frame.to_dict("list") == {"pay, EUR": ["1,5", "3", "5", "7"], "n": [2, 4, 6, 8]}
+    assert frame.to_dict("list") == {pay: values, "n": [2, 4]}
 
 
 def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under_it():
@@ -344,9 +410,26 @@ def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under
         io.read_file(data, "csv", first_row=3)
 
 
+@pytest.mark.parametrize(
+    ("data", "separators"),
+    [
+        (b'"T,u","\n;","\n;"\na,b\n""""\n"""",""","""\n', "semicolons or at its commas"),
+        (b'1\t"\n,bb"\nb\t;\n', "tabs or at its commas"),
+    ],
+)
+def test_a_quoted_title_that_ends_on_another_line_for_each_separator_settles_nothing(data, separators):
+    with pytest.raises(EngineError, match=f"could be split at its {separators}, and nothing"):
+        io.read_file(data, "csv", first_row=3)
+
+
+def test_a_separator_that_only_a_quoted_title_holds_settles_nothing_and_refuses_nothing():
+    frame = io.read_file(b'x,"T;\ny"\na,b\n1,2\n', "csv", first_row=3).frame
+    assert frame.to_dict("list") == {"a": [1], "b": [2]}
+
+
 @pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
 def test_a_title_over_the_names_is_refused_whatever_separates_the_rows(separator):
-    text = "Table 1\nname,pay\nAnn,1\nBob,2\n".replace(",", separator)
+    text = "Table 1\nname,pay\nAnn,1\n\nBob,2\n".replace(",", separator)
     with pytest.raises(EngineError, match="delete the lines above the names if the file starts with a title"):
         io.read_file(text.encode(), "csv")
     frame = io.read_file(text.encode(), "csv", first_row=3).frame
@@ -354,8 +437,8 @@ def test_a_title_over_the_names_is_refused_whatever_separates_the_rows(separator
 
 
 def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_file():
-    frame = io.read_file(b"wage,note;x\n3.5,a;b;c\n", "csv").frame
-    assert frame.to_dict("list") == {"wage": [3.5], "note;x": ["a;b;c"]}
+    frame = io.read_file(b"wage,note\n3.5,a;b;c\n", "csv").frame
+    assert frame.to_dict("list") == {"wage": [3.5], "note": ["a;b;c"]}
 
 
 @pytest.mark.parametrize("first_row", [None, 3])
@@ -893,8 +976,8 @@ READINGS = [
     (("id\n" + "".join(f"{i}\n" for i in LONG)).encode(), "csv", 2),
     (b"wage,,wage,wage.1\r1,2,3,4\r,0,00,x\r", "csv", None),
     (b"\n\nwage;educ\n;0.5\n", "csv", None),
-    (b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,007,1\nDi,8,2\n", "csv", None),
-    (b'"","  "\n"a;b",c|d\n"1;2",3|4\n5,6\n', "csv", 3),
+    (b"name,pay (EUR; gross),educ\nAnn,12.5,16\nCy,007,1\nDi,8,2\n", "csv", None),
+    (b'"","  "\n"a;b",c|d\n"1;2",34\n5,6\n', "csv", 3),
     (b"a|b\n007|2,5\n5|6,5\n", "csv", None),
     ("".join(",".join(c or "" for c in row) + "\n" for row in TITLED).encode(), "csv", 3),
     ("".join(",".join(c or "" for c in row) + "\n" for row in TWO_NAMES).encode(), "csv", 3),
