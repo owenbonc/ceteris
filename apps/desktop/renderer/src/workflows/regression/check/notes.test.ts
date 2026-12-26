@@ -27,6 +27,9 @@ describe('testLead', () => {
     expect(testLead('mlr6', { jarqueBera: true }, 'robust', 526)?.then).toBe('Not needed: robust SEs.');
     expect(testLead('mlr6', { jarqueBera: true }, 'hc3', 120)?.then).toBe('Not needed: the conclusion follows the HC3 SEs.');
     expect(testLead('mlr6', { jarqueBera: true }, 'classical', 1260)?.then).toBe('Not needed: with 1,260 rows the tests rest on large-sample results.');
+    // From 250 rows on (P2-1).
+    expect(testLead('mlr6', { jarqueBera: true }, 'classical', 250)?.then).toBe('Not needed: with 250 rows the tests rest on large-sample results.');
+    expect(testLead('mlr6', { jarqueBera: true }, 'classical', 249)?.then).toBe('With classical SEs and 249 rows, the t and F tests rest on it.');
     expect(testLead('mlr6', { jarqueBera: false }, 'classical', 526)?.verdict).toBe('No evidence against normal residuals.');
     expect(testLead('mlr1', { reset: true }, 'robust', 526)?.verdict).toBe('RESET rejects the functional form.');
   });
