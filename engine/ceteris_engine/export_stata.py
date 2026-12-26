@@ -674,8 +674,7 @@ program ceteris_percent
     scalar ceteris_other_se = .
     if "`beside'" != "" {
         matrix ceteris_spread = ceteris_weighed * `beside' * ceteris_weighed'
-        * One of 0 is no standard error, as where one row alone decides the effect under HC3.
-        scalar ceteris_other_se = cond(ceteris_spread[1, 1] > 0, sqrt(ceteris_spread[1, 1]), .)
+        scalar ceteris_other_se = sqrt(ceteris_spread[1, 1])
     }
     * The effect's own SE comes last, so its numbers are the ones left to show.
     foreach se in ceteris_other_se ceteris_effect_se {

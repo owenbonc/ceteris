@@ -137,6 +137,12 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
             "exact percentage, se",
         ),
         (
+            "edge-near-percent",
+            "scalar ceteris_withheld = missing(ceteris_exact)",
+            "scalar ceteris_withheld = 1",
+            "exact percentage, given",
+        ),
+        (
             "edge-readings",
             "scalar ceteris_smallest = (invttail(e(df_r), 0.025) + invttail(e(df_r), 0.2)) * ceteris_effect_se",
             "scalar ceteris_smallest = (invttail(e(df_r), 0.025) + invttail(e(df_r), 0.1)) * ceteris_effect_se",

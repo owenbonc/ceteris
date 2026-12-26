@@ -1634,15 +1634,30 @@ def test_a_percentage_one_of_the_two_ses_takes_too_far_is_under_neither(tmp_path
         ([False, True], neither),
         ([True, False], neither),
         (neither, [True, False]),
+        (neither, [False, True]),
     ]
     _, stata = check(f)
-    for number, given in enumerate([2, 0, 0, 0], 1):
+    for number, given in enumerate([2, 0, 0, 0, 0], 1):
         assert sum("exact" in e for e in stata.runs[number]) == given
         assert sum(e.get("says") == NO_PERCENT for e in stata.runs[number]) == 2 - given
     _, rerun = f.rerun()
-    assert [list(rerun[run]["effects"][0])[-1] for run in rerun] == ["exact", *["percentTooLarge"] * 3]
+    assert [list(rerun[run]["effects"][0])[-1] for run in rerun] == ["exact", *["percentTooLarge"] * 4]
     for number, shown in enumerate(re.split(r"\nRun \d: ", printed(f))[1:]):
         assert ("    exactly " in shown, f"    {NO_PERCENT}\n" in shown) == (number == 0, number > 0)
+
+
+def test_a_percentage_too_large_is_left_out_of_an_effect_without_an_se_too(tmp_path):
+    frame = pd.DataFrame({"home": np.arange(200) // 10, "pay": np.exp(np.random.default_rng(3).normal(size=200))})
+    frame["first"] = (frame.home == 0) * 1
+    frame["pay"] *= np.where(frame.home == 0, 1e300, 1e-10)
+    log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
+    spec = {"outcome": "lpay", "regressors": ["first"], "estimator": {"kind": "ols"}, "se": "cluster"}
+    f = one_run(tmp_path, frame, spec | {"clusterBy": "home"}, terms=[log])
+    (effect,) = f.expected["run-0"]["effects"]
+    assert one_alone(effect) and effect["percentTooLarge"]
+    check(f)
+    f.rerun()
+    assert f"    {NO_PERCENT}\n" in printed(f)
 
 
 NO_PERCENT = "No exact percentage change: it is too large for a number, or its SE too close to zero."
@@ -1650,18 +1665,19 @@ NO_PERCENT = "No exact percentage change: it is too large for a number, or its S
 
 def near_percent(folder: Path) -> Fixture:
     """Effects whose percentage is just within what a number holds, then beyond it under HC3 alone and under the
-    model's own SEs alone, and one whose SE is too close to zero under its own alone."""
+    model's own SEs alone, and two whose SE is too close to zero under its own alone and under HC3 alone."""
     rng = np.random.default_rng(7)
     pay = np.exp(rng.normal(size=120))
     wild = np.log(pay) / 700 + rng.normal(size=120) / 1e4
     wild[0] += 0.004
     calm = np.log(pay) / 700 + rng.normal(size=120) / 5e3 * (abs(np.log(pay)) < 1)
-    frame = pd.DataFrame({"pay": pay, "within": wild * 1.07, "hc3": wild * 1.06, "own": calm, "tiny": -wild * 0.88715})
+    frame = pd.DataFrame({"pay": pay, "within": wild * 1.07, "hc3": wild * 1.06, "own": calm})
+    frame["own_tiny"], frame["hc3_tiny"] = -wild * 0.88715, -calm * 0.96705
     log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
     f = Fixture(folder)
     data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
-    for name in ("within", "hc3", "own", "tiny"):
-        se = "classical" if name == "own" else "HC1"
+    for name in ("within", "hc3", "own", "own_tiny", "hc3_tiny"):
+        se = "classical" if name in ("own", "hc3_tiny") else "HC1"
         spec = {"outcome": "lpay", "regressors": [name], "estimator": {"kind": "ols"}, "se": se}
         f.run(f.thread(data, {"column": name}, small_sample=True), name, spec, terms=[log])
     return f

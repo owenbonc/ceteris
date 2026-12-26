@@ -224,7 +224,8 @@ def _sized(name: str, got: str, size: dict, column: str | None, keys: tuple[str,
 def _exact(name: str, effect: dict, column: str | None) -> list[Check]:
     if "percentTooLarge" in effect:
         return [(f"{name}, no exact percentage", "ceteris_withheld", 1)]
-    return _sized(f"{name}, exact percentage", "ceteris_exact", effect["exact"], column, ("se",))
+    sizes = _sized(f"{name}, exact percentage", "ceteris_exact", effect["exact"], column, ("se",))
+    return [(f"{name}, exact percentage, given", "ceteris_withheld", 0), *sizes]
 
 
 def _detectable(mde: dict) -> list[Check]:
