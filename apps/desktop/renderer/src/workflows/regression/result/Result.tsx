@@ -20,6 +20,7 @@ import {
   CoefTable,
   DataChanged,
   Helpers,
+  NoAnswer,
   ResultsTable,
   TestBuilder,
   TestList,
@@ -38,6 +39,7 @@ import {
   testsUnderWideTable,
   useHidden,
   useRunTests,
+  useRunView,
   whereOf,
   type Ask,
   type HelperItem,
@@ -89,19 +91,18 @@ type Sizes = { visibility: RunView['visibility']; helpers: HelperItem[]; failed:
 
 function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
-  const [view, setView] = useState<RunView | null>(null);
   const [sizes, setSizes] = useState<Sizes | null>(null);
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
-  const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const [tests, testLocked] = useRunTests(locked);
   const outcome = locked.spec.outcome;
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
-  const shown = view?.runId === locked.id ? view : null;
+  const { view: shown, failed: unread, retry: readAgain } = useRunView(locked);
+  const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)), shown);
   const binary = new Set(shown?.binary);
   const coef = shown?.coefs.find((c): c is ShownCoef => c.term === focus && c.state === 'shown') ?? null;
   // null until the helpers have answered for this view, so the reading never leads with the coefficient alone.
@@ -109,18 +110,6 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const helpers = read?.helpers ?? [];
   const direction = thread.estimand.expected?.sign;
   const about = (test: TestOf) => termsOf(test).some((term) => focusTerms.has(term));
-
-  useEffect(() => {
-    let live = true;
-    actions.runView(locked.id).then((next) => {
-      if (live) setView(next);
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
-    return () => {
-      live = false;
-    };
-  }, [locked.id, locked.lookedAt]);
 
   useEffect(() => {
     if (!shown) return;
@@ -210,7 +199,9 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             }
           >
             <DataChanged project={project} dataset={dataset} run={locked} />
-            {!read ? (
+            {unread !== null ? (
+              <NoAnswer reason={unread} onRetry={readAgain} />
+            ) : !read ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />
                 <Skeleton width="62%" />
@@ -249,6 +240,8 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
             >
               {shown ? (
                 <ResultsTable runs={[shown]} focus={[focus]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
+              ) : unread !== null ? (
+                <p className="result-wait muted">The table shows once this model’s result has its answer.</p>
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (

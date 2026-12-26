@@ -253,7 +253,7 @@ async function ready(): Promise<string> {
 }
 
 const run = async (threadId: string, regressors: string[], parentId?: string, se: 'classical' | 'HC0' | 'HC1' | 'HC2' | 'HC3' = 'HC1') =>
-  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, parentId)).run.id;
+  (await store.actions.estimate(threadId, { outcome: 'lwage', regressors, se }, { parentId })).run.id;
 
 const wrap = (threadId: string, node: React.ReactNode) => (
   <ui.TipProvider>
@@ -331,12 +331,12 @@ describe('History', () => {
     const r1 = await run(threadId, ['educ']);
     const r2 = await run(threadId, ['educ', 'exper'], r1);
     const view = render(<History threadId={threadId} current={r2} />);
-    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, r2);
+    const again = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], se: 'HC1' }, { parentId: r2 });
     expect(again.run.id).toBe(r1);
     view.rerender(<History threadId={threadId} current={again.run.id} reopened={again.reopened} />);
     expect(screen.getByText(/Run 1 · current · reopened/)).toBeTruthy();
     expect(screen.getByText('Reopened Run 1: the same model, so nothing was run again.')).toBeTruthy();
-    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' }, r1);
+    const r3 = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], se: 'HC1' }, { parentId: r1 });
     view.rerender(<History threadId={threadId} current={r3.run.id} reopened={r3.reopened} />);
     expect(screen.getByText(/Run 3 · current/).textContent).not.toContain('reopened');
     expect(screen.queryByText(/reopened/)).toBeNull();
@@ -726,7 +726,7 @@ describe('Report', () => {
     const threadId = await ready();
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'female' }, main);
+    const { run: clustered } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'female' }, { parentId: main });
     await store.actions.promote(threadId, main, clustered.id);
     await report(threadId);
     const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;

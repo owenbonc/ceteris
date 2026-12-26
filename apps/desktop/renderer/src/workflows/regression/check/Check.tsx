@@ -225,7 +225,7 @@ function CheckStep({
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
   // A column the data show is built from the variable of interest is no control either (5.1).
-  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
+  const built = useHidden(run, builtFrom(focus, recipes, datasetColumns(dataset, clean)), view);
   const controls = controlRows(
     run.spec.regressors.filter((r) => !built.has(r)),
     { columns: dataset.meta.columns, clean, recipes, loaded },

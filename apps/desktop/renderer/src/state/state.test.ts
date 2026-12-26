@@ -1025,6 +1025,276 @@ describe('locking', () => {
   });
 });
 
+/** A failing stand-in for the engine, and one that answers again. */
+const noAnswer = (kind: 'stopped' | 'cancelled' | 'internal' = 'stopped') => () => Promise.reject(new EngineError({ kind, message: 'No answer.' }));
+const answers = () => {
+  engine.intercept(() => false, () => Promise.resolve());
+};
+const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
+/** The working copy after the app died and was opened again. */
+async function crash() {
+  const { id } = session().project;
+  vi.resetModules();
+  store = await import('./index');
+  await store.actions.restoreProject(id);
+}
+const duplicates: CleanBlock = { id: 'd', enabled: true, kind: 'dropDuplicates', params: {} };
+
+describe('the lock and the model on screen (rules 2, 5)', () => {
+  const lockOf = (threadId: string) => threadOf(session().project, threadId).lockedRunId;
+
+  /** A locked model whose data then changed, with too few rows for the next, so the small-sample rule fits every model again. */
+  async function moved() {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.changeClean(file, () => [duplicates]);
+    engine.observations(200);
+    return { threadId, old: run.id };
+  }
+
+  it.each(['stopped', 'cancelled', 'internal'] as const)('a refit that gets no answer (%s) leaves the new model on screen and the old one unlocked (5.5, rule 10)', async (kind) => {
+    const { threadId, old } = await moved();
+    engine.intercept(isRefit, noAnswer(kind));
+    await expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('No answer.');
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
+    expect(store.shownRun(threadId)?.id).not.toBe(old);
+    expect(lockOf(threadId)).toBeNull();
+  });
+
+  it('the app dying during the refits reopens on the new model, with the old one unlocked (5.11)', async () => {
+    const { threadId } = await moved();
+    const refit = vi.fn(() => new Promise<void>(() => undefined));
+    engine.intercept(isRefit, refit);
+    void store.actions.estimate(threadId, spec(['educ']));
+    await vi.waitFor(() => { expect(refit).toHaveBeenCalled(); });
+    answers();
+    await crash();
+    expect(session().project.runs).toHaveLength(2);
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs[1]?.id);
+    expect(lockOf(threadId)).toBeNull();
+  });
+
+  it('records the new model and the unlock in one append, so neither is ever on disk alone (rule 2)', async () => {
+    const { threadId } = await moved();
+    const from = main.sent('project:appendLog').length;
+    await store.actions.estimate(threadId, spec(['educ']));
+    const [recorded] = main.sent('project:appendLog').slice(from).map((s) => types(s.entries as LogEntry[]));
+    expect(recorded?.[0]).toBe('run');
+    expect(recorded).toContain('unlock');
+  });
+
+  it('a model reopened on changed data leaves the old one locked, and on screen, when the unlock can’t be logged (rule 2)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(file, () => [duplicates]);
+    const { run: reopened } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.changeClean(file, () => []);
+    const { run: locked } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, locked.id, []);
+    await store.actions.changeClean(file, () => [duplicates]);
+    const from = main.sent('project:appendLog').length;
+    const fail = main.hold('project:appendLog', () => true);
+    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    estimating.catch(() => undefined);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').length).toBeGreaterThan(from); });
+    fail(new Error('the disk is full'));
+    await expect(estimating).rejects.toThrow('the disk is full');
+    expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([locked.id, locked.id]);
+
+    await expect(store.actions.estimate(threadId, spec(['educ']))).resolves.toMatchObject({ reopened: true, run: { id: reopened.id } });
+    expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([null, reopened.id]);
+  });
+
+  it('keeps the locked model on screen until the refits are done, though the project has just been reopened (5.5)', async () => {
+    const { threadId, old } = await moved();
+    await crash();
+    const gate = Promise.withResolvers<undefined>();
+    const refit = vi.fn(() => gate.promise);
+    engine.intercept(isRefit, refit);
+    const estimating = store.actions.estimate(threadId, spec(['educ']));
+    await vi.waitFor(() => { expect(refit).toHaveBeenCalled(); });
+    expect(store.shownRun(threadId)?.id).toBe(old);
+    gate.resolve(undefined);
+    const { run } = await estimating;
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+  });
+
+  /** Run 1 (HC3) and Run 3 beside the locked Run 2 (HC1), in a project just opened again, so no run was put on screen. */
+  async function reopenedOnRun2() {
+    const threadId = await ready();
+    const { run: one } = await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+    const { run: two } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, two.id, []);
+    await crash();
+    return { threadId, one: one.id, two: two.id };
+  }
+
+  it('a run reopened in the lock’s place shows after the locked one, never a third between them (5.5)', async () => {
+    const { threadId, one, two } = await reopenedOnRun2();
+    const release = main.hold('project:write', () => true);
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    await vi.waitFor(() => { expect(lockOf(threadId)).toBeNull(); });
+    expect(store.shownRun(threadId)?.id).toBe(two);
+    release();
+    await estimating;
+    expect(store.shownRun(threadId)?.id).toBe(one);
+  });
+
+  it('a run reopened in the lock’s place shows though only its save fails, which is said (5.11)', async () => {
+    const { threadId, one } = await reopenedOnRun2();
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true })).resolves.toMatchObject({ reopened: true });
+    expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([null, one]);
+    expect(store.useFailure()).toContain('the disk is full');
+  });
+
+  it('a run reopened in the lock’s place unlocks after a change still being saved, and neither undoes the other', async () => {
+    const { threadId } = await reopenedOnRun2();
+    const added = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'estimandCreated');
+    const release = main.hold('project:appendLog', added);
+    const adding = store.actions.newEstimand(question, file);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(added)).toBe(true); });
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    await new Promise((settle) => setTimeout(settle, 20));
+    release();
+    await Promise.all([adding, estimating]);
+    expect(session().project.threads).toHaveLength(2);
+    expect(lockOf(threadId)).toBeNull();
+  });
+
+  it('an app-made row the user estimates themselves isn’t shown when the log refuses it (rule 2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    await store.actions.unlock(threadId);
+    const claims = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
+    const from = main.sent('project:appendLog').filter(claims).length;
+    const refuse = main.hold('project:appendLog', claims);
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC0' }).then(() => 'shown', plain);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(claims).length).toBeGreaterThan(from); });
+    refuse(new Error('the disk is full'));
+    expect(await estimating).toContain('the disk is full');
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+  });
+  const plain = (error: unknown) => (error as Error).message;
+
+  /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
+  const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
+
+  it('part only as 5.5 says over seeded orders of estimates, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
+    type Known = { id: string; terms: string; se: string; data: number };
+    const ends = { fault: 0, died: 0, moved: 0 };
+    for (let seed = 1; seed <= 60; seed++) {
+      engine = fakeEngine();
+      main = fakeMain();
+      vi.stubGlobal('window', { ceteris: main.api });
+      vi.resetModules();
+      store = await import('./index');
+      const next = random(seed);
+      const choose = <T>(items: T[]): T => items[Math.floor(next() * items.length)] as T;
+      const threadId = await ready();
+      // What the lock, the screen and the looks have to be, kept beside the store: known, the models in the order made.
+      const known: Known[] = [];
+      const looked = new Set<string>();
+      let locked: Known | null = null;
+      let shown: Known | null = null;
+      let data = 0;
+      const said: string[] = [];
+
+      for (let step = 0; step < 14; step++) {
+        const kind = next();
+        if (kind < 0.55) {
+          const terms = choose([['educ'], ['educ', 'exper']]);
+          const se = choose(['HC1', 'HC3'] as const);
+          const changes = next() < 0.5;
+          const end = choose(['answer', 'answer', 'refused', 'stopped', 'cancelled', 'died'] as const);
+          if (next() < 0.3) engine.observations(200);
+          let refits = 0;
+          const hung = Promise.withResolvers<null>();
+          const before = session().project.runs.length;
+          const small = threadOf(session().project, threadId).smallSample;
+          if (end === 'refused') engine.intercept((type) => type === 'estimate', noAnswer());
+          else if (end !== 'answer') {
+            // Whatever is asked after the model itself: the refits, and the view of the model once they are done.
+            engine.intercept((type) => type === 'estimate' && session().project.runs.length > before, () => {
+              refits += 1;
+              if (end !== 'died') return noAnswer(end)();
+              hung.resolve(null);
+              return new Promise<void>(() => undefined);
+            });
+          }
+          said.push(`${end} ${terms.join('+')} ${se}${changes ? ' changes' : ''} data ${String(data)}`);
+          const estimating = store.actions.estimate(threadId, { ...spec(terms), se }, { changes }).then(() => true, () => false);
+          const settled = await Promise.race([estimating, hung.promise]);
+          answers();
+          const kept = known.find((k) => k.terms === terms.join() && k.se === se && k.data === data);
+          const made = session().project.runs.length > before ? session().project.runs.at(-1) : undefined;
+          const now: Known | undefined = made ? { id: made.id, terms: terms.join(), se, data } : settled ? kept : undefined;
+          if (made && now) known.push(now);
+          if (now) {
+            if (locked && (locked.data !== data || (changes && (locked.terms !== now.terms || locked.se !== se)))) {
+              locked = null;
+              ends.moved += 1;
+            }
+            shown = now;
+          }
+          if (refits > 0 && !small) ends.fault += 1;
+          if (end === 'died') {
+            if (settled === null) ends.died += 1;
+            await crash();
+            shown = locked ?? known.at(-1) ?? null;
+          }
+        } else if (kind < 0.7 && shown) {
+          said.push('lock');
+          await store.actions.lock(threadId, shown.id, []);
+          locked = shown;
+          looked.add(shown.id);
+        } else if (kind < 0.78 && locked) {
+          said.push('unlock');
+          await store.actions.unlock(threadId);
+          shown = locked;
+          locked = null;
+        } else if (kind < 0.82 && known.length > 0) {
+          shown = choose(known);
+          said.push('start from another run');
+          store.actions.showRun(threadId, shown.id);
+        } else if (kind < 0.95) {
+          data = 1 - data;
+          said.push(`data ${String(data)}`);
+          await store.actions.changeClean(file, () => (data === 1 ? [duplicates] : []));
+        } else {
+          said.push('crash');
+          await crash();
+          shown = locked ?? known.at(-1) ?? null;
+        }
+
+        const at = `seed ${String(seed)}: ${said.join(', ')}`;
+        const lock = lockOf(threadId);
+        const screen = store.shownRun(threadId)?.id ?? null;
+        expect([lock, screen], at).toEqual([locked?.id ?? null, shown?.id ?? null]);
+        expect(locks(session().log, threadId).lockedRunId, at).toBe(lock);
+        // Not after every step: a view fits again what a refit left, so a fault's state is also met by the next step.
+        if (next() < 0.5) {
+          for (const { id, terms, data: on } of known) {
+            const view = await store.actions.runView(id);
+            const seen = known.some((k) => looked.has(k.id) && k.terms === terms && k.data === on);
+            const focus = view.coefs.find((c) => c.term === 'educ') ?? {};
+            const open = Object.keys({ ...focus, ...view.fit }).filter((key) => ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'].includes(key));
+            expect(open.sort(), at).toEqual((looked.has(id) ? ['estimate', 't', 'p', 'ci', 'conclusion', 'r2', 'adjR2', 'f'] : seen ? ['estimate', 'r2', 'adjR2'] : []).sort());
+          }
+        }
+      }
+    }
+    // The sequences reach what the property is about.
+    expect(ends.fault).toBeGreaterThan(10);
+    expect(ends.died).toBeGreaterThan(3);
+    expect(ends.moved).toBeGreaterThan(20);
+  }, 60_000);
+});
+
 describe('the run on screen, which Model and Check share', () => {
   const shown = (threadId: string) => store.shownRun(threadId)?.id;
 
@@ -3351,8 +3621,6 @@ const underRule = (recorded: Recorded[string] | undefined) => {
   expect(recorded?.result.coefs.every((c) => c.hc3 !== undefined)).toBe(true);
   expect(recorded?.tests).toEqual([{ request: { kind: 'reset' }, result: expect.objectContaining({ hc3: { statistic: 1000, df: [2, 520], p: 1000 } }) as unknown }]);
 };
-const isRefit = (type: string, payload: Record<string, unknown>) => type === 'estimate' && payload.smallSample === true;
-
 describe('on main’s own project handlers', () => {
   let userData: string;
   /** What a call waits for before main has it. */
