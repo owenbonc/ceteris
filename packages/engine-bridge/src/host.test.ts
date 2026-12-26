@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { loadPyodide, type PyodideAPI } from 'pyodide';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import type { PyBuffer } from 'pyodide/ffi';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Bridge } from './bridge';
 import { EngineClient, type EngineError, type Restore, type WorkerLike } from './client';
 import { bootEngine, type Engine } from './host';
@@ -1050,5 +1051,81 @@ describe('a 100,000 by 50 file (criterion 2)', () => {
     expect(meta.columns.map((c) => c.kind)).toEqual(expect.arrayContaining(['numeric', 'binary', 'categorical', 'text']));
     expect(meta.columns).toHaveLength(50);
     expect(seconds).toBeLessThan(limit);
+  });
+});
+
+describe('an answer that did not arrive as the engine wrote it (section 8)', () => {
+  type Garble = (written: Uint8Array) => Uint8Array;
+  type Answer = { read: PyBuffer; getBuffer(): { data: Uint8Array; release(): void }; destroy(): void };
+  // What lies where an answer is read from, given what the engine wrote; null reads it from the right place.
+  let garble: Garble | null = null;
+  let earlier: Uint8Array;
+  let misreading: Engine;
+  beforeAll(async () => {
+    const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (...asked: unknown[]) => PyBuffer };
+    const { crc32 } = py.pyimport('zlib') as { crc32: (data: PyBuffer) => number };
+    const modules: Record<string, unknown> = {
+      zlib: { crc32: ({ read }: Answer) => crc32(read) },
+      'ceteris_engine.protocol': {
+        respond: (...asked: unknown[]): Answer => {
+          const read = respond(...asked);
+          const written = new Uint8Array(read.getBuffer('u8').data);
+          const data = garble?.(written.slice()) ?? written;
+          if (garble) expect(data).not.toEqual(written);
+          else earlier = written;
+          return { read, getBuffer: () => ({ data, release: () => undefined }), destroy: () => { read.destroy(); } };
+        },
+      },
+    };
+    misreading = await bootEngine(Object.assign(Object.create(py) as PyodideAPI, { pyimport: (name: string) => modules[name] }));
+  });
+
+  // The last one parses, under the right id and by the schema, with a wrong number in it.
+  it.each<[string, Garble]>([
+    ['zeros', (written) => written.fill(0)],
+    ['another object’s bytes', (written) => written.map((byte, i) => (byte * 31 + i) & 255)],
+    ['nothing', () => new Uint8Array()],
+    ['its own first half', (written) => written.slice(0, written.length / 2)],
+    ['its own text a few bytes along', (written) => written.slice(8)],
+    ['a whole answer to an earlier request', () => earlier],
+    ['its own beginning with an earlier answer’s end', (written) => {
+      const at = new TextDecoder().decode(written).indexOf('"r2":0.') + 7;
+      return written.with(at, written[at] === 0x39 ? 0x38 : 0x39);
+    }],
+  ])('is never read when what is read is %s: the request says so and can be asked again', async (_, found) => {
+    const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new InProcessWorker(misreading) });
+    garble = null;
+    const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
+    const project = await ceoProject(engineClient, meta);
+    const record = vi.fn(() => Promise.resolve());
+    const bridge = new Bridge({ engine: engineClient, record });
+    garble = found;
+    await expect(bridge.estimate(project, 'A')).rejects.toMatchObject({ failure: { kind: 'stopped', message: expect.stringContaining('Try again') as unknown } });
+    expect(record).not.toHaveBeenCalled();
+    garble = null;
+    expect(await bridge.estimate(project, 'A')).toMatchObject({ n: 209 });
+  });
+});
+
+describe('an answer above 2 GB of the engine’s memory (section 8)', () => {
+  // The heap grows past 2 GB without a byte of it being written, so this costs address space and next to no memory.
+  beforeAll(() => {
+    py.runPython(`
+import numpy
+high = [numpy.empty(2**30, dtype=numpy.uint8), numpy.empty(2**30, dtype=numpy.uint8)]
+while id(high[-1]) < 2**31:
+    high.append(bytes(2**20))
+`);
+  });
+  afterAll(() => {
+    py.runPython('del high');
+  });
+
+  it('reaches the client as the engine wrote it', async () => {
+    const name = 'a'.repeat(2 ** 21);
+    expect(py.runPython('id("b" * 2**21) >= 2**31')).toBe(true);
+    const asked = client(noRestore).request('loadDataset', { name, format: 'dta', firstRow: null, bytes: new Uint8Array([1]) });
+    const { kind, message } = await asked.then(() => { throw new Error('one byte is no file'); }, (error: unknown) => (error as EngineError).failure);
+    expect({ kind, names: message.startsWith(`${name} can't be read`) }).toEqual({ kind: 'unreadable-file', names: true });
   });
 });

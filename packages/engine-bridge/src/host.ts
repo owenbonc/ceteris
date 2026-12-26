@@ -1,7 +1,7 @@
 // The engine inside Pyodide: boots it and answers request envelopes. The worker and the Node tests share it.
 import { requests, type RequestEnvelope, type ResponseEnvelope } from '@ceteris/contracts/engine';
 import type { PyodideAPI } from 'pyodide';
-import type { PyProxy } from 'pyodide/ffi';
+import type { PyBuffer, PyProxy } from 'pyodide/ffi';
 
 // The engine package as source, bundled at build time; the app loads it into Pyodide without building a wheel.
 const sources: Record<string, string> = import.meta.glob('../../../engine/ceteris_engine/**/*.{py,csv,json}', {
@@ -12,6 +12,14 @@ const sources: Record<string, string> = import.meta.glob('../../../engine/ceteri
 const engineDir = '/home/pyodide/engine';
 // Pyodide types its file system with Emscripten's FS global, which it doesn't ship types for.
 type FileSystem = { mkdirTree(path: string): void; writeFile(path: string, data: string): void };
+
+const CRCS = Uint32Array.from({ length: 256 }, (_, byte) => {
+  let crc = byte;
+  for (let bit = 0; bit < 8; bit++) crc = crc & 1 ? (crc >>> 1) ^ 0xedb88320 : crc >>> 1;
+  return crc;
+});
+/** The CRC-32 that Python's zlib takes. */
+const crc32 = (bytes: Uint8Array): number => ~bytes.reduce((crc, byte) => (CRCS[(crc ^ byte) & 255] as number) ^ (crc >>> 8), -1) >>> 0;
 
 /** handle: replies to the request once; a rejection means the engine can't be trusted with another, whether or not it replied. */
 export type Engine = { handle(envelope: RequestEnvelope, reply: (response: string) => void): Promise<void> };
@@ -25,24 +33,36 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
     fs.writeFile(file, text);
   }
   py.runPython(`import sys; sys.path.insert(0, "${engineDir}")`);
-  const respond = (py.pyimport('ceteris_engine.protocol') as { respond: (text: string, data?: PyProxy) => string }).respond;
+  const { respond } = py.pyimport('ceteris_engine.protocol') as { respond: (text: string, data?: PyProxy) => PyBuffer };
+  const zlib = py.pyimport('zlib') as { crc32(data: PyBuffer): number };
+
+  // Through a buffer: Pyodide reads a str kept above 2 GB of its memory, and a buffer's toJs(), from the wrong address.
+  function read(answer: PyBuffer): string {
+    const view = answer.getBuffer('u8');
+    const bytes = new Uint8Array(view.data);
+    view.release();
+    const written = zlib.crc32(answer);
+    answer.destroy();
+    if (crc32(bytes) !== written) throw new Error('An answer did not arrive as the engine wrote it.');
+    return new TextDecoder().decode(bytes);
+  }
 
   return {
     async handle(envelope, reply) {
       const file = envelope.type === 'loadDataset' ? requests.loadDataset.payload.safeParse(envelope.payload) : null;
       // Anything malformed goes to the engine as it is, which answers bad-request.
       if (!file?.success) {
-        reply(respond(JSON.stringify(envelope)));
+        reply(read(respond(JSON.stringify(envelope))));
         return;
       }
       const { bytes, ...rest } = file.data;
       // python-calamine loads on the first Excel file only (P0.3).
       if (rest.format === 'xlsx' || rest.format === 'xls') await py.loadPackage('python-calamine');
       // JSON carries the envelope; the file's bytes cross beside it as a buffer.
-      let response: string;
+      let answer: PyBuffer;
       try {
         const data = py.toPy(bytes) as PyProxy;
-        response = respond(JSON.stringify({ ...envelope, payload: rest }), data);
+        answer = respond(JSON.stringify({ ...envelope, payload: rest }), data);
         data.destroy();
       } catch (error) {
         // The same file would stop the next engine too, so its answer blames the file before this one ends (5.1).
@@ -51,7 +71,7 @@ export async function bootEngine(py: PyodideAPI): Promise<Engine> {
         // eslint-disable-next-line preserve-caught-error -- the browser puts this in the console, and Python's text can quote the file
         throw new Error(`Reading a file stopped the engine: ${error instanceof Error ? error.name : 'unknown'}`);
       }
-      reply(response);
+      reply(read(answer));
     },
   };
 }
