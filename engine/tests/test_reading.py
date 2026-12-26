@@ -213,7 +213,8 @@ def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatev
 
 
 # Tables written with each separator, the other three standing in names and values with quotes around them and without,
-# and most of them then damaged: rows cut short, separators and blanks left at their ends, a line break in a name.
+# and most of them then damaged: rows cut short, separators and blanks left at their ends, a line break in a name, and too
+# few separators in a row above the names.
 # A generated file can make pandas take memory without end, so a process apart reads them and ends itself past 1.5 GB.
 TABLES = r"""
 import json, os, random, resource, sys, threading, time
@@ -254,6 +255,10 @@ def damaged(draw, table, lines, separator, quoted):
             lines[i] = separator.join(written(draw, value, separator, quoted) for value in table[i])
         if draw.random() < ends:
             lines[i] += draw.choice([separator, separator + " ", separator + '""', separator * 2])
+        elif draw.random() < ends:
+            end = draw.choice(",;\t|".replace(separator, ""))
+            table[i][-1] += end
+            lines[i] += end
     # Where every row is cut before its first separator, nothing shows it.
     if all(len(row) == 1 for row in table[1:]):
         table[1].append("Ann")
@@ -261,7 +266,7 @@ def damaged(draw, table, lines, separator, quoted):
 
 
 def plain(value):
-    return "" if value != value or not str(value).strip() else str(value).removesuffix(".0")
+    return "" if value != value else str(value).strip().removesuffix(".0")
 
 
 threading.Thread(target=watch, daemon=True).start()
@@ -284,7 +289,7 @@ for seed in range(int(sys.argv[1])):
     if damage:
         damaged(draw, table, lines, separator, quoted)
     if draw.random() < 0.2:
-        lines.insert(0, separator * (width - 1))
+        lines.insert(0, separator * draw.randint(1, max(width - 1, 1)) if damage else separator * (width - 1))
     text = draw.choice(["\n", "\r\n"]).join([*lines, ""])
     data = text.encode(draw.choice(["utf-8", "utf-8-sig", "utf-16", "cp1252"]))
     try:
@@ -294,7 +299,8 @@ for seed in range(int(sys.argv[1])):
         continue
     again = io.read_file(data, "csv", first_row=read.reading["firstRow"])
     found = [list(read.frame), *read.frame.to_numpy().tolist()]
-    exact = [[plain(value) for value in row] for row in found] == [row + [""] * (width - len(row)) for row in table]
+    whole = [row + [""] * (width - len(row)) for row in table]
+    exact = [[plain(value) for value in row] for row in found] == [[plain(value) for value in row] for row in whole]
     if not exact or not again.frame.equals(read.frame) or again.reading != read.reading:
         sys.exit(f"{seed}: {text!r} written as {table} is read as {found}")
     counts["exact"] += 1
