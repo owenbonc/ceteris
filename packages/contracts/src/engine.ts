@@ -257,8 +257,11 @@ export const helperResult = z.union([
 ]);
 export type HelperResult = z.infer<typeof helperResult>;
 
-/** What the project file keeps of a run beyond its spec (5.11: files are not blinded): each test's result beside its request. */
-export const runResults = z.strictObject({ result: estimateResult, tests: z.array(z.strictObject({ request: testRequest, result: testResult })) });
+/**
+ * What the project file keeps of a run beyond its spec (5.11: files are not blinded): each test's result beside its
+ * request. smallSample: computed under the small-sample rule (rule 10).
+ */
+export const runResults = z.strictObject({ result: estimateResult, tests: z.array(z.strictObject({ request: testRequest, result: testResult })), smallSample: z.literal(true).optional() });
 export type RunResults = z.infer<typeof runResults>;
 
 const keyed = { key: frameKey, spec: modelSpec, smallSample: z.boolean() };

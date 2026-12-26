@@ -11,6 +11,7 @@ from reference import FEMALE_MARRIED, MODEL_714, close, native, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
+from ceteris_engine.io import Table, column_meta
 from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper
 from ceteris_engine.regression.wald import raised
@@ -407,6 +408,186 @@ def test_columns_said_to_be_built_from_each_others_log_end_the_search():
         "b": {"kind": "rescale", "inputs": ["a"], "params": {"factor": 2}},
     }
     assert mde_form(model(["x", "a"], "y"), "x", recipes=[], columns=columns)[1] == []
+
+
+def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is_built_from_either():
+    """Each reads as a multiple of the other (5.1): the effect is the one a file with one of them gives."""
+    rng = np.random.default_rng(4)
+    metres, z = rng.normal(1.7, 0.1, 80), rng.normal(size=80)
+    frame = pd.DataFrame({"m": metres, "cm": 100 * metres, "square": 1e4 * metres**2, "mz": metres * z, "z": z})
+    frame["y"] = metres + z + rng.normal(size=80)
+
+    def made(kind: str, inputs: list[str], **params: object) -> dict:
+        return {"kind": kind, "inputs": inputs, "params": params}
+
+    both = {"cm": made("rescale", ["m"], factor=100.0), "m": made("rescale", ["cm"], factor=0.01)}
+    both |= {"square": made("power", ["cm"], power=2), "mz": made("interaction", ["m", "z"])}
+    for spec, ask in ((model(["m", "square", "mz", "z"], "y"), "m"), (model(["square", "mz", "z"], "y"), "square")):
+        read_with = [columns for columns in (both, {n: r for n, r in both.items() if n != "m"})]
+        found = [
+            estimate(frame, spec, focus=ask, small_sample=False, recipes=[], columns=columns)["mde"]
+            for columns in read_with
+        ]
+        for key in ("value", "se"):
+            close(found[0][key], found[1][key])
+    # Terms built from each of the two still move together.
+    frame["lcm"], frame["m2"] = np.log(frame.cm), frame.m**2
+    mdes = []
+    for of, columns in (("m", {}), ("cm", {name: both[name] for name in ("m", "cm")})):
+        recipes = [recipe("m2", "power", ["m"], power=2), log("lcm", of)]
+        asked = model(["lcm", "m2", "z"], "y")
+        mdes.append(estimate(frame, asked, focus="lcm", small_sample=False, recipes=recipes, columns=columns)["mde"])
+    for key in ("value", "se"):
+        close(mdes[1][key], mdes[0][key])
+
+
+def recipes_of(frame: pd.DataFrame) -> dict[str, dict]:
+    """The recipes the app reads from a file with these columns (5.1)."""
+    return {c["name"]: c["recipe"] for c in column_meta(Table(frame, {}, {})) if "recipe" in c}
+
+
+def in_units(name: str) -> tuple[pd.DataFrame, dict[str, dict]]:
+    """A file with x in other units too, and its recipes, two of them of each other."""
+    rng = np.random.default_rng(8)
+    x, z = rng.lognormal(1, 0.5, 120), rng.normal(3, 1, 120)
+    if name == "three units":
+        others = {"tenths": 10 * x, "fifths": 5 * x}
+    elif name == "its half, 0 or 2":
+        x = rng.choice([0.0, 4.0], 120)
+        others = {"half": x / 2}
+    else:
+        x = rng.choice([-2.0, 0.0, 2.0], 120)
+        others = {"cube": x**3}
+    frame = pd.DataFrame({**others, "x": x, "z": z, "xz": x * z, "y": x + z + rng.normal(size=120)})
+    loaded = recipes_of(frame)
+    assert {loaded[name]["kind"] for name in ("x", *others)} == {"rescale"}
+    return frame, loaded
+
+
+def reads_as(frame, spec, focus: str, weights: dict[str, float], at: dict[str, float], recipes, columns) -> None:
+    """The detectable effect and the effect at the averages are the combination's, at those means."""
+    expected = native(frame, spec["outcome"], spec["regressors"], "HC1")
+    known = {"small_sample": False, "recipes": recipes, "columns": columns}
+    mde = estimate(frame, spec, focus=focus, **known)["mde"]
+    close(mde["se"], float(np.squeeze(expected.t_test([weights.get(n, 0) for n in expected.model.exog_names]).sd)))
+    assert mde["at"] == pytest.approx(at)
+    matches(helper(frame, spec, {"kind": "average", "term": focus}, **known)["effect"], expected, weights)
+
+
+@pytest.mark.parametrize("name", ["three units", "its half, 0 or 2", "its cube, -8, 0 or 8"])
+def test_a_column_a_file_holds_in_other_units_leaves_an_effect_as_it_is_without_them(name):
+    frame, loaded = in_units(name)
+    x, z = frame.x.mean(), frame.z.mean()
+    spec, known = model(["x", "z", "xz"], "y"), {"recipes": [], "columns": loaded}
+    reads_as(frame, spec, "x", {"x": 1, "xz": z}, {"z": z}, **known)
+    # In three units x is beside the loop, a multiple of a column on it, and is read by that one.
+    means = {"tenths": 10 * x} if name == "three units" else {"x": x}
+    reads_as(frame, spec, "z", {"z": 1, "xz": x}, means, **known)
+    assert (interaction_by(spec, "x", **known), interaction_by(spec, "z", **known)) == ("z", "x")
+
+
+def test_an_effect_is_read_at_the_mean_of_the_unit_its_terms_are_built_from_whatever_rows_another_misses():
+    frame, _ = in_units("its half, 0 or 2")
+    frame["half"] = frame["half"].where(frame["z"] > 3)
+    known = {"recipes": [], "columns": recipes_of(frame)}
+    assert known["columns"]["x"]["inputs"] == ["half"]
+    reads_as(frame, model(["z", "xz"], "y"), "z", {"z": 1, "xz": frame.x.mean()}, {"x": frame.x.mean()}, **known)
+
+
+def currencies() -> tuple[pd.DataFrame, dict[str, dict]]:
+    """An amount in two currencies beside the rate and its inverse, each amount the other's product (5.1)."""
+    rng = np.random.default_rng(8)
+    euros, rate, z = rng.lognormal(1, 0.5, 120), rng.uniform(1, 1.4, 120), rng.normal(size=120)
+    frame = pd.DataFrame({"euros": euros, "rate": rate, "inverse": 1 / rate, "dollars": euros * rate, "z": z})
+    frame["y"] = euros + z + rng.normal(size=120)
+    loaded = recipes_of(frame)
+    assert loaded["euros"]["inputs"] == ["inverse", "dollars"] and loaded["dollars"]["inputs"] == ["euros", "rate"]
+    return frame, loaded
+
+
+MADE = [log("lrate", "rate"), log("ldollars", "dollars"), recipe("square", "power", ["dollars"], power=2)]
+MADE += [recipe("euros_z", "interaction", ["euros", "z"]), recipe("dollars_z", "interaction", ["dollars", "z"])]
+MADE += [recipe("compound", "power", ["dollars_z"], power=2), recipe("shifted", "rescale", ["euros"], factor=2)]
+MADE += [log("lshifted", "shifted")]
+
+
+@pytest.mark.parametrize(
+    "terms",
+    [
+        ["rate", "dollars"],
+        ["rate", "euros"],
+        ["lrate", "euros"],
+        ["dollars", "euros"],
+        ["dollars", "euros_z"],
+        ["ldollars", "euros_z"],
+        ["z", "dollars_z"],
+        ["lrate", "lshifted"],
+    ],
+)
+def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refused_until_that_is_known(terms):
+    frame, loaded = currencies()
+    frame, _ = build_terms(frame, MADE)
+    spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False, "recipes": MADE}
+    with pytest.raises(
+        EngineError, match="it can't be told which column was made from which, and the effect may depend on it"
+    ) as raised:
+        estimate(frame, spec, columns=loaded, **known)
+    assert raised.value.kind == "bad-request"
+    for cleared in ("euros", "dollars"):
+        estimate(frame, spec, columns={n: r for n, r in loaded.items() if n != cleared}, **known)
+
+
+@pytest.mark.parametrize(
+    ("terms", "held"),
+    [
+        (["z", "dollars", "euros", "rate"], []),
+        (["dollars", "rate", "z"], []),
+        (["dollars", "square"], [("square", [2], {"dollars": 1})]),
+        (["dollars_z", "rate", "z"], []),
+        (["dollars_z", "compound"], [("compound", [2], {"dollars_z": 1})]),
+        (["ldollars", "square"], [("square", [2], {"dollars": 2})]),
+        (["ldollars", "dollars"], [("dollars", [1], {"dollars": 1})]),
+    ],
+)
+def test_a_variable_of_interest_made_with_the_others_is_read_at_its_own_mean_and_beside_no_term_of_theirs(terms, held):
+    _, loaded = currencies()
+    assert mde_form(model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
+
+
+def test_two_groups_coded_minus_1_and_1_beside_their_product_are_refused_until_the_product_is_known():
+    a, b = np.random.default_rng(2).choice([-1.0, 1.0], (2, 60))
+    loaded = recipes_of(pd.DataFrame({"a": a, "ab": a * b, "b": b}))
+    assert loaded.keys() == {"a", "ab", "b"}
+    for order in (["a", "b", "ab"], ["a", "ab", "b"]):
+        with pytest.raises(EngineError, match=r"built from (b|ab) itself"):
+            mde_form(model(order, "y"), "a", recipes=[], columns=loaded)
+    one = {"ab": loaded["ab"]}
+    assert mde_form(model(["a", "b", "ab"], "y"), "a", recipes=[], columns=one)[1] == [("ab", [1], {"b": 1})]
+
+
+UNITS = {"tenths": 10, "fifths": 5, "x": 1}
+# Each unit a multiple of the next, round to the first.
+ROUND = {"tenths": ("fifths", 2), "fifths": ("x", 5), "x": ("tenths", 0.1)}
+
+
+@pytest.mark.parametrize("focus", UNITS)
+@pytest.mark.parametrize("unit", UNITS)
+def test_a_term_built_from_a_column_in_one_unit_moves_with_it_in_any_other(focus, unit):
+    frame, loaded = in_units("three units")
+    recipes = [recipe("square", "power", [unit], power=2), log("log", unit), log("own", focus)]
+    frame, _ = build_terms(frame, recipes)
+    chain = {n: {"kind": "rescale", "inputs": [of], "params": {"factor": f}} for n, (of, f) in ROUND.items()}
+    mean, share = frame[focus].mean(), UNITS[unit] / UNITS[focus]
+    for columns in (loaded, chain):
+        known = {"recipes": recipes, "columns": columns}
+        spec = model([focus, "square", "log", "z"], "y")
+        weights = {focus: 1, "square": 2 * share**2 * mean, "log": 1 / mean}
+        reads_as(frame, spec, focus, weights, {focus: mean}, **known)
+        spec = model(["own", "square", "z"], "y")
+        value = estimate(frame, spec, focus="own", small_sample=False, **known)["mde"]["se"]
+        fitted = native(frame, "y", ["own", "square", "z"], "HC1")
+        # The log of either moves by the same, and what the square is of is read at the mean of one of the three.
+        close(value, float(np.squeeze(fitted.t_test([0, 1, 2 * (UNITS[unit] * frame.x.mean()) ** 2, 0]).sd)))
 
 
 def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script):

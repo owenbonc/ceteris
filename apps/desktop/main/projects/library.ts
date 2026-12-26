@@ -29,6 +29,11 @@ const library = z.strictObject({
 type Library = z.infer<typeof library>;
 
 const ungroup = (groups: ProjectGroup[], projectId: string) => groups.map((g) => ({ ...g, projects: g.projects.filter((p) => p !== projectId) }));
+/** Into one group, or out of every group with null: a project is in at most one. */
+function movedTo(groups: ProjectGroup[], projectId: string, groupId: string | null): ProjectGroup[] {
+  if (groupId !== null) groupOf(groups, groupId);
+  return ungroup(groups, projectId).map((g) => (g.id === groupId ? { ...g, projects: [...g.projects, projectId] } : g));
+}
 const fileWith = (groups: ProjectGroup[], projectId: string, original: string) =>
   groups.map((g) => (g.projects.includes(original) && !g.projects.includes(projectId) ? { ...g, projects: [...g.projects, projectId] } : g));
 /** A project back in the sidebar brings its group's row back with it (4.1). */
@@ -77,13 +82,14 @@ export function libraryFile(userData: string) {
     group: async (groupId: string): Promise<ProjectGroup> => groupOf((await serial(file, read)).groups, groupId),
     entry: async (projectId: string): Promise<RecentProject | undefined> => (await serial(file, read)).recent.find((r) => r.id === projectId),
     /**
-     * Opening an archived project brings it back (4.1). file: null for a project with no file; original: the project it is
-     * a copy of, whose group it joins, in the same write so a failed one changes nothing.
+     * Opening an archived project brings it back (4.1). file: null for a project with no file; groupId: the group it goes
+     * into, if any; original: the project it is a copy of, whose group it joins. One write, so a failed one changes nothing.
      */
-    opened: (project: Project, file: string | null, openedAt: string, original?: string) =>
+    opened: (project: Project, file: string | null, openedAt: string, { groupId = null, original }: { groupId?: string | null; original?: string } = {}) =>
       update((l) => {
+        const groups = original !== undefined ? fileWith(l.groups, project.id, original) : groupId !== null ? movedTo(l.groups, project.id, groupId) : l.groups;
         const recent = [entryOf(project, file, openedAt), ...l.recent.filter((r) => r.id !== project.id && (file === null || r.path !== file))];
-        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)), groups: unhideGroupOf(original === undefined ? l.groups : fileWith(l.groups, project.id, original), project.id) };
+        return { ...l, recent, archived: l.archived.filter((id) => id !== project.id && recent.some((r) => r.id === id)), groups: unhideGroupOf(groups, project.id) };
       }),
     wrote: (project: Project) =>
       update((l) => {
@@ -141,11 +147,9 @@ export function libraryFile(userData: string) {
         return { ...l, groups: l.groups.map((g) => (g.id === groupId ? { ...g, name } : g)) };
       }),
     deleteGroup: (groupId: string) => update((l) => ({ ...l, groups: l.groups.filter((g) => g.id !== groupId) })),
-    /** Into one group, or out of every group with null: a project is in at most one. */
     move: (projectId: string, groupId: string | null) =>
       update((l) => {
-        if (groupId !== null) groupOf(l.groups, groupId);
-        const groups = ungroup(l.groups, projectId).map((g) => (g.id === groupId ? { ...g, projects: [...g.projects, projectId] } : g));
+        const groups = movedTo(l.groups, projectId, groupId);
         return { ...l, groups: l.archived.includes(projectId) ? groups : unhideGroupOf(groups, projectId) };
       }),
   };
