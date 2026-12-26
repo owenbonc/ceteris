@@ -7,7 +7,8 @@ export const MAX_COMPARED = 4;
 
 export type Difference = { bigger: Run; smaller: Run } | { why: string };
 
-const instruments = ({ spec: { estimator } }: Run) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
+/** "motheduc, fatheduc for educ"; empty for a run without instruments. */
+export const instruments = ({ spec: { estimator } }: Run) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
 
 /** The nested pair "Test the difference" runs on, the bigger run's sample, or why the two can't be compared with an F test. */
 export function difference(a: Run, b: Run): Difference {

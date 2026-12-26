@@ -175,6 +175,8 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
   useEffect(() => {
     open.current = true;
     const opener = document.activeElement as HTMLElement | null;
+    // Past a short card's end it would open under the step's fold, Run test with it.
+    root.current?.scrollIntoView({ block: 'nearest' });
     root.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
     return () => {
       open.current = false;

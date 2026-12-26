@@ -3,9 +3,9 @@
 export { CardNote } from './CardNote';
 export { EstimatorChip, estimatorLabel, estimatorOf, type PanelChoice } from './EstimatorChip';
 export { DataChanged } from './DataChanged';
-export { CoefTable, FewClusters, FewClustersCell, FewClustersNote, Num, ResultsTable, formats, fewClusters, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps, type RowGroups } from './ResultsTable';
+export { CoefTable, FewClusters, Num, ResultsTable, SeWarningsCell, SeWarningsNote, Weak, formats, fewClusters, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps, type RowGroups } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
-export { Division, FirstStage, FirstStageCard, ReducedForm, ReducedFormCard, Weak, stageTitle } from './Stages';
+export { Division, FirstStage, FirstStageCard, ReducedForm, ReducedFormCard, stageTitle } from './Stages';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
 export { Helpers, answeredAt, askedAt, atText, gapBetween, perPercent, perStep, type AtRequest, type HelperItem, type HelpersProps } from './helpers';
 export { atDummyValues, helperRequests } from './helperRequests';

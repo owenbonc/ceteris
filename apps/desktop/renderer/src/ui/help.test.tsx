@@ -107,6 +107,13 @@ describe('Help', () => {
     expect(se?.rule).toMatch(/fixed and random effects offer those, classical ones, and SEs clustered by a column that never changes within the unit/);
   });
 
+  test('how to use Model says where the estimator and the instruments are chosen (P2.2, P2.3)', () => {
+    render(<HowTo />);
+    const model = screen.getByRole('row', { name: /Drag variables into the equation/ }).textContent;
+    expect(model).toMatch(/On a panel, choose the estimator first/);
+    expect(model).toMatch(/give a regressor instruments from its details card/);
+  });
+
   test('the keyboard list names Search’s key, moving a sidebar section and opening a menu from the keyboard', () => {
     render(<HowTo />);
     const rows = [...document.querySelectorAll('.key-row')].map((row) => [[...row.querySelectorAll('kbd')].map((k) => k.textContent).join('+'), row.querySelector('dd')?.textContent]);

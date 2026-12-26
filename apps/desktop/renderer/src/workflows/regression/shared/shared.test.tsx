@@ -13,6 +13,8 @@ import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
 beforeEach(() => {
+  // jsdom has no layout to scroll.
+  Element.prototype.scrollIntoView = () => undefined;
   vi.stubGlobal('ceteris', {
     invoke: (channel: string) => Promise.resolve(channel === 'settings:get' ? { explanations: 'concise', tipsDone: [], updateDismissed: null, sidebarWidth: 272, projectViews: {} } : []),
     on: () => () => undefined,

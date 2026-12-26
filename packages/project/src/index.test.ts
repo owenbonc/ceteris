@@ -1048,6 +1048,11 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
     expect(nests(iv(['tenure'], { regressors: ['educ'] }), iv(['tenure', 'female']))).toBe(false);
   });
 
+  it('names a 2SLS run that came from no other by its terms and its instruments', () => {
+    const { project } = two();
+    expect(runName(project, run('C', [], { spec: iv(['tenure', 'female']) }))).toBe('educ, exper · instruments: tenure, female');
+  });
+
   it('names a run by the instruments it adds and leaves out', () => {
     const { project } = two();
     const named = (spec: ModelSpec, parentId = 'B') => runName(project, run('C', [], { spec, parentId }));

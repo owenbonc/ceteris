@@ -1449,7 +1449,7 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(await screen.findByText('545 units · 8 periods')).toBeTruthy();
     expect(screen.queryByRole('columnheader', { name: 'Rows per unit' })).toBeNull();
     const text = document.body.textContent;
-    expect(text).toContain('12 rows repeat a person and year. Fixed and random effects wait until each person has one row a year.');
+    expect(text).toContain('12 rows repeat a person and year. Fixed and random effects wait until no two rows share a person and year.');
     expect(text).toContain('3 rows have no year, so they can’t be checked for repeats.');
     expect(text).toContain('1 row has no person. Fixed and random effects leave it out.');
     await user.click(screen.getByRole('button', { name: 'See them in Clean' }));
@@ -1481,6 +1481,22 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     add.focus();
     await arriving;
     expect(document.activeElement).toBe(add);
+  });
+
+  test('See them in Clean has the keyboard on the finding on a first visit too, when the step had it while the rows were checked', async () => {
+    said.health = { ...healthy, repeats: { count: 12, rows: [0], handled: false } };
+    wagepan({ unit: 'nr', time: 'year' }, [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'someone' } }]);
+    showRepeats(hash);
+    render(
+      <PlaceContext.Provider value={`project/dataset/${hash}/clean`}>
+        <div className="work" tabIndex={-1} data-testid="step">
+          <Clean dataset={hash} />
+        </div>
+      </PlaceContext.Provider>,
+    );
+    screen.getByTestId('step').focus();
+    const finding = await screen.findByRole('button', { name: /^12 rows repeat/ });
+    expect(document.activeElement).toBe(finding);
   });
 
   test('Summary says which columns never change within the unit, never of the unit itself', async () => {

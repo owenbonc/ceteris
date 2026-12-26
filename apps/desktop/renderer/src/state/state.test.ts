@@ -546,6 +546,14 @@ describe('starting a project', () => {
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
 
+  it('compares two datasets added at once with each other too (5.4)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    await Promise.all([store.actions.addDataset(wage1), store.actions.addDataset({ sample: 'wage1' })]);
+    const [first, second] = session().project.datasets;
+    expect(first?.overlap).toEqual([]);
+    expect(second?.overlap.map((o) => o.with)).toEqual([first?.meta.hash]);
+  });
+
   it('sets a first data row in turn: after a step added just before, not at all, and before a dataset is compared with it (5.1)', async () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);

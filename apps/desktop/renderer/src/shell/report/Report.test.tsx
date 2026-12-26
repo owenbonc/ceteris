@@ -1147,7 +1147,8 @@ describe('Report', () => {
     });
   });
 
-  const twoStage = (instruments: string[]) => draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, se: 'HC1' });
+  const twoStageSpec = (instruments: string[]): ModelSpec => ({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: '2sls', endogenous: 'educ', instruments }, se: 'HC1' });
+  const twoStage = (instruments: string[]) => draftOf(twoStageSpec(instruments));
 
   describe('a locked 2SLS model’s other two regressions and its instruments (P2-30)', () => {
     const lockedOn = async (instruments: string[]) => {
@@ -1237,6 +1238,18 @@ describe('Report', () => {
       first = { weak: true };
       await report(await lockedOn(['south']));
       expect(section(/^First stage/).textContent).toContain('Weak instruments by the rule of thumb of 10: the estimate leans toward OLS’s and its standard error can’t be trusted.');
+    });
+
+    test('Robustness marks the rows whose instruments are weak under their own SEs, and says once under its table what that means (P2.3)', async () => {
+      const threadId = await lockedOn(['south']);
+      first = { weak: true };
+      const main = written?.runs[0]?.id ?? '';
+      const row = await store.actions.estimateAlternative(threadId, main, { ...twoStageSpec(['south']), se: 'classical' }, true);
+      await store.actions.promote(threadId, main, row?.id ?? '', true);
+      await report(threadId);
+      const robustness = section(/^Robustness$/);
+      expect(within(robustness).getByRole('row', { name: /SE: classical/ }).textContent).toContain('weak instruments');
+      expect(within(robustness).getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
     });
 
     test('2SLS.4’s two questions print for each instrument with the reasons as written, never as markup, on screen and in the file', async () => {
