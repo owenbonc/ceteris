@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { access, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
-import { asksFiles, type AsksFiles } from './asks';
+import { asksFiles, ProjectNotOpen, type AsksFiles } from './asks';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
 import { serial, sha256, withExtension, writeAtomic } from './files';
 import { libraryFile } from './library';
@@ -55,7 +55,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
   /** Opens and renames of projects not open take turns, so the one asked for first happens first. */
   const inTurn = <T>(job: () => Promise<T>) => serial('opening', job);
   const opened = (projectId: string) => {
-    if (current !== projectId) throw new Error('That project isn’t open.');
+    if (current !== projectId) throw new ProjectNotOpen();
     return projectId;
   };
 
@@ -429,7 +429,12 @@ export function projectFiles({ userData, window, version }: ProjectContext): Pro
     isOpen: () => current !== null,
     project: async (projectId) => inCopy(opened(projectId), () => working.project(projectId)),
     asks: {
-      append: async (projectId, lines) => inCopy(opened(projectId), () => asks.append(projectId, lines)),
+      append: async (projectId, lines) =>
+        inCopy(opened(projectId), async () => {
+          // A Save As or a close ahead of it in the queue may have taken the copy away.
+          if (!(await working.exists(projectId))) throw new ProjectNotOpen();
+          await asks.append(projectId, lines);
+        }),
       read: async (projectId) => inCopy(opened(projectId), () => asks.read(projectId)),
     },
   };

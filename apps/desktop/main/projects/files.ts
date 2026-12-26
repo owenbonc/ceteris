@@ -78,17 +78,22 @@ export function parseLines<T>(schema: z.ZodType<T>, text: string, name: string):
     .map((line, index) => parseJson(schema, line, `Line ${String(index + 1)} of ${name}`));
 }
 
-/** Appends a JSON line each, then fsyncs before resolving. A failed append takes back what it wrote, so they land together or not at all. */
-export async function appendLines(file: string, values: unknown[]): Promise<void> {
+/**
+ * Appends a JSON line each, then fsyncs before resolving. A failed append takes back what it wrote; a crash midway can
+ * leave the first of them. check: throws to refuse the file's text as it would then be, before anything is written.
+ */
+export async function appendLines(file: string, values: unknown[], check?: (text: string) => void): Promise<void> {
   // Part of a line stays when a failed append couldn't be taken back, and would run into this one's first.
   const text = (await readText(file)) ?? '';
   const whole = wholeLines(text);
+  const added = values.map((value) => `${JSON.stringify(value)}\n`).join('');
+  check?.(whole + added);
   if (whole !== text) await truncate(file, Buffer.byteLength(whole));
   const handle = await open(file, 'a');
   try {
     const { size } = await handle.stat();
     try {
-      await handle.writeFile(values.map((value) => `${JSON.stringify(value)}\n`).join(''));
+      await handle.writeFile(added);
       await handle.sync();
     } catch (error) {
       // By its path: Windows can't cut a file opened to append.

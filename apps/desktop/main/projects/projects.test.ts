@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../ipc';
+import { ProjectNotOpen } from './asks';
 import { projectFiles, type ProjectChannel } from './index';
 import { engine, python, unzipTo } from './rerun.test-util';
 
@@ -487,6 +488,8 @@ function underWay(line: ReturnType<typeof askLines>[0]): Ask {
   return sent;
 }
 const asAsk = ([sent, ended]: ReturnType<typeof askLines>): Ask => ({ ...underWay(sent), ended: ended.ended });
+const answeredLine: AskLine = { type: 'ended', id: 'ask1', ended: { at: at(5), how: 'answered', answer: { job: 'columns', descriptions: [], types: [], builtFrom: [] }, tokens: { in: 9, out: 4 } } };
+const otherJobsAnswer: AskLine = { type: 'ended', id: 'ask1', ended: { at: at(5), how: 'answered', answer: { job: 'findings', codes: [], duplicates: null }, tokens: { in: 1, out: 1 } } };
 
 describe('asks.jsonl (P3.9)', () => {
   const asksFile = (id = 'p1') => path.join(userData, 'working', id, 'asks.jsonl');
@@ -507,6 +510,73 @@ describe('asks.jsonl (P3.9)', () => {
     expect(lines(await readFile(asksFile()))).toEqual([sent, second, ended]);
     await expect(projects.asks.append('p2', [sent])).rejects.toThrow('That project isn’t open.');
     await expect(projects.asks.read('p2')).rejects.toThrow('That project isn’t open.');
+  });
+
+  const [first, stopped] = askLines('ask1');
+  const [second] = askLines('ask2');
+  const extra = (line: AskLine): AskLine => Object.assign({ ...line }, { extra: 'x' });
+  it.each<[string, AskLine[], AskLine[]]>([
+    ['a field a line doesn’t have', [], [extra(first)]],
+    ['such a field on the second of two lines', [], [first, extra(stopped)]],
+    ['a field what was sent doesn’t have', [], [{ ...first, sent: Object.assign({ ...first.sent }, { extra: 'x' }) }]],
+    ['an answer to another job', [first], [otherJobsAnswer]],
+    ['an answer to another job, after the ask ended', [first, stopped], [otherJobsAnswer]],
+    ['an ending of an ask never sent', [second], [stopped]],
+  ])('refuses an append with %s, and writes none of it', async (_, before, refused) => {
+    await started();
+    if (before.length > 0) await projects.asks.append('p1', before);
+    // Part of a line a crash left, which a refused append leaves too.
+    await appendFile(asksFile(), '{"type":"en');
+    const held = await readFile(asksFile());
+    await expect(projects.asks.append('p1', refused)).rejects.toThrow('Ceteris can’t record this ask');
+    expect(await readFile(asksFile())).toEqual(held);
+    expect((await projects.asks.read('p1')).map(({ id }) => id)).toEqual(before.filter(({ type }) => type === 'sent').map(({ id }) => id));
+    await expect(save(path.join(dir, 'returns.ctrs'))).resolves.not.toBeNull();
+    await expect(close()).resolves.toBeUndefined();
+  });
+
+  it('keeps an ask’s first sent line and its first ending, whatever repeats them', async () => {
+    await started();
+    const answered = [{ ...underWay(first), ended: answeredLine.ended }];
+    await projects.asks.append('p1', [first, answeredLine]);
+    await projects.asks.append('p1', [stopped]);
+    expect(await projects.asks.read('p1')).toEqual(answered);
+    await projects.asks.append('p1', [{ ...first, at: at(9) }]);
+    expect(await projects.asks.read('p1')).toEqual(answered);
+  });
+
+  it.each(['Save As', 'a close'])('refuses by name a line that waited behind %s that took its copy away', async (leaving) => {
+    await started();
+    await save(path.join(dir, 'first.ctrs'));
+    await projects.asks.append('p1', [first]);
+    const left = leaving === 'Save As' ? save(path.join(dir, 'second.ctrs'), true) : close();
+    const ending = expect(projects.asks.append('p1', [stopped])).rejects.toThrow(ProjectNotOpen);
+    await left;
+    await ending;
+    await expect(projects.asks.append('p1', [stopped])).rejects.toThrow(ProjectNotOpen);
+    expect(await copies()).not.toContain('p1');
+  });
+
+  it('refuses it by name too when that copy’s folder couldn’t be removed', async () => {
+    await started();
+    await save(path.join(dir, 'first.ctrs'));
+    await projects.asks.append('p1', [first]);
+    const held = await readFile(asksFile());
+    vi.mocked(rm).mockImplementation((target, options) => (String(target) === path.dirname(asksFile()) ? Promise.reject(new Error('busy')) : fs.rm(target, options)));
+    const closing = close();
+    const ending = expect(projects.asks.append('p1', [stopped])).rejects.toThrow(ProjectNotOpen);
+    await closing;
+    await ending;
+    expect(await readFile(asksFile())).toEqual(held);
+  });
+
+  it('records a line that waited behind the close of a project with no file, whose copy stays', async () => {
+    await started();
+    await projects.asks.append('p1', [first]);
+    const closing = close();
+    await projects.asks.append('p1', [stopped]);
+    await closing;
+    expect(lines(await readFile(asksFile()))).toEqual([first, stopped]);
   });
 
   it.each(['write', 'sync'] as const)('takes back what an append whose %s failed had written, so the file is as it was', async (step) => {
@@ -553,6 +623,21 @@ describe('asks.jsonl (P3.9)', () => {
     main = handlers();
     await invoke('project:open', { path: file, groupId: null, versions });
     expect(await projects.asks.read('p1')).toEqual([asAsk(askLines())]);
+  });
+
+  it('keeps the last ask of a project file whose asks.jsonl has no newline at its end', async () => {
+    await started();
+    await projects.asks.append('p1', askLines('ask1'));
+    const file = path.join(dir, 'returns.ctrs');
+    await save(file);
+    await close();
+    const files = await unzipped(file);
+    await writeFile(file, zipSync({ ...files, 'asks.jsonl': new TextEncoder().encode(text(files['asks.jsonl']).trimEnd()) }));
+
+    await invoke('project:open', { path: file, groupId: null, versions });
+    expect(await projects.asks.read('p1')).toEqual([asAsk(askLines('ask1'))]);
+    await projects.asks.append('p1', askLines('ask2'));
+    expect(lines(await readFile(asksFile()))).toEqual([...askLines('ask1'), ...askLines('ask2')]);
   });
 
   it('is nowhere for a project that never asked, its README included, even where an earlier copy left one behind', async () => {
@@ -631,9 +716,7 @@ describe('asks.jsonl (P3.9)', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     await save(file);
-    const [sent] = askLines();
-    const answer = { job: 'findings' as const, codes: [], duplicates: null };
-    const bad = `${JSON.stringify(sent)}\n${JSON.stringify({ type: 'ended', id: sent.id, ended: { at: at(5), how: 'answered', answer, tokens: { in: 1, out: 1 } } })}\n`;
+    const bad = `${JSON.stringify(askLines()[0])}\n${JSON.stringify(otherJobsAnswer)}\n`;
     await writeFile(asksFile(), bad);
     await expect(projects.asks.read('p1')).rejects.toThrow(EARLIER);
     const changed = path.join(dir, 'changed.ctrs');
