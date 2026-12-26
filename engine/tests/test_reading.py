@@ -1,4 +1,4 @@
-"""The engine reads every file as the plain rules of reading_reference.py do: each value, type, note and refusal."""
+"""The engine reads every file as reading_reference.py does: each value, type, note and refusal."""
 
 import csv
 import io
@@ -115,10 +115,25 @@ def assert_read_alike(data: bytes, fmt: str, first_row: int | None = None, plain
 
 
 SAMPLES = sorted(engine_io.SAMPLES.glob("*.csv"))
-RAGGED = [b"a,b\n1,07\n2,3,4\n", b"a,b\n1,2,3\n", b"a,b\n07,2,\n1,3,\n", b"a,b\n07\n1,2\n", b"", b"a,b\n", b"\n \n"]
+RAGGED = [
+    b"a,b\r\n1,2\r3,4\r\n5,6\r\n7,8,9\r\n",
+    b"a,b\n1,07\n2,3,4\n",
+    b"a,b\n1,2,3\n",
+    b"a,b\n07,2,\n1,3,\n",
+    b"a,b\n07\n1,2\n",
+    b"",
+    b"a,b\n",
+    b"\n \n",
+]
 # Quotes that open or close inside a cell, breaks and blank rows inside and beside one, and a NUL, which ends a cell.
 QUOTED = [b'a,b\n"0"07,1\n2,3\n', b'a,b\n"\n07",1\n2,3\n', b'a,b\n"  007 " ,1\n2,3\n', b"a\n07\x00z\n5\n"]
 QUOTED += [b'a,b\n"+"07,1\n2,3\n', b'a,b\n"0""7",1\n2,3\n', b'a,b\n1,"x\ny,07"\n2,z\n', b"a,b\n\n\n1,07\n\n\n2,3\n\n"]
+# A leading zero each part of a number's writing can hide: blanks before it, quotes inside it, and an exponent.
+QUOTED += [
+    b"a\n" + cell + b"\n5\n" for cell in (b"\x0c07", b"\x0b07", b'"01"2', b"08E2", b"08e+2", b'"08e"+2', b'"08e+"2')
+]
+# What stands for missing above numbers, and text above numbers that start past the first rows looked at.
+QUOTED += [b"a\n NA \n1\n2\n", b"a,b\nusd,1\n" + b",1\n" * 150 + b"5,1\n"]
 # The end of a file, and a leading zero 50,000 rows down, past the first piece the rules may read.
 QUOTED += [b"a,b\n1,2\n3,07", b"a,b\n" + b"1,2\n" * 60_000 + b"3,07\n4,\n", b"a,b\nx 07,7\ny,8\n", b"a,b\n07,7\nx,8\n"]
 
@@ -161,6 +176,9 @@ BLANK_LINES = {
     "a;b\r1;2\r\r\t5;6\r": [[1, 2], [5, 6]],
     "a,b\r\r 1,2\r5,6\r": [[1, 2], [5, 6]],
     'a,b\r"x\r\r y, z",2\r\r 5,6\r': [["x\r\r y, z", 2], [" 5", 6]],
+    'a,b\r5" x,1\r\r 6",2\r': [['5" x', 1], [' 6"', 2]],
+    'a,b\r1,"p\rq"\r"x\ry",2\n"z\rw",3\r': [["1", "p\rq"], ["x\ry", "2"], ["z\rw", "3"]],
+    'a;b\r1;"p\rq"\r2;3\r': [[1, "p\rq"], [2, "3"]],
     'a,b\r"say ""x\r"" y",2\r\r 5"\r': [['say "x\r" y', 2], [' 5"', None]],
 }
 READ_EACH = """

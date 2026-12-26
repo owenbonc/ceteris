@@ -201,8 +201,8 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 raise pd.errors.ParserError(message) from error
             numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
             suspects = [name for name in numeric if frame[name].hasnans and frame[name].abs().max() > EXACT]
-            # Most files have no leading zero, which their bytes tell at a fraction of the cost of reading them again,
-            # as they do the columns that could hold one: those with a value that some cell writes with one.
+            # Reading a column again as text is slow, so the file's bytes tell whether any cell has a leading zero, and
+            # only a column that holds such a cell's value is read again.
             if encoding == "utf-16" or PADDED_CELL.search(data):
                 codes = padded_values(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
                 coded = [
@@ -236,8 +236,8 @@ def without_returns(text: str, separator: str) -> str:
 
 
 def padded_values(data: bytes, separator: str) -> set[float]:
-    """The value of every cell that is a number with a leading zero, whatever its column. Quotes may stand anywhere in
-    such a cell, and a NUL ends it."""
+    """The values of the cells that are numbers with a leading zero. Quotes may stand anywhere in such a cell, and a NUL
+    ends it."""
     edge, blank = rf"{separator}\r\n", '" \t\f\v'.replace(separator, "")
     digits = '["0-9]*+'
     number = rf'(?:[+-]"*+)?0"*+[0-9]{digits}(?:\.{digits})?(?:[eE]"*+[+-]?"*+[0-9]{digits})?'
@@ -333,13 +333,12 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
         present = values.dropna()
         kinds = set(map(type, present.tolist()))
         if kinds <= {int, float, bool}:
-            # As whole numbers, the cells hold no -0.
+            # Adding 0 makes a cell's -0 a plain 0.
             present = present.astype(float) + 0
             if not values.hasnans and (present == present.round()).all() and (present.abs() < 2**63).all():
                 present = present.astype(int)
             frame[name] = present.reindex(values.index)
             continue
-        # Text alone needs no look at each cell.
         if kinds != {str}:
             values = pd.Series([excel_cell(cell) for cell in values], dtype=object)
             present = values.dropna()

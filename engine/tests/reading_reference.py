@@ -1,5 +1,5 @@
-"""The app's reading rules (5.1) at their plainest, a pass over the file or the column for each: what test_reading.py
-holds the engine's quicker reader to, value for value."""
+"""The app's reading rules (5.1) with a pass over the whole file or column for each: what test_reading.py holds the
+engine to, value for value. It can't show a fault in a step it imports from the engine, or in pandas."""
 
 import re
 import warnings
