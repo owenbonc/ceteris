@@ -3119,11 +3119,11 @@ describe('Model on a declared panel (P2.2)', () => {
       expect(await onRecord(threadId, cell.since)).toBe(cell.se);
     });
 
-    test.each(cells.flatMap((cell) => (['SE', 'debatable'] as const).flatMap((row) => (['before', 'after'] as const).map((filled) => ({ ...cell, row_: row, filled })))))('the start from a row ($row_, filled in $filled): $asked', async (cell) => {
+    test.each(cells.flatMap((cell) => (['SE', 'debatable'] as const).flatMap((row) => (['before', 'after'] as const).map((filled) => ({ ...cell, kindOfRow: row, filled })))))('the start from a row ($kindOfRow, filled in $filled): $asked', async (cell) => {
       const { threadId, first } = await made(cell);
       await store.actions.lock(threadId, first, []);
       const fill = async () => {
-        const [spec, standard] = cell.row_ === 'debatable' ? [{ ...cell.spec, regressors: ['union'] }, undefined] : [{ ...ols, estimator: cell.spec.estimator, se: 'classical' as const }, true as const];
+        const [spec, standard] = cell.kindOfRow === 'debatable' ? [{ ...cell.spec, regressors: ['union'] }, undefined] : [{ ...ols, estimator: cell.spec.estimator, se: 'classical' as const }, true as const];
         const row = await store.actions.estimateAlternative(threadId, first, spec, standard);
         await store.actions.promote(threadId, first, row?.id ?? '', standard);
       };
@@ -3135,10 +3135,10 @@ describe('Model on a declared panel (P2.2)', () => {
       await startsFrom(2);
       // The row stands beside the locked model it was made under, never on screen itself.
       expect(store.shownRun(threadId)?.id).toBe(first);
-      expect(line()).toEqual(cell.row_ === 'debatable' ? ['union'] : ['union', 'educ']);
+      expect(line()).toEqual(cell.kindOfRow === 'debatable' ? ['union'] : ['union', 'educ']);
       const next = await nextOf(threadId, cell.since);
       // The SE row's own SEs come along, where its estimator does.
-      const own = cell.row_ === 'SE' && cell.row !== UNCHOSEN && !(cell.spec.estimator.kind === 'fe' && cell.since === null);
+      const own = cell.kindOfRow === 'SE' && cell.row !== UNCHOSEN && !(cell.spec.estimator.kind === 'fe' && cell.since === null);
       expect(next).toBe(own ? cell.row.replace(/, \w+$/, ', classical') : cell.row);
     });
 
