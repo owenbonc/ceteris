@@ -97,7 +97,27 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     if not (np.abs(y - y[i] - b * (u - u[i])) <= tolerance).all():
         return False
     # A b that rounding can't tell from 0 leaves y as good as constant, which is no recipe.
-    return True if abs(b) > b_error else None
+    if not abs(b) > b_error:
+        return None
+    return _in_a_line(y - y[i], y_error, u - u[i], u_error, b - b_error, b + b_error)
+
+
+def _in_a_line(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray, low: float, high: float) -> bool:
+    """Whether one line with a slope between low and high passes within both roundings of every row."""
+
+    def apart(b: float) -> float:
+        """How far the line that passes nearest every row at this slope is out of reach."""
+        off, reach = y - b * u, y_error + abs(b) * u_error
+        return float((off - reach).max() - (off + reach).min())
+
+    # apart falls and then rises with the slope, so each pass drops the third its least isn't in: 100 leave one double.
+    for _ in range(100):
+        left, right = low + (high - low) / 3, high - (high - low) / 3
+        a, b = apart(left), apart(right)
+        if min(a, b) <= 0:
+            return True
+        low, high = (low, right) if a < b else (left, high)
+    return False
 
 
 def _one_value(codes: np.ndarray) -> bool:
@@ -266,7 +286,10 @@ class _Columns:
                 fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other])
             if rows is _ALL:
                 defined = np.isfinite(xz)
-                fits &= (np.isfinite(y)[:, None] & defined).sum(axis=0) >= _ROWS
+                both = np.isfinite(y)[:, None] & defined
+                # A product that rounding can't tell from 0 fits any column of numbers small enough.
+                told, nonzero = both & (np.abs(xz) > spread), both & (np.abs(y) > y_error)[:, None]
+                fits &= (both.sum(axis=0) >= _ROWS) & (told.any(axis=0) | ~nonzero.any(axis=0))
                 fits &= ~(np.isfinite(y)[:, None] & self.seen[:, None] & ~defined).any(axis=0)
                 fits &= ~_matches(y[:, None], y_error[:, None], z, z_error)
                 if other.size:
