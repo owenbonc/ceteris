@@ -22,16 +22,23 @@ function reasonOf(error: unknown): string {
 
 async function runData(run: Run, number: number, reported: boolean): Promise<RunData> {
   const tests: TestItem[] = [];
-  let view: RunView | undefined;
+  let view: RunView;
   try {
     view = await actions.runView(run.id);
-    for (const request of run.tests) tests.push({ request, view: await actions.runTest(run.id, request) });
-    return { run, number, view, tests };
   } catch (error) {
     if (reported) throw error;
-    const failed = reasonOf(error);
-    return view ? { run, number, view, tests, failed } : { run, number, tests, failed };
+    return { run, number, tests, failed: reasonOf(error) };
   }
+  let failed: string | null = null;
+  for (const request of run.tests) {
+    try {
+      tests.push({ request, view: await actions.runTest(run.id, request) });
+    } catch (error) {
+      if (reported) throw error;
+      failed ??= reasonOf(error);
+    }
+  }
+  return { run, number, view, tests, ...(failed !== null && { failed }) };
 }
 
 // An estimand's runs are asked for one at a time, since one that stops the engine fails every request that waits (section 8).
