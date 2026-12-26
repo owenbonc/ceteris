@@ -1,7 +1,7 @@
 // Test support for Result and Robustness: the real store and bridge over a faked engine and main, as Model's tests do.
 // Each hidden number is written so its 4-significant-figure form can be searched for in the page.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TestRequest } from '@ceteris/contracts';
+import { type Channel, channels, type HelperRequest, type LogEntry, type ModelSpec, type OpenedProject, type Project, type TermRecipe, type TestRequest } from '@ceteris/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { vi } from 'vitest';
@@ -87,7 +87,7 @@ export const state = {
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
   helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
   /** The engine's answer to a helper, in place of the fake's own. */
-  helps: (_helper: HelperRequest): object | undefined => undefined,
+  helps: (_helper: HelperRequest, _spec: ModelSpec): object | undefined => undefined,
   /** The variable of interest as the engine finds it to be an extra gap. */
   gap: undefined as { term: string; of: string; at: string } | undefined,
   /** The means the effect at the averages is read at. */
@@ -103,6 +103,9 @@ export const state = {
   /** What opening a project file answers. */
   opens: null as OpenedProject | null,
 };
+
+const recipeHashOf = (terms: TermRecipe[]) =>
+  Array.from(JSON.stringify(terms)).reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 2 ** 40, 12).toString(16).padStart(64, 'c');
 
 export function engine(type: string, payload: Record<string, unknown>): unknown {
   state.asked.push({ type, payload });
@@ -127,7 +130,8 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns },
         // Each Clean pipeline its own hash, so a run's snapshot and the dataset's current pipeline can differ.
         pipelineHash: (payload.clean as unknown[]).length === 0 ? 'b'.repeat(64) : 'd'.repeat(64),
-        recipeHash: 'c'.repeat(64),
+        // Each set of terms its own hash, as the engine's, so a run keeps the recipes it was estimated with.
+        recipeHash: recipeHashOf(payload.terms as TermRecipe[]),
         effects: [],
         warnings: [],
       };
@@ -201,19 +205,19 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'helper': {
-      const own = state.helps(payload.helper as HelperRequest);
+      const own = state.helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       if (own) return own;
       if ((payload.helper as HelperRequest).kind === 'average')
         return {
           kind: 'average',
           form: 'log-level',
           at: state.averages,
-          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
+          effect: { estimate: -0.2468, se: 0.1963, t: -1.257, p: 0.2109, ci: [-0.6324, 0.1388], ownSignificant: false, conclusion: { significant: false, borderline: false }, exact: { estimate: -21.87, se: 15.34, ci: [-46.87, 14.89] } },
         };
       return {
         kind: 'logs',
         form: 'log-level',
-        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], conclusion: { significant: true, borderline: false } },
+        effect: { estimate: 43.21, se: 0.74, t: 58.4, p: 0.03217, ci: [31.23, 51.23], ownSignificant: true, conclusion: { significant: true, borderline: false } },
         ...(state.percentTooLarge ? { percentTooLarge: true } : { exact: { estimate: 54.05, se: 1.1, ci: [36.6, 66.9] } }),
       };
     }

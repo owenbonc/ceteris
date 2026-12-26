@@ -1,7 +1,6 @@
 // Which interpretation helpers a model has (5.5), read from its terms' recipes and the loaded columns' recipes now (5.1):
 // the engine computes each, and the bridge withholds those that use the variable of interest until the look.
-import type { ColumnRecipe, Dataset, HelperRequest, ModelSpec, Project, Run, RunView, TermRecipe } from '@ceteris/contracts';
-import { columnRecipes, frameOf } from '@ceteris/project';
+import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from '@ceteris/contracts';
 
 /** A frame name's recipe: a term built in Model, else a loaded column's (by frame name). */
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
@@ -58,12 +57,6 @@ function builtOn(name: string, regressors: string[], recipes: TermRecipe[], load
     });
   };
   return regressors.filter((term) => term !== name && moves(term, []));
-}
-
-/** Whether other terms of a run move with its variable of interest, so its reading is of another size than its coefficient (5.7). */
-export function readBeyondCoefficient(project: Project, dataset: Dataset, run: Run, focus: string): boolean {
-  const { clean, terms } = frameOf(project, dataset, run);
-  return builtOn(focus, run.spec.regressors, terms, columnRecipes(dataset.meta.columns, clean)).length > 0;
 }
 
 /** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */

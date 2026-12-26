@@ -1,26 +1,14 @@
 // What a report shows, read through the store's run actions: every run as its masked view, with the tests run on it,
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
-import type { Dataset, LogEntry, Project, Run, RunView, Thread } from '@ceteris/contracts';
-import { EngineError } from '@ceteris/engine-bridge';
-import { columnRecipes, threadOf, type ReportedResult } from '@ceteris/project';
+import type { LogEntry, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { threadOf, type ReportedResult } from '@ceteris/project';
 import { actions } from '../../state';
-import { atDummyValues, helperRequests, levelOf, readsOf, type HelperItem, type Read, type ShownCoef, type TestItem } from '../../workflows/regression/shared';
+import { judgedIn, readings, readsIn, type Judged, type Readings, type TestItem } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
-/**
- * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1
- * regressors, as the engine found them, which they read as groups; level: a term before its log, which a 1 percent
- * reading is of.
- */
-export type EstimandData = {
-  thread: Thread;
-  runs: RunData[];
-  helpers: HelperItem[];
-  refused: { term: string; why: string }[];
-  binary: ReadonlySet<string>;
-  level: (term: string) => string;
-};
+/** Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by, by run id (5.8). */
+export type EstimandData = Readings & { thread: Thread; runs: RunData[]; judged: ReadonlyMap<string, Judged> };
 /** reported: each locked estimand's result, for the chance line (5.10). */
 export type ReportData = { project: Project; log: LogEntry[]; version: string; estimands: EstimandData[]; reported: ReportedResult[] };
 
@@ -36,36 +24,13 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   const locked = own.find((r) => r.id === thread.lockedRunId);
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const focus = locked && focusName(project, thread, locked);
-  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term };
+  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, judged: new Map() };
   const view = runs.find((r) => r.run.id === locked.id)?.view;
-  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)) };
-}
-
-/** A run's interpretation helpers, or those of one variable alone. */
-async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, of?: string): Promise<Omit<EstimandData, 'thread' | 'runs'>> {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-  const binary = new Set(view?.binary);
-  const loaded = columnRecipes(dataset.meta.columns, clean);
-  const requests = atDummyValues(helperRequests(run.spec, recipes, loaded, focus, view?.gap), binary).filter(({ term }) => !of || term === of);
-  const refused: EstimandData['refused'] = [];
-  const helpers = await Promise.all(
-    requests.map(async (request): Promise<HelperItem[]> => {
-      try {
-        return [{ request, view: await actions.runHelper(run.id, request) }];
-      } catch (error) {
-        if (!(error instanceof EngineError) || error.failure.kind !== 'bad-request') throw error;
-        refused.push({ term: request.term, why: error.message });
-        return [];
-      }
-    }),
+  const rows = new Set([locked.id, ...(thread.robustness[locked.id] ?? []).map((row) => row.runId)]);
+  const judged = await Promise.all(
+    runs.filter(({ run }) => rows.has(run.id)).map(async (row) => [row.run.id, await judgedIn(project, dataset, row.run, focusName(project, thread, row.run), row.view)] as const),
   );
-  return { helpers: helpers.flat(), refused, binary, level: (term) => levelOf(term, recipes, loaded) };
-}
-
-/** The effects the reading of an estimand's result gives, whose verdict it is (5.7); none where the engine refused it. */
-export function readsIn(coef: ShownCoef, { helpers, refused, binary }: Pick<EstimandData, 'helpers' | 'refused' | 'binary'>): Read[] {
-  return refused.some(({ term }) => term === coef.term) ? [] : readsOf(coef, helpers, coef.term, binary);
+  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)), judged: new Map(judged.flatMap(([id, by]) => (by ? [[id, by]] : []))) };
 }
 
 async function reported(project: Project): Promise<ReportedResult[]> {
@@ -79,7 +44,7 @@ async function reported(project: Project): Promise<ReportedResult[]> {
       const coef = view.coefs.find((c) => c.term === focus);
       if (coef?.state !== 'shown') return [];
       // Read at 0 and at 1, it counts once, by its effect at 0 (5.10).
-      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, focus));
+      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, ({ term }) => term === focus));
       return [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: read && 'conclusion' in read.effect ? read.effect.conclusion.significant : null }];
     }),
   );
