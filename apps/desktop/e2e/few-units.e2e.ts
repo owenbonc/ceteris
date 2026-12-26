@@ -144,6 +144,8 @@ test.describe('25 workers', () => {
     await page.getByRole('menuitemradio', { name: /^Pooled OLS/ }).click();
     await press('Estimate');
     await expect(page.locator('.res-few')).toHaveText(FEW_WORKERS, { timeout: 60_000 });
+    // The fit counts them by the same word.
+    await expect(page.locator('.res-fit')).toContainText(/Units − 1 \(df for t\)\s*24/);
     await add('poorhlth');
     await press('Estimate');
     const history = page.getByRole('region', { name: 'History' });
@@ -190,6 +192,7 @@ test.describe('25 workers', () => {
     await expect(page.locator('.rep-robust .res-few').first()).toHaveText('only 25 units', { timeout: 120_000 });
     await shoot('under-40-report-robustness', '.rep-robust .res-few');
     await expect(page.locator('.rep-col .res-few').first()).toHaveText(FEW_WORKERS, { timeout: 120_000 });
+    await expect(page.locator('.rep-col .res-fit').first()).toContainText(/Units − 1 \(df for t\)\s*24/);
     await shoot('under-40-report', '.rep-col .res-few');
   });
 
