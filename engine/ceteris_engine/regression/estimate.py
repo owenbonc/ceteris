@@ -11,7 +11,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
-from .wald import Ols, combined, no_f, no_se, ols, raised, scaled, settled, wald_f
+from .wald import Ols, combined, many_valued, no_f, no_se, ols, raised, scaled, settled, wald_f
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12
@@ -64,6 +64,33 @@ def _perfect(fit: Ols) -> bool:
     return bool(fit.residuals @ fit.residuals <= EXACT_FIT * fit.length**2)
 
 
+# The outcome and the fit of the last model, which each of its SE types, cards and tests asks for: in the app one beside
+# near copies takes 13 s on 100,000 rows of 50 terms.
+_kept: list[tuple[np.ndarray, Ols]] = []
+
+
+def forget() -> None:
+    """Lets the kept fit go, which can hold hundreds of megabytes."""
+    _kept.clear()
+
+
+def _keep(y: np.ndarray, fit: Ols) -> None:
+    y = y.copy()  # the outcome as given is a view that would hold every variable's rows
+    for part in (y, *fit):
+        if isinstance(part, np.ndarray):
+            part.setflags(write=False)
+    _kept.append((y, fit))
+
+
+def _kept_fit(y: np.ndarray, x: np.ndarray) -> Ols | None:
+    """The kept fit when it is of these very numbers, to the last bit."""
+
+    def same(a: np.ndarray, b: np.ndarray) -> bool:
+        return np.array_equal(a.view(np.int64), b.view(np.int64))
+
+    return next((fit for outcome, fit in _kept if same(outcome, y) and same(fit.x, x)), None)
+
+
 def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
     """The rows OLS uses: spec's excludeRows left out, then every row missing a model variable. Refuses what OLS
     can't estimate: absent or text variables, too few rows, a constant outcome, perfect collinearity (MLR.3), no more
@@ -103,9 +130,13 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             "bad-request",
             f"The outcome, {outcome}, takes one value in every row the model uses, so there is nothing to explain.",
         )
-    collinear = _collinear(exog)
-    if collinear:
-        raise collinear_error(collinear)
+    y, x = endog.to_numpy(), exog.to_numpy()
+    classical = _kept_fit(y, x)
+    if classical is None:
+        forget()  # before the next fit takes its own memory
+        collinear = _collinear(exog)
+        if collinear:
+            raise collinear_error(collinear)
     groups = pd.factorize(rows[cluster])[0] if cluster else None
     if groups is not None and groups.max() + 1 <= exog.shape[1] - 1:
         raise EngineError(
@@ -113,12 +144,13 @@ def sample(frame: pd.DataFrame, spec: ModelSpec) -> Sample:
             f"Cluster-robust SEs need more clusters than slopes: {cluster} has {groups.max() + 1} here and the model "
             f"has {exog.shape[1] - 1}. Cluster by a column with more groups or pick another SE type.",
         )
-    y = endog.to_numpy()
-    first = ols(y, exog.to_numpy(), "classical", None)
-    # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
-    # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
-    plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
-    classical = first if plain else settled(first, y)
+    if classical is None:
+        first = ols(y, x, "classical", None)
+        # Rounding beside near copies can leave a perfect fit a residual or take a real one away, and so with a leverage
+        # of 1. A perfect fit whose rounding is under the cut too is refused as it is, without the exact product.
+        plain = _perfect(first) and first.rounding**2 <= EXACT_FIT * first.length**2
+        classical = first if plain else settled(first, y)
+        _keep(y, classical)
     exact = classical.exact
     if exact.any():
         identified = {term for terms in _collinear(exog[~exact]) for term in terms}
@@ -481,7 +513,8 @@ def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, Colu
 
 def zero_one(rows: pd.DataFrame) -> list[str]:
     """The columns whose values in rows, the estimation sample's, are exactly 0 and 1."""
-    return [name for name in rows.columns if set(rows[name].unique()) == {0, 1}]
+    x = rows.to_numpy(dtype=float)
+    return rows.columns[~many_valued(x) & (np.ptp(x, axis=0) == 1)].tolist()
 
 
 def extra_gap(

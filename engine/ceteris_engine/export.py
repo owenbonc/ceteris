@@ -36,6 +36,7 @@ from .io import (
     TOO_LONG,
     as_number,
     as_text,
+    bare,
     dates_of,
     excel_cell,
     filled,
@@ -45,7 +46,6 @@ from .io import (
     numbers_in,
     opened,
     padded,
-    padded_values,
     read_csv,
     read_excel,
     rows_above,
@@ -107,7 +107,7 @@ _RULE = [scaled, in_blocks, orthonormal, Ols, refined, ols, missed, over, passes
 _RULE += [weighed, stated, raised, directions, scored, sound, combined, typed, centred, solved, wald_f, clear_powers]
 _RULE += [whole, exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors]
 _RULE += [explained, lm_statistic, no_f, no_se]
-_READING = [read_csv, without_returns, padded_values, separator_of, opened, rows_above, filled, names_row, named]
+_READING = [read_csv, without_returns, bare, separator_of, opened, rows_above, filled, names_row, named]
 _READING += [why_text, padded, read_excel, excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all, read_number]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -133,7 +133,7 @@ import platform
 import re
 import sys
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from fractions import Fraction
 from io import BytesIO, TextIOWrapper
 from math import frexp, fsum, gcd, lcm, sumprod
