@@ -4,7 +4,7 @@ import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
 import type { CardId, IvCardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
 
-type Note = [title: string, text: string];
+export type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
 
 export const LIST_NOTES: Note[] = [
