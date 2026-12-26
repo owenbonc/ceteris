@@ -306,7 +306,7 @@ View transitions (`ui/transition.ts`) carry the bigger changes: moving between s
 - **Do** give every icon-only button a tooltip and an accessible name.
 - **Do** isolate a column name inside a sentence (`Name`, a `<bdi>`), so a right-to-left name keeps the words around it in order; cut a long name in a table or chip with `Cut`, in a sentence with `Name among`, and on a one-line row with `Line`, its whole text in a tooltip: one that begins like another beside it keeps the words that tell it apart, or wraps where those are long or where the name mixes writing directions. A picker's list wraps names too.
 - **Do** put the primary action at the bottom right of its card or bar, with going back on its left.
-- **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics; 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
+- **Do** show every number in tabular figures, right-aligned at fixed decimals per column so decimal points line up: 3 for estimates, SEs, limits and summary statistics (a whole-number column's minimum, quartiles and maximum on Summary show none, and years no comma); 2 for test statistics; 3 for p, with "< 0.001" below; 4 for R².
 
 ### Don't:
 - **Don't** set aurora colours as text or as the only edge of a control.
