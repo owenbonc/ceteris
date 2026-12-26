@@ -136,7 +136,27 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
   expect(row(/^Estimator/)).toEqual(['Fixed effects', 'Pooled OLS', '2SLS']);
   expect(row(/^SE type/)).toEqual(['clustered by female only 25 units', 'clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
-  expect(screen.getByRole('row', { name: /^R-squared \(within\)/ })).toBeTruthy();
+  expect(row(/^R-squared \(within\)/)[2]).toBe('none for 2SLS');
+});
+
+test('2SLS runs each name their instruments and what they stand in for, and have no R-squared row to leave empty (5.10, P2.3)', async () => {
+  const threadId = await ready(kit);
+  const twoStage = (endogenous: string, instruments: string[]) => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous, instruments } }));
+  await twoStage('educ', ['tenure']);
+  await twoStage('exper', ['tenure', 'female']);
+  const { compare } = await reopened(threadId);
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  const shown = compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect(row(/^Instruments/)).toEqual(['tenure for educ', 'tenure, female for exper']);
+  expect(screen.queryByRole('row', { name: /^R-squared/ })).toBeNull();
+  shown.unmount();
+  await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
+  expect(row(/^Instruments/)).toEqual(['tenure for educ', 'tenure, female for exper', '']);
+  // The OLS run's waits for its look (rule 5); a 2SLS run has none to wait for.
+  expect(row(/^R-squared/)).toEqual(['none for 2SLS', 'none for 2SLS', '']);
 });
 
 test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {

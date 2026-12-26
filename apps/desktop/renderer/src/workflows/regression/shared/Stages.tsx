@@ -12,13 +12,6 @@ import { oncePerSe, seName } from './hypothesis';
 import { CoefTable, formats, type Precision } from './ResultsTable';
 import './shared.css';
 
-/** What a first-stage F under 10 means for the estimate and its SE (2SLS.3). */
-export const Weak = () => (
-  <>
-    <b>Weak instruments by the rule of thumb of 10:</b> the estimate leans toward OLS’s and its standard error can’t be trusted.
-  </>
-);
-
 type Stage = NonNullable<RunView['reducedForm']>;
 
 type Props = {
