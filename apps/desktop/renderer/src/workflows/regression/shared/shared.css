@@ -470,6 +470,10 @@
   border-bottom: 1px solid var(--line-soft);
   font-size: var(--text-sm);
 }
+/* Nothing under it to divide from, and the line would cross the card's round corners. */
+.card-note:last-child {
+  border-bottom: 0;
+}
 .card-note > .icon {
   flex: none;
   align-self: center;
