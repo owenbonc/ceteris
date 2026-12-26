@@ -214,6 +214,16 @@ def test_a_note_in_the_first_row_that_holds_semicolons_does_not_split_a_comma_fi
     assert frame.to_dict("list") == {"wage": [3.5], "note;x": ["a;b;c"]}
 
 
+def test_rows_of_separators_above_the_names_never_change_how_a_file_reads_once_its_first_data_row_is_kept():
+    data = b",,,\na;b\n1;2\n"
+    table = io.read_file(data, "csv")
+    assert table.frame.to_dict("list") == {"a": [1], "b": [2]}
+    assert table.reading["firstRow"] == 3
+    again = io.read_file(data, "csv", first_row=3)
+    assert again.frame.equals(table.frame)
+    assert again.reading == table.reading
+
+
 def test_a_cell_too_long_for_the_separator_check_still_loads():
     frame = io.read_file(b"wage,note\n3.5," + b"a" * 200_000 + b"\n", "csv").frame
     assert frame["note"].str.len().tolist() == [200_000]

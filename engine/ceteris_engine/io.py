@@ -158,8 +158,10 @@ def _like_numbers(values: pd.Series) -> bool:
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     def read(encoding: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-        separator = separator_of(data, encoding, first_row)
-        _, rows, above = opened(data, encoding, separator, first_row)
+        start = first_row or len(opened(data, encoding, separator_of(data, encoding), None)[2]) + 1
+        # From the row the project keeps: a row of separators above the names is empty under some of them only.
+        separator = separator_of(data, encoding, start)
+        _, rows, above = opened(data, encoding, separator, start)
         names, renamed = named(above)
         reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
         if not any(map(filled, rows)):
@@ -170,7 +172,7 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # low_memory would type a long file's column piece by piece, reading an id as a number in one piece and
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
-            stream, _, _ = opened(data, encoding, separator, first_row)
+            stream, _, _ = opened(data, encoding, separator, start)
             # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
             # row, or take memory without end.
             if re.search(rb"\r(?!\n)", data):
