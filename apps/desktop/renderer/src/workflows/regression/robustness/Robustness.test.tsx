@@ -1313,7 +1313,7 @@ describe('Robustness', () => {
     const step = showRobustness(threadId);
     await waitFor(() => { expect(rows).toHaveBeenCalledTimes(3); });
     step.unmount();
-    diagnosing(() => {
+    const asked = diagnosing(() => {
       row.reject(error);
       return Promise.reject(error);
     });
@@ -1324,6 +1324,7 @@ describe('Robustness', () => {
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toContain('Couldn’t find the influential points'); });
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: HC0', 'SE: HC2', 'SE: HC3', 'Without 2 influential points']);
     expect(refusals()).toEqual([]);
+    expect(asked.mock.calls.filter(([type]) => type === 'diagnose')).toHaveLength(1);
   });
 
   test('an engine that stops on the influential points takes no run being added from History with it (5.8, section 8)', async () => {
