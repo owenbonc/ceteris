@@ -1,7 +1,7 @@
 // The engine inside real Pyodide, in Node: the worker's request loop and the client, without Electron.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, DatasetMeta, Estimand, ModelSpec, Project, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
-import { requestEnvelope, type RunResults } from '@ceteris/contracts/engine';
+import { requestEnvelope, type RequestEnvelope, type RunResults } from '@ceteris/contracts/engine';
 import { addDataset, changeClean, changeTerms, createProject, editEstimand, newEstimand, pickDataset, recordRun, setColumnRecipe, setColumnType, setPanel, threadOf } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -29,6 +29,13 @@ class InProcessWorker implements WorkerLike {
     this.engine.handle(requestEnvelope.parse(message), reply).catch(() => { this.onerror?.({} as ErrorEvent); });
   }
   terminate(): void {}
+}
+
+/** What the engine answers this envelope with, as text. */
+async function answered(by: Engine, envelope: RequestEnvelope): Promise<string> {
+  let answer = '';
+  await by.handle(envelope, (text) => { answer = text; });
+  return answer;
 }
 
 let py: PyodideAPI;
@@ -93,6 +100,38 @@ async function ceoProject(engineClient: EngineClient, meta: DatasetMeta): Promis
     reached: {},
     runs: [{ id: 'A', threadId: 't', createdAt: at, spec: { outcome: 'lsalary', regressors: ['sales', 'lsales', 'lsalessq', 'roe'], estimator: { kind: 'ols' }, se: 'HC1' }, pipelineHash, recipeHash, tests: [] }],
   };
+}
+
+/** A request of every type that panels and instruments add, or answer otherwise: each answers without an error. */
+async function panelAndInstrumentRequests(): Promise<RequestEnvelope[]> {
+  const engineClient = client(noRestore);
+  const keyOf = async (name: 'wagepan' | 'mroz') => {
+    const { meta } = await engineClient.request('loadSample', { name });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: meta.hash, firstRow: 2, clean: [], terms: [] });
+    return { dataset: meta.hash, pipeline: pipelineHash, recipes: recipeHash };
+  };
+  const [workers, women] = [await keyOf('wagepan'), await keyOf('mroz')];
+  const project = await ceoProject(engineClient, (await engineClient.request('loadSample', { name: 'ceosal1' })).meta);
+  const panel = { unit: 'nr', time: 'year' };
+  const by = (kind: 'fe' | 're') => ({ key: workers, spec: { outcome: 'lwage', regressors: ['union', 'married', 'exper'], estimator: { kind, unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }, smallSample: false, recipes: {} });
+  const spec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['motheduc', 'fatheduc'] }, se: 'HC1' };
+  const instrumented = { key: women, spec, smallSample: false, recipes: {} };
+  const asked: [RequestEnvelope['type'], Record<string, unknown>][] = [
+    ['suggestPanel', { dataset: workers.dataset, firstRow: 2 }],
+    ['panelShape', { key: workers, panel }],
+    ['healthCheck', { key: workers, panel }],
+    ['fixedEffectsTerms', { key: workers, spec: by('fe').spec, time: 'year' }],
+    ['estimate', { ...by('fe'), focus: 'union' }],
+    ['estimate', { ...by('re'), focus: 'union' }],
+    ['runTest', { ...by('re'), test: { kind: 'hausman', time: 'year' } }],
+    ['diagnose', { key: workers, spec: by('fe').spec }],
+    ['judgeInstrument', { key: women, spec, recipes: {}, recorded: [], instrument: 'fatheduc' }],
+    ['estimate', { ...instrumented, focus: 'educ', recorded: [] }],
+    ['runTest', { ...instrumented, test: { kind: 'overid' } }],
+    ['runTest', { ...instrumented, test: { kind: 'endogeneity' } }],
+    ['exportStata', { project }],
+  ];
+  return asked.map(([type, payload], i) => ({ id: String(i), type, payload }));
 }
 
 describe('the engine in Pyodide', () => {
@@ -1356,6 +1395,19 @@ types.SimpleNamespace(bytearray=new)
     expect(held).toBe(0);
   });
 
+  it('is never read, whichever panel or instrument request it answers', async () => {
+    for (const envelope of await panelAndInstrumentRequests()) {
+      garble = null;
+      expect(JSON.parse(await answered(misreading, envelope)), envelope.type).toMatchObject({ id: envelope.id, ok: true });
+      // A space for the brace that ends it, and a brace after it: the same answer to a reader of JSON.
+      garble = (written) => new Uint8Array([...written.slice(0, -1), 0x20, 0x7d]);
+      const reply = vi.fn();
+      await expect(misreading.handle(envelope, reply), envelope.type).rejects.toThrow('An answer did not arrive as the engine wrote it.');
+      expect(reply).not.toHaveBeenCalled();
+    }
+    garble = null;
+  });
+
   it('is not blamed on the file it is about', async () => {
     const engineClient = new EngineClient({ restore: noRestore, onWait: () => undefined, spawn: () => new InProcessWorker(misreading) });
     garble = (written) => written.fill(0);
@@ -1373,7 +1425,11 @@ types.SimpleNamespace(bytearray=new)
 
 describe('above 2 GB of the engine’s memory (section 8)', () => {
   // The heap grows past 2 GB without a byte of it being written, so this costs address space and next to no memory.
-  beforeAll(() => {
+  let requested: RequestEnvelope[];
+  const below: string[] = [];
+  beforeAll(async () => {
+    requested = await panelAndInstrumentRequests();
+    for (const envelope of requested) below.push(await answered(engine, envelope));
     py.runPython(`
 import numpy
 high = [numpy.empty(2**30, dtype=numpy.uint8), numpy.empty(2**30, dtype=numpy.uint8)]
@@ -1391,6 +1447,28 @@ while id(high[-1]) < 2**31:
     const asked = client(noRestore).request('loadDataset', { name, format: 'dta', firstRow: null, bytes: new Uint8Array([1]) });
     const { kind, message } = await asked.then(() => { throw new Error('one byte is no file'); }, (error: unknown) => (error as EngineError).failure);
     expect({ kind, names: message.startsWith(`${name} can't be read`) }).toEqual({ kind: 'unreadable-file', names: true });
+  });
+
+  it('every panel and instrument request is answered as it is below', async () => {
+    // A short answer finds room below 2 GB, so each is written long, with spaces that JSON ignores.
+    py.runPython(`
+from ceteris_engine import protocol
+dumps, lowest = protocol._dumps, 2**32
+def long(value):
+    global lowest
+    answer = dumps(value) + b' ' * 2**21
+    lowest = min(lowest, id(answer))
+    return answer
+protocol._dumps = long
+`);
+    const above: string[] = [];
+    try {
+      for (const envelope of requested) above.push((await answered(engine, envelope)).trimEnd());
+    } finally {
+      py.runPython('protocol._dumps = dumps');
+    }
+    expect(py.runPython('lowest >= 2**31')).toBe(true);
+    expect(above).toEqual(below);
   });
 
   it('a file reaches the engine as it was sent', async () => {
