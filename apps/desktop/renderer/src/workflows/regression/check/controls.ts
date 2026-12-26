@@ -2,7 +2,7 @@
 // (5.6), a control's powers, logs, rescales and interactions riding with it and a dummy set one row; MLR.3's closest
 // pairs say why two move together.
 import type { CleanBlock, ColumnMeta, ColumnRecipe, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { refOf, termNames } from '@ceteris/project';
+import { heldFor, refOf, termNames } from '@ceteris/project';
 
 type Frame = { columns: readonly ColumnMeta[]; clean: CleanBlock[]; recipes: TermRecipe[]; loaded: Record<string, ColumnRecipe> };
 
@@ -17,7 +17,7 @@ export type ControlRow = { key: string; ref: VariableRef | null; about: Variable
 function rootOf(name: string, frame: Frame, seen = new Set<string>()): { name: string; ref: VariableRef | null } {
   const recipe = frame.recipes.find((r) => termNames(r).includes(name));
   if (recipe?.kind === 'dummies') return { name: recipe.name, ref: { term: recipe.id } };
-  const from = recipe?.inputs[0] ?? frame.loaded[name]?.inputs[0];
+  const from = recipe?.inputs[0] ?? heldFor(frame.loaded, name)?.inputs[0];
   if (from === undefined || seen.has(from)) return { name, ref: refOf(name, frame.columns, frame.clean, frame.recipes) };
   return rootOf(from, frame, seen.add(name));
 }
@@ -42,7 +42,7 @@ export function pairReason(a: string, b: string, recipes: TermRecipe[], loaded: 
     [a, b],
     [b, a],
   ] as const) {
-    const recipe: TermRecipe | ColumnRecipe | undefined = recipes.find((r) => termNames(r).includes(built)) ?? loaded[built];
+    const recipe: TermRecipe | ColumnRecipe | undefined = recipes.find((r) => termNames(r).includes(built)) ?? heldFor(loaded, built);
     if (!recipe?.inputs.includes(part)) continue;
     switch (recipe.kind) {
       case 'power':

@@ -27,9 +27,9 @@ import {
 import { appMade } from './history';
 import { estimatorName, panelNow, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
-import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
+import { columnName, frameOf, heldFor, refOf, sameRef, specNow, termNames } from './variables';
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
 export {
   DraftRefusedError,
@@ -37,6 +37,7 @@ export {
   draftOf,
   followsUnit,
   groupedBy,
+  hausmanOf,
   panelNow,
   panelOf,
   reportsHausman,
@@ -575,12 +576,12 @@ export function askOnAnotherDataset(
   const copy = (ref: VariableRef | null): VariableRef | null => {
     if (ref === null) return null;
     if ('column' in ref) {
-      const column = rename[ref.column] ?? ref.column;
+      const column = heldFor(rename, ref.column) ?? ref.column;
       return target.meta.columns.some((c) => c.name === column) ? { column } : null;
     }
     const recipe = recipes.find((r) => r.id === ref.term);
     if (!recipe) return null;
-    const wanted = termRecipe.parse({ ...recipe, inputs: recipe.inputs.map((input) => rename[input] ?? input) });
+    const wanted = termRecipe.parse({ ...recipe, inputs: recipe.inputs.map((input) => heldFor(rename, input) ?? input) });
     if (!wanted.inputs.every((input) => names().has(input))) return null;
     const same = terms.find((r) => sameValue(made(r), made(wanted)));
     const found = same ?? freed(wanted, newId(), names());

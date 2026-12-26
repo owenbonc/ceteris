@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, hausmanOf, lastLock, panelNow, readAs, refOf, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -208,10 +208,11 @@ function CheckStep({
 }) {
   const outcome = run.spec.outcome;
   const { estimator } = run.spec;
-  // The run's data as declared now, or for a fixed or random effects model by its own unit.
   const snapshot = frameOf(project, dataset, run);
-  const declared = panelOf(snapshot, run.spec);
-  const panel: PanelModel | null = declared && 'unit' in estimator ? { ...declared, kind: estimator.kind } : null;
+  // Its own panel, whatever is declared since (P2.2).
+  const panel: PanelModel | null = run.panel && 'unit' in estimator ? { ...run.panel, kind: estimator.kind } : null;
+  // The group rows come in, for MLR.2 and FE.2: another model's is the one declared now.
+  const unit = (panel ?? panelNow(snapshot))?.unit ?? null;
   const iv = ivModel(run, snapshot);
   const groups: { name: string; cards: AnyCardId[] }[] = panel ? PANEL_GROUPS[panel.kind] : iv ? IV_GROUPS : GROUPS;
   const kinds = panel ? PANEL_TESTS[panel.kind] : iv ? ivTests(iv.instruments.length) : DIAGNOSTICS;
@@ -253,7 +254,7 @@ function CheckStep({
         setView(next);
         await Promise.all(
           kinds.map(async (kind) => {
-            const request: TestRequest = kind === 'hausman' && panel?.time ? { kind, time: panel.time } : { kind };
+            const request: TestRequest = kind === 'hausman' ? hausmanOf(run) : { kind };
             const test = await actions.runTest(run.id, request).catch((error: unknown) => ({
               state: 'failed' as const,
               message: plainMessage(error),
@@ -319,7 +320,7 @@ function CheckStep({
     { columns: dataset.meta.columns, clean, recipes, loaded },
   );
   const reasoned = (card: AnyCardId) => reasonedLine(card === 'iv4' && ivContext ? ivContext.reasoned : tabsOf(card).map((t) => reasonedStatus(thread.cards, t.id) === 'reasoned'));
-  const left = useLeftOut(run.spec, { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash }, panel, tests, new Set(periodSet(snapshot, [])?.dummies.map((d) => d.name)));
+  const left = useLeftOut(run.spec, { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash }, panel, tests, new Set(periodSet(snapshot, [], panel?.time ?? null)?.dummies.map((d) => d.name)));
 
   function finding(card: AnyCardId, precision: Precision): string {
     const f = formats(precision);
@@ -688,7 +689,7 @@ function CheckStep({
                 cleaned={cleaned}
                 columns={columns}
                 controls={controls}
-                unit={declared?.unit ?? null}
+                unit={unit}
                 groups={groupedBy(run)}
                 panel={panel}
                 left={left}
@@ -751,7 +752,7 @@ function CheckStep({
               cleaned={cleaned}
               columns={columns}
               controls={controls}
-              unit={declared?.unit ?? null}
+              unit={unit}
               groups={groupedBy(run)}
               panel={panel}
               left={left}

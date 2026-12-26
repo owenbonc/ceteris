@@ -2111,6 +2111,26 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(screen.getByText('Data changed since Run 2. Showing Run 2.')).toBeTruthy();
   });
 
+  test.each([
+    ['another time column', { unit: 'nr', time: 'black' }],
+    ['another unit', { unit: 'black', time: 'year' }],
+    ['no panel', null],
+  ])('a fixed effects run’s Hausman test is over the panel the run records, so %s declared since gives it no second one', async (_, declared) => {
+    hausman = BOTH;
+    const threadId = await panel('fe', { regressors: ['union', 'married', 'd81', 'd82'] });
+    const tests = () => written?.runs.at(-1)?.tests.filter((t) => t.kind === 'hausman');
+    const first = show(threadId);
+    await waitFor(() => { expect(tests()).toEqual([{ kind: 'hausman', time: 'year' }]); });
+    first.unmount();
+    asked = [];
+    await store.actions.setPanel(hash, declared);
+    show(threadId);
+    const card = await openRow(/Fixed or random effects/);
+    await waitFor(() => { expect(rowsOf()[2]?.[2]).toBe('No evidence that they differ'); });
+    expect(tests()).toEqual([{ kind: 'hausman', time: 'year' }]);
+    await waitFor(() => { expect(card.textContent).toContain('the period dummies, which are the same for every nr in a year.'); });
+  });
+
   test('the notes beside a random effects model’s cards are of random effects and of its SEs', async () => {
     hausman = BOTH;
     await store.actions.setSettings({ explanations: 'detailed' });
