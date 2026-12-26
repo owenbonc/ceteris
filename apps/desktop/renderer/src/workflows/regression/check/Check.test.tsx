@@ -2842,6 +2842,25 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(draftLeft(`project/estimand/${threadId}/model`, 'instruments')).toEqual(chosen);
   });
 
+  test('Use an instrument opens on the model Check shows, though another was asked for on Model before and is ready (5.6)', async () => {
+    columns = [...['lwage', 'educ', 'exper', 'tenure', 'nr'].map((name) => ({ name, kind: 'numeric' }))];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: null });
+    const pooled = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' } as ModelSpec;
+    const { run } = await store.actions.estimate(threadId, draftOf(pooled));
+    open(threadId, 'check');
+    show(threadId);
+    await settled();
+    await act(() => store.actions.estimate(threadId, draftOf({ ...pooled, estimator: { kind: 'fe', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' }), { parentId: run.id }));
+    expect(screen.getByText('Run 3 is ready. Showing Run 2.')).toBeTruthy();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    cleanup();
+    const { Model } = await import('../model/Model');
+    render(<ui.TipProvider><ui.PlaceContext value={`project/estimand/${threadId}/model`}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);
+    expect(await screen.findByRole('group', { name: 'Instruments for educ' })).toBeTruthy();
+    expect(screen.getByText('Pooled OLS until the row holds an instrument')).toBeTruthy();
+  });
+
   test('MLR.4’s omitted variables lead to Model with an instruments row open, for a causal question only', async () => {
     const threadId = await ready();
     const thread = written?.threads[0];

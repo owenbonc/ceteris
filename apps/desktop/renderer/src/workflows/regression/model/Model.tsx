@@ -90,7 +90,7 @@ type Kind = Exclude<Next['estimator'], object>;
  * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
  * changed the estimator meanwhile.
  */
-type Grows = { from: string | null; chosen: Kind; before?: Grows };
+export type Grows = { from: string | null; chosen: Kind; before?: Grows };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
 const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
@@ -252,6 +252,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
+  // Whether the model that got no answer would still take the locked one's place, as when it was asked for (4.3, 5.5).
+  const replaces = asked !== null && asked.replaces !== null && sameValue(asked.replaces, lockOf(thread));
   const stillNamed = (spec: ModelSpec) =>
     spec.outcome === outcome &&
     spec.regressors.includes(focus) &&
@@ -724,7 +726,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, replaces && sameValue(draftOf(asked.spec), { outcome, ...next }))}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -818,7 +820,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           <UnansweredNotice
             failure={failure}
             spec={asked.spec}
-            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), asked.replaces !== null && sameValue(asked.replaces, lockOf(thread)), askedAs) : undefined}
+            onRetry={stillNamed(asked.spec) ? () => void estimate(draftOf(asked.spec), replaces, askedAs) : undefined}
           />
         )}
       </div>

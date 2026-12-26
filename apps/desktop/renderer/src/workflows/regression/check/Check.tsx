@@ -20,6 +20,7 @@ import { draftLeft, leaveDraft, placeKey, useDraft, usePlaceKey } from '../../..
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
 import { screenKey } from '../../../shell/tree';
 import type { InstrumentDraft } from '../model/InstrumentRow';
+import type { Grows } from '../model/Model';
 import { periodSet } from '../model/panel';
 import { CardNote, DataChanged, RunName, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision, type RowGroups } from '../shared';
 import {
@@ -432,6 +433,8 @@ function CheckStep({
     const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
     // Instruments already chosen for it, but not estimated yet, stay.
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
+    // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
+    leaveDraft(model, 'grows', { from: run.id, chosen: null } satisfies Grows);
     actions.navigate(route);
   };
 

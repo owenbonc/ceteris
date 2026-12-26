@@ -3112,6 +3112,45 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
   });
 
+  test.each(['Retry', 'Estimate'])('%s after an estimator picked on a locked model got no answer unlocks it as that pick would have (4.3, 5.5)', async (name) => {
+    const threadId = await panel();
+    show(threadId);
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Random effects');
+    const user = userEvent.setup();
+    await screen.findByRole('button', { name: 'Retry' });
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    heldRequest = null;
+    await user.click(screen.getByRole('button', { name }));
+    await waitFor(() => { expect(runs()?.[1]).toEqual(['re', 'cluster', 'nr', 'union']); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test.each(['Retry', 'Estimate'])('%s after an estimator picked on a locked model got no answer leaves one locked since locked (5.5)', async (name) => {
+    const threadId = await panel();
+    show(threadId);
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    const lockOne = () => act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await lockOne();
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Random effects');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.unlock(threadId));
+    await lockOne();
+    await userEvent.setup().click(screen.getByRole('button', { name }));
+    await waitFor(() => { expect(runs()).toHaveLength(2); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+  });
+
   test('a panel declared after a run ticks no estimator until one is chosen', async () => {
     columns = PANEL;
     focus = 'union';
