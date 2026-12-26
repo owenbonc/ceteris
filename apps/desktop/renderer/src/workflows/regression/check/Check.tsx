@@ -21,7 +21,7 @@ import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firs
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
 import { cardNotes, LIST_NOTES } from './notes';
-import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, savedCard } from './Reasoning';
+import { BadControls, MarkReasoned, Measurement, Omitted, Proxy, Selection, Unmatched, savedCard, type Columns } from './Reasoning';
 import { Influence, Mlr1, Mlr3, Mlr5, Mlr6, readings, sesOf, type Evidence } from './TestCards';
 import './check.css';
 
@@ -220,7 +220,7 @@ function CheckStep({
   const context = { cards: thread.cards, verdicts, diagnose, estimated: view !== null };
   const status = (card: CardId) => cardStatus(card, context);
   const locked = thread.lockedRunId === run.id;
-  const columns = dataset.meta.columns.map((c) => columnName(c.name, clean));
+  const columns = dataset.meta.columns.map((c) => ({ value: c.name, label: columnName(c.name, clean) }));
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const binary = view?.binary ?? [];
   const evidence: Evidence = { view, tests, diagnose, focus, outcome, related: (a, b) => pairReason(a, b, recipes, loaded) };
@@ -690,7 +690,7 @@ function CardBody({
   thread: Thread;
   loaded: number;
   cleaned: number | null;
-  columns: string[];
+  columns: Columns;
   controls: ControlRow[];
   fixInModel: () => void;
 }) {
@@ -713,8 +713,9 @@ function CardBody({
     case 'mlr4':
       return (
         <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
+          <Unmatched saved={reasoning} />
           {tab === 'mlr4-omitted' && <Omitted saved={reasoning} focus={focus} outcome={outcome} />}
-          {tab === 'mlr4-measurement' && <Measurement saved={reasoning} focus={focus} outcome={outcome} />}
+          {tab === 'mlr4-measurement' && <Measurement saved={reasoning} estimand={thread.estimand} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-proxy' && <Proxy saved={reasoning} focus={focus} outcome={outcome} columns={columns} />}
           {tab === 'mlr4-bad' && <BadControls saved={reasoning} cards={thread.cards} focus={focus} outcome={outcome} controls={controls} />}
         </div>
