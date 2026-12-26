@@ -312,6 +312,17 @@ def conclusion(p: float, hc3: dict | None, se: str) -> Conclusion:
     )
 
 
+def verdicts(column: dict, se: str) -> dict:
+    """What the p of a coefficient or a combination says at 5 percent. ownSignificant: by its own p, which judges a
+    robustness row under another SE type (5.8). conclusion: under rule 10, when any hc3 p is given too."""
+    if "p" not in column:
+        return {}
+    own = {"ownSignificant": column["p"] < 0.05}
+    if "p" not in column.get("hc3", column):
+        return own
+    return own | {"conclusion": conclusion(column["p"], column.get("hc3"), se).verdict()}
+
+
 def _wald(fit: Ols, restrictions: np.ndarray, values: np.ndarray | None = None, test: str = "joint") -> dict:
     """The Wald F that restrictions @ coefficients equal values (zeros when None), under fit's SEs, or why the data
     can't give it."""
@@ -343,11 +354,7 @@ def coefficients(f: Fit, se: str) -> list[dict]:
         coef = {"term": term, "estimate": float(estimates[i]), **column, "classicalSe": beside}
         if hc3 is not None:
             coef["hc3"] = hc3[i]
-        if "p" in coef:
-            coef["ownSignificant"] = coef["p"] < 0.05
-            if "p" in coef.get("hc3", coef):
-                coef["conclusion"] = conclusion(coef["p"], coef.get("hc3"), se).verdict()
-        coefs.append(coef)
+        coefs.append(coef | verdicts(coef, se))
     return coefs
 
 
@@ -517,9 +524,9 @@ def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, Colu
     return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None
 
 
-def zero_one(exog: pd.DataFrame) -> list[str]:
-    """The terms whose values in the estimation sample are exactly 0 and 1."""
-    return [name for name in exog.columns if set(exog[name].unique()) == {0, 1}]
+def zero_one(rows: pd.DataFrame) -> list[str]:
+    """The columns whose values in rows, the estimation sample's, are exactly 0 and 1."""
+    return [name for name in rows.columns if set(rows[name].unique()) == {0, 1}]
 
 
 def identifying_units(
@@ -645,10 +652,9 @@ def estimate(
     excludeRows (original row positions, the frame's index).
 
     Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why
-    in its place where the data can't give it (section 8). Each coefficient's ownSignificant, when the model's column is
-    given: the verdict at 5 percent of its own p, which judges a robustness row under another SE type (5.8); and its
-    conclusion, when any hc3 one is given too: significant at 5 percent and borderline under rule 10. binary: the
-    regressors whose values in the estimation sample are exactly 0 and 1, read as two groups compared (5.7). mde: under
+    in its place where the data can't give it (section 8), and each coefficient's verdicts. binary: the regressors, and
+    the variables whose means the focus's effect is read at, whose values in the estimation sample are exactly 0 and
+    1: they read as two groups compared, and their mean as a share (5.7). mde: under
     the SE the conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the
     loaded columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage
     gaps is no one percentage, so its mde stays in the outcome's units.
@@ -679,22 +685,25 @@ def results_table(
     slopes = np.eye(len(terms))[[term != "const" for term in terms]]
     gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
     unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
+    rows = frame.loc[f.sample.exog.index]
+    detectable = mde(
+        f.hc3 if f.hc3 is not None else f.model,
+        terms,
+        rows,
+        focus,
+        "level" if gap and unit == "percent" else unit,
+        held,
+    )
+    read_at = list(dict.fromkeys(v for h in held for v in h.powers if v not in terms))
     return {
         "n": len(f.sample.endog),
         "df": f.model.df,
         "rowsLost": f.sample.lost,
         "coefs": coefficients(f, spec["se"]),
-        "binary": zero_one(f.sample.exog),
+        "binary": zero_one(f.sample.exog) + zero_one(rows[read_at]),
         **({"gap": gap} if gap else {}),
         "f": _overall_f(f, spec["se"], slopes),
         "seType": spec["se"],
         **({"clusterBy": spec["clusterBy"]} if "clusterBy" in spec else {}),
-        "mde": mde(
-            f.hc3 if f.hc3 is not None else f.model,
-            terms,
-            frame.loc[f.sample.exog.index],
-            focus,
-            "level" if gap and unit == "percent" else unit,
-            held,
-        ),
+        "mde": detectable,
     }

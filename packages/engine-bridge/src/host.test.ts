@@ -982,6 +982,7 @@ describe('the engine in Pyodide', () => {
         p: expect.any(Number) as unknown,
         ci: expect.any(Array) as unknown,
         hc3: expect.any(Object) as unknown,
+        ownSignificant: true,
         conclusion: { significant: true, borderline: false },
       },
       turningPoint: { unavailable: 'There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every value of x.' },

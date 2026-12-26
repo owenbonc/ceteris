@@ -2,27 +2,22 @@
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
 import type { Dataset, LogEntry, Panel, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { columnRecipes, frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, readAs, threadOf, unitOf, type ReportedResult } from '@ceteris/project';
 import { actions, engine } from '../../state';
-import { atDummyValues, helperRequests, levelOf, readsOf, type HelperItem, type Read, type ShownCoef, type TestItem } from '../../workflows/regression/shared';
+import { judgedIn, readings, readsIn, type Judged, type Readings, type TestItem } from '../../workflows/regression/shared';
 import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
 import { shapeWords } from '../datasets/logic';
 import { focusName } from '../history/runs';
 
 export type RunData = { run: Run; number: number; view: RunView; tests: TestItem[] };
 /**
- * helpers: the reported model's interpretation helpers; refused: those the engine refused, with why; binary: its 0/1
- * regressors, as the engine found them, which they read as groups; level: a term before its log, which a 1 percent
- * reading is of; panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be
- * read.
+ * Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by, by run id
+ * (5.8); panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be read.
  */
-export type EstimandData = {
+export type EstimandData = Readings & {
   thread: Thread;
   runs: RunData[];
-  helpers: HelperItem[];
-  refused: { term: string; why: string }[];
-  binary: ReadonlySet<string>;
-  level: (term: string) => string;
+  judged: ReadonlyMap<string, Judged>;
   panel: { answer?: PanelAnswer; unread?: string };
 };
 /** A dataset's declared panel in its columns' names now; shape: its units, periods and balance in words, or why they can't be read. */
@@ -83,36 +78,13 @@ async function estimandData(project: Project, thread: Thread): Promise<EstimandD
   const runs = dataset ? await Promise.all(own.map((run, i) => runData(project, dataset, run, i + 1))) : [];
   const locked = own.find((r) => r.id === thread.lockedRunId);
   const focus = locked && focusName(project, thread, locked);
-  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, panel: {} };
+  if (!locked || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, judged: new Map(), panel: {} };
   const view = runs.find((r) => r.run.id === locked.id)?.view;
-  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)), panel: await panelRows(project, dataset, locked) };
-}
-
-/** A run's interpretation helpers, or those of one variable alone. */
-async function readings(project: Project, dataset: Dataset, run: Run, focus: string, view: RunView | undefined, of?: string): Promise<Omit<EstimandData, 'thread' | 'runs' | 'panel'>> {
-  const clean = project.pipelines[run.pipelineHash] ?? dataset.clean;
-  const recipes = project.recipes[run.recipeHash] ?? dataset.terms;
-  const binary = new Set(view?.binary);
-  const loaded = columnRecipes(dataset.meta.columns, clean);
-  const requests = atDummyValues(helperRequests(run.spec, recipes, loaded, focus, view?.gap), binary).filter(({ term }) => !of || term === of);
-  const refused: EstimandData['refused'] = [];
-  const helpers = await Promise.all(
-    requests.map(async (request): Promise<HelperItem[]> => {
-      try {
-        return [{ request, view: await actions.runHelper(run.id, request) }];
-      } catch (error) {
-        if (!(error instanceof EngineError) || error.failure.kind !== 'bad-request') throw error;
-        refused.push({ term: request.term, why: error.message });
-        return [];
-      }
-    }),
+  const rows = new Set([locked.id, ...(thread.robustness[locked.id] ?? []).map((row) => row.runId)]);
+  const judged = await Promise.all(
+    runs.filter(({ run }) => rows.has(run.id)).map(async (row) => [row.run.id, await judgedIn(project, dataset, row.run, focusName(project, thread, row.run), row.view)] as const),
   );
-  return { helpers: helpers.flat(), refused, binary, level: (term) => levelOf(term, recipes, loaded) };
-}
-
-/** The effects the reading of an estimand's result gives, whose verdict it is (5.7); none where the engine refused it. */
-export function readsIn(coef: ShownCoef, { helpers, refused, binary }: Pick<EstimandData, 'helpers' | 'refused' | 'binary'>): Read[] {
-  return refused.some(({ term }) => term === coef.term) ? [] : readsOf(coef, helpers, coef.term, binary);
+  return { thread, runs, ...(await readings(project, dataset, locked, focus, view)), judged: new Map(judged.flatMap(([id, by]) => (by ? [[id, by]] : []))), panel: await panelRows(project, dataset, locked) };
 }
 
 async function reported(project: Project): Promise<ReportedResult[]> {
@@ -126,7 +98,7 @@ async function reported(project: Project): Promise<ReportedResult[]> {
       const coef = view.coefs.find((c) => c.term === focus);
       if (coef?.state !== 'shown') return [];
       // Read at 0 and at 1, it counts once, by its effect at 0 (5.10).
-      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, focus));
+      const [read] = readsIn(coef, await readings(project, dataset, run, focus, view, ({ term }) => term === focus));
       return [{ threadId: thread.id, outcome: run.spec.outcome, focus, significant: read && 'conclusion' in read.effect ? read.effect.conclusion.significant : null }];
     }),
   );

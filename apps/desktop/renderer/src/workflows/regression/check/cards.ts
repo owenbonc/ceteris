@@ -1,5 +1,6 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
+import { TEST_NAMES } from '../shared/hypothesis';
 import type { CardState, DiagnoseResult, EngineErrorBody, Estimator, LogEntry, SeType, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
@@ -89,8 +90,6 @@ export function hausmanVerdict(answer: Tests['hausman']): PanelContext['hausman'
   if (answer?.state === 'failed') return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
   return answer && verdictOf(answer);
 }
-
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test', overid: 'The overidentification test', endogeneity: 'The endogeneity test' };
 
 export type NoNumbers = { lead: string; why: string };
 

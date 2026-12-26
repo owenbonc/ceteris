@@ -1110,7 +1110,7 @@ def test_a_file_whose_reading_takes_every_rule_reruns_as_the_engine_reads_it(tmp
     check(f)
 
 
-@pytest.mark.parametrize(("data", "fmt", "first_row"), READINGS)
+@pytest.mark.parametrize(("data", "fmt", "first_row"), [*READINGS, (b"a,b\r07,2\r\r 5,6\r", "csv", None)])
 def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, monkeypatch, data, fmt, first_row):
     monkeypatch.setitem(script, "DATA", tmp_path)
     (tmp_path / "h").mkdir()
@@ -1199,7 +1199,7 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
         (["educ_female"], dummy),
         (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
         (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
-        ([], None),
+        ([], {"kind": "logs", "term": "educ"}),
     ):
         for outcome in ("wage", "lwage"):
             spec = {
@@ -1211,21 +1211,43 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
             run = f.run(thread, "educ", spec, terms=terms)
             key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
             payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
-            asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+            # With wage in levels, educ alone has no reading beyond its coefficient.
+            asked[run["id"]] = ask("helper", payload | {"helper": request}) if built or outcome == "lwage" else None
     # A log beside its level: what moves with it is a column of the data, built from nothing.
     spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "estimator": {"kind": "ols"}, "se": "HC1"}
-    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
+    lexper = f.thread(data, {"term": "l"}, small_sample=True)
+    beside = f.run(lexper, "lexper", spec, terms=terms)["id"]
+    alone = f.run(lexper, "lexper", spec | {"regressors": ["lexper"]}, terms=terms)["id"]
     check(f)
     _, rerun = f.rerun()
     assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
     for run_id, app in asked.items():
+        if app is None:
+            assert rerun[run_id]["effects"] == []
+            continue
         effects = app.get("effects", [app.get("marginal", app.get("effect"))])
+        if app["kind"] == "logs":
+            # The app's log reading is 100 times the coefficient; the script's is in the outcome's own units.
+            effects = [{"exact": app["exact"]}]
         assert len(rerun[run_id]["effects"]) == len(effects)
         for script, effect in zip(rerun[run_id]["effects"], effects, strict=True):
-            same(script, {key: value for key, value in effect.items() if key not in ("at", "exact")}, run_id)
+            same(script, {key: value for key, value in effect.items() if key != "at"}, run_id)
     shown = printed(f)
-    assert "educ's effect at female = 1: " in shown and "educ's effect at educ = " in shown
-    assert "Smallest detectable effect of educ: " in shown
+    educ, female, tenure = wooldridge_data("wage1").head(200)[["educ", "female", "tenure"]].mean()
+    coefficient = next(c for c in rerun[alone]["result"]["coefs"] if c["term"] == "lexper")["estimate"]
+    # A 1 percent change is of the variable before its log.
+    assert f"\nlexper's effect per 1 percent more exper: {coefficient / 100:.4g}\n" in shown
+    assert "\nlexper's effect per 1 percent more exper at the average exper (" in shown
+    assert re.search(r"\nSmallest detectable effect of lexper: \S+ per 1 percent more exper\n", shown)
+    assert "educ's effect at female = 1: " in shown and f"educ's effect at the average educ ({educ:.4g}): " in shown
+    assert "\neduc's effect: " in shown
+    means = (
+        f"at the average educ ({educ:.4g}), the share of female ({female:.4g}) and the average tenure ({tenure:.4g})"
+    )
+    assert f"educ's effect {means}: " in shown
+    assert re.search(rf"\nSmallest detectable effect of educ: \S+ percent, {re.escape(means)}\n", shown)
+    exact = rerun[next(iter(asked))[:-1] + "1"]["effects"][0]["exact"]
+    assert f"    exactly {exact['estimate']:.4g} percent, SE (HC1) {exact['se']:.4g}, SE (HC3) " in shown
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
@@ -1261,6 +1283,28 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
         assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
+
+
+def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    f.run(thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "se": "HC3"})
+    rng = np.random.default_rng(3)
+    x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
+    x = np.append(x, 6e4)
+    far = pd.DataFrame({"x": x, "level": np.exp(1e-4 * x + np.append(errors, 0))})
+    log = {"id": "l", "name": "y", "kind": "log", "inputs": ["level"], "params": {"dropNonPositive": False}}
+    data = f.dataset("far.csv", "csv", far.to_csv(index=False).encode())
+    model = {"outcome": "y", "regressors": ["x"], "se": "HC1"}
+    f.run(f.thread(data, {"column": "x"}, small_sample=True), "x", model, terms=[log])
+    check(f)
+    own, missing = printed(f).split("\nRun ")[1:]
+    (exact,) = [line for line in own.splitlines() if "exactly" in line]
+    assert exact.count("SE (HC3)") == 1 and own.count("    SE (HC3)") == 1
+    (exact,) = [line for line in missing.splitlines() if "exactly" in line]
+    assert "SE (HC1)" in exact and "SE (HC3)" not in exact
+    assert "There is no HC3 SE" in missing.split("x's effect")[1].split("exactly")[0]
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

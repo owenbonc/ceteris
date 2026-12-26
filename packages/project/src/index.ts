@@ -28,7 +28,7 @@ import { estimatorName, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, refOf, sameRef, specNow, termNames } from './variables';
 
-export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, hiddenFrom, nameNow, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { datasetOf, sameValue, type Change } from './project';
 export {
   DraftRefusedError,
