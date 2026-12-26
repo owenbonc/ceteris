@@ -12,6 +12,7 @@ from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.io import Table, column_meta
+from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper
 from ceteris_engine.regression.wald import raised
@@ -594,6 +595,59 @@ def test_a_term_built_from_a_column_in_one_unit_moves_with_it_in_any_other(focus
         fitted = native(frame, "y", ["own", "square", "z"], "HC1")
         # The log of either moves by the same, and what the square is of is read at the mean of one of the three.
         close(value, float(np.squeeze(fitted.t_test([0, 1, 2 * (UNITS[unit] * frame.x.mean()) ** 2, 0]).sd)))
+
+
+PHASE_2 = {
+    "fe": {"kind": "fe", "unit": "firm"},
+    "re": {"kind": "re", "unit": "firm"},
+    "2sls": {"kind": "2sls", "endogenous": "w", "instruments": ["shift"]},
+}
+
+
+def phase_2(kind: str, frame: pd.DataFrame, terms: list[str]) -> tuple[pd.DataFrame, dict]:
+    """The frame and the spec of a model by kind of y on terms and w, which 2SLS takes as endogenous."""
+    shift, own = np.random.default_rng(9).normal(size=(2, len(frame)))
+    frame = frame.assign(firm=np.arange(len(frame)) % 24, shift=shift, w=shift + own)
+    by = ("HC1", None) if kind == "2sls" else ("cluster", "firm")
+    return frame, model([*terms, "w"], "y", *by) | {"estimator": PHASE_2[kind]}
+
+
+def detectable(kind: str, frame: pd.DataFrame, spec: dict, recipes: list[dict], columns: dict) -> dict:
+    """The detectable effect of spec's first term under its estimator."""
+    known = {"focus": spec["regressors"][0], "recipes": recipes, "columns": columns}
+    if kind != "2sls":
+        return panel.estimate(frame, spec, **known)["mde"]
+    recorded = [{"name": name, "inputs": r["inputs"]} for name, r in columns.items()]
+    return iv.estimate(frame, spec, **known, recorded=recorded)["mde"]
+
+
+@pytest.mark.parametrize("kind", PHASE_2)
+@pytest.mark.parametrize("name", ["three units", "its half, 0 or 2", "its cube, -8, 0 or 8"])
+def test_a_phase_2_model_reads_a_column_held_in_other_units_as_it_does_without_them(kind, name):
+    units, loaded = in_units(name)
+    product = [recipe("xz", "interaction", ["x", "z"])]
+    for focus, other in (("x", "z"), ("z", "x")):
+        frame, spec = phase_2(kind, units, [focus, other, "xz"])
+        mde, alone = detectable(kind, frame, spec, [], loaded), detectable(kind, frame, spec, product, {})
+        average, module = {"kind": "average", "term": focus}, iv if kind == "2sls" else panel
+        effect = module.helper(frame, spec, average, recipes=[], columns=loaded)["effect"]
+        expected = module.helper(frame, spec, average, recipes=product, columns={})["effect"]
+        for key in ("value", "se"):
+            close(mde[key], alone[key])
+        for key in ("estimate", "se", "p"):
+            close(effect[key], expected[key])
+
+
+@pytest.mark.parametrize("kind", PHASE_2)
+@pytest.mark.parametrize("terms", [["rate", "dollars"], ["dollars", "euros_z"], ["z", "dollars_z"]])
+def test_a_phase_2_model_is_refused_where_the_effect_may_depend_on_which_column_was_made_from_which(kind, terms):
+    frame, loaded = currencies()
+    frame, spec = phase_2(kind, build_terms(frame, MADE)[0], terms)
+    with pytest.raises(EngineError, match="it can't be told which column was made from which") as raised:
+        detectable(kind, frame, spec, MADE, loaded)
+    assert raised.value.kind == "bad-request"
+    for cleared in ("euros", "dollars"):
+        assert "value" in detectable(kind, frame, spec, MADE, {n: r for n, r in loaded.items() if n != cleared})
 
 
 def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script):
