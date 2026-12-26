@@ -14,10 +14,11 @@ import { focusPart } from '../../ui/focus';
 import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { Sentence } from '../../ui/name';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, namesOf, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
-import { difference, focusName } from './runs';
+import { difference, focusName, instruments } from './runs';
 
 export function Compare({ threadId, runIds, onClose }: { threadId: string; runIds: string[]; onClose: () => void }) {
   const session = useSession();
@@ -89,6 +90,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       units={shown.map((s) => unitOf(s.run.spec))}
       groups={shown.map((s) => groupedBy(s.run))}
       pooled={shown.map((s) => s.run.panel !== null)}
+      instruments={shown.map((s) => instruments(s.run) && <Sentence text={instruments(s.run)} names={namesOf(project)} />)}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />

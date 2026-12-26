@@ -18,7 +18,7 @@ import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { FewClustersCell, FewClustersNote, NoSeMark, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type RowGroups, type ShownCoef } from '../shared';
+import { NoSeMark, SeWarningsCell, SeWarningsNote, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type RowGroups, type ShownCoef } from '../shared';
 import { unmatchedGrouping } from '../check';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
@@ -525,7 +525,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
         </th>
         <Td>
           <span className="rob-se">{seOf(row.run.spec)}</span>
-          {view && <FewClustersCell run={view} groups={row.groups} />}
+          {view && <SeWarningsCell run={view} groups={row.groups} />}
         </Td>
         <Td num aria-describedby={whyOf(why)}>{why ? <NoSeMark /> : effect && f.value(effect.estimate)}</Td>
         <Td num aria-describedby={whyOf(effect ? seIn(effect) : undefined)}>{effect && seCell(seIn(effect), f.value)}</Td>
@@ -619,7 +619,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
           )}
         </tbody>
       </Table>
-      <FewClustersNote rows={table.map(({ view, groups }) => ({ run: view, groups }))} />
+      <SeWarningsNote rows={table.map(({ view, groups }) => ({ run: view, groups }))} />
       {reasons}
     </>
   );

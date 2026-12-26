@@ -166,8 +166,8 @@
   display: flex;
   justify-content: flex-end;
 }
-/* A long cluster column wraps, so the numbers beside it stay in the card. */
-.res-compare .res-cluster {
+/* A long cluster column or list of instruments wraps, so the numbers beside it stay in the card. */
+.res-compare .res-names {
   min-width: calc-size(max-content, min(size, 14em));
   white-space: normal;
   overflow-wrap: anywhere;

@@ -54,6 +54,8 @@ export type ResultsTableProps = {
   groups: RowGroups[];
   /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
   pooled?: boolean[];
+  /** Several runs: each 2SLS run's instruments and what they are for (P2.3). */
+  instruments?: ReactNode[];
   /** Column headings for runs side by side, such as "Run 2" with its looked-at mark: with them, one run is a column too. */
   titles?: ReactNode[];
   /** One run: the classical SEs for comparison. */
@@ -89,26 +91,47 @@ export function FewClusters({ run, groups }: { run: RunView; groups: RowGroups }
   );
 }
 
-/** The warning under a run's SE type in a table of several, which FewClustersNote explains once under the table. */
-export function FewClustersCell({ run, groups }: { run: RunView; groups: RowGroups }) {
+/** What a first-stage F under 10 means for the estimate and its SE (2SLS.3). */
+export const Weak = () => (
+  <>
+    <b>Weak instruments by the rule of thumb of 10:</b> the estimate leans toward OLS’s and its standard error can’t be trusted.
+  </>
+);
+
+/** Why a run's SEs can mislead, under its SE type in a table of several: few units, or weak instruments under those SEs. SeWarningsNote explains each once under the table. */
+export function SeWarningsCell({ run, groups }: { run: RunView; groups: RowGroups }) {
   const few = fewClusters(run);
   return (
-    few !== null && (
-      <span className="res-few">
-        <Icon name="alert" small /> only {few} {groups}
-      </span>
-    )
+    <>
+      {few !== null && (
+        <span className="res-few">
+          <Icon name="alert" small /> only {few} {groups}
+        </span>
+      )}
+      {run.firstStage?.weak && (
+        <span className="res-few">
+          <Icon name="alert" small /> weak instruments
+        </span>
+      )}
+    </>
   );
 }
 
-export function FewClustersNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
+export function SeWarningsNote({ rows }: { rows: { run: RunView | undefined; groups: RowGroups }[] }) {
   const few = [...new Set(rows.filter(({ run }) => run && fewClusters(run) !== null).map(({ groups }) => groups))];
   return (
-    few.length > 0 && (
-      <p className="small">
-        Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
-      </p>
-    )
+    <>
+      {few.length > 0 && (
+        <p className="small">
+          Clustered SEs tend to be too small with under {FEW_CLUSTERS} {few.join(' or ')}.
+        </p>
+      )}
+      {rows.some(({ run }) => run?.firstStage?.weak) && (
+        <p className="small">
+          <Weak />
+        </p>
+      )}
+    </>
   );
 }
 
@@ -435,7 +458,7 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
   );
 }
 
-function Compared({ runs, focus, groups, pooled = [], titles, precision }: ResultsTableProps) {
+function Compared({ runs, focus, groups, pooled = [], instruments = [], titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
   const focuses = [...new Set(focus.filter((name) => name !== null))];
   const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
@@ -463,7 +486,8 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
     </tr>
   );
   const f = formats(precision);
-  const r2 = (x: number | undefined) => x !== undefined && <Num x={x} format={f.r2} />;
+  /** One of the R-squared rows' cells: 2SLS has neither, and a run has only its own estimator's. */
+  const r2 = (run: RunView, own: boolean, x: number | undefined) => (run.estimator === '2sls' ? <span className="muted">none for 2SLS</span> : own && x !== undefined && <Num x={x} format={f.r2} />);
   return (
     <div className="res">
       <div className="res-scroll" role="group" aria-label="Results table">
@@ -493,20 +517,21 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
             {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
-            {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
+            {instruments.some(Boolean) && summaryRow('Instruments', (_, i) => <span className="res-names">{instruments[i]}</span>)}
+            {runs.some((run) => !run.panel && run.estimator !== '2sls') && summaryRow('R-squared', (run) => r2(run, !run.panel, run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
-              summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
+              summaryRow('R-squared (within)', (run) => r2(run, run.panel !== undefined, run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
             {summaryRow('SE type', (run, i) => (
               <>
-                {run.seType === 'cluster' ? <span className="res-cluster">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
-                <FewClustersCell run={run} groups={groups[i] ?? 'clusters'} />
+                {run.seType === 'cluster' ? <span className="res-names">clustered by <Name>{run.clusterBy ?? ''}</Name></span> : run.seType}
+                <SeWarningsCell run={run} groups={groups[i] ?? 'clusters'} />
               </>
             ))}
           </tfoot>
         </Table>
       </div>
       <div className="res-foot small">
-        <FewClustersNote rows={runs.map((run, i) => ({ run, groups: groups[i] ?? 'clusters' }))} />
+        <SeWarningsNote rows={runs.map((run, i) => ({ run, groups: groups[i] ?? 'clusters' }))} />
         <p className="res-stats">
           <span>Estimate (SE), the SE under each run&rsquo;s own type. Each run&rsquo;s own table has its t, p and interval.</span>
           <InfoLink entry="se" />

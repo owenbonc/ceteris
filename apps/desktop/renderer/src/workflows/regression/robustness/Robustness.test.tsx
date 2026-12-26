@@ -1797,6 +1797,15 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
   });
 
+  test('a row whose own first-stage F is under 10 says its instruments are weak, and one line says what that means (P2.3)', async () => {
+    const threadId = await lockedIv();
+    // The rows are fitted after the main result, whose own F is 49.53.
+    state.firstF = 6.32;
+    await filled(threadId, 2);
+    expect([...document.querySelectorAll('.rob-table tbody tr')].map((tr) => tr.textContent.includes('weak instruments'))).toEqual([false, true, false]);
+    expect(screen.getAllByText(/its standard error can’t be trusted/)).toHaveLength(1);
+  });
+
   test('on a declared panel it also has the row clustered by nr, and no fixed or random effects row (P2.3)', async () => {
     await filled(await lockedIv({ unit: 'nr', time: 'year' }), 3);
     expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: pooled OLS']);

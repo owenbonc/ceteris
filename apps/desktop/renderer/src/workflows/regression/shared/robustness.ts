@@ -2,7 +2,7 @@
 // many rows keep the sign and the significance at 5 percent of the main result's reading, as the engine concludes them.
 // A count of signs and conclusions, not a statistic.
 import type { CoefView, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { runName } from '@ceteris/project';
+import { runName, termsLine } from '@ceteris/project';
 import { saidOf, type Read } from './verdict';
 
 export type ShownCoef = Extract<CoefView, { state: 'shown' }>;
@@ -80,8 +80,7 @@ export function robustnessSummary(main: Judged, rows: Judged[]): RobustnessSumma
 }
 
 /** A model in one line, as Result and the report head it. */
-export const equationLine = ({ outcome, regressors, estimator }: ModelSpec): string =>
-  `${outcome} on ${regressors.join(', ')}${estimator.kind === '2sls' ? ` · instruments: ${estimator.instruments.join(', ')}` : ''}`;
+export const equationLine = (spec: ModelSpec): string => `${spec.outcome} on ${termsLine(spec)}`;
 
 /** A robustness row's label: what differs from the locked model (5.8). */
 export const rowName = (project: Project, run: Run, locked: Run): string => runName(project, { ...run, parentId: locked.id });

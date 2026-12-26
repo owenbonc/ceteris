@@ -433,6 +433,7 @@ function CheckStep({
     const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
     // Instruments already chosen for it, but not estimated yet, stay.
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
+    leaveDraft(model, 'toInstruments', true);
     // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
     leaveDraft(model, 'grows', { from: run.id, chosen: null } satisfies Grows);
     // A run that became ready since stays off the screen, or its equation would meet this one's SEs.
