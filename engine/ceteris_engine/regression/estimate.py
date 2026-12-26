@@ -347,7 +347,7 @@ def opened(
         raise EngineError(
             "bad-request",
             f"The recipe of {name} is built from {name} itself, so it can't be told which column was made from which, "
-            "and the effect depends on it. On Data, clear the recipe of the one that wasn't made from the others.",
+            "and the effect may depend on it. On Data, clear the recipe of the one that wasn't made from the others.",
         )
     parts = [opened(source, built, ends, tangled) for source in recipe["inputs"]]
     if recipe["kind"] == "power":

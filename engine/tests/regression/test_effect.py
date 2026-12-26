@@ -528,7 +528,9 @@ def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refuse
     frame, loaded = currencies()
     frame, _ = build_terms(frame, MADE)
     spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False, "recipes": MADE}
-    with pytest.raises(EngineError, match="it can't be told which column was made from which") as raised:
+    with pytest.raises(
+        EngineError, match="it can't be told which column was made from which, and the effect may depend on it"
+    ) as raised:
         estimate(frame, spec, columns=loaded, **known)
     assert raised.value.kind == "bad-request"
     for cleared in ("euros", "dollars"):
