@@ -11,13 +11,13 @@ import { Card, DecisionBar, Skeleton, StepBody } from '../../ui/card';
 import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
-import { formatCount, formatFull, formatValue } from '../../ui/format';
+import { columnFormats, formatCount, formatFull, formatValue } from '../../ui/format';
 import { Icon } from '../../ui/icons';
 import { Name } from '../../ui/name';
 import { ExpandView } from '../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { Table, Td, Th } from '../../ui/table';
-import { Histogram, Scatter } from './charts';
+import { Histogram, Scatter, type Axis } from './charts';
 import { frameKinds, isNumberKind, leadingPair } from './logic';
 import { usePipeline, useRequest } from './requests';
 import { TryAgain } from './TryAgain';
@@ -124,10 +124,10 @@ function PairCard({
   const [open, setOpen] = useState(false);
   const r = result?.correlations.matrix[0]?.[1] ?? null;
   const points = result?.scatter[0];
-  const range = (c: ColumnSummary | undefined): [number, number] | null => (c?.kind === 'numeric' && c.min !== null && c.max !== null ? [c.min, c.max] : null);
-  const xRange = range(xs);
-  const yRange = range(ys);
-  const unplotted = [ys, xs].find((c) => c?.kind === 'numeric' && range(c) === null);
+  const axis = (c: ColumnSummary | undefined): Axis | null => (c?.kind === 'numeric' && c.min !== null && c.max !== null ? { range: [c.min, c.max], format: columnFormats(c, formatValue).value } : null);
+  const xAxis = axis(xs);
+  const yAxis = axis(ys);
+  const unplotted = [ys, xs].find((c) => c?.kind === 'numeric' && axis(c) === null);
   const choose = options.map((value) => ({ value, label: value }));
   const reading = (format: Format) =>
     unplotted ? null : r === null ? (result ? 'Raw correlation undefined: a column never varies' : null) : (
@@ -156,7 +156,7 @@ function PairCard({
             <Name>{unplotted.name}</Name>
             {unplotted.count === 0 ? ' has no values to plot.' : ' holds an infinite value. Mark it as missing in Clean to plot it.'}
           </p>
-        ) : points && xRange && yRange ? <Scatter x={pair.x} y={pair.y} xs={points.xs} ys={points.ys} xRange={xRange} yRange={yRange} /> : <Skeleton height={140} />}
+        ) : points && xAxis && yAxis ? <Scatter x={pair.x} y={pair.y} xs={points.xs} ys={points.ys} xAxis={xAxis} yAxis={yAxis} /> : <Skeleton height={140} />}
       </div>
       <p className="su-foot small">
         <span>{reading(formatValue)}</span>
@@ -170,10 +170,20 @@ function PairCard({
   );
 }
 
+type Numeric = Extract<ColumnSummary, { kind: 'numeric' }>;
+
 const STAT_HEADS = ['Mean', 'SD', 'Min', '25%', 'Median', '75%', 'Max'];
 
 function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: Format }) {
-  const cell = (x: number | null) => (x === null ? '' : format(x));
+  const numbersOf = (c: Numeric) => {
+    const { value, mean } = columnFormats(c, format);
+    return [
+      { x: c.mean, format: mean, whole: false },
+      { x: c.sd, format, whole: false },
+      // The card's table keeps the decimals' place under a whole number, so the points line up.
+      ...[c.min, c.q1, c.median, c.q3, c.max].map((x) => ({ x, format: value, whole: format === formatValue && x !== null && !value(x).includes('.') })),
+    ];
+  };
   return (
     <Table>
       <thead>
@@ -199,9 +209,9 @@ function StatsTable({ columns, format }: { columns: ColumnSummary[]; format: For
             <Td num>{formatCount(c.count)}</Td>
             <Td num>{formatCount(c.missing)}</Td>
             {c.kind === 'numeric'
-              ? [c.mean, c.sd, c.min, c.q1, c.median, c.q3, c.max].map((x, i) => (
-                  <Td key={i} num>
-                    {cell(x)}
+              ? numbersOf(c).map(({ x, format, whole }, i) => (
+                  <Td key={i} num className={whole ? 'su-whole' : undefined}>
+                    {x === null ? '' : format(x)}
                   </Td>
                 ))
               : STAT_HEADS.map((head) => <Td key={head} num />)}
@@ -236,7 +246,7 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
   const column = shown.find((c) => c.name === (picked ?? preferred)) ?? shown[0];
   let body: ReactNode = <Skeleton height={140} />;
   if (columns && !column) body = <p className="pad muted small">No column has numbers or categories to show.</p>;
-  else if (column?.kind === 'numeric') body = <Histogram column={column.name} edges={column.histogram.edges} counts={column.histogram.counts} />;
+  else if (column?.kind === 'numeric') body = <Histogram column={column.name} format={columnFormats(column, formatValue).value} edges={column.histogram.edges} counts={column.histogram.counts} />;
   else if (column?.kind === 'categorical') {
     body =
       column.frequencies.length > MANY && !allowed.includes(column.name) ? (
@@ -297,10 +307,11 @@ function DistributionCard({ columns, preferred }: { columns: ColumnSummary[] | n
 
 /** Every bar's bounds or every category, with its rows and share, at full precision. */
 function DistributionTable({ column }: { column: Extract<ColumnSummary, { kind: 'numeric' | 'categorical' }> }) {
+  const edge = column.kind === 'numeric' ? columnFormats(column, formatFull).value : formatFull;
   const rows =
     column.kind === 'numeric'
       ? column.histogram.counts.map((count, i) => ({
-          label: `${formatFull(column.histogram.edges[i] ?? 0)} to ${formatFull(column.histogram.edges[i + 1] ?? 0)}`,
+          label: `${edge(column.histogram.edges[i] ?? 0)} to ${edge(column.histogram.edges[i + 1] ?? 0)}`,
           count,
           share: column.histogram.shares[i] ?? 0,
         }))

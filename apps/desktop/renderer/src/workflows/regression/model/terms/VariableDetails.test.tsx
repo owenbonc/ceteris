@@ -149,6 +149,13 @@ describe('the variable details card', () => {
     });
   });
 
+  test('a mean of years has no thousands separator', async () => {
+    store.answer(() => ({ columns: [{ kind: 'numeric', name: 'tenure', count: 526, missing: 0, mean: 1979.5, sd: 2.3, min: 1976, q1: 1977, median: 1979, q3: 1981, max: 1983, whole: true, histogram: { edges: [], counts: [] } }], correlations: { columns: [], matrix: [] }, scatter: [] }));
+    render(<Tray />);
+    fireEvent.click(screen.getByRole('button', { name: 'tenure' }));
+    await waitFor(() => { expect(screen.getByRole('dialog', { name: 'tenure, details' }).textContent).toContain('Mean1979.500'); });
+  });
+
   test('renaming a column adds a Rename block to Clean, and the recipes built on it follow', async () => {
     const user = userEvent.setup();
     render(<Tray />);

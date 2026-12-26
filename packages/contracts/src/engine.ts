@@ -85,6 +85,7 @@ export const columnSummary = z.discriminatedUnion('kind', [
     median: stat,
     q3: stat,
     max: stat,
+    whole: z.boolean(),
     // shares: each bar's share of the column's finite values.
     histogram: z.strictObject({ edges: z.array(z.number()), counts: z.array(count), shares: z.array(z.number()) }),
   }),

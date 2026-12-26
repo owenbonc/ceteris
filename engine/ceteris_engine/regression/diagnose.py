@@ -11,6 +11,7 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
+from ..summary import correlations
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
 from .wald import CORRECT, REFIT, corrected, lm_statistic, ols, over, passes, scaled, white_regressors, with_powers
 
@@ -246,8 +247,8 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    correlation = pd.DataFrame(scaled(fit.x[:, 1:])[0], columns=terms).corr()
-    pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
+    correlation = correlations(fit.x[:, 1:])
+    pairs = [(a, b, float(correlation[i, j])) for i, a in enumerate(terms) for j, b in enumerate(terms) if i < j]
     vifs = dict(zip(terms, _vifs(fit.x).tolist(), strict=True))
     return {
         "rows": rows,
