@@ -332,6 +332,8 @@ class Stata:
             return self.print(alone={alone[1]: float(self.value(alone[2]))})
         if rest == '"Number of obs = " e(N)':
             return self.print(says=f"Number of obs = {self.e['N']:g}")
+        if few := re.fullmatch(r'"Only " e\(N_clust\) "( clusters: [^"]*)"', rest):
+            return self.print(says=f"Only {self.e['N_clust']:g}{few[1]}")
         if rest.startswith('"FAIL') or rest.startswith('"PASS'):
             return self.print(says=rest)
         numbers = [float(self.value(part)) for part in re.split(r'"[^"]*"', rest) if part.strip()]
@@ -715,6 +717,7 @@ class Stata:
             "line": rest,
             "resid": fit.resid,
             "x": x[:, kept],
+            **({"N_clust": float(df + 1)} if kind == "cluster" else {}),
         }
         if self.current == "work":
             self.used[max(self.runs)] = self.data[sample]
@@ -769,6 +772,7 @@ class Stata:
             "cmd": "ivregress",
             "resid": resid,
             "iv": {"y": y, "x": x, "held": held, "endogenous": data[endogenous].to_numpy(), "count": len(instruments)},
+            **({"N_clust": float(df + 1)} if vce[2] else {}),
         }
         self.used[max(self.runs)] = data
         self.print(ivregress=rest, **self.table())

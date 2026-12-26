@@ -59,6 +59,9 @@ thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--
 .res-focus-name { background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to)); background-clip: text; color: transparent; }
 @media (forced-colors: active) { .res-focus-name { background-image: none; color: CanvasText; } }
 .res-compare td > span { display: block; }
+.res-sample, .res-few, .tl-few { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.res-few, .tl-few { flex-wrap: nowrap; }
+.res-few > svg, .tl-few > svg { flex: none; align-self: center; }
 ul.tl { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
 .tl-item { display: flex; flex-direction: column; gap: 2px; }
 .tl-label { display: none; }

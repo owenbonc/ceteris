@@ -35,6 +35,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     ...(result.gap && { gap: result.gap }),
     seType: result.seType,
     ...(result.clusterBy !== undefined && { clusterBy: result.clusterBy }),
+    ...(result.clusters !== undefined && { clusters: result.clusters }),
     mde: result.mde,
     coefs,
     fit,

@@ -55,7 +55,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped", "effect", "effect_clustered"]
+PROGRAMS += ["clustered", "basis", "grouped", "few_clusters", "level", "effect", "effect_clustered"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -167,6 +167,9 @@ def check(f: Fixture) -> tuple[str, Stata]:
     for number, run in enumerate(f.project["runs"], 1):
         expected, printed = f.expected[run["id"]], stata.runs[number]
         result = expected["result"]
+        few = f"Only {result.get('clusters')} clusters: clustered SEs tend to be too small with under 40."
+        warned = [entry["says"] for entry in printed if entry.get("says", "").startswith("Only ")]
+        assert warned == ([few] if result.get("clusters", 40) < 40 else [])
         panel = run["spec"]["estimator"]["kind"]
         same_effects(printed, run, expected)
         printed = [e for e in printed if "effect" not in e]
@@ -2248,7 +2251,7 @@ def test_an_error_cell_in_an_excel_column_that_a_run_uses_as_numbers_is_missing_
         f.run(thread, use["spec"]["regressors"][0], **use)
         f.run(thread, "age", AGE | {"se": "cluster", "clusterBy": "x"}, clean=[block("dropMissing", columns=["x"])])
         _, stata = check(f)
-        assert stata.runs[2][0]["n"] == 59, name
+        assert next(entry["n"] for entry in stata.runs[2] if "n" in entry) == 59, name
 
 
 TIME = {"kind": "hausman", "time": "year"}
@@ -2283,14 +2286,16 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:13] == [
+    assert body(script, 3)[:15] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
         "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
         "quietly xtset ceteris_unit",
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
+        f"ceteris_level {model}",
         "ceteris_complete",
+        "ceteris_few_clusters",
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
         "ceteris_shown",
@@ -2385,6 +2390,20 @@ def small_panel(seed: int, units: int = 40, periods: int = 5) -> pd.DataFrame:
     x, z = rng.normal(size=(2, len(unit))) + 0.5 * effect
     frame = pd.DataFrame({"nr": unit, "year": 2000 + year, "x": x, "z": z, "fixed": effect.round(2), "trend": year**2})
     return frame.assign(y=x - z + effect + rng.normal(size=len(unit)))
+
+
+@pytest.mark.parametrize(("units", "warns"), [(39, True), (40, False)])
+@pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
+def test_a_clustered_model_with_under_40_clusters_carries_the_warning(tmp_path, kind, units, warns):
+    frame = small_panel(3, units=units)
+    if kind in ("fe", "re"):
+        spec = panel_spec(kind, ["x"], "cluster", "y")
+    else:
+        more = {"endogenous": "x", "instruments": ["z"]} if kind == "2sls" else {}
+        spec = {"outcome": "y", "regressors": ["x"], "estimator": {"kind": kind} | more}
+        spec |= {"se": "cluster", "clusterBy": "nr"}
+    _, stata = check(one_run(tmp_path, frame, spec))
+    assert any("too small with under 40" in entry.get("says", "") for entry in stata.runs[1]) is warns
 
 
 def hausman_run(folder, frame: pd.DataFrame, regressors: list[str], *, kind="re", se="cluster", time="year"):
@@ -2561,6 +2580,32 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
     assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
     _, stata = check(f)
     assert any("may give no standard error for late" in e.get("says", "") for e in stata.runs[1])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("se", ["cluster", "classical"])
+@pytest.mark.parametrize(("name", "level"), [("y", -2e7), ("z", 2e7)])
+def test_a_panel_column_ten_million_ranges_from_zero_stops_the_do_file(tmp_path, kind, se, name, level):
+    frame = small_panel(5)
+    far = frame.assign(**{name: frame[name] + level * np.ptp(frame[name])})
+    f = one_run(tmp_path, far, panel_spec(kind, ["x", "z"], se, "y"))
+    stata = Stata(f.folder)
+    with pytest.raises(StataError) as stopped:
+        stata.run(export_stata(f.project))
+    assert stopped.value.code == 459
+    said = [entry["error"] for run in stata.runs.values() for entry in run if "error" in entry]
+    assert any(f"{name} lies so far from zero" in line for line in said)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_panel_columns_range_is_that_of_the_rows_the_model_uses(tmp_path, kind):
+    """z is far from zero for its range only in the rows the model uses, then only in the one it leaves out."""
+    frame = small_panel(5)
+    at, spec = frame.index == 7, panel_spec(kind, ["x", "z"], "cluster", "y")
+    far = frame.assign(z=np.where(at, 0, frame.z + 2e7 * np.ptp(frame.z)), x=frame.x.mask(at))
+    stops(one_run(tmp_path / "far", far, spec), "459")
+    stata = Stata((f := one_run(tmp_path / "near", frame.assign(z=frame.z.mask(at, 1e12), x=far.x), spec)).folder)
+    stata.run(export_stata(f.project))
 
 
 def test_a_small_clustered_se_that_isnt_rounding_is_still_held_to_ceteris_factor(tmp_path):

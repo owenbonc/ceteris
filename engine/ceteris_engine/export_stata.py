@@ -269,6 +269,31 @@ program ceteris_complete
     }
 end
 
+* Under 40 clusters, clustered standard errors tend to be too small.
+program ceteris_few_clusters
+    if e(N_clust) < 40 {
+        display "Only " e(N_clust) " clusters: clustered SEs tend to be too small with under 40."
+    }
+end
+
+* xtreg works from the units' averages, which lose digits when a column lies far from zero for its range.
+program ceteris_level
+    syntax varlist
+    generate byte ceteris_sample = e(sample)
+    foreach column of local varlist {
+        egen double ceteris_low = min(`column') if ceteris_sample == 1
+        egen double ceteris_high = max(`column') if ceteris_sample == 1
+        quietly count if ceteris_sample == 1 & abs(ceteris_low) > 1e7 * (ceteris_high - ceteris_low)
+        if r(N) > 0 {
+            display as error "`column' lies so far from zero that Stata's averages may round away digits Ceteris keeps."
+            display as error "The do-file stops here."
+            exit 459
+        }
+        drop ceteris_low ceteris_high
+    }
+    drop ceteris_sample
+end
+
 * The last model again, with its covariance times a factor and with t and F on the degrees of freedom given.
 program ceteris_posted, eclass
     args factor df
@@ -1634,6 +1659,9 @@ def _run(
             ]
         if clustered:
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
+    if clustered:
+        # Before the tables, which post estimates that no longer hold the number of clusters.
+        lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
     lines += [*averages, *reading]
     if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
         lines.append("estimates store ceteris_model")
@@ -1736,16 +1764,17 @@ def _clustered(columns: list[str], spec: dict[str, Any], names: dict[str, str]) 
 def _xtreg(kind: str, model: str, kept: str, cluster: str | None) -> list[str]:
     """cluster: the numeric id the SEs are clustered by, None for classical ones."""
     options = f"{kind}{f' vce(cluster {cluster})' if cluster else ''}"
+    whole = [f"ceteris_level {model}", "ceteris_complete"]
     factor = f"ceteris_factor {model}{f', cluster({cluster})' if cluster else ''}"
     if kind == "fe":
         lines = ["* The constant is the average of the unit effects, which Ceteris doesn't show."]
         if cluster:
-            return [*lines, f"quietly xtreg {model}{kept}, {options}", "ceteris_complete", factor, "ceteris_shown"]
-        return [*lines, f"xtreg {model}{kept}, {options}", "ceteris_complete"]
+            return [*lines, f"quietly xtreg {model}{kept}, {options}", *whole, factor, "ceteris_shown"]
+        return [*lines, f"xtreg {model}{kept}, {options}", *whole]
     posted = ["quietly ceteris_posted 1 e(N_clust)-1", "ceteris_shown"] if cluster else ["ceteris_posted 1 e(N_g)-1"]
     return [
         f"quietly xtreg {model}{kept}, {options}",
-        "ceteris_complete",
+        *whole,
         factor,
         "* With Ceteris's t and F on units (or clusters) - 1 degrees of freedom, where Stata's own table has z.",
         *posted,
