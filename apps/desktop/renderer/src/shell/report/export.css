@@ -25,7 +25,7 @@
   background: var(--surface);
   font: var(--text-md)/1.5 "Google Sans Flex", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
-body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: break-word; }
+body { margin: 0 auto; max-width: 880px; padding: var(--space-5) var(--space-6) var(--space-6); overflow-wrap: anywhere; }
 /* Only the columns that hold names may break inside a word, so the short columns keep theirs whole. */
 .tbl th[scope='row'], .rep-names { overflow-wrap: anywhere; }
 /* Room for a test's name, so only a long name breaks. */
@@ -43,19 +43,10 @@ body:has(#full:checked) .display, body:not(:has(#full:checked)) .full { display:
 .rep-sec { padding: var(--space-3) 0; border-bottom: 1px solid var(--line-soft); }
 .rep-list { list-style: none; padding: 0; margin: var(--space-1) 0; display: grid; gap: var(--space-1); }
 .rep-hash { display: block; font-family: ui-monospace, monospace; font-size: var(--text-xs); }
-table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; margin: var(--space-1) 0; overflow-wrap: break-word; }
 th, td { text-align: left; vertical-align: top; padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line-soft); }
 thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--line-strong); }
 .num { text-align: right; white-space: nowrap; }
-/* A wide table at Full precision: each row's name on its own line, its numbers beneath it, each under its heading, in
-   columns as wide as the longest number a value can print. */
-.stacked, .stacked :is(thead, tbody) { display: block; }
-.stacked thead tr:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.stacked tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: var(--space-1) var(--space-4); padding: var(--space-2); border-bottom: 1px solid var(--line-soft); font-size: var(--text-sm); break-inside: avoid; }
-.stacked :is(th, td) { padding: 0; border: 0; }
-.stacked th[scope='row'] { grid-column: 1 / -1; }
-.stacked td::before { content: attr(data-label); content: attr(data-label) / ''; display: block; color: var(--ink-2); font-size: var(--text-xs); white-space: normal; }
-.stacked td:empty::before { content: none; }
 .res-focus-name { background-image: linear-gradient(90deg, var(--focus-from), var(--focus-to)); background-clip: text; color: transparent; }
 @media (forced-colors: active) { .res-focus-name { background-image: none; color: CanvasText; } }
 .res-compare td > span { display: block; }

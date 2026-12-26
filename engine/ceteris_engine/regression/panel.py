@@ -581,5 +581,5 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     return {
         **residual_plots(f.sample.exog.index, np.ldexp(f.model.fitted, f.model.unit), f.model),
         "vif": vif_table(list(net.columns), inflation(exog.to_numpy())),
-        "pairs": closest_pairs(correlated.T @ correlated),
+        "pairs": closest_pairs(list(net.columns), (correlated.T @ correlated).to_numpy()),
     }

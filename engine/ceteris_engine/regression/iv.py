@@ -304,5 +304,5 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     return {
         **residual_plots(f.sample.exog.index, f.sample.endog - residuals, f.model),
         "vif": vif_table(list(slopes.columns), inflation(f.model.x)),
-        "pairs": closest_pairs(slopes.corr()),
+        "pairs": closest_pairs(list(slopes.columns), slopes.corr().to_numpy()),
     }

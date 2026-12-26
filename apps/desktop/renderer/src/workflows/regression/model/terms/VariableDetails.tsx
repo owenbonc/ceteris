@@ -9,7 +9,7 @@ import { actions, plainMessage, useSession } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
 import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { attempt } from '../../../../ui/failure';
-import { formatCount, formatFull, formatValue } from '../../../../ui/format';
+import { columnFormats, formatCount, formatFull, formatValue } from '../../../../ui/format';
 import { InfoLink } from '../../../../ui/help';
 import { ExpandView } from '../../../../ui/overlays';
 import { BuildForm } from './BuildForm';
@@ -305,7 +305,7 @@ function Details({ dataset, variable, inEquation, onClose, children }: { dataset
         <ExpandView open={expanded} onOpenChange={setExpanded} title={variable.name}>
           <dl className="vstats vstats-full tn">
             <Stat label="Missing">{formatCount(numbers.missing)}</Stat>
-            <Stat label="Mean">{numbers.mean === null ? '–' : formatFull(numbers.mean)}</Stat>
+            <Stat label="Mean">{numbers.mean === null ? '–' : columnFormats(numbers, formatFull).mean(numbers.mean)}</Stat>
             <Stat label="SD">{numbers.sd === null ? '–' : formatFull(numbers.sd)}</Stat>
           </dl>
         </ExpandView>
@@ -348,7 +348,7 @@ function Stats({ summary }: { summary: ColumnSummary | 'loading' | null }) {
   return (
     <dl className="vstats tn">
       <Stat label="Missing">{formatCount(summary.missing)}</Stat>
-      {summary.kind === 'numeric' && <Stat label="Mean">{summary.mean === null ? '–' : formatValue(summary.mean)}</Stat>}
+      {summary.kind === 'numeric' && <Stat label="Mean">{summary.mean === null ? '–' : columnFormats(summary, formatValue).mean(summary.mean)}</Stat>}
       {summary.kind === 'numeric' && <Stat label="SD">{summary.sd === null ? '–' : formatValue(summary.sd)}</Stat>}
     </dl>
   );
