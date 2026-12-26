@@ -425,6 +425,22 @@ describe('Result', () => {
     expect(page()).not.toContain('disagree');
   });
 
+  test('a test about the variable of interest with no answer has the reason and its own Retry there, the others show, and one of the other terms stays on Model (5.7, section 8)', async () => {
+    const { threadId, runId } = await locked();
+    const { actions } = kit.store;
+    for (const terms of [['educ', 'exper'], ['tenure'], ['educ', 'tenure']]) await actions.runTest(runId, { kind: 'joint', terms });
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const runTest = actions.runTest.bind(actions);
+    const spy = vi.spyOn(actions, 'runTest').mockImplementation((id, test) => (test.kind === 'joint' && !test.terms.includes('exper') ? Promise.reject(new EngineError({ kind: 'stopped', message: 'No answer came.' })) : runTest(id, test)));
+    showResult(threadId);
+    const items = () => [...document.querySelectorAll('.spec-card .tl-item')].map((li) => `${li.querySelector('b')?.textContent ?? ''} ${li.querySelector('table') ? 'answered' : 'no answer'}`);
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry: Do educ and tenure matter together?' })).toBeTruthy(); });
+    expect(items()).toEqual(['Do educ and exper matter together? answered', 'Do educ and tenure matter together? no answer']);
+    spy.mockImplementation(runTest);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry: Do educ and tenure matter together?' }));
+    await waitFor(() => { expect(items()[1]).toBe('Do educ and tenure matter together? answered'); });
+  });
+
   test('lists only the locked model’s tests about the variable of interest', async () => {
     const { threadId, runId } = await locked();
     await kit.store.actions.runTest(runId, { kind: 'joint', terms: ['exper', 'tenure'] });

@@ -3534,6 +3534,20 @@ describe('on main’s own project handlers', () => {
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
+  it('the user’s Stop during the refits ends them all, and the model shows, said to be estimated (rule 10, section 8)', async () => {
+    const threadId = await ready();
+    for (const regressors of [['educ'], ['educ', 'exper']]) await store.actions.estimate(threadId, spec(regressors));
+    let refits = 0;
+    engine.intercept(isRefit, () => {
+      refits += 1;
+      return Promise.reject(new EngineError({ kind: 'cancelled', message: 'You stopped this.' }));
+    });
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. You stopped this.');
+    expect(refits).toBe(1);
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
+  });
+
   it('makes a close wait for the refits, so the saved file holds no test from before the rule', async () => {
     const threadId = await ready();
     const { run: first } = await store.actions.estimate(threadId, spec(['educ']));

@@ -37,7 +37,7 @@ import {
   type TestView,
   type Thread,
 } from '@ceteris/contracts';
-import { EngineError, createBridge, wentUnanswered, type Bridge, type Waiting } from '@ceteris/engine-bridge';
+import { EngineError, createBridge, isRefusal, wentUnanswered, type Bridge, type Waiting } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 import { unmatchedAnswers } from '../workflows/regression/check/answers';
@@ -90,9 +90,14 @@ type State = {
   failure: { message: string; attempt: string | undefined } | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
   shown: Record<string, string>;
+  /** What each estimand's last estimate is doing, by thread id, until it gives its model; forgotten when the project closes. */
+  estimates: Record<string, Estimating | undefined>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
   loading: LoadingDataset | null;
 };
+
+/** error: why it gave no model, null while it is under way; changed: the user has changed the equation since it was asked for. */
+export type Estimating = { spec: ModelSpec; error: EngineError | null; changed: boolean };
 
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
@@ -116,6 +121,7 @@ let state: State = {
   engineWaiting: false,
   failure: null,
   shown: {},
+  estimates: {},
   loading: null,
 };
 const listeners = new Set<() => void>();
@@ -127,6 +133,7 @@ const subscribe = (listener: () => void) => {
 function set(next: Partial<State>) {
   state = { ...state, ...next };
   state.route = opened(state.route, state.session);
+  saidOnModel(state);
   for (const listener of listeners) listener();
 }
 
@@ -135,6 +142,16 @@ function opened(route: Route, session: Session | null): Route {
   if (route.screen !== 'estimand' || route.step === 'estimand') return route;
   const thread = session?.project.threads.find((t) => t.id === route.threadId);
   return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
+}
+/**
+ * Why an estimate gave no model is said on Model while that is on screen, never over the step too. A refusal goes as the
+ * user leaves Model, since the data may be other by the time they are back; an estimate with no answer keeps its Retry.
+ */
+function saidOnModel(next: State): void {
+  const on = next.route.screen === 'estimand' && next.route.step === 'model' ? next.route.threadId : null;
+  if (on && next.failure?.attempt === estimating(on) && next.estimates[on]?.error) next.failure = null;
+  const refusals = Object.entries(next.estimates).filter(([threadId, of]) => threadId !== on && isRefusal(of?.error));
+  if (refusals.length > 0) next.estimates = { ...next.estimates, ...Object.fromEntries(refusals.map(([threadId]) => [threadId, undefined])) };
 }
 const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(subscribe, () => select(state));
 
@@ -169,6 +186,7 @@ function shownOf({ session, shown }: State, threadId: string): Run | null {
   return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
 }
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
+export const useEstimating = (threadId: string) => useStore((s) => s.estimates[threadId] ?? null);
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
 
 function show(threadId: string, runId: string): void {
@@ -186,6 +204,40 @@ const attemptOf = (error: unknown): string | undefined => (error instanceof Erro
 
 /** The attempt at an alternative to a locked model: a notice about its refusal goes once either is through. */
 const alternative = (lockedId: string, spec: ModelSpec): string => `alternative ${lockedId} ${JSON.stringify(spec)}`;
+const estimating = (threadId: string): string => `estimate ${threadId}`;
+/** The model an estimate was asked for, which its notice names: the equation on screen may be another by then. */
+export const askedFor = ({ outcome, regressors, ...se }: ModelSpec): string =>
+  `${outcome} on ${regressors.join(', ')} (${se.se === 'cluster' ? `clustered by ${se.clusterBy}` : `${se.se} SEs`})`;
+
+/**
+ * Runs an estimate, kept in estimates until it gives its model. Without one it says why there, and over the step for a
+ * user who has left Model. A refusal is about the terms asked with, so it is dropped once those have changed (5.5).
+ */
+async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>): Promise<T> {
+  const opened = sessions;
+  const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
+    set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
+  };
+  // Another asked for since has taken its place.
+  const own = () => (state.estimates[threadId]?.spec === spec ? state.estimates[threadId] : undefined);
+  put({ spec, error: null, changed: false });
+  try {
+    const done = await job();
+    if (own()) put(undefined);
+    return done;
+  } catch (error) {
+    if (!(error instanceof EngineError)) {
+      if (own()) put(undefined);
+      throw error;
+    }
+    if (opened !== sessions) throw closedFirst();
+    const now = own();
+    if (now?.changed && isRefusal(error)) put(undefined);
+    else if (now) put({ ...now, error }, { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
+    throw error;
+  }
+}
+
 /** Runs job as an attempt; an error that a narrower attempt inside it has named keeps that name. */
 async function trying<T>(attempt: string, job: () => Promise<T>): Promise<T> {
   try {
@@ -646,7 +698,7 @@ async function close(): Promise<void> {
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     sessions++;
-    set({ session: null, shown: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, shown: {}, estimates: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();
@@ -1141,7 +1193,7 @@ export const actions = {
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
   estimate: (threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
-    trying(`estimate ${threadId}`, async () => {
+    trying(estimating(threadId), () => kept(threadId, spec, async () => {
       const opened = sessions;
       const { dataset, estimand } = domain.threadOf(current().project, threadId);
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
@@ -1179,20 +1231,30 @@ export const actions = {
         await saveShown(change);
         const { project } = change;
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
-        // turn, so a save or close waits for the refits; one that fails leaves the others refit.
+        // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
         if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
           const failed: unknown[] = [];
-          for (const other of project.runs) if (other.threadId === threadId) await theBridge().estimate(project, other.id).catch((error: unknown) => failed.push(error));
+          for (const other of project.runs.filter((r) => r.threadId === threadId)) {
+            await theBridge().estimate(project, other.id).catch((error: unknown) => failed.push(error));
+            const last = failed.at(-1);
+            if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
+          }
           if (failed.length > 0) {
             // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
             show(threadId, run.id);
-            throw failed[0];
+            throw new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
           }
         }
         show(threadId, run.id);
         return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
       }, { opened });
-    }),
+    })),
+
+  /** The equation has changed: what the last estimate gave no model for goes, and one under way is no longer the equation's (5.5). */
+  equationChanged(threadId: string): void {
+    const now = state.estimates[threadId];
+    if (now) set({ estimates: { ...state.estimates, [threadId]: now.error ? undefined : { ...now, changed: true } } });
+  },
 
   /**
    * A robustness alternative to lockedId, the locked model (5.8): estimated on its own snapshots under the estimand's
