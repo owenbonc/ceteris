@@ -126,7 +126,7 @@ const runSe = (data: RunData) => (data.run.spec.se === 'cluster' ? seChoiceLabel
 function Result({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs, helpers, refused, binary, level } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
-  if (!locked) return null;
+  if (!locked?.view) return null;
   const focus = focusName(data.project, thread, locked.run);
   const coef = locked.view.coefs.find((c) => c.term === focus);
   const reads = coef?.state === 'shown' ? readsIn(coef, estimand) : [];
@@ -170,7 +170,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const id = useId();
   const { thread, runs, judged } = estimand;
   const locked = runs.find((r) => r.run.id === thread.lockedRunId);
-  if (!locked) return null;
+  if (!locked?.view) return null;
   const names = namesOf(data.project);
   const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
   const main = judged.get(locked.run.id);
@@ -198,7 +198,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
   const labelled = named.flatMap(({ row, label }, i): Line[] => {
     const reads = models[i]?.reads ?? [];
     const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.refused, holds: holds?.[0] }];
+    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.why, holds: holds?.[0] }];
     return reads.map((read, at) => ({ row, label: whereOf(read) ? `${label}, ${whereOf(read)}` : label, effect: read.effect, refused: undefined, holds: holds?.[at] }));
   });
   const hc3Of = ({ row, effect }: Line) => effect && judgingHc3(effect, row.run.spec.se, locked.run.spec.se);
@@ -232,7 +232,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
             {hc3 && ('unavailable' in hc3 ? <NoSeMark /> : <Num x={hc3.p} format={f.p} />)}
           </Td>
         )}
-        <Td num>{formatCount(row.view.n)}</Td>
+        <Td num>{row.view && formatCount(row.view.n)}</Td>
         <Td>{holds === undefined ? '' : holds === null ? 'Can’t be tested' : holds ? 'Holds' : 'Doesn’t hold'}</Td>
       </tr>
     );
@@ -406,10 +406,15 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               <h4>
                 Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
               </h4>
-              <CopyTableButton />
+              {row.view && <CopyTableButton />}
             </div>
-            <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />
-            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view.binary)} precision={precision} />}
+            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} precision={precision} />}
+            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} precision={precision} />}
+            {row.failed !== undefined && (
+              <p className="small muted">
+                {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}
+              </p>
+            )}
           </div>
         ))}
     </section>

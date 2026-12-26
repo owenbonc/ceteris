@@ -1,0 +1,200 @@
+"""The engine reads every file as reading_reference.py does: each value, type, note and refusal."""
+
+import csv
+import io
+import json
+import random
+import subprocess
+import sys
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+import reading_reference
+from test_io import LONG, READINGS, TITLED, TWO_NAMES, XLS, dta, xlsx
+
+from ceteris_engine import EngineError
+from ceteris_engine import io as engine_io
+from ceteris_engine.contracts import Table
+
+# Cells for each rule: leading zeros, whole numbers around 2^53 and 2^64, decimals, words, blanks and what stands for
+# missing, with the spaces, signs and quotes that hide them.
+SMALL = ["0", "1", "2", "7", "12", "-0", "+3", " 5", "6 ", "-4"]
+PADDED = ["007", "00", "01", "-012", "+00", " 07", "\t02", "0012 ", "01.5", "00.50", "08e2", "-00.0", "0" * 30 + "7"]
+EDGES = ["9007199254740991", "9007199254740992", "-9007199254740993", "18446744073709551615", "9223372036854775807"]
+EDGES += ["9223372036854775808", "18446744073709551616", "9" * 30, "-5"]
+DECIMALS = ["0.5", "-0.25", ".75", "5.", "1e5", "1E-3", "1e400", "0.1", "3.14159265358979", "-0.0", "0e0"]
+WORDS = ["north", "unit 07", "070 x", "0x10", "08:30", "01/02/2020", "01-02-2020", "2020-01-05", "a,b", "a;07", "x\n07"]
+WORDS += ['say "07"', "é 01", "1,200", "$5", "45%", "(5)", "inf", "nan", "0_1", "\u00a007", "TRUE", "\u0660\u0667"]
+BLANKS = ["", "", " ", "NA", "None", ".", "-"]
+TRUTHS = ["TRUE", "FALSE", "true", "False"]
+KINDS = [SMALL, PADDED, EDGES, DECIMALS, WORDS, BLANKS, TRUTHS]
+
+
+def column(draw: random.Random, rows: int) -> list[str]:
+    """Mostly one kind of cell, sometimes with another kind's among them, since one cell decides a column's type."""
+    kind, other = draw.choice(KINDS), draw.choice(KINDS)
+    values = [draw.choice(kind) for _ in range(rows)]
+    for share, cells in ((0.15, [""]), (0.1, other)):
+        if draw.random() < 0.4:
+            values = [draw.choice(cells) if draw.random() < share else value for value in values]
+    if draw.random() < 0.3:
+        values[draw.randrange(rows)] = draw.choice(PADDED)
+    return values
+
+
+def worst_csv(seed: int) -> tuple[bytes, int | None, bytes]:
+    """A file, its first data row, and the file for the plain rules: pandas refuses some whose lines end in a lone
+    carriage return, so there they end in a line feed."""
+    draw = random.Random(seed)
+    rows, width = draw.choice([1, 2, 5, 40]), draw.randint(1, 7)
+    columns = [column(draw, rows) for _ in range(width)]
+    names = [draw.choice(["wage", "wage", "", "07", "x 01", f"c{i}"]) for i in range(width)]
+    table = [names, *map(list, zip(*columns, strict=True))]
+    first_row = draw.choice([None, None, 2, 3])
+    if draw.random() < 0.3:
+        table.insert(0, ["Table 01"] + [""] * (width - 1))
+    if draw.random() < 0.2:
+        table.insert(draw.randrange(len(table)), [""] * width)
+    separator, end = draw.choice(",;\t"), draw.choice(["\n", "\r\n", "\r"])
+    quoting = draw.choice([csv.QUOTE_MINIMAL, csv.QUOTE_MINIMAL, csv.QUOTE_ALL])
+    encoding = draw.choice(["utf-8", "utf-8", "utf-8-sig", "utf-16", "cp1252"])
+
+    def written(end: str) -> bytes:
+        text = io.StringIO(newline="")
+        csv.writer(text, delimiter=separator, lineterminator=end, quoting=quoting).writerows(table)
+        return text.getvalue().encode(encoding, "replace")
+
+    return written(end), first_row, written("\n" if end == "\r" else end)
+
+
+def worst_workbook(seed: int) -> tuple[bytes, int | None]:
+    draw = random.Random(seed)
+    rows = draw.choice([1, 2, 5, 40])
+    kinds = [
+        [1, 2, 0, -3, 10**15],
+        [1.5, -0.0, 2.0, 1e20, 0.1],
+        [2.0**63, -(2.0**63), 5],
+        [True, False],
+        [date(2020, 1, 5), date(2021, 2, 3)],
+        ["5", "2.50", "-7", ".5", "3."],
+        ["007", "01.5", "00"],
+        ["TRUE", "false"],
+        [*LONG, "9" * 30],
+        ["north", "n/a", "1,5", " 5", "1e5"],
+        [None],
+    ]
+    columns = []
+    for _ in range(draw.randint(1, 7)):
+        kind, other = draw.choice(kinds), draw.choice(kinds)
+        mixed = draw.choice([0, 0, 0.1, 0.5])
+        columns.append([draw.choice(other if draw.random() < mixed else kind) for _ in range(rows)])
+    names = [draw.choice(["wage", None, 2019, 2.5, date(2020, 1, 5), f"c{i}"]) for i in range(len(columns))]
+    return xlsx([names, *map(list, zip(*columns, strict=True))]), draw.choice([None, None, 2, 3])
+
+
+def reading(reader, data: bytes, fmt: str, first_row: int | None):
+    try:
+        return reader.read_file(data, fmt, "f", first_row)
+    except EngineError as error:
+        return error.args
+
+
+def assert_read_alike(data: bytes, fmt: str, first_row: int | None = None, plain_data: bytes | None = None) -> None:
+    quick = reading(engine_io, data, fmt, first_row)
+    plain = reading(reading_reference, plain_data or data, fmt, first_row)
+    if not isinstance(plain, Table):
+        assert not isinstance(quick, Table)
+        assert quick == plain
+        return
+    pd.testing.assert_frame_equal(quick.frame, plain.frame, check_exact=True, check_freq=True)
+    for name in plain.frame.select_dtypes("float"):
+        assert (np.signbit(quick.frame[name]) == np.signbit(plain.frame[name])).all()
+    assert (quick.reading, quick.descriptions) == (plain.reading, plain.descriptions)
+
+
+SAMPLES = sorted(engine_io.SAMPLES.glob("*.csv"))
+RAGGED = [
+    b"a,b\r\n1,2\r3,4\r\n5,6\r\n7,8,9\r\n",
+    b"a,b\n1,07\n2,3,4\n",
+    b"a,b\n1,2,3\n",
+    b"a,b\n07,2,\n1,3,\n",
+    b"a,b\n07\n1,2\n",
+    b"",
+    b"a,b\n",
+    b"\n \n",
+]
+# Quotes that open or close inside a cell, breaks and blank rows inside and beside one, and a NUL, which ends a cell.
+QUOTED = [b'a,b\n"0"07,1\n2,3\n', b'a,b\n"\n07",1\n2,3\n', b'a,b\n"  007 " ,1\n2,3\n', b"a\n07\x00z\n5\n"]
+QUOTED += [b'a,b\n"+"07,1\n2,3\n', b'a,b\n"0""7",1\n2,3\n', b'a,b\n1,"x\ny,07"\n2,z\n', b"a,b\n\n\n1,07\n\n\n2,3\n\n"]
+# A leading zero each part of a number's writing can hide: blanks before it, quotes inside it, and an exponent.
+QUOTED += [
+    b"a\n" + cell + b"\n5\n" for cell in (b"\x0c07", b"\x0b07", b'"01"2', b"08E2", b"08e+2", b'"08e"+2', b'"08e+"2')
+]
+# What stands for missing above numbers, and text above numbers that start past the first rows looked at.
+QUOTED += [b"a\n NA \n1\n2\n", b"a,b\nusd,1\n" + b",1\n" * 150 + b"5,1\n"]
+# The end of a file, and a leading zero 50,000 rows down, past the first piece the rules may read.
+QUOTED += [b"a,b\n1,2\n3,07", b"a,b\n" + b"1,2\n" * 60_000 + b"3,07\n4,\n", b"a,b\nx 07,7\ny,8\n", b"a,b\n07,7\nx,8\n"]
+
+
+@pytest.mark.parametrize(
+    ("data", "fmt", "first_row"),
+    [*READINGS, *((path.read_bytes(), "csv", None) for path in SAMPLES), (XLS.read_bytes(), "xls", None)]
+    + [("\n".join(",".join(c or "" for c in row) for row in t).encode(), "csv", None) for t in (TITLED, TWO_NAMES)]
+    + [(data, "csv", None) for data in (*RAGGED, *QUOTED)],
+)
+def test_every_fixture_is_read_by_the_plain_rules(data, fmt, first_row):
+    assert_read_alike(data, fmt, first_row)
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_a_csv_of_every_rule_s_worst_cells_is_read_by_the_plain_rules(seed):
+    data, first_row, plain_data = worst_csv(seed)
+    assert_read_alike(data, "csv", first_row, plain_data)
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_a_workbook_of_every_rule_s_worst_cells_is_read_by_the_plain_rules(seed):
+    data, first_row = worst_workbook(seed)
+    assert_read_alike(data, "xlsx", first_row)
+
+
+def test_a_dta_file_is_read_by_the_plain_rules():
+    frame = pd.DataFrame(
+        {"code": ["007", "1", ""], "pay": ["1,5", "NA", "2"], "n": [1.0, None, 2.0], "s": ["x", "", "y"]}
+    )
+    assert_read_alike(dta(frame, {"n": "A number"}), "dta")
+
+
+# pandas' own parser takes memory without end on some of these, so a process apart reads them and ends itself if one
+# takes 3 seconds.
+BLANK_LINES = {
+    "a,b\r1,2\r\r 5,6\r": [[1, 2], [5, 6]],
+    "a,b\n1,2\n\r 5,6\n": [[1, 2], [5, 6]],
+    "a,b\r1,2\r  \r 5,6\r": [[1, 2], [5, 6]],
+    "a;b\r1;2\r\r\t5;6\r": [[1, 2], [5, 6]],
+    "a,b\r\r 1,2\r5,6\r": [[1, 2], [5, 6]],
+    'a,b\r"x\r\r y, z",2\r\r 5,6\r': [["x\r\r y, z", 2], [" 5", 6]],
+    'a,b\r5" x,1\r\r 6",2\r': [['5" x', 1], [' 6"', 2]],
+    'a,b\r1,"p\rq"\r"x\ry",2\n"z\rw",3\r': [["1", "p\rq"], ["x\ry", "2"], ["z\rw", "3"]],
+    'a;b\r1;"p\rq"\r2;3\r': [[1, "p\rq"], [2, "3"]],
+    'a,b\r"say ""x\r"" y",2\r\r 5"\r': [['say "x\r" y', 2], [' 5"', None]],
+}
+READ_EACH = """
+import faulthandler, json, sys
+from ceteris_engine import io
+for text in json.loads(sys.argv[1]):
+    for encoding in ("utf-8", "utf-16"):
+        faulthandler.dump_traceback_later(3, exit=True)
+        frame = io.read_file(text.encode(encoding), "csv").frame
+        print(json.dumps([[None if cell != cell else cell for cell in row] for row in frame.to_numpy().tolist()]))
+"""
+
+
+def test_a_blank_line_above_a_row_that_starts_with_a_space_is_passed_over_whatever_ends_the_lines():
+    child = subprocess.run(
+        [sys.executable, "-c", READ_EACH, json.dumps(list(BLANK_LINES))], capture_output=True, text=True
+    )
+    read = [json.loads(line) for line in child.stdout.splitlines()]
+    assert read == [rows for rows in BLANK_LINES.values() for _ in range(2)], child.stderr[:500]
