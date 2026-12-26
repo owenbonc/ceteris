@@ -1,6 +1,6 @@
 // The typed request/response client: ids matched to responses, every response parsed with the contracts,
 // a worker that died or was stopped replaced (section 8), and a lost dataset or pipeline re-sent from the project once.
-import type { CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
+import type { FrameKey } from '@ceteris/contracts';
 import {
   requests,
   responseEnvelope,
@@ -26,7 +26,7 @@ export type Restore = {
   dataset(
     hash: string,
   ): Promise<{ type: 'loadDataset'; payload: Payload<'loadDataset'> } | { type: 'loadSample'; payload: Payload<'loadSample'> }>;
-  pipeline(key: FrameKey): Promise<{ firstRow: number | null; clean: CleanBlock[]; terms: TermRecipe[] }>;
+  pipeline(key: FrameKey): Promise<Omit<Payload<'applyPipeline'>, 'dataset'>>;
 };
 
 /**
@@ -224,7 +224,7 @@ function parseJson(text: string): unknown {
 
 function datasetsOf(payload: Payload<RequestType>): string[] {
   if ('key' in payload) return [payload.key.dataset];
-  if ('a' in payload) return [payload.a, payload.b];
+  if ('a' in payload) return [payload.a.dataset, payload.b.dataset];
   if ('dataset' in payload) return [payload.dataset];
   return [];
 }

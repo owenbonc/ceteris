@@ -31,6 +31,7 @@ _EMPTY = {
 TOO_LONG = re.compile(r"(Expected \d+ fields in line )(\d+)(, saw (\d+))")
 # What can separate a CSV's columns, and what a refusal calls each (5.1).
 SEPARATORS = "\t;|,"
+ENCODINGS = ("utf-8-sig", "utf-16", "cp1252")
 _CALLED = {"\t": "tabs", ";": "semicolons", "|": "vertical bars", ",": "commas"}
 _FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
@@ -68,10 +69,17 @@ PADDED = re.compile(r"\s*[+-]?0[0-9]")
 PADDED_CELL = re.compile(rb"\n([+-]?0[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)(?=[\n\0]|\Z)")
 
 
-def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
+def read_file(
+    data: bytes,
+    fmt: FileFormat,
+    name: str = "This file",
+    first_row: int | None = None,
+    chosen: dict[str, str] | None = None,
+) -> Table:
     """Reads CSV, XLSX and XLS (python-calamine, first sheet), or .dta; only empty cells are missing (P0.3).
 
-    first_row: the first data row the user set, None for the row under the first that isn't empty (5.1).
+    first_row: the first data row the user set, None for the row under the first that isn't empty (5.1). chosen: the
+    separator and encoding a CSV file was loaded with, None to choose them now.
     Raises EngineError("unreadable-file") when the bytes aren't a readable file of that format, or it has no rows;
     name is the file's in that message.
     """
@@ -81,6 +89,9 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     try:
         if fmt == "dta":
             frame, descriptions = _read_dta(data)
+        elif chosen:
+            frame, read = read_separated(data, chosen["encoding"], chosen["separator"], first_row)
+            reading |= read | {"csv": chosen}
         else:
             frame, read = (read_csv if fmt == "csv" else read_excel)(data, first_row)
             reading |= read

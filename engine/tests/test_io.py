@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 import python_calamine
 import wooldridge
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, io, protocol
 from ceteris_engine.contracts import Table
@@ -464,12 +465,11 @@ def test_a_row_of_commas_over_a_file_of_semicolons_is_refused_whatever_first_dat
 
 # Rows can have a comma to spare at their end.
 @pytest.mark.parametrize("end", [b"", b","])
-def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_names_and_values_hold(end):
-    rows = (b",,", b"name,pay (EUR; gross),educ", b"Ann; Bob,12.5,16" + end, b"Cy; Di,9.5,12" + end)
-    data = b"\n".join(rows)
+def test_a_comma_file_under_an_empty_row_keeps_its_commas_whatever_its_values_hold(end):
+    data = b"\n".join((b",,", b"name,pay,educ", b"Ann; Bob,12.5,16" + end, b"Cy; Di,9.5,12" + end))
     for first_row in (None, 3):
         frame = io.read_file(data, "csv", first_row=first_row).frame
-        assert list(frame) == ["name", "pay (EUR; gross)", "educ"]
+        assert list(frame) == ["name", "pay", "educ"]
         assert frame["educ"].tolist() == [16, 12]
 
 
@@ -562,7 +562,10 @@ def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large
         "kind": "unreadable-file",
         "message": "wages.csv is too large for the engine's memory. Try a file with fewer rows or columns.",
     }
-    held = ask("compareRows", {"a": hashlib.sha256(data).hexdigest(), "b": "x", "firstRows": [2, 2]})
+    held = ask(
+        "compareRows",
+        {side: {"dataset": hashlib.sha256(data).hexdigest(), "firstRow": 2, "csv": COMMAS} for side in "ab"},
+    )
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -613,7 +616,10 @@ def test_an_empty_workbook_adds_nothing_to_the_engine():
     refused = {"kind": "unreadable-file", "message": "The workbook's first sheet is empty."}
     answer = ask("loadDataset", {"name": "empty.xlsx", "format": "xlsx"}, empty)
     assert answer == {"id": "r1", "ok": False, "error": refused}
-    held = ask("compareRows", {"a": hashlib.sha256(empty).hexdigest(), "b": "x", "firstRows": [2, 2]})
+    held = ask(
+        "compareRows",
+        {side: {"dataset": hashlib.sha256(empty).hexdigest(), "firstRow": 2, "csv": None} for side in "ab"},
+    )
     assert held["error"]["kind"] == "missing-dataset"
 
 
@@ -1023,7 +1029,7 @@ def test_a_file_kept_from_one_first_row_never_answers_for_another():
         return ask("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": first_row}, data)["result"]
 
     def built(first_row: int) -> dict:
-        payload = {"dataset": titled["hash"], "firstRow": first_row, "clean": [], "terms": []}
+        payload = {"dataset": titled["hash"], "firstRow": first_row, "csv": COMMAS, "clean": [], "terms": []}
         return ask("applyPipeline", payload)
 
     titled = load(3)
@@ -1040,15 +1046,109 @@ def test_a_file_kept_from_one_first_row_never_answers_for_another():
     assert not gone["ok"]
     assert gone["error"]["kind"] == "missing-pipeline"
     for rows in ([2, 3], [3, 2]):
-        compared = ask("compareRows", {"a": titled["hash"], "b": titled["hash"], "firstRows": rows})
+        compared = ask(
+            "compareRows",
+            {
+                side: {"dataset": titled["hash"], "firstRow": row, "csv": COMMAS}
+                for side, row in zip("ab", rows, strict=True)
+            },
+        )
         assert not compared["ok"]
         assert compared["error"]["kind"] == "missing-dataset"
+
+
+# Commas split every row and semicolons one, so the file is refused as it is loaded today.
+UNDECIDED = b"name,pay (EUR; gross),educ\nAnn; Bob,12.5,16\nCy,9.5,12\nDi,8,11\nEve,7,10\nFay,11,15\n"
+SAVED = {"csv": COMMAS, "rows": 5, "columns": ["name", "pay (EUR; gross)", "educ"]}
+
+
+def test_a_file_a_project_holds_is_read_as_it_was_when_loaded_though_loading_it_today_is_refused():
+    def load(data: bytes, saved: dict | None = None) -> dict:
+        return ask("loadDataset", {"name": "pay.csv", "format": "csv", "firstRow": saved and 2, "saved": saved}, data)
+
+    def slope(meta: dict) -> dict:
+        reading = {"dataset": meta["hash"], "firstRow": 2, "csv": meta["reading"]["csv"]}
+        built = ask("applyPipeline", reading | {"clean": [], "terms": []})["result"]
+        key = {"dataset": meta["hash"], "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
+        spec = {"outcome": "pay (EUR; gross)", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
+        asked = {"key": key, "spec": spec, "focus": "educ", "recipes": {}, "smallSample": False}
+        return ask("estimate", asked)["result"]["coefs"]
+
+    refused = load(UNDECIDED)
+    assert "could be split at its semicolons or at its commas" in refused["error"]["message"]
+    held = load(UNDECIDED, SAVED)
+    assert held["ok"], held
+    meta = held["result"]
+    assert (meta["rows"], [c["name"] for c in meta["columns"]]) == (5, SAVED["columns"])
+    assert meta["reading"]["csv"] == COMMAS
+    # The same numbers, quoted so that nothing is in doubt.
+    quoted = UNDECIDED.replace(b"pay (EUR; gross)", b'"pay (EUR; gross)"').replace(b"Ann; Bob", b'"Ann; Bob"')
+    assert slope(meta) == slope(load(quoted)["result"])
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"rows": 4}, {"columns": ["name", "pay", "educ"]}, {"csv": COMMAS | {"separator": ";"}}, {"csv": None}],
+)
+def test_a_file_that_no_longer_reads_as_it_was_loaded_is_refused_and_not_kept(changed):
+    payload = {"name": "pay.csv", "format": "csv", "firstRow": 2, "saved": SAVED | changed}
+    error = ask("loadDataset", payload, UNDECIDED)["error"]
+    if changed == {"csv": None}:
+        assert error["kind"] == "bad-request"
+        return
+    shape = SAVED | changed
+    assert error == {
+        "kind": "unreadable-file",
+        "message": f"pay.csv no longer gives the {shape['rows']} rows and 3 columns it had when it was loaded. Every "
+        "run on it would rest on other data, so Ceteris won't use it.",
+    }
+    digest = hashlib.sha256(UNDECIDED).hexdigest()
+    lost = ask("suggestPanel", {"dataset": digest, "firstRow": 2, "csv": shape["csv"]})
+    assert lost["error"]["kind"] == "missing-dataset"
+
+
+def test_a_file_kept_with_one_separator_never_answers_for_another():
+    data = b"a;b,c\n1;2,3\n4;5,6\n5;7,6\n"
+    names = {";": ["a", "b,c"], ",": ["a;b", "c"]}
+
+    def load(separator: str) -> dict:
+        saved = {"csv": COMMAS | {"separator": separator}, "rows": 3, "columns": names[separator]}
+        return ask("loadDataset", {"name": "t.csv", "format": "csv", "firstRow": 2, "saved": saved}, data)["result"]
+
+    def built(separator: str) -> dict:
+        reading = {"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS | {"separator": separator}}
+        return ask("applyPipeline", reading | {"clean": [], "terms": []})
+
+    meta = load(";")
+    kept = built(";")["result"]
+    assert [c["name"] for c in kept["meta"]["columns"]] == names[";"]
+    assert built(",")["error"]["kind"] == "missing-dataset"
+    key = {"dataset": meta["hash"], "pipeline": kept["pipelineHash"], "recipes": kept["recipeHash"]}
+    load(",")
+    assert ask("rows", {"key": key, "offset": 0, "limit": 5})["error"]["kind"] == "missing-pipeline"
+    a, b = ({"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS | {"separator": mark}} for mark in ";,")
+    for pair in ({"a": a, "b": b}, {"a": b, "b": a}):
+        assert ask("compareRows", pair)["error"]["kind"] == "missing-dataset"
+    # Opening a project forgets the frames another left, whose keys don't say which separator they were read with.
+    built(",")
+    assert ask("rows", {"key": key, "offset": 0, "limit": 5})["ok"]
+    assert ask("forgetFrames", {})["result"] is None
+    assert ask("rows", {"key": key, "offset": 0, "limit": 5})["error"]["kind"] == "missing-pipeline"
+
+
+def test_a_file_loaded_anew_has_its_separator_chosen_though_a_project_s_reading_of_it_is_kept():
+    ask("loadDataset", {"name": "pay.csv", "format": "csv", "firstRow": 2, "saved": SAVED}, UNDECIDED)
+    for first_row in (None, 2):
+        again = ask(
+            "loadDataset", {"name": "pay.csv", "format": "csv", "firstRow": first_row, "saved": None}, UNDECIDED
+        )
+        assert "could be split" in again["error"]["message"]
 
 
 def test_a_sample_opened_over_its_own_file_read_from_another_row_takes_that_reading_s_frames_away():
     data = (io.SAMPLES / "wage1.csv").read_bytes()
     held = ask("loadDataset", {"name": "wage1.csv", "format": "csv", "firstRow": 3}, data)["result"]["hash"]
-    built = ask("applyPipeline", {"dataset": held, "firstRow": 3, "clean": [], "terms": []})["result"]
+    built = ask("applyPipeline", {"dataset": held, "firstRow": 3, "csv": COMMAS, "clean": [], "terms": []})["result"]
     ask("loadSample", {"name": "wage1"})
     key = {"dataset": held, "pipeline": built["pipelineHash"], "recipes": built["recipeHash"]}
     lost = ask("healthCheck", {"key": key, "panel": None})
@@ -1418,7 +1518,9 @@ def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
 def test_a_clean_filter_that_keeps_no_row_answers_zero_rows():
     meta = ask("loadDataset", {"name": "t.csv", "format": "csv"}, b"x,xsq\n1,1\n2,4\n3,9\n")["result"]
     nothing = {"id": "b1", "enabled": True, "kind": "filter", "params": {"column": "x", "op": ">", "value": 10}}
-    built = ask("applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "clean": [nothing], "terms": []})
+    built = ask(
+        "applyPipeline", {"dataset": meta["hash"], "firstRow": 2, "csv": COMMAS, "clean": [nothing], "terms": []}
+    )
     assert built["result"]["meta"]["rows"] == 0
     key = {
         "dataset": meta["hash"],

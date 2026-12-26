@@ -49,6 +49,8 @@ class _Dataset(NamedTuple):
     format: str
     # The first data row the load asked for, null for the one the file gives (5.1).
     asked: int | None = None
+    # Whether reading it chose its separator, rather than took the one a project holds.
+    chose: bool = True
 
 
 class _Frame(NamedTuple):
@@ -165,6 +167,10 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
     name = _text(p, "name")
     fmt = _choice(p, "format", FORMATS)
     first_row = _first_row(p.get("firstRow"))
+    saved = None if p.get("saved") is None else _object(p, "saved")
+    chosen, shape = (_csv(saved), (_count(saved, "rows"), _list(saved, "columns"))) if saved else (None, None)
+    if saved and (chosen is not None) != (fmt == "csv"):
+        raise _bad("saved.csv", "a separator and an encoding for a CSV file and no other")
     digest = ""
     estimate.forget()
     try:
@@ -173,8 +179,18 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
         kept = _datasets.get(digest)
         # Null asks for the row the file itself gives, which a dataset kept from another first row isn't.
         same = kept is not None and first_row in (kept.asked, kept.table.reading["firstRow"])
-        table = kept.table if kept and same else io.read_file(data, fmt, name, first_row)
-        return _keep(digest, _Dataset(table, name, fmt, first_row))
+        same = same and (kept.table.reading["csv"] == chosen if saved else kept.chose)
+        if kept and same:
+            table, chose = kept.table, kept.chose
+        else:
+            table, chose = io.read_file(data, fmt, name, first_row, chosen), not saved
+        if shape and shape != (len(table.frame), list(table.frame)):
+            raise _other_data(name, *shape)
+        return _keep(digest, _Dataset(table, name, fmt, first_row, chose))
+    except EngineError as error:
+        if shape and error.kind == "unreadable-file":
+            raise _other_data(name, *shape) from error.__cause__
+        raise
     except MemoryError:
         # Kept before its columns were read, it would hold the memory the next file needs.
         _datasets.pop(digest, None)
@@ -182,6 +198,16 @@ def _load_dataset(p: dict[str, Any]) -> dict[str, Any]:
             "unreadable-file",
             f"{name} is too large for the engine's memory. Try a file with fewer rows or columns.",
         ) from None
+
+
+def _other_data(name: str, rows: int, columns: list[str]) -> EngineError:
+    """A project's file that no longer gives the table its runs rest on, refused as one changed outside Ceteris is."""
+    shape = f"{rows:,} row{'s' * (rows != 1)} and {len(columns):,} column{'s' * (len(columns) != 1)}"
+    return EngineError(
+        "unreadable-file",
+        f"{name} no longer gives the {shape} it had when it was loaded. Every run on it would rest on other data, so "
+        "Ceteris won't use it.",
+    )
 
 
 def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
@@ -195,11 +221,16 @@ def _load_sample(p: dict[str, Any]) -> dict[str, Any]:
 
 def _keep(digest: str, dataset: _Dataset) -> dict[str, Any]:
     kept = _datasets.get(digest)
-    if kept and dataset.table.reading["firstRow"] != kept.table.reading["firstRow"]:
+    if kept and _how(dataset) != _how(kept):
         for key in [key for key in _frames if key[0] == digest]:
             del _frames[key]
     _datasets[digest] = dataset
     return _meta(digest, dataset, dataset.table)
+
+
+def _how(dataset: _Dataset) -> tuple[Any, Any]:
+    """How the file was read: from which row, and split and decoded how."""
+    return dataset.table.reading["firstRow"], dataset.table.reading["csv"]
 
 
 def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
@@ -214,10 +245,7 @@ def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
 
 
 def _compare_rows(p: dict[str, Any]) -> dict[str, Any]:
-    rows = _list(p, "firstRows")
-    if len(rows) != 2:
-        raise _bad("firstRows", "a first data row for each dataset")
-    a, b = _read_from(_hash(p, "a"), rows[0]), _read_from(_hash(p, "b"), rows[1])
+    a, b = _read_as(_object(p, "a")), _read_as(_object(p, "b"))
     return {"share": io.compare_rows(a.table.frame, b.table.frame)}
 
 
@@ -226,7 +254,7 @@ def _apply_pipeline(p: dict[str, Any]) -> dict[str, Any]:
     recipes = _kinds(p, "terms", _RECIPES)
     digest = _hash(p, "dataset")
     first_row = _first_row(p.get("firstRow"))
-    dataset = _read_from(digest, first_row)
+    dataset = _read_as(p)
     # The first data row goes into the hash, so a frame of one reading of a file never answers for another.
     key = (digest, content_hash(blocks if first_row in (None, 2) else [first_row, *blocks]), content_hash(recipes))
     if key not in _frames:  # the app sends a held frame's pipeline again as a step opens
@@ -258,8 +286,13 @@ def _health_check(p: dict[str, Any]) -> Any:
     return clean.health_check(loaded, held.blocks) | {"repeats": repeats}
 
 
+def _forget_frames(_: dict[str, Any]) -> None:
+    """A frame's key doesn't say how its file was split, so none outlives the project it was built for."""
+    _frames.clear()
+
+
 def _suggest_panel(p: dict[str, Any]) -> Any:
-    return panel_data.suggest_panel(_read_from(_hash(p, "dataset"), p.get("firstRow")).table)
+    return panel_data.suggest_panel(_read_as(p).table)
 
 
 def _panel_shape(p: dict[str, Any]) -> Any:
@@ -413,6 +446,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "loadSample": _load_sample,
     "compareRows": _compare_rows,
     "applyPipeline": _apply_pipeline,
+    "forgetFrames": _forget_frames,
     "suggestPanel": _suggest_panel,
     "panelShape": _panel_shape,
     "healthCheck": _health_check,
@@ -437,12 +471,24 @@ def _dataset(digest: str) -> _Dataset:
     return dataset
 
 
-def _read_from(digest: str, first_row: Any) -> _Dataset:
-    """The dataset as read from first_row: two projects can hold one file and read it differently (5.1)."""
-    dataset = _dataset(digest)
-    if dataset.table.reading["firstRow"] != _first_row(first_row):
+def _read_as(p: dict[str, Any]) -> _Dataset:
+    """The dataset p names as it says the project reads it: two projects can hold one file and read it differently
+    (5.1)."""
+    dataset = _dataset(_hash(p, "dataset"))
+    if _how(dataset) != (_first_row(p.get("firstRow")), _csv(p)):
         raise EngineError("missing-dataset", "The engine holds this file read another way, so the app sends it again.")
     return dataset
+
+
+def _csv(p: dict[str, Any]) -> dict[str, str] | None:
+    """How p says a CSV file is split and decoded, None for another format."""
+    if p.get("csv") is None:
+        return None
+    csv = _object(p, "csv")
+    return {
+        "separator": _choice(csv, "separator", tuple(io.SEPARATORS)),
+        "encoding": _choice(csv, "encoding", io.ENCODINGS),
+    }
 
 
 def _first_row(value: Any) -> int | None:

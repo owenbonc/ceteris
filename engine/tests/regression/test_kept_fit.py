@@ -7,6 +7,7 @@ from itertools import product
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import protocol
 from ceteris_engine.regression import estimate
@@ -42,7 +43,9 @@ def design(seed: int, near: float) -> pd.DataFrame:
 
 
 def applied(dataset: str, clean: list = (), terms: list = ()) -> str:
-    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": list(clean), "terms": list(terms)})
+    return ask(
+        "applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": list(clean), "terms": list(terms)}
+    )
 
 
 def loaded(frame: pd.DataFrame, clean: list = (), power: int = 2) -> dict:

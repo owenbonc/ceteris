@@ -50,7 +50,7 @@ function fakeEngine() {
         return { total: 1, positions: [0], values: [[pipeline]] };
       }
       case 'compareRows':
-        return { share: payload.a === file ? 0.94 : 0.5 };
+        return { share: (payload.a as { dataset: string }).dataset === file ? 0.94 : 0.5 };
       case 'applyPipeline':
         frames = frames && [...frames.filter((f) => f !== digest(payload.clean)), digest(payload.clean)].slice(-8);
         return { meta: { name: 'wage1.csv', format: 'csv', rows: 1, hash: payload.dataset, reading: READING, columns: types(payload.clean as CleanBlock[]) }, pipelineHash: digest(payload.clean), recipeHash: digest(payload.terms), ...pipeline };
@@ -472,7 +472,7 @@ describe('an engine that gives no answer', () => {
       sent.push(await restore.dataset(file).catch((error: unknown) => error));
     });
     await store.actions.addDataset(wage1);
-    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } };
+    const again = { type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } };
     expect(sent).toEqual([again, again]);
     expect(session().project.datasets).toHaveLength(2);
     // Once added, the project's own copy is what it is sent, and the bytes aren't kept twice.
@@ -493,7 +493,7 @@ describe('an engine that gives no answer', () => {
     await vi.waitFor(() => { expect(asked).toBe(2); });
     quick.resolve(undefined);
     await vi.waitFor(() => { expect(main.sent('project:addData').at(-1)?.hash).toBe(file); });
-    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, bytes } });
+    expect(await restore.dataset(file).catch((error: unknown) => error)).toEqual({ type: 'loadDataset', payload: { name: 'wage1.csv', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } });
     held();
     slow.resolve(undefined);
     await Promise.all([first, second]);
@@ -540,8 +540,8 @@ describe('starting a project', () => {
     await store.actions.addDataset(wage1);
     await store.actions.addDataset(wage1);
     expect(engine.of('compareRows')).toEqual([
-      { a: file, b: sample, firstRows: [2, 2] },
-      { a: sample, b: file, firstRows: [2, 2] },
+      { a: { dataset: file, firstRow: 2, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 2, csv: READING.csv } },
     ]);
     expect(session().project.datasets.map((d) => d.overlap)).toEqual([[], [{ with: sample, share: 0.94, reverse: 0.5 }]]);
   });
@@ -550,8 +550,8 @@ describe('starting a project', () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await Promise.all([store.actions.setFirstRow(file, 3), store.actions.addDataset({ sample: 'wage1' })]);
     expect(engine.of('compareRows').slice(-2)).toEqual([
-      { a: sample, b: file, firstRows: [2, 3] },
-      { a: file, b: sample, firstRows: [3, 2] },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 3, csv: READING.csv } },
+      { a: { dataset: file, firstRow: 3, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
     ]);
     const step = store.actions.changeClean(file, () => [{ id: 'd', enabled: true, kind: 'dropDuplicates', params: {} }]);
     await expect(store.actions.setFirstRow(file, 4)).rejects.toThrow('Clean has a step');
@@ -563,10 +563,10 @@ describe('starting a project', () => {
     await store.actions.start({ question: '', dataset: wage1, groupId: null });
     await store.actions.addDataset({ sample: 'wage1' });
     await store.actions.setFirstRow(file, 3);
-    expect(engine.of('loadDataset').at(-1)).toEqual({ name: 'wage1.csv', format: 'csv', firstRow: 3, bytes });
+    expect(engine.of('loadDataset').at(-1)).toEqual({ name: 'wage1.csv', format: 'csv', firstRow: 3, saved: null, bytes });
     expect(engine.of('compareRows').slice(-2)).toEqual([
-      { a: file, b: sample, firstRows: [3, 2] },
-      { a: sample, b: file, firstRows: [2, 3] },
+      { a: { dataset: file, firstRow: 3, csv: READING.csv }, b: { dataset: sample, firstRow: 2, csv: READING.csv } },
+      { a: { dataset: sample, firstRow: 2, csv: READING.csv }, b: { dataset: file, firstRow: 3, csv: READING.csv } },
     ]);
     expect(session().project.datasets.map((d) => [d.meta.reading.firstRow, d.overlap])).toEqual([[3, [{ with: sample, share: 0.94, reverse: 0.5 }]], [2, []]]);
     expect(session().log.at(-1)).toMatchObject({ type: 'datasetReread', dataset: file, firstRow: 3 });
@@ -4176,13 +4176,13 @@ describe('saving and reopening', () => {
 
   it('re-sends a dataset the engine lost from the project’s own bytes, a sample as the CSV it was', async () => {
     await store.actions.start({ question, dataset: { sample: 'wage1' }, groupId: null });
-    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', firstRow: 2, bytes } });
+    expect(await restore.dataset(sample)).toEqual({ type: 'loadDataset', payload: { name: 'WAGE1', format: 'csv', firstRow: 2, saved: { csv: READING.csv, rows: 1, columns: columns.map((c) => c.name) }, bytes } });
   });
 
   it('rebuilds any pipeline asked for this session once the engine has dropped its frame: the data as loaded and an older preview', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     engine.evicts();
-    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean, terms: [] });
+    const preview = (clean: CleanBlock[]) => store.engine.request('applyPipeline', { dataset: file, firstRow: 2, csv: READING.csv, clean, terms: [] });
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const asLoaded = await preview([]);
     const older = await preview([filter(0)]);
@@ -4192,8 +4192,8 @@ describe('saving and reopening', () => {
     await expect(rows(asLoaded, [0])).resolves.toMatchObject({ values: [[asLoaded.pipelineHash]] });
     await expect(rows(older)).resolves.toMatchObject({ values: [[older.pipelineHash]] });
     expect(engine.of('applyPipeline').slice(-2)).toEqual([
-      { dataset: file, firstRow: 2, clean: [], terms: [] },
-      { dataset: file, firstRow: 2, clean: [filter(0)], terms: [] },
+      { dataset: file, firstRow: 2, csv: READING.csv, clean: [], terms: [] },
+      { dataset: file, firstRow: 2, csv: READING.csv, clean: [filter(0)], terms: [] },
     ]);
   });
 
@@ -4202,13 +4202,13 @@ describe('saving and reopening', () => {
     const filter = (value: number): CleanBlock => ({ id: `f${String(value)}`, enabled: true, kind: 'filter', params: { column: 'educ', op: '>=', value } });
     const keys: FrameKey[] = [];
     for (let value = 0; value <= 48; value++) {
-      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, firstRow: 2, clean: [filter(value)], terms: [] });
+      const { pipelineHash, recipeHash } = await store.engine.request('applyPipeline', { dataset: file, firstRow: 2, csv: READING.csv, clean: [filter(value)], terms: [] });
       keys.push({ dataset: file, pipeline: pipelineHash, recipes: recipeHash });
     }
     const [oldest, next] = keys;
     if (!oldest || !next) throw new Error('No frames were asked for.');
     await expect(restore.pipeline(oldest)).rejects.toThrow('no longer holds');
-    await expect(restore.pipeline(next)).resolves.toEqual({ firstRow: 2, clean: [filter(1)], terms: [] });
+    await expect(restore.pipeline(next)).resolves.toEqual({ firstRow: 2, csv: READING.csv, clean: [filter(1)], terms: [] });
   });
 });
 

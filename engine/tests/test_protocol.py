@@ -6,6 +6,7 @@ from io import BytesIO
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import built_from, clean, io, panel_data, protocol, summary, terms
 from ceteris_engine.contracts import Table
@@ -24,7 +25,9 @@ def ask(type_: str, payload: dict, id_: str = "r1", data: bytes | None = None) -
 def data_modules(monkeypatch):
     """Stand-ins for the reading, cleaning and term modules, so the protocol's caching is tested on its own."""
     monkeypatch.setattr(
-        io, "read_file", lambda data, fmt, name, row: Table(pd.read_csv(BytesIO(data)), {}, {"firstRow": 2})
+        io,
+        "read_file",
+        lambda data, fmt, name, row, chosen: Table(pd.read_csv(BytesIO(data)), {}, {"firstRow": 2, "csv": COMMAS}),
     )
     monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
     monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
@@ -36,7 +39,9 @@ def load() -> str:
 
 
 def pipeline(dataset: str, clean_blocks: list | None = None) -> dict:
-    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": clean_blocks or [], "terms": []})["result"]
+    return ask(
+        "applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": clean_blocks or [], "terms": []}
+    )["result"]
 
 
 def test_init_reports_the_pinned_library_versions():
@@ -72,7 +77,9 @@ def test_a_dataset_is_keyed_by_the_sha256_of_its_bytes(data_modules):
 def test_a_sample_comes_back_with_its_file_bytes_whose_hash_keys_it(monkeypatch):
     sample = b"wage,educ\n3.10,11\n\xff\x00\n"
     monkeypatch.setattr(
-        io, "read_sample", lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {}, {"firstRow": 2}))
+        io,
+        "read_sample",
+        lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {}, {"firstRow": 2, "csv": COMMAS})),
     )
     monkeypatch.setattr(io, "column_meta", lambda table: [])
     result = ask("loadSample", {"name": "wage1"})["result"]
@@ -107,7 +114,9 @@ def test_a_request_for_data_the_engine_lost_names_what_to_resend(data_modules):
     protocol._frames.clear()
     assert ask("healthCheck", {"panel": None, "key": key})["error"]["kind"] == "missing-dataset"
     assert (
-        ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})["error"]["kind"]
+        ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": []})["error"][
+            "kind"
+        ]
         == "missing-dataset"
     )
 
@@ -248,7 +257,10 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
     ]
     for module, name in targets:
         monkeypatch.setattr(module, name, unreachable)
-    response = ask(type_, payload | ({"dataset": dataset, "firstRow": 2} if type_ == "applyPipeline" else {"key": key}))
+    response = ask(
+        type_,
+        payload | ({"dataset": dataset, "firstRow": 2, "csv": COMMAS} if type_ == "applyPipeline" else {"key": key}),
+    )
     assert response["error"]["kind"] == "bad-request"
     assert response["error"]["message"].startswith(f"The engine got a malformed request: {where} should be")
 
@@ -409,7 +421,9 @@ def test_an_instrument_in_the_equation_or_named_twice_is_refused_by_every_reques
 ):
     """Looked at or not: the engine can't estimate with it, so it is the user's to fix and no fault of the app's."""
     monkeypatch.setattr(
-        io, "read_file", lambda data, fmt, name, row: Table(wage1.assign(z=wage1.tenure), {}, {"firstRow": 2})
+        io,
+        "read_file",
+        lambda data, fmt, name, row, chosen: Table(wage1.assign(z=wage1.tenure), {}, {"firstRow": 2, "csv": COMMAS}),
     )
     spec = SPEC | {"regressors": ["educ", "exper"]}
     spec["estimator"] = {"kind": "2sls", "endogenous": "educ", "instruments": instruments}
@@ -435,7 +449,9 @@ def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(da
     assert ask("judgeInstrument", asked | {"recorded": None})["ok"]
     square = {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}}
     key = asked["key"]
-    built = ask("applyPipeline", {"dataset": key["dataset"], "firstRow": 2, "clean": [], "terms": [square]})["result"]
+    built = ask(
+        "applyPipeline", {"dataset": key["dataset"], "firstRow": 2, "csv": COMMAS, "clean": [], "terms": [square]}
+    )["result"]
     assert ask("judgeInstrument", asked | {"key": key | {"recipes": built["recipeHash"]}})["ok"]
     read = [{"recorded": recorded}, {"recorded": None}, {"recorded": recorded, "recipes": [square]}]
     assert seen == [(3, IV, "fatheduc", {"recipes": [], "columns": recipes} | each) for each in read]

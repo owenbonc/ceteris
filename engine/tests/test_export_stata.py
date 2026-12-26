@@ -2244,7 +2244,8 @@ def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_s
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
-# Files that load (SPEC 5.1), with the first data row the user set and the separator each is split at.
+# Files with the first data row the user set and the separator each was split at when it was loaded, some of which the
+# app asks about today.
 SPLIT = [
     (b"wage,educ\n3.5,12,\n4,13\n", None, ","),
     (b"wage;educ\n1,5;12\n3,5;13\n", None, ";"),
@@ -2257,7 +2258,7 @@ SPLIT = [
     (b'"a,b";c\n"1,2";3\n', None, ";"),
     (b"wage,note;x\n3.5,a;b;c\n", None, ","),
     (b",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", None, ","),
-    (b';;\n"a","b"\n"1","2;"\n', None, ","),
+    (b';;\n"a","b"\n"1","2;"\n', 3, ","),
     (b"Survey, 2020\nwage;educ\n3.5;12\n4;13\n", 3, ";"),
     (b"T, x, y\nz, z\npay, EUR;n\n1,5;2\n3;4\n5;6\n7;8\n", 4, ";"),
     # The first column's name tells nothing where the app changed it, or where the names are in one column.
@@ -2276,8 +2277,9 @@ def test_the_do_file_holds_the_table_the_app_read_whatever_else_could_split_it(
 ):
     f = Fixture(tmp_path)
     data = data.decode().encode(encoding)
-    f.dataset("d.csv", "csv", data, first_row)
-    app = read_file(data, "csv", first_row=first_row).frame
+    chosen = {"separator": separator, "encoding": "utf-16" if encoding == "utf-16" else "utf-8-sig"}
+    app = read_file(data, "csv", first_row=first_row, chosen=chosen).frame
+    f.dataset("d.csv", "csv", data, first_row, {"csv": chosen, "rows": len(app), "columns": list(app)})
     script, stata = loaded(f)
     names = _names(f.project, f.project["datasets"][0]["meta"])
     held = stata.data[[names[name] for name in app]].astype(object)

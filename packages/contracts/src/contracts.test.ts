@@ -272,8 +272,8 @@ describe('engine messages', () => {
         recipes: { lwage: { kind: 'log', inputs: ['wage'], params: {} }, expersq: { kind: 'power', inputs: ['exper'], params: { power: 2 } } },
       }).success,
     ).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', firstRow: null, bytes: new Uint8Array([97]) }).success).toBe(true);
-    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', firstRow: 3, bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.csv', format: 'csv', firstRow: null, saved: null, bytes: new Uint8Array([97]) }).success).toBe(true);
+    expect(requests.loadDataset.payload.safeParse({ name: 'wage1.xls', format: 'xls', firstRow: 3, saved: null, bytes: new Uint8Array([97]) }).success).toBe(true);
     expect(requests.loadSample.payload.safeParse({ name: 'wage1' }).success).toBe(true);
     expect(requests.builtFromFocus.payload.safeParse({ key, focus: ['educ', 'educsq'], released: ['size'] }).success).toBe(true);
     expect(requests.builtFromFocus.result.safeParse({ built: ['educ_nonwhite'], releasable: [] }).success).toBe(true);
@@ -291,9 +291,9 @@ describe('engine messages', () => {
 
   it('rejects payloads with the wrong shape', () => {
     expect(requests.loadSample.payload.safeParse({ name: 'wage3' }).success).toBe(false);
-    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', firstRow: null, bytes: new Uint8Array() }).success).toBe(false);
-    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'csv', firstRow: 1, bytes: new Uint8Array() }).success).toBe(false);
-    expect(requests.compareRows.payload.safeParse({ a: 'not-a-hash', b: hash('a'), firstRows: [2, null] }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'sav', firstRow: null, saved: null, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.loadDataset.payload.safeParse({ name: 'x', format: 'csv', firstRow: 1, saved: null, bytes: new Uint8Array() }).success).toBe(false);
+    expect(requests.compareRows.payload.safeParse({ a: { dataset: 'not-a-hash', firstRow: 2, csv: null }, b: { dataset: hash('a'), firstRow: 2, csv: null } }).success).toBe(false);
     expect(requests.rows.payload.safeParse({ key, offset: 0, limit: 5000 }).success).toBe(false);
   });
 
@@ -306,9 +306,9 @@ describe('engine messages', () => {
 
   it('takes a panel by its columns, and suggests one from the dataset alone, never an outcome or a model (rule 4)', () => {
     const { suggestPanel, panelShape, healthCheck, summarize } = requests;
-    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2 }).success).toBe(true);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2, csv: READING.csv }).success).toBe(true);
     expect(suggestPanel.payload.safeParse({ dataset: hash('a') }).success).toBe(false);
-    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2, outcome: 'lwage' }).success).toBe(false);
+    expect(suggestPanel.payload.safeParse({ dataset: hash('a'), firstRow: 2, csv: READING.csv, outcome: 'lwage' }).success).toBe(false);
     expect(suggestPanel.result.parse(null)).toBeNull();
     expect(suggestPanel.result.safeParse({ unit: 'nr', time: 'year' }).success).toBe(true);
     expect(suggestPanel.result.safeParse({ unit: 'nr', time: null }).success).toBe(false);

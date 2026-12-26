@@ -5,6 +5,7 @@ import {
   cleanBlock,
   columnKind,
   columnRecipe,
+  csvReading,
   datasetMeta,
   estimatorKind,
   fileFormat,
@@ -354,22 +355,36 @@ const recorded = z.array(z.strictObject({ name, inputs: z.array(name) })).nullab
 // JSON carries a file's bytes as base64.
 const fileBytes = z.base64().transform(z.util.base64ToUint8Array);
 
+// A dataset and how the project reads it, since two projects can read one file differently (5.1).
+const readAs = { dataset: sha256, firstRow, csv: csvReading };
+
 export const requests = {
   init: { payload: z.strictObject({}), result: initResult },
   // firstRow: the first data row the user set, null for the row under the first that isn't empty (5.1).
-  loadDataset: { payload: z.strictObject({ name, format: fileFormat, firstRow, bytes: z.instanceof(Uint8Array) }), result: datasetMeta },
+  // saved: how the project's own file was read when it was loaded and what that gave; null for a file being loaded.
+  loadDataset: {
+    payload: z.strictObject({
+      name,
+      format: fileFormat,
+      firstRow,
+      saved: z.strictObject({ csv: csvReading, rows: z.number().int().nonnegative(), columns: z.array(name) }).nullable(),
+      bytes: z.instanceof(Uint8Array),
+    }),
+    result: datasetMeta,
+  },
   // bytes: the sample file as bundled, which the project keeps in data/ like any loaded file; its hash is meta.hash.
   loadSample: { payload: z.strictObject({ name: sampleName }), result: z.strictObject({ meta: datasetMeta, bytes: fileBytes }) },
-  // firstRows: how the project reads a and b, since one file can be read from different rows.
   // share: of a's rows found in b on their shared columns; null when those columns can't tell rows apart (5.4).
-  compareRows: { payload: z.strictObject({ a: sha256, b: sha256, firstRows: z.tuple([firstRow, firstRow]) }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
+  compareRows: { payload: z.strictObject({ a: z.strictObject(readAs), b: z.strictObject(readAs) }), result: z.strictObject({ share: z.number().min(0).max(1).nullable() }) },
   applyPipeline: {
-    payload: z.strictObject({ dataset: sha256, firstRow, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
+    payload: z.strictObject({ ...readAs, clean: z.array(cleanBlock), terms: z.array(termRecipe) }),
     result: pipelineResult,
   },
+  // Drops the frames built for the project before: a frame's key doesn't say how its file was split.
+  forgetFrames: { payload: z.strictObject({}), result: z.null() },
   // The first pair of columns that together identify every row as P2.2 describes, in loaded-file names. No outcome and
   // no model (rule 4).
-  suggestPanel: { payload: z.strictObject({ dataset: sha256, firstRow }), result: z.strictObject({ unit: name, time: name }).nullable() },
+  suggestPanel: { payload: z.strictObject(readAs), result: z.strictObject({ unit: name, time: name }).nullable() },
   // panel: in the frame's names.
   panelShape: { payload: z.strictObject({ key: frameKey, panel }), result: panelShape },
   // spec: the fixed effects model; time: the panel's time column in the frame, whose period dummies stay.

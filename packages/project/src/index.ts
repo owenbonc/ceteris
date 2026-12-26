@@ -229,7 +229,7 @@ export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
   return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
 }
 
-export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow });
+export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow, csv: reading.csv });
 
 /** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */
 export function renameLine(clean: CleanBlock[]): string | null {

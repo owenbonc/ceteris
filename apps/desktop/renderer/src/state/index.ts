@@ -532,7 +532,7 @@ function boot(): NonNullable<typeof booted> {
       async dataset(hash) {
         const project = await settled();
         const { meta, bytes } = [...adding].find((a) => a.meta.hash === hash) ?? { ...domain.datasetOf(project, hash), bytes: await api().invoke('project:readData', { projectId: project.id, hash }) };
-        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, bytes } };
+        return { type: 'loadDataset', payload: { name: meta.name, format: fileFormatOf(meta), firstRow: meta.reading.firstRow, saved: { csv: meta.reading.csv, rows: meta.rows, columns: meta.columns.map((c) => c.name) }, bytes } };
       },
       pipeline(key) {
         const { project } = current();
@@ -540,7 +540,8 @@ function boot(): NonNullable<typeof booted> {
         const clean = project.pipelines[key.pipeline] ?? applied.pipelines.get(key.pipeline);
         const terms = project.recipes[key.recipes] ?? applied.recipes.get(key.recipes);
         if (!clean || !terms) return Promise.reject(new Error('Ceteris no longer holds this cleaned data; open the step again to rebuild it.'));
-        return Promise.resolve({ firstRow: domain.datasetOf(project, key.dataset).meta.reading.firstRow, clean, terms });
+        const { firstRow, csv } = domain.datasetOf(project, key.dataset).meta.reading;
+        return Promise.resolve({ firstRow, csv, clean, terms });
       },
     },
     onWait: (engineWaiting) => {
@@ -604,7 +605,7 @@ const fileFormatOf = ({ format }: DatasetMeta) => (format === 'sample' ? 'csv' :
 
 /** The dataset's rows compared both ways with each of the others' (5.4). */
 async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
-  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: a.hash, b: b.hash, firstRows: [a.reading.firstRow, b.reading.firstRow] })).share;
+  const share = async (a: DatasetMeta, b: DatasetMeta) => (await engine.request('compareRows', { a: domain.readAs(a), b: domain.readAs(b) })).share;
   const added = { meta, bytes };
   adding.add(added);
   return Promise.all(others.map(async ({ meta: other }) => ({ with: other.hash, share: await share(meta, other), reverse: await share(other, meta) }))).finally(() => adding.delete(added));
@@ -614,7 +615,7 @@ async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, ot
 async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer>; name: string }> {
   if ('file' in source) {
     const { name, format, bytes } = source.file;
-    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, bytes }), bytes, name };
+    return { meta: await engine.request('loadDataset', { name, format, firstRow: null, saved: null, bytes }), bytes, name };
   }
   const { meta, bytes } = await engine.request('loadSample', { name: source.sample });
   return { meta, bytes, name: `${source.sample}.csv` };
@@ -1152,7 +1153,7 @@ export const actions = {
         if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
         const { meta } = domain.datasetOf(project, hash);
         const bytes = await api().invoke('project:readData', { projectId: project.id, hash });
-        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, bytes });
+        const read = await engine.request('loadDataset', { name: meta.name, format: fileFormatOf(meta), firstRow, saved: null, bytes });
         const overlap = await overlapWith(read, bytes, project.datasets.filter((d) => d.meta.hash !== hash));
         await save(domain.rereadDataset(project, { meta: read, overlap, now: now() }));
       }),
