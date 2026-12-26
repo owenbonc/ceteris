@@ -30,8 +30,8 @@ export type AskContext = {
 };
 export type AskParts = { store: KeyStore; provider: Provider; instructions: (job: AskJob) => string };
 
-// A key's shape: visible ASCII, which a header can hold, ending in four characters the status can show.
-const KEY = /^[!-~]*[\w-]{4}$/;
+// A key ends in four characters the status can show; key:save's schema checks the rest.
+const KEY = /[\w-]{4}$/;
 const lastFour = (key: string) => key.slice(-4);
 
 const parts = ({ userData, recordings }: AskContext): AskParts => ({
@@ -50,7 +50,13 @@ export function askHandlers(context: AskContext, { store, provider, instructions
   const inTurn = <T>(job: () => Promise<T>) => serial(`${userData}:key`, job);
   return {
     'settings:get': async () => withKey(await settings.get()),
-    'settings:set': (value) => inTurn(async () => settings.set(await withKey(value))),
+    async 'settings:set'(value) {
+      try {
+        await inTurn(async () => settings.set(await withKey(value)));
+      } finally {
+        if (!value.autofill) await asks.stopAll();
+      }
+    },
     async 'key:save'({ key }) {
       if (!store.available()) return { result: 'noKeychain' };
       if (!KEY.test(key)) return { result: 'notRecognised' };

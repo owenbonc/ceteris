@@ -12,14 +12,14 @@ import { recordedProvider } from './recorded';
 vi.mock('electron', () => ({ ipcMain: {}, safeStorage: {} }));
 
 const NOON = new Date(2026, 11, 14, 12);
-const answered: Ending = { how: 'answered', answer: { job: 'terms', terms: [] }, tokens: { in: 10, out: 5 } };
+const answered: Ending = { how: 'answered', answer: { job: 'estimand', outcome: null, focus: null, unit: null, reading: null, builtFromFocus: [] }, tokens: { in: 10, out: 5 } };
 const input = (id: string, change: Partial<ChannelInput<'ask:send'>> = {}): ChannelInput<'ask:send'> => ({
   projectId: 'p1',
   id,
   automatic: true,
   dataset: 'a'.repeat(64),
   threadId: 't1',
-  request: requests.terms,
+  request: requests.estimand,
   ...change,
 });
 
@@ -123,9 +123,9 @@ describe('sending an ask', () => {
     // The provider hasn't answered, and may never: what left is already kept.
     expect(events).toEqual(['sent a1', 'called']);
     expect(lines).toEqual([
-      { type: 'sent', id: 'a1', at: NOON.toISOString(), job: 'terms', automatic: true, model: 'claude-haiku-5-5', dataset: 'a'.repeat(64), threadId: 't1', card: undefined, sent: requests.terms },
+      { type: 'sent', id: 'a1', at: NOON.toISOString(), job: 'estimand', automatic: true, model: 'claude-haiku-5-5', dataset: 'a'.repeat(64), threadId: 't1', card: undefined, sent: requests.estimand },
     ]);
-    expect(calls[0]).toMatchObject({ key: KEY, model: 'claude-haiku-5-5', instructions: 'Do terms.', request: requests.terms });
+    expect(calls[0]).toMatchObject({ key: KEY, model: 'claude-haiku-5-5', instructions: 'Do estimand.', request: requests.estimand });
     answer(1).resolve(answered);
     const ended = { ...answered, at: NOON.toISOString() };
     expect(await outcome).toEqual(ended);
@@ -140,10 +140,10 @@ describe('sending an ask', () => {
   });
 
   test.each([
-    ['a field its job doesn’t have', { ...requests.terms, note: 'x' }],
-    ['a result', { ...requests.terms, estimate: 0.0827 }],
+    ['a field its job doesn’t have', { ...requests.estimand, note: 'x' }],
+    ['a result', { ...requests.estimand, estimate: 0.0827 }],
     ['a statistic on a column', { ...requests.columns, columns: [{ ...requests.columns.columns[0], min: 0.53 }] }],
-    ['a model of its own', { ...requests.terms, model: 'claude-opus-5-6' }],
+    ['a model of its own', { ...requests.estimand, model: 'claude-opus-5-6' }],
   ])('one with %s is refused, unrecorded and unsent', async (_, request) => {
     const { send, events, provider } = app();
     await expect(send({ ...input('a1'), ...(request.job === 'columns' && { threadId: undefined }), request })).rejects.toThrow();
@@ -217,7 +217,7 @@ describe('one ask under way for a project', () => {
 
 describe('the 30 automatic asks a day', () => {
   const past = (count: number, at: Date, automatic = true): Ask[] =>
-    Array.from({ length: count }, (_, i) => ({ id: `${automatic ? 'auto' : 'button'}${String(i)}`, at: at.toISOString(), job: 'terms', automatic, model: 'claude-sonnet-5-6', dataset: 'a'.repeat(64), threadId: 't1', sent: requests.terms }));
+    Array.from({ length: count }, (_, i) => ({ id: `${automatic ? 'auto' : 'button'}${String(i)}`, at: at.toISOString(), job: 'estimand', automatic, model: 'claude-sonnet-5-6', dataset: 'a'.repeat(64), threadId: 't1', sent: requests.estimand }));
 
   test('the 31st is refused and a button’s is not (P3-6)', async () => {
     const { send, answer, events } = app({ asks: [...past(29, NOON), ...past(5, NOON, false)] });
@@ -297,6 +297,15 @@ describe('ending the asks', () => {
     expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
   });
 
+  test('AI autofill going off in settings ends them, and saving the settings with it on doesn’t', async () => {
+    const { handlers, outcomes, events, state } = await twoAsks();
+    await call(handlers, 'settings:set', { ...state.settings, sidebarWidth: 300 });
+    expect(events).toEqual(['sent a1', 'called']);
+    await call(handlers, 'settings:set', { ...state.settings, autofill: false });
+    expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
+    expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
+  });
+
   test('Forget key ends them, removes the key and turns AI autofill off', async () => {
     const { handlers, outcomes, events, state } = await twoAsks();
     await call(handlers, 'key:forget', undefined);
@@ -355,9 +364,20 @@ describe('the key', () => {
     expect(await store.read()).toBeNull();
   });
 
-  test.each(['sk-ant-fake line\nbreak-0123', 'sk-ant-“quoted”', 'abc'])('text no key could be (%j) isn’t recognised, and isn’t sent', async (key) => {
+  test('one whose last four characters the status couldn’t show isn’t recognised, and isn’t sent', async () => {
     const { handlers, provider } = app({ key: null });
-    expect(await call(handlers, 'key:save', { key })).toEqual({ result: 'notRecognised' });
+    expect(await call(handlers, 'key:save', { key: `${NEW}!?` })).toEqual({ result: 'notRecognised' });
+    expect(provider.check).not.toHaveBeenCalled();
+  });
+
+  test.each(['sk-ant-fake-0123456789\n-WXYZ', 'sk-ant-fake-0123456789 -WXYZ', 'sk-ant-fake-“0123456789”', 'sk-ant-0123'])('text no key could be (%j) is refused at the door, unsent and unquoted', async (key) => {
+    const { handlers, provider } = app({ key: null });
+    const error = await call(handlers, 'key:save', { key }).then(
+      () => 'saved',
+      (thrown: unknown) => (thrown instanceof Error ? `${thrown.message} ${thrown.stack ?? ''}` : ''),
+    );
+    expect(error).toContain('"key"');
+    expect(error).not.toContain('0123');
     expect(provider.check).not.toHaveBeenCalled();
   });
 
@@ -378,7 +398,7 @@ describe('the key', () => {
     for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, level).mockImplementation((...args) => void written.push(args.map(String).join(' ')));
     for (const stream of [process.stdout, process.stderr]) vi.spyOn(stream, 'write').mockImplementation((text) => written.push(String(text)) > 0);
     const runs = await Promise.all(
-      ['terms', ...ENDINGS.map(([name]) => `endings/${name}`)].map(async (name) => {
+      ['estimand', ...ENDINGS.map(([name]) => `endings/${name}`)].map(async (name) => {
         const { context, lines, store } = app({ key: null });
         const handlers = askHandlers(context, { store, provider: recordedProvider(await folderWith(name)), instructions: () => 'Do it.' });
         const saved = await call(handlers, 'key:save', { key: KEY });

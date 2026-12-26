@@ -185,7 +185,7 @@ describe('the recorded answers', () => {
 
   test('a silent network answers only once the ask is stopped', async () => {
     const stop = new AbortController();
-    const answer = recordedProvider(await folderWith('endings/silent')).answer({ ...ask('terms'), signal: stop.signal });
+    const answer = recordedProvider(await folderWith('endings/silent')).answer({ ...ask('estimand'), signal: stop.signal });
     await expect(Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 50, 'waiting'))])).resolves.toBe('waiting');
     stop.abort();
     await answer;
