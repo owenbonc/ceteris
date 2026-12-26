@@ -268,14 +268,14 @@ program ceteris_complete
     }
 end
 
-* xtreg works from the units' averages, whose rounding shows once a column's level is this many times its range.
+* xtreg works from the units' averages, which lose digits when a column lies far from zero for its range.
 program ceteris_level
     syntax varlist
     generate byte ceteris_sample = e(sample)
     foreach column of local varlist {
         egen double ceteris_low = min(`column') if ceteris_sample == 1
         egen double ceteris_high = max(`column') if ceteris_sample == 1
-        quietly count if ceteris_sample == 1 & abs(ceteris_low) > 1e9 * (ceteris_high - ceteris_low)
+        quietly count if ceteris_sample == 1 & abs(ceteris_low) > 1e7 * (ceteris_high - ceteris_low)
         if r(N) > 0 {
             display as error "`column' lies so far from zero that Stata's averages may round away digits Ceteris keeps."
             display as error "The do-file stops here."

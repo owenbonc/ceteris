@@ -1045,7 +1045,6 @@ def test_text_has_no_order_to_share_with_the_outcome():
     recorded = [{"name": "term", "inputs": ["code"]}]
     spec = iv_spec(["x", "term"], ["z"], endogenous="x", outcome="y")
     assert allowed(frame, spec, "x", {}, recorded)["n"] == 40
-    # Nor has a 0/1 outcome one along the codes.
     frame["y"] = (y > 0) * 1.0
     assert allowed(frame, spec, "x", {}, recorded)["n"] == 40
 

@@ -403,9 +403,8 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
 
 def squared_correlation(a, b, sizes):
     """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
-    if min(np.ptp(x) - 1e-12 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
+    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
         return 0
-    a, b = scaled(np.column_stack([a, b]))[0].T
     return float(np.corrcoef(a, b)[0, 1] ** 2)
 
 
@@ -426,7 +425,7 @@ def panel_numbers(run):
     within, fitted = parts[changing(slopes, run.units)].sum(axis=1), parts.sum(axis=1)
     y = pd.Series(scaled(run.y.to_numpy())[0], run.y.index)
     y = y - y.mean()
-    sizes = fitted.abs().max(), y.abs().max()
+    sizes = parts.abs().sum(axis=1).max(), y.abs().max()
     r2 = {
         "within": squared_correlation(within - averages(within, run.units), y - averages(y, run.units), sizes),
         "between": squared_correlation(fitted.groupby(run.units).mean(), y.groupby(run.units).mean(), sizes),

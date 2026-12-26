@@ -333,9 +333,8 @@ def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
 
 def _squared_correlation(a: pd.Series, b: pd.Series, sizes: tuple[float, float]) -> float:
     """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
-    if min(np.ptp(x) - 1e-12 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
+    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
         return 0.0
-    a, b = scaled(np.column_stack([a, b]))[0].T
     return float(np.corrcoef(a, b)[0, 1] ** 2)
 
 
@@ -348,7 +347,7 @@ def _r_squareds(s: Sample, fit: Ols) -> dict[str, float]:
     within, predicted = slopes.loc[:, changes].sum(axis=1), slopes.sum(axis=1)
     endog = pd.Series(scaled(s.endog.to_numpy())[0], s.endog.index)
     endog = endog - endog.mean()
-    sizes = predicted.abs().max(), endog.abs().max()
+    sizes = slopes.abs().sum(axis=1).max(), endog.abs().max()
     return {
         "within": _squared_correlation(within - _averages(within, s.units), endog - _averages(endog, s.units), sizes),
         "between": _squared_correlation(predicted.groupby(s.units).mean(), endog.groupby(s.units).mean(), sizes),

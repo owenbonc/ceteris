@@ -1,7 +1,6 @@
 """The Stata do-file (P2-24). CI has no Stata, so each line is checked against the command the manual gives for it, and
 the whole file runs in a small Stata (stata.py), which must give the engine's numbers for every run."""
 
-import contextlib
 import csv
 import re
 import zipfile
@@ -2521,17 +2520,28 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
 
 @pytest.mark.parametrize("kind", ["fe", "re"])
 @pytest.mark.parametrize("se", ["cluster", "classical"])
-@pytest.mark.parametrize(("name", "level", "stops"), [("y", -2, True), ("z", 2, True), ("z", 0.5, False)])
-def test_a_panel_column_a_billion_ranges_from_zero_stops_the_do_file(tmp_path, kind, se, name, level, stops):
-    """The imitation of xtreg loses digits long before Stata would, so what counts is which reason stops it."""
+@pytest.mark.parametrize(("name", "level"), [("y", -2e7), ("z", 2e7)])
+def test_a_panel_column_ten_million_ranges_from_zero_stops_the_do_file(tmp_path, kind, se, name, level):
     frame = small_panel(5)
-    far = frame[name] + level * 1e9 * np.ptp(frame[name])
-    f = one_run(tmp_path, frame.assign(**{name: far}), panel_spec(kind, ["x", "z"], se, "y"))
+    far = frame.assign(**{name: frame[name] + level * np.ptp(frame[name])})
+    f = one_run(tmp_path, far, panel_spec(kind, ["x", "z"], se, "y"))
     stata = Stata(f.folder)
-    with contextlib.suppress(StataError):
+    with pytest.raises(StataError) as stopped:
         stata.run(export_stata(f.project))
-    said = [entry.get("error", "") for run in stata.runs.values() for entry in run]
-    assert any(f"{name} lies so far from zero" in line for line in said) == stops
+    assert stopped.value.code == 459
+    said = [entry["error"] for run in stata.runs.values() for entry in run if "error" in entry]
+    assert any(f"{name} lies so far from zero" in line for line in said)
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_panel_columns_range_is_that_of_the_rows_the_model_uses(tmp_path, kind):
+    """z is far from zero for its range only in the rows the model uses, then only in the one it leaves out."""
+    frame = small_panel(5)
+    at, spec = frame.index == 7, panel_spec(kind, ["x", "z"], "cluster", "y")
+    far = frame.assign(z=np.where(at, 0, frame.z + 2e7 * np.ptp(frame.z)), x=frame.x.mask(at))
+    stops(one_run(tmp_path / "far", far, spec), "459")
+    stata = Stata((f := one_run(tmp_path / "near", frame.assign(z=frame.z.mask(at, 1e12), x=far.x), spec)).folder)
+    stata.run(export_stata(f.project))
 
 
 def test_a_small_clustered_se_that_isnt_rounding_is_still_held_to_ceteris_factor(tmp_path):
