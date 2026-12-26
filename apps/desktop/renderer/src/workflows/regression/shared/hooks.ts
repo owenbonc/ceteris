@@ -1,6 +1,7 @@
 // What Model, Check and Result each read of the run on screen through the store.
-import type { Run } from '@ceteris/contracts';
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react';
+import type { Run, TestRequest } from '@ceteris/contracts';
+import { sameValue } from '@ceteris/project';
+import { useEffect, useState } from 'react';
 import { actions } from '../../../state';
 import { isRestrictionTest } from './hypothesis';
 import type { TestItem } from './tests';
@@ -27,15 +28,18 @@ export function useHidden(run: Run | null, recorded: Set<string>): Set<string> {
   return run && found?.runId === run.id ? found.hidden : recorded;
 }
 
-/** The restriction tests already run on the run, each answered by the bridge from what it holds; again once its look reveals them. */
-export function useRunTests(run: Run | null): [TestItem[], Dispatch<SetStateAction<TestItem[]>>] {
-  const [tests, setTests] = useState<TestItem[]>([]);
+/**
+ * The restriction tests already run on the run, each answered by the bridge from what it holds; again once its look
+ * reveals them. With them, what runs another on it and lists it: under its own run alone, whichever is shown by then (5.5).
+ */
+export function useRunTests(run: Run | null): [TestItem[], (request: TestRequest) => Promise<void>] {
+  const [listed, setListed] = useState<{ runId: string; tests: TestItem[] } | null>(null);
   useEffect(() => {
-    setTests([]);
     if (!run) return;
+    setListed({ runId: run.id, tests: [] });
     let live = true;
     Promise.all(run.tests.filter(isRestrictionTest).map(async (request) => ({ request, view: await actions.runTest(run.id, request) }))).then((done) => {
-      if (live) setTests(done);
+      if (live) setListed({ runId: run.id, tests: done });
     }, (error: unknown) => {
       if (live) actions.fail(error);
     });
@@ -44,5 +48,10 @@ export function useRunTests(run: Run | null): [TestItem[], Dispatch<SetStateActi
     };
     // The run's own tests are fixed when it is shown; a test added on the step joins the list as it runs.
   }, [run?.id, run?.lookedAt]);
-  return [tests, setTests];
+  const runTest = async (request: TestRequest) => {
+    if (!run) return;
+    const view = await actions.runTest(run.id, request);
+    setListed((now) => (now?.runId === run.id ? { ...now, tests: [...now.tests.filter((t) => !sameValue(t.request, request)), { request, view }] } : now));
+  };
+  return [run && listed?.runId === run.id ? listed.tests : [], runTest];
 }

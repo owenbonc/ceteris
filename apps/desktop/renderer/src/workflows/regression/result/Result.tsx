@@ -94,7 +94,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
-  const [tests, setTests] = useRunTests(locked);
+  const [tests, testLocked] = useRunTests(locked);
   const outcome = locked.spec.outcome;
   const loaded = columnRecipes(dataset.meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
@@ -147,8 +147,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const runTest = async (test: TestRequest) => {
     if (isRestrictionTest(test) && !about(test))
       throw new Error(`A test here includes ${focus} or a term built from it. Tests of the other terms are on Model.`);
-    const result = await actions.runTest(locked.id, test);
-    setTests((current) => [...current.filter((t) => JSON.stringify(t.request) !== JSON.stringify(test)), { request: test, view: result }]);
+    await testLocked(test);
   };
   const readAt: Parameters<typeof Helpers>[0]['onAt'] = (request, next) => {
     attempt(
