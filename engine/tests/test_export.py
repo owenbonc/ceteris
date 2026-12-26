@@ -206,6 +206,94 @@ class Fixture:
         return script, json.loads(out.read_text())
 
 
+def few_identify(tests: list[dict]) -> list[str]:
+    """The warnings under these results of tests that fewer than 10 clusters decide, as both scripts print them."""
+    few = [
+        (test["identifyingUnits"], "this term" if len(test["terms"]) == 1 else "these terms")
+        for test in tests
+        if (test.get("identifyingUnits") or 10) < 10
+    ]
+    return [
+        f"Only {count} clusters identify {tested}, so this clustered test tends to reject too often."
+        for count, tested in few
+    ]
+
+
+def identified_by_few(folder: Path) -> Fixture:
+    """Tests of 0/1 terms that from 2 to 30 clusters identify, under every estimator: a category's dummies whichever is
+    the base, weighed against each other, overlapping, a product, beside continuous terms and with a weight of 0."""
+    rng = np.random.default_rng(1)
+    firm = np.repeat(np.arange(60), 6)
+    year, region = np.tile(np.arange(6), 60), firm // 2
+    z, w, u = rng.normal(size=(3, 360))
+    kind = np.select([region < 4, region < 13], [1, 2], 0)
+    frame = pd.DataFrame({"z": z, "w": w, "firm": firm, "region": region, "town": [f"t{r}" for r in region]})
+    frame["s"] = z + u + rng.normal(size=360)
+    frame["y"] = frame.s + w + u + rng.normal(size=60)[firm] + rng.normal(size=360)
+    frame["first"], frame["second"], frame["third"] = (kind == 1) * 1, (kind == 2) * 1, (kind == 0) * 1
+    # Each changes within some firms: nine, ten, and those of six regions.
+    frame["nine"] = ((firm % 6 == 0) & (firm < 54) & (year > 2)) * 1
+    frame["ten"] = ((firm % 6 == 1) & (year > 1)) * 1
+    frame["even"] = ((region % 5 == 3) & (year % 2 == 0)) * 1
+    # Changes within four firms, and is 1 throughout 30.
+    frame["mover"] = ((firm >= 30) | ((firm < 4) & (year > 2))) * 1
+    # The larger of each two that overlap leave out three firms between them, and any other pair many more.
+    sides = {"left": (0, 28), "left_part": (10, 21), "right": (28, 57), "right_part": (40, 51)}
+    # These two leave out three firms as well, but overlap, so they are no category's.
+    sides |= {"early": (0, 35), "late": (25, 57)}
+    for name, (start, stop) in sides.items():
+        frame[name] = ((firm >= start) & (firm < stop)) * 1
+    f = Fixture(folder)
+    data = f.dataset("few.csv", "csv", frame.to_csv(index=False).encode())
+    product = {"id": "p", "name": "nine_even", "kind": "interaction", "inputs": ["nine", "even"], "params": {}}
+    scaled = {"id": "r", "name": "w10", "kind": "rescale", "inputs": ["w"], "params": {"factor": 10}}
+
+    def joint(*terms: str) -> dict:
+        return {"kind": "joint", "terms": list(terms)}
+
+    def linear(value: float = 0, **weights: float) -> dict:
+        combination = [{"term": term, "weight": weight} for term, weight in weights.items()]
+        return {"kind": "linear", "combination": combination, "value": value}
+
+    moving = ["nine", "ten", "even"]
+    tests = [joint(name) for name in moving] + [joint(*moving), joint("w10"), joint("w10", "ten")]
+    tests += [linear(nine=1, ten=-1), linear(nine=0, ten=1), linear(0.5, w10=1, nine=0.5), linear(nine=1, even=1)]
+    apart = [
+        {"combination": [{"term": a, "weight": 1}, {"term": b, "weight": -1}], "value": 0} for a, b in [moving[:2]]
+    ]
+    apart.append({"combination": [{"term": "w10", "weight": 1}], "value": 0})
+    tests.append({"kind": "restrictions", "restrictions": apart})
+    still = [joint("first"), joint("second"), joint("first", "second"), joint("third", "nine")]
+    for estimator in ("ols", "fe", "re", "2sls"):
+        panel = estimator in {"fe", "re"}
+        spec = {
+            "outcome": "y",
+            "estimator": {"kind": estimator, **({"unit": "firm"} if panel else {})},
+            "se": "cluster",
+        }
+        if estimator == "2sls":
+            spec["estimator"] |= {"endogenous": "s", "instruments": ["z"]}
+        thread = f.thread(data, {"column": "s"}, small_sample=False)
+        for by in ("firm", "region") if panel else ("firm", "town"):
+            own = spec | {"clusterBy": by, "regressors": ["s", "w10", *moving]}
+            smaller = f.run(thread, "s", own | {"regressors": ["s", "w10"]}, terms=[scaled])
+            against = {key: smaller[key] for key in ("spec", "pipelineHash", "recipeHash")} | {"runId": smaller["id"]}
+            f.run(thread, "s", own, terms=[scaled], tests=[*tests, {"kind": "nested", "against": against}])
+            crossed = own | {"regressors": ["s", "nine", "even", "nine_even", "mover"]}
+            asked = [joint("nine_even"), joint("nine", "nine_even"), joint("mover")]
+            f.run(thread, "s", crossed, terms=[product], tests=asked)
+            if estimator == "fe":
+                continue
+            split = ["left_part", "right_part", "left", "right"]
+            f.run(thread, "s", own | {"regressors": ["s", *split]}, tests=[joint(*split), joint(*split, "s")])
+            f.run(thread, "s", own | {"regressors": ["s", "early", "late"]}, tests=[joint("early", "late")])
+            for held in (["first", "second"], ["second", "third"], ["first", "third"]):
+                asked = [test for test in still if {*test["terms"]} <= {*held, "nine"}]
+                asked += [joint(*held), linear(**dict(zip(held, (1, -1), strict=True)))]
+                f.run(thread, "s", own | {"regressors": ["s", *held, "nine"]}, tests=asked)
+    return f
+
+
 def printed(fixture: Fixture) -> str:
     """What the script check wrote last prints when it is run as a user runs it."""
     run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
@@ -1404,6 +1492,15 @@ def test_the_script_warns_of_under_40_clusters_and_not_of_40(tmp_path, kind):
     before, warned = printed(f).split("\nRun 3: ")
     assert "Only 39 clusters: clustered SEs tend to be too small with under 40.\n" in warned
     assert "clusters:" not in before
+
+
+def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
+    f = identified_by_few(tmp_path)
+    check(f)
+    tests = [test for expected in f.expected.values() for test in expected["tests"]]
+    assert {test["identifyingUnits"] for test in tests} >= {None, 2, 4, 6, 9, 10}
+    warned = [line for line in printed(f).splitlines() if "reject too often" in line]
+    assert warned == few_identify(tests) and any("this term" in line for line in warned)
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):

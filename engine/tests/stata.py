@@ -172,6 +172,8 @@ class Stata:
     def extended(self, function: str) -> str:
         if function == "colnames e(b)":
             return " ".join(self.e["colnames"])
+        if found := re.fullmatch(r"rownames (\w+)", function):
+            return " ".join(self.row_names[found[1]])
         if found := re.fullmatch(r"char (\w+)\[(\w+)\]", function):
             return self.frame.chars.get((found[1], found[2]), "")
         if found := re.fullmatch(r"type (\w+)", function):
@@ -215,7 +217,9 @@ class Stata:
         command, _, rest = line.partition(" ")
         if command in self.programs and self.programs[command][0].strip().startswith("args "):
             names = self.programs[command][0].split()[1:]
-            return self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
+            with contextlib.suppress(Leave):
+                self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
+            return
         if command in self.programs and not self.programs[command][0].strip().startswith("syntax "):
             return self.block(self.programs[command], {"0": rest})
         if command in self.programs:
@@ -336,8 +340,8 @@ class Stata:
             return self.print(error=rest)
         if rest == '"Number of obs = " e(N)':
             return self.print(says=f"Number of obs = {self.e['N']:g}")
-        if few := re.fullmatch(r'"Only " e\(N_clust\) "( clusters: [^"]*)"', rest):
-            return self.print(says=f"Only {self.e['N_clust']:g}{few[1]}")
+        if few := re.fullmatch(r'"Only " (e\(N_clust\)|\w+) "( clusters[^"]*)"', rest):
+            return self.print(says=f"Only {self.value(few[1]):g}{few[2]}")
         if rest.startswith('"FAIL') or rest.startswith('"PASS'):
             return self.print(says=rest)
         first, *others = re.findall(r'"([^"]*)"', rest)
@@ -568,7 +572,7 @@ class Stata:
 
     def do_egen(self, rest: str) -> None:
         target, condition, options = self.split(rest)
-        kind, name, function, inside = re.fullmatch(r"(double|long) (\w+) = (\w+)\((.+)\)", target).groups()
+        kind, name, function, inside = re.fullmatch(r"(double|long|byte) (\w+) = (\w+)\((.+)\)", target).groups()
         assert name not in self.data.columns, f"{name} is already defined"
         self.frame.types[name] = kind
         rows, values = self.rows(condition), pd.Series(self.value(inside), index=self.data.index)
@@ -576,6 +580,12 @@ class Stata:
             assert kind == "long" and not condition and not options
             values = values.mask(absent(values.to_numpy()))
             self.data[name] = pd.Series(1 + pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
+            return
+        if function == "tag":
+            assert kind == "byte" and not options
+            # The first row of each value but a missing one is 1, and every other row 0 ([D] egen).
+            found = values.where(rows & ~absent(values.to_numpy()))
+            self.data[name] = (found.notna() & ~found.duplicated()).astype(float)
             return
         by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]] if options else pd.Series(0, index=self.data.index)
         groups = values[rows].groupby(by[rows].to_numpy(), dropna=False)
@@ -1205,6 +1215,8 @@ class Expression:
             return {"k": float(len(self.stata.data.columns)), "smallestdouble": 2.0**-1022}[key]
         if key == "sample":
             return self.stata.e["sample"].to_numpy(dtype=float)
+        if key == "drop":
+            return self.stata.r.get(key, np.nan)  # which only test leaves
         return (self.stata.e if kind == "e" else self.stata.r)[key]
 
     def fn_missing(self, *values):
@@ -1228,6 +1240,9 @@ class Expression:
     def fn_max(self, *values):
         """Missing ones are left out ([FN] Mathematical functions)."""
         return np.fmax.reduce(values)
+
+    def fn_min(self, *values):
+        return np.fmin.reduce(values)
 
     def fn_exp(self, x):
         with np.errstate(over="ignore"):

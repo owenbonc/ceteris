@@ -522,6 +522,104 @@ program ceteris_rests
     }
 end
 
+* A clustered test tends to reject too often when under 10 clusters identify the 0/1 terms it weighs. This comes right
+* after a test, whose sums ceteris_rests read last. tested is what to call its terms and by the clusters' column. unit
+* is the units' column under fixed effects, which leave a term only what changes within a unit.
+program ceteris_few_identify
+    args tested by unit
+    if r(drop) == 1 {
+        exit
+    }
+    local so "so this clustered test tends to reject too often."
+    local names : rownames ceteris_ways
+    local sums = rowsof(ceteris_tested)
+    local left ""
+    foreach name of local names {
+        local at = rownumb(ceteris_ways, "`name'")
+        local weighed = 0
+        forvalues i = 1/`sums' {
+            local weighed = `weighed' + (ceteris_weights`i'[1, `at'] != 0)
+        }
+        if "`name'" != "_cons" & `weighed' > 0 {
+            quietly count if e(sample) & !inlist(`name', 0, 1)
+            if r(N) == 0 {
+                local left "`left' `name'"
+            }
+        }
+    }
+    * The most common first.
+    local dummies ""
+    local count = wordcount("`left'")
+    forvalues i = 1/`count' {
+        scalar ceteris_most = -1
+        foreach name of local left {
+            quietly count if e(sample) & `name' == 1
+            if r(N) > ceteris_most {
+                scalar ceteris_most = r(N)
+                local next "`name'"
+            }
+        }
+        local dummies "`dummies' `next'"
+        local left : list left - next
+    }
+    scalar ceteris_identify = .
+    foreach first of local dummies {
+        ceteris_identified `first' `by' `unit'
+        * The group left out by a category's dummies, which are those never 1 together.
+        quietly generate double ceteris_base = 1 - `first' if e(sample)
+        local category "`first'"
+        foreach name of local dummies {
+            quietly count if ceteris_base == 0 & `name' == 1
+            if r(N) == 0 {
+                quietly replace ceteris_base = ceteris_base - `name' if e(sample)
+                local category "`category' `name'"
+            }
+        }
+        * Weighing one category's dummies against each other alone says nothing of that group.
+        local weighed = 0
+        forvalues i = 1/`sums' {
+            scalar ceteris_total = 0
+            scalar ceteris_size = 0
+            foreach name of local category {
+                local at = rownumb(ceteris_ways, "`name'")
+                scalar ceteris_total = ceteris_total + ceteris_weights`i'[1, `at']
+                scalar ceteris_size = ceteris_size + abs(ceteris_weights`i'[1, `at'])
+            }
+            local weighed = `weighed' + (abs(ceteris_total) > 1e-8 * ceteris_size)
+        }
+        if `weighed' > 0 {
+            ceteris_identified ceteris_base `by' `unit'
+        }
+        drop ceteris_base
+    }
+    * Never 1: no test is given on what one cluster alone identifies.
+    if ceteris_identify < 10 {
+        display "Only " ceteris_identify " clusters identify `tested', `so'"
+    }
+end
+
+* Makes ceteris_identify the clusters that identify this 0/1 column, when they are fewer: those on its scarcer side, or
+* given the units', those with a unit it changes in.
+program ceteris_identified
+    args column by unit
+    quietly generate double ceteris_value = `column' if e(sample)
+    if "`unit'" != "" {
+        quietly egen double ceteris_low = min(ceteris_value), by(`unit')
+        quietly egen double ceteris_high = max(ceteris_value), by(`unit')
+        quietly replace ceteris_value = cond(ceteris_low < ceteris_high, 1, .)
+        drop ceteris_low ceteris_high
+    }
+    forvalues side = 0/1 {
+        quietly egen byte ceteris_tag = tag(`by') if ceteris_value == `side'
+        quietly count if ceteris_tag == 1
+        if r(N) > 0 {
+            scalar ceteris_identify = min(ceteris_identify, r(N))
+        }
+        drop ceteris_tag
+    }
+    drop ceteris_value
+end
+
 * The variable of interest's effect as Ceteris's Result and Robustness read it: a sum of the last model's coefficients,
 * written "term weight term weight", with its SE, t, p and interval on the model's degrees of freedom. A weight is a
 * number or a scalar: a macro would keep fewer of its digits.
@@ -2133,9 +2231,20 @@ def _if_enough_clusters(lines: list[str], sums: list[list[tuple[str, float]]], s
 
 
 def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str]) -> list[str]:
+    def by_enough(lines: list[str], sums: list[list[tuple[str, float]]]) -> list[str]:
+        if spec["se"] != "cluster":
+            return lines
+        tested = "this term" if len({term for pairs in sums for term, _ in pairs}) == 1 else "these terms"
+        kind, unit = spec["estimator"]["kind"], spec["estimator"].get("unit")
+        by = names[spec["clusterBy"]]
+        if kind in _PANEL_ESTIMATORS:
+            by = "ceteris_unit" if spec["clusterBy"] == unit else "ceteris_cluster"
+        few = f'ceteris_few_identify "{tested}" {by}{" ceteris_unit" if kind == "fe" else ""}'
+        return _if_enough_clusters([*lines, few], sums, spec)
+
     if test["kind"] == "linear":
         note, *lines = _linear(test, names)
-        return [note, *_if_enough_clusters(lines, [_pairs(test["combination"], names)], spec)]
+        return [note, *by_enough(lines, [_pairs(test["combination"], names)])]
     if test["kind"] == "restrictions":
         sums = [_pairs(r["combination"], names) for r in test["restrictions"]]
         parts = [f"({_sum(r['combination'], names)} = {_number(r['value'])})" for r in test["restrictions"]]
@@ -2149,7 +2258,7 @@ def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str
         title = "The terms this run adds to a smaller one, on this run's rows."
         terms = [names[term] for term in spec["regressors"] if term not in smaller]
         sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
-    return [f"* {title}", *_if_enough_clusters([f"test {tested}", _DROPPED], sums, spec)]
+    return [f"* {title}", *by_enough([f"test {tested}", _DROPPED], sums)]
 
 
 def _coefficient(term: str, names: dict[str, str]) -> str:

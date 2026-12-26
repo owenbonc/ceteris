@@ -6,13 +6,25 @@ import re
 import zipfile
 from datetime import date
 from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import pytest
 from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, unbalanced
 from stata import Stata, StataError
-from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, readings, synthetic
+from test_export import (
+    CLEAN,
+    DIAGNOSTICS,
+    MARRIAGE,
+    MODEL,
+    TERMS,
+    Fixture,
+    few_identify,
+    identified_by_few,
+    readings,
+    synthetic,
+)
 from test_io import XLS, xlsx
 
 from ceteris_engine import EngineError
@@ -55,7 +67,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped", "few_clusters", "level", "effect"]
+PROGRAMS += ["clustered", "basis", "grouped", "few_clusters", "few_identify", "identified", "level", "effect"]
 PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above"]
 FUNCTIONS = {
     "missing",
@@ -65,6 +77,7 @@ FUNCTIONS = {
     "ln",
     "abs",
     "max",
+    "min",
     "exp",
     "expm1",
     "invttail",
@@ -106,7 +119,7 @@ FUNCTIONS = {
     "inv",
 }
 # egen's own.
-EGEN = {"group", "mean", "total", "min", "max"}  # fmt: skip
+EGEN = {"group", "mean", "total", "min", "max", "tag"}  # fmt: skip
 
 
 def block(kind: str, **params) -> dict:
@@ -175,7 +188,7 @@ def check(f: Fixture) -> tuple[str, Stata]:
         result = expected["result"]
         few = f"Only {result.get('clusters')} clusters: clustered SEs tend to be too small with under 40."
         warned = [entry["says"] for entry in printed if entry.get("says", "").startswith("Only ")]
-        assert warned == ([few] if result.get("clusters", 40) < 40 else [])
+        assert warned == [*([few] if result.get("clusters", 40) < 40 else []), *few_identify(expected["tests"])]
         panel = run["spec"]["estimator"]["kind"]
         same_effects(printed, run, expected["result"], expected.get("effects", [f.coefficient(run["id"])]))
         printed = [e for e in printed if not {"effect", "exact", "detectable"} & e.keys()]
@@ -1555,24 +1568,37 @@ def test_a_variable_that_is_0_or_missing_everywhere_isnt_too_small(tmp_path):
     assert not stata.runs
 
 
+def test_the_do_file_warns_under_a_test_that_few_clusters_identify(tmp_path):
+    _, stata = check(identified_by_few(tmp_path))
+    said = {entry.get("says", "") for printed in stata.runs.values() for entry in printed}
+    assert {"4 clusters identify this term", "9 clusters identify these terms"} <= {
+        line[5:].partition(",")[0] for line in said if line.startswith("Only ")
+    }
+
+
 @pytest.mark.parametrize("small", [False, True])
-def test_a_percentage_too_large_for_a_number_or_an_se_too_close_to_zero_is_left_in_log_points(tmp_path, small):
+def test_a_percentage_too_large_for_a_number_is_left_in_log_points(tmp_path, small):
+    f = beyond_percent(tmp_path, small=small)
+    _, stata = check(f)
+    assert f.expected["run-0"]["result"]["mde"]["percentTooLarge"]
+    assert "percentTooLarge" in f.expected["run-1"]["effects"][0]
+    for number in (1, 2):
+        assert any("no exact percentage change" in e.get("says", "") for e in stata.runs[number])
+
+
+def beyond_percent(folder: Path, *, small: bool = False) -> Fixture:
     rng = np.random.default_rng(7)
     frame = pd.DataFrame({"pay": np.exp(rng.normal(size=400)), "rate": rng.uniform(1e-6, 5e-6, 400)})
     # A rate that moves log pay by hundreds of log points, up or down, or is only known to that.
     frame["up"] = np.log(frame.pay) / 800 + rng.normal(size=400) / 1e4
     frame["down"] = -frame.up
     log = {"id": "l", "name": "lpay", "kind": "log", "inputs": ["pay"], "params": {"dropNonPositive": False}}
-    f = Fixture(tmp_path)
+    f = Fixture(folder)
     data = f.dataset("d.csv", "csv", frame.to_csv(index=False).encode())
     for name in ("rate", "up", "down"):
         spec = {"outcome": "lpay", "regressors": [name], "estimator": {"kind": "ols"}, "se": "HC1"}
         f.run(f.thread(data, {"column": name}, small_sample=small), name, spec, terms=[log])
-    _, stata = check(f)
-    assert f.expected["run-0"]["result"]["mde"]["percentTooLarge"]
-    assert "percentTooLarge" in f.expected["run-1"]["effects"][0]
-    for number in (1, 2):
-        assert any("no exact percentage change" in e.get("says", "") for e in stata.runs[number])
+    return f
 
 
 def test_a_product_that_isnt_an_extra_gap_keeps_its_percentage(tmp_path):
