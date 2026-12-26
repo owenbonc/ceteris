@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 import unicodedata
+from io import BytesIO
 from pathlib import Path
 
 import numpy as np
@@ -806,6 +807,12 @@ CLEAN = [
     {"id": "c5", "enabled": False, "kind": "filter", "params": {"column": "age", "op": "<", "value": 30}},
     {"id": "c6", "enabled": True, "kind": "filter", "params": {"column": "region", "op": "!=", "value": "east"}},
     {"id": "c7", "enabled": True, "kind": "dropDuplicates", "params": {}},
+    {
+        "id": "c9",
+        "enabled": True,
+        "kind": "recode",
+        "params": {"column": "region", "map": [{"from": "south", "to": "west"}, {"from": "west", "to": "south"}]},
+    },
     {"id": "c8", "enabled": True, "kind": "rename", "params": {"from": "tenure", "to": "years"}},
 ]
 TERMS = [
@@ -895,6 +902,7 @@ def test_text_from_the_project_reaches_the_script_only_as_a_literal_or_a_comment
                 ("markMissing", {"columns": [evil("sales")], "values": [evil("n/a")]}),
                 ("dropMissing", {"columns": [evil("score")]}),
                 ("filter", {"column": evil("region"), "op": "!=", "value": evil("east")}),
+                ("recode", {"column": evil("region"), "map": [{"from": evil("west"), "to": evil("south")}]}),
                 ("rename", {"from": evil("tenure"), "to": evil("years")}),
             ]
         )
@@ -986,6 +994,60 @@ def test_a_file_and_clean_blocks_that_need_care_rerun_as_the_engine_reads_them(t
     thread = f.thread(data, {"term": "u", "dummy": "m"}, small_sample=False)
     f.run(thread, "member", model | {"regressors": ["member", "self"]}, clean=clean, terms=terms)
     check(f)
+
+
+RECODES = {
+    "text, a swap": ("sex", {"M": "male", "male": "M", "f": "female"}),
+    "text left as numbers": ("score", {"one": 1, "two": "2.5"}),
+    "text left as true and false": ("answer", {"yes": "TRUE", "no": "FALSE"}),
+    "a number": ("age", {20: 21, 21: 20, 22: 0.5}),
+    "a number past 64 bits": ("age", {20: 1e25}),
+    "an infinity": ("ratio", {"inf": 9}),
+    "a long whole number": ("id", {"9007199254740993": 7}),
+    "a value that isn't there": ("sex", {"x": "y"}),
+}
+
+
+@pytest.mark.parametrize("name", RECODES)
+def test_a_recode_block_reruns_to_the_same_data(tmp_path, name):
+    column, pairs = RECODES[name]
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"wage": np.random.default_rng(1).normal(10, 2, 80), "n": np.arange(80) % 11})
+    frame["sex"] = [["M", "male", "f", None][i % 4] for i in range(80)]
+    frame["score"] = [["one", "two", "3", None][i % 4] for i in range(80)]
+    frame["answer"] = [["yes", "no", None][i % 3] for i in range(80)]
+    frame["age"] = 20 + frame.index % 7
+    frame["ratio"] = [["inf", "1.5"][i % 2] for i in range(80)]
+    frame["id"] = 9007199254740993 + frame.index // 8
+    data = f.dataset("written.csv", "csv", frame.to_csv(index=False).encode())
+    recode = {"column": column, "map": [{"from": old, "to": new} for old, new in pairs.items()]}
+    clean = [{"id": "r", "enabled": True, "kind": "recode", "params": recode}]
+    spec = {"outcome": "wage", "regressors": ["n"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    f.run(f.thread(data, {"column": "n"}, small_sample=False), "n", spec, clean=clean)
+    check(f)
+    code = "import runpy; runpy.run_path('analysis.py')['frame_1'].to_pickle('frame.pkl')"
+    subprocess.run([sys.executable, "-I", "-c", code], cwd=tmp_path, check=True, capture_output=True)
+    held = next(iter(protocol._frames.values())).frame
+    pd.testing.assert_frame_equal(pd.read_pickle(tmp_path / "frame.pkl"), held)
+    loaded = protocol._datasets[data].table.frame
+    assert held[column].equals(loaded[column]) == (name == "a value that isn't there")
+
+
+def test_a_recode_past_single_precision_reruns(tmp_path):
+    f = Fixture(tmp_path)
+    frame = pd.DataFrame({"wage": np.random.default_rng(1).normal(10, 2, 60), "n": np.arange(60) % 11})
+    frame["share"] = np.array([0.1, 0.2, 0.3], "float32")[np.arange(60) % 3]
+    buffer = BytesIO()
+    frame.to_stata(buffer, write_index=False)
+    share = {"column": "share", "map": [{"from": 0.1, "to": 1e300}, {"from": 0.2, "to": 0.3}]}
+    clean = [{"id": "r", "enabled": True, "kind": "recode", "params": share}]
+    kept = {"column": "share", "op": "<", "value": 1}
+    clean.append({"id": "f", "enabled": True, "kind": "filter", "params": kept})
+    spec = {"outcome": "wage", "regressors": ["n"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    thread = f.thread(f.dataset("d.dta", "dta", buffer.getvalue()), {"column": "n"}, small_sample=False)
+    run = f.run(thread, "n", spec, clean=clean)
+    check(f)
+    assert f.expected[run["id"]]["result"]["n"] == 40
 
 
 def test_an_xls_dataset_loads_as_the_engine_reads_it(tmp_path):

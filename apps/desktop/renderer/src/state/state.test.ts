@@ -613,11 +613,13 @@ describe('Clean', () => {
     expect(session().project.datasets[0]?.clean.map((b) => b.enabled)).toEqual([false, false]);
   });
 
-  it('types a text column as numbers once Mark as missing leaves it only numbers, and back when that block goes (5.1)', async () => {
+  it.each<[string, CleanBlock]>([
+    ['Mark as missing', { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['schooling'], values: ['NA'] } }],
+    ['Recode values', { id: 'm1', enabled: true, kind: 'recode', params: { column: 'schooling', map: [{ from: 'none', to: 0 }] } }],
+  ])('types a text column as numbers once %s leaves it only numbers, and back when that block goes (5.1)', async (_, mark) => {
     await ready();
-    const mark: CleanBlock = { id: 'm1', enabled: true, kind: 'markMissing', params: { columns: ['schooling'], values: ['NA'] } };
     const rename: CleanBlock = { id: 'r1', enabled: true, kind: 'rename', params: { from: 'educ', to: 'schooling' } };
-    const marked = (clean: CleanBlock[]) => clean.some((b) => b.enabled && b.kind === 'markMissing');
+    const marked = (clean: CleanBlock[]) => clean.some((b) => b.enabled && b.kind === mark.kind);
     engine.typesColumns((clean) => columns.map((c) => ({ name: columnName(c.name, clean), kind: c.name === 'educ' && !marked(clean) ? 'categorical' : 'numeric' })));
     const kind = () => session().project.datasets[0]?.meta.columns.find((c) => c.name === 'educ')?.kind;
     await store.actions.setColumnType(file, 'educ', { kind: 'categorical' });

@@ -1,8 +1,9 @@
 // Data, Clean and Summary on the real app: WAGE1 from the File menu through all three steps, then a synthetic survey
 // file with every health problem (criteria 2 and 3), added with the Datasets heading's plus.
 import type { OpenedProject } from '@ceteris/contracts';
-import { lock } from '@ceteris/project';
+import { addDataset, createProject, lock } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -421,5 +422,39 @@ test('a file past the target size shows the Data skeleton while it loads, then t
   });
   await expect(grid.locator('tbody tr').filter({ hasText: '120,000' })).toContainText('119999');
   await shoot('data-big');
+  expect(errors).toEqual([]);
+});
+
+test('a project with a Recode values block opens with the values it changed counted, its new values in the grid and nothing to apply (P3.8)', async () => {
+  // main holds one open project, so the seed below would close the one the other tests' window shows.
+  await ceteris.close();
+  ({ ceteris, page } = await launch(path.join(dir, 'recoded-data')));
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.setViewportSize({ width: 1512, height: 945 });
+  const at = '2026-12-13T00:00:00.000Z';
+  const bytes = Buffer.from(['id,grade', ...Array.from({ length: 40 }, (_, i) => `${String(i)},${['one', '2', '3'][i % 3] ?? ''}`)].join('\n'));
+  const hash = createHash('sha256').update(bytes).digest('hex');
+  const created = createProject({ id: 'recoded', name: 'Recoded', track: 'data-first', now: at });
+  const recode = { id: 'c1', enabled: true, kind: 'recode' as const, params: { column: 'grade', map: [{ from: 'one', to: 1 }, { from: '3', to: '2' }] } };
+  const meta = { name: 'grades.csv', format: 'csv' as const, rows: 40, hash, columns: [{ name: 'id', kind: 'numeric' as const }, { name: 'grade', kind: 'categorical' as const }] };
+  const { project, entries } = addDataset(created, { dataset: { meta, clean: [recode], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+  await invoke(page, 'project:create', { project: created, groupId: null });
+  await invoke(page, 'project:addData', { projectId: 'recoded', hash, name: 'grades.csv', bytes: new Uint8Array(bytes) });
+  await invoke(page, 'project:appendLog', { projectId: 'recoded', entries });
+  await invoke(page, 'project:write', { project });
+  await saveTo(ceteris, path.join(dir, 'recoded.ctrs'));
+  await invoke(page, 'project:save', { projectId: 'recoded', as: false, analysis: { python: '', stata: '' }, versions });
+  await invoke(page, 'project:close', { projectId: 'recoded', file: { analysis: { python: '', stata: '' }, versions }, place: null });
+  await reopen(path.join(dir, 'recoded.ctrs'));
+
+  await toDataset('grades.csv', 'Data');
+  await next('Next: Clean');
+  await expect(pipeline()).toContainText('grade: “one” → 1, “3” → “2” · 27 values changed');
+  await expect(pipeline().locator('.cl-used')).toHaveText('40');
+  await pipeline().getByRole('button', { name: /^Recode values/ }).click();
+  const rows = page.getByRole('region', { name: 'Rows after Recode values' });
+  await expect(rows.locator('tbody tr').first().locator('td').last()).toHaveText('1');
+  await expect(page.getByRole('button', { name: 'Apply change' })).toHaveCount(0);
+  await shoot('clean-recode');
   expect(errors).toEqual([]);
 });

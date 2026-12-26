@@ -120,6 +120,25 @@ describe('the engine in Pyodide', () => {
     expect(report.missing.map(({ column, count }) => [column, count])).toEqual([['educ', 1], ['note', 1], ['ratio', 2]]);
   });
 
+  it('recodes a column and answers its values with no count under 10, and none past 500 different ones (P3.8)', async () => {
+    const engineClient = client(noRestore);
+    const rows = Array.from({ length: 501 }, (_, i) => `${String(i)},${i < 9 ? 'Male' : i < 19 ? 'M' : 'Female'}`);
+    const { hash: dataset } = await engineClient.request('loadDataset', { name: 'people.csv', format: 'csv', bytes: new TextEncoder().encode(['id,sex', ...rows, ''].join('\n')) });
+    const values = async (clean: CleanBlock[]) => {
+      const { pipelineHash, recipeHash, effects } = await engineClient.request('applyPipeline', { dataset, clean, terms: [] });
+      return { effects, ...(await engineClient.request('columnValues', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, columns: ['sex', 'id'] })) };
+    };
+    const id = { column: 'id', leftOut: 'more than 500 different values' };
+    expect(await values([])).toEqual({
+      effects: [],
+      columns: [{ column: 'sex', values: [{ value: 'Female', count: 482 }, { value: 'M', count: 10 }, { value: 'Male', count: 'fewer than 10' }] }, id],
+    });
+    expect(await values([{ id: 'b1', enabled: true, kind: 'recode', params: { column: 'sex', map: [{ from: 'M', to: 'Male' }] } }])).toEqual({
+      effects: [{ block: 'b1', dropped: 0, changed: 10, kept: 501 }],
+      columns: [{ column: 'sex', values: [{ value: 'Female', count: 482 }, { value: 'Male', count: 19 }] }, id],
+    });
+  });
+
   it('refuses a CSV with column names but no rows, naming what is empty (5.1)', async () => {
     const engineClient = client(noRestore);
     const headers = new TextEncoder().encode('wage,educ\n');

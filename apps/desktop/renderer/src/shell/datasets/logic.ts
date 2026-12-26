@@ -156,6 +156,7 @@ export const KIND_NAMES: Record<CleanBlock['kind'], string> = {
   filter: 'Filter',
   markMissing: 'Mark as missing',
   dropDuplicates: 'Drop duplicates',
+  recode: 'Recode values',
   rename: 'Rename',
 };
 
@@ -177,6 +178,8 @@ export function blockWords(block: CleanBlock): Words {
       return [...names(block.params.columns), ` = ${block.params.values.map(shown).join(' or ')}`];
     case 'dropDuplicates':
       return ['exact repeats'];
+    case 'recode':
+      return [{ name: block.params.column }, `: ${block.params.map.map(({ from, to }) => `${shown(from)} → ${shown(to)}`).join(', ')}`];
     case 'rename':
       return [{ name: block.params.from }, ' → ', { name: block.params.to }];
   }

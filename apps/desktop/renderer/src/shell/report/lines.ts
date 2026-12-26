@@ -37,6 +37,8 @@ export function blockLine(block: CleanBlock): string {
       return `Drop missing: ${block.params.columns.join(', ')}`;
     case 'markMissing':
       return `Mark as missing: ${block.params.values.map(String).join(', ')} in ${block.params.columns.join(', ')}`;
+    case 'recode':
+      return `Recode values: ${block.params.map.map(({ from, to }) => `${String(from)} → ${String(to)}`).join(', ')} in ${block.params.column}`;
     case 'dropDuplicates':
       return 'Drop duplicate rows';
     case 'rename':

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { channels, cleanBlock, columnMeta, dataset, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -230,6 +230,22 @@ describe('the project model', () => {
     expect(termRecipe.safeParse({ ...base, kind: 'dummies', inputs: ['female', 'married'], params: withoutIds }).success).toBe(false);
   });
 
+  it('recodes a column’s values by a map of what each becomes, never a value twice nor to or from a missing one (P3.8)', () => {
+    const recode = (map: unknown) => cleanBlock.safeParse({ id: 'b1', enabled: true, kind: 'recode', params: { column: 'sex', map } }).success;
+    expect(recode([{ from: 'male', to: 'Male' }, { from: 'M', to: 'Male' }])).toBe(true);
+    expect(recode([{ from: 1, to: 2 }, { from: 2, to: 1 }])).toBe(true);
+    expect(recode([{ from: 5, to: 'five' }, { from: '5', to: 6 }])).toBe(true);
+    expect(recode([])).toBe(false);
+    expect(recode([{ from: 'M', to: 'Male' }, { from: 'M', to: 'Man' }])).toBe(false);
+    expect(recode([{ from: 'M', to: 'Male' }, { from: 'M', to: 'Male' }])).toBe(false);
+    for (const missing of ['', null, undefined, NaN, Infinity]) {
+      expect(recode([{ from: 'M', to: missing }])).toBe(false);
+      expect(recode([{ from: missing, to: 'Male' }])).toBe(false);
+    }
+    expect(recode([{ from: 'M', to: true }])).toBe(false);
+    expect(recode([{ from: 'M', to: 'Male', count: 3 }])).toBe(false);
+  });
+
   it('names every test 5.5 to 5.8 runs, each with its options', () => {
     const tests = [
       { kind: 'white' },
@@ -315,6 +331,24 @@ describe('engine messages', () => {
     expect(requests.panelShape.result.parse(wagepan)).toEqual(wagepan);
     expect(requests.panelShape.result.safeParse({ ...wagepan, periods: null }).success).toBe(true);
     expect(requests.panelShape.result.safeParse({ ...wagepan, periods: undefined }).success).toBe(false);
+  });
+
+  it('asks for columns’ values by name, and can’t hold a count under 10 in the answer (P3.8, rule 1)', () => {
+    const { payload, result } = requests.columnValues;
+    expect(payload.safeParse({ key, columns: ['sex'] }).success).toBe(true);
+    expect(payload.safeParse({ key, columns: [] }).success).toBe(false);
+    const holds = (count: unknown, value: unknown = 'Male') => result.safeParse({ columns: [{ column: 'sex', values: [{ value, count }] }] }).success;
+    expect([10, 4000, 'fewer than 10'].map((count) => holds(count))).toEqual([true, true, true]);
+    expect([9, 1, 0, -10, 10.5, '9', 'fewer than 9', null, undefined].map((count) => holds(count))).toEqual(Array(9).fill(false));
+    expect([5, '5', '', null].map((value) => holds(10, value))).toEqual([true, true, false, false]);
+    const column = (entry: object) => result.safeParse({ columns: [entry] }).success;
+    const values = Array.from({ length: 501 }, (_, value) => ({ value, count: 10 }));
+    expect(column({ column: 'id', values: values.slice(1) })).toBe(true);
+    expect(column({ column: 'id', values })).toBe(false);
+    expect(column({ column: 'empty', values: [] })).toBe(true);
+    expect(column({ column: 'id', leftOut: 'more than 500 different values' })).toBe(true);
+    expect(column({ column: 'id', leftOut: 'more than 500 different values', values: [] })).toBe(false);
+    expect(column({ column: 'id' })).toBe(false);
   });
 
   it('hands back a sample file’s bytes exactly, from the base64 JSON carries', () => {

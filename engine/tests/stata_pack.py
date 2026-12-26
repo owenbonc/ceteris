@@ -434,6 +434,11 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         amount=[str(2**53 + int(v)) for v in rng.integers(1, 2**52, 60)],
         huge=[str(10**19)] + [str(3 * 10**18 + int(v)) for v in rng.integers(1, 6 * 10**18, 59)],
     )
+    written = base.assign(
+        side=np.array(["north", "N", "S", ""])[i % 4],
+        grade=np.array(["one", "2", "3.5"])[i % 3],
+        level=i % 5,
+    )
     inch = "wage,age,size\n" + "".join(f'{w},{a},{n % 9}" pipe\n' for n, w, a in zip(i, wage, age, strict=True))
     header = ["wage", "age", "code", "sales", "union", "firm"]
     codes, firms = [5, "5", "none", "x"], ["1", "2", "01"]
@@ -478,6 +483,17 @@ def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
             _csv(late),
             robust | {"regressors": ["age", "amount"]},
             clean=[block("filter", column="month", op=">=", value="2020-04")],
+        ),
+        "edge-recode": case(
+            "written.csv",
+            _csv(written),
+            robust | {"regressors": ["age", "grade", "level", "south"]},
+            clean=[
+                block("recode", column="side", map=[{"from": "N", "to": "S"}, {"from": "S", "to": "N"}]),
+                block("recode", column="grade", map=[{"from": "one", "to": 1}, {"from": "2", "to": 2.5}]),
+                block("recode", column="level", map=[{"from": 0, "to": 4}, {"from": 4, "to": 0.5}]),
+            ],
+            terms=[dummies(["side"], ["north"], south=["S"], other=["N"])],
         ),
         "edge-xlsx": case(
             "edge.xlsx",

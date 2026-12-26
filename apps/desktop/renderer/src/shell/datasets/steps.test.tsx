@@ -59,7 +59,7 @@ let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
 // first row, some columns' statistics, the columns Clean leaves as numbers, and the panel it suggests and counts.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[] };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], changed: 0 };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -69,7 +69,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
         meta: { name: 'wage1.csv', format: 'csv', rows: said.rows, hash, columns: columns.map((name) => ({ name: columnName(name, payload.clean as CleanBlock[]), kind: said.text.includes(name) && !((payload.clean as CleanBlock[]).length > 0 && said.cleaned.includes(name)) ? 'text' : 'numeric' })) },
         pipelineHash: key.pipeline,
         recipeHash: key.recipes,
-        effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: 0, kept: 2 })),
+        effects: (payload.clean as CleanBlock[]).filter((b) => b.enabled).map((b) => ({ block: b.id, dropped: 1, changed: b.kind === 'recode' ? said.changed : 0, kept: 2 })),
         warnings: [],
       };
     case 'rows': {
@@ -147,6 +147,7 @@ beforeEach(() => {
   said.row = null;
   said.stats = {};
   said.cleaned = [];
+  said.changed = 0;
   said.unanswered = [];
   said.faults = () => false;
   said.rows = 3;
@@ -753,6 +754,34 @@ describe('the block editor', () => {
     await user.type(screen.getByRole('textbox', { name: 'Add a code that stands for missing' }), typed.map((code) => `${code}{Enter}`).join(''));
     expect(codeChips()).toEqual(chips);
     expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+  });
+
+  const recode: CleanBlock = { id: 'c1', enabled: true, kind: 'recode', params: { column: 'educ', map: [{ from: 'M', to: 'Male' }, { from: 9, to: -1 }] } };
+  test.each([
+    [1204, '1,204 values changed'],
+    [1, '1 value changed'],
+  ])('a recode block says what it replaces and that %i changed, opens as saved with nothing to apply, and can be switched off (P3.8)', async (changed, words) => {
+    const user = userEvent.setup();
+    said.changed = changed;
+    applying();
+    open([recode]);
+    show(<Clean dataset={hash} />);
+    const row = await screen.findByRole('button', { name: /^Recode values/ });
+    await waitFor(() => { expect(row.textContent).toContain(`Recode valueseduc: “M” → “Male”, 9 → −1 · ${words}`); });
+    await user.click(row);
+    expect(await screen.findByText(/It drops no row and makes no value missing\.$/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+    expect(pipelines().filter((clean) => JSON.stringify(clean) !== '[]' && JSON.stringify(clean) !== JSON.stringify([recode]))).toEqual([]);
+    await user.click(screen.getByRole('switch', { name: 'Recode values: educ: “M” → “Male”, 9 → −1' }));
+    expect(pipeline()).toEqual([{ ...recode, enabled: false }]);
+  });
+
+  test('the add menu leaves Recode values out: it has no form', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    expect((await screen.findAllByRole('menuitem')).map((item) => /^(Drop missing|Filter|Mark as missing|Drop duplicates|Rename)/.exec(item.textContent)?.[0])).toEqual(['Drop missing', 'Filter', 'Mark as missing', 'Drop duplicates', 'Rename']);
   });
 
   test('previews the draft in the block’s place before anything is applied or logged', async () => {

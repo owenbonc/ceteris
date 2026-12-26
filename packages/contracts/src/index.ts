@@ -7,6 +7,7 @@ export * from './ipc';
 export type * from './views';
 export {
   agentSummary,
+  columnValues,
   diagnoseResult,
   engineError,
   fixedEffectsTerms,
@@ -19,6 +20,7 @@ export {
   type AgentSummary,
   type AgentSummaryRequest,
   type ColumnSummary,
+  type ColumnValues,
   type DiagnoseResult,
   type EngineErrorBody,
   type FixedEffectsTerms,

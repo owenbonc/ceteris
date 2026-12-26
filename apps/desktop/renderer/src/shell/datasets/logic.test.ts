@@ -61,6 +61,11 @@ describe('Clean', () => {
     expect(blockWords({ id: 'f', enabled: true, kind: 'filter', params: { column: 'educ', op, value: 12 } })).toEqual([{ name: 'educ' }, ` ${sign} 12`]);
   });
 
+  it('a recode’s line gives its column and what each value becomes (P3.8)', () => {
+    const map = [{ from: 'M', to: 'Male' }, { from: 9, to: -1 }];
+    expect(blockWords({ id: 'c', enabled: true, kind: 'recode', params: { column: 'sex', map } })).toEqual([{ name: 'sex' }, ': “M” → “Male”, 9 → −1']);
+  });
+
   const rows = (count: number, handled = false) => ({ count, rows: [0, 1], handled });
   const report = {
     missing: [{ column: 'hours', ...rows(61) }],

@@ -8,6 +8,8 @@ const name = z.string().min(1);
 /** A value in a data column, as JSON carries it. */
 export const cell = z.union([z.string(), z.number()]);
 export type Cell = z.infer<typeof cell>;
+/** A cell that isn't empty: an empty text is a missing value. */
+export const presentCell = cell.refine((value) => value !== '', 'a value that isn’t missing');
 
 export const fileFormat = z.enum(['csv', 'xlsx', 'xls', 'dta']);
 export type FileFormat = z.infer<typeof fileFormat>;
@@ -75,6 +77,10 @@ export const markMissing = z.strictObject({
   kind: z.literal('markMissing'),
   params: z.strictObject({ columns, values: z.array(cell).min(1) }),
 });
+const recodeMap = z
+  .array(z.strictObject({ from: presentCell, to: presentCell }))
+  .min(1)
+  .refine((map) => new Set(map.map((pair) => pair.from)).size === map.length, 'each value replaced once');
 export const dropDuplicates = z.strictObject({ ...block, kind: z.literal('dropDuplicates'), params: z.strictObject({}) });
 export const cleanBlock = z.discriminatedUnion('kind', [
   z.strictObject({ ...block, kind: z.literal('dropMissing'), params: z.strictObject({ columns }) }),
@@ -85,6 +91,7 @@ export const cleanBlock = z.discriminatedUnion('kind', [
   }),
   markMissing,
   dropDuplicates,
+  z.strictObject({ ...block, kind: z.literal('recode'), params: z.strictObject({ column: name, map: recodeMap }) }),
   z.strictObject({ ...block, kind: z.literal('rename'), params: z.strictObject({ from: name, to: name }) }),
 ]);
 export type CleanBlock = z.infer<typeof cleanBlock>;
