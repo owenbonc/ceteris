@@ -23,7 +23,7 @@ KINDS = [
 
 
 def ask(type_: str, payload: dict, data: bytes | None = None) -> str:
-    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data)
+    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data).decode()
 
 
 def design(seed: int, near: float) -> pd.DataFrame:
@@ -94,9 +94,9 @@ def request(model: tuple[dict, dict], kind: dict) -> str:
 
 @pytest.fixture
 def fits(monkeypatch) -> list:
-    """The models fitted from scratch, one entry each."""
+    """How many fits were held as each model was fitted from scratch."""
     made, settled = [], estimate.settled
-    monkeypatch.setattr(estimate, "settled", lambda *args: (made.append(1), settled(*args))[1])
+    monkeypatch.setattr(estimate, "settled", lambda *args: (made.append(len(estimate._kept)), settled(*args))[1])
     return made
 
 
@@ -145,11 +145,12 @@ def test_models_that_share_a_fit_read_the_effect_at_the_means_of_their_own_rows(
         assert len(fits) == 1
 
 
-def test_only_the_last_model_is_kept_and_its_outcome_apart_from_the_frame():
+def test_only_the_last_model_is_kept_and_its_outcome_apart_from_the_frame(fits):
     first, second, *_ = models(design(1, 1.0))
     for model in (first, second):
         request(model, KINDS[1])
     assert len(estimate._kept) == 1
+    assert fits == [0, 0], "the last one goes before the next takes its memory"
     y, _ = estimate._kept[0]
     assert y.base is None, "a view would hold every variable's rows"
 
