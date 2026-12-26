@@ -143,7 +143,8 @@ def stored(values: pd.Series, value: Any) -> Any:
     value = meant(values, value)
     if isinstance(value, str) or not pd.api.types.is_float_dtype(values):
         return value
-    return values.dtype.type(value) if abs(value) <= float(np.finfo(values.dtype).max) else float(value)
+    fits = np.isinf(value) or abs(value) <= float(np.finfo(values.dtype).max)
+    return values.dtype.type(value) if fits else float(value)
 
 
 def numbers_if_all(values: pd.Series) -> pd.Series:

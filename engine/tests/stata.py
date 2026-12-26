@@ -24,6 +24,7 @@ TOKEN = re.compile(
     r"""|(?P<name>[^\W\d]\w*)|(?P<op>[=!<>]=|[-+*/^&|!<>(),\[\]]))"""
 )
 MAX_DOUBLE = float(np.nextafter(2.0**1023, 0))
+MAX_FLOAT = float(np.nextafter(np.float32(2.0**127), np.float32(0)))
 UNICODE_DTA = (b"<stata_dta><header><release>118", b"<stata_dta><header><release>119")
 STORAGE = {"int8": "byte", "int16": "int", "int32": "long", "float32": "float", "float64": "double"}
 
@@ -1087,7 +1088,7 @@ class Expression:
         if token["text"]:
             return token["compound"] if token["compound"] is not None else token["plain"]
         if token["number"]:
-            return np.nan if token["number"] == "." else float(token["number"])
+            return np.nan if token["number"] == "." else real(token["number"])
         if token["op"] == "(":
             value = self.either()
             self.take(")")
@@ -1204,7 +1205,7 @@ class Expression:
         return np.abs(x)
 
     def fn_float(self, x):
-        return float(np.float32(x))
+        return float(np.float32(x)) if abs(x) <= MAX_FLOAT else np.nan
 
     def fn_ttail(self, df, t):
         return stats.t.sf(t, df)

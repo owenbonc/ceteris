@@ -15,7 +15,7 @@ from stata import Stata, StataError
 from test_export import CLEAN, DIAGNOSTICS, MARRIAGE, MODEL, TERMS, Fixture, synthetic
 from test_io import XLS, xlsx
 
-from ceteris_engine import EngineError
+from ceteris_engine import EngineError, protocol
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export_stata import (
     _LIKE_A_DATE,
@@ -2983,3 +2983,100 @@ def test_a_2sls_model_has_no_test_it_isnt_established_for(tmp_path):
     script, stata = check(f)
     assert kept and script.count("aren't here: they aren't established for") == 2
     assert not any("hettest" in entry for entry in stata.runs[1])
+
+
+def recode(column: str, pairs: dict) -> dict:
+    return block("recode", column=column, map=[{"from": old, "to": new} for old, new in pairs.items()])
+
+
+RECODED = {
+    "a swap": [recode("sex", {"M": "male", "male": "M", "f": "female"})],
+    "text a macro or a quote could break": [recode("sex", {"M": '`x\' $y "z" // é'})],
+    "text left as numbers": [recode("score", {"one": 1, "two": "2.5"})],
+    "text that stays text": [recode("score", {"one": 1, "3": " "})],
+    "text left as true and false": [recode("answer", {"yes": "TRUE", "no": "FALSE"})],
+    "a swap of numbers": [recode("age", {20: 21, 21: 20, 22: 0.5, "23": -1})],
+    "a number past 64 bits": [recode("age", {20: 1e25})],
+    "an infinity": [recode("ratio", {"inf": 9, 1.5: "-inf"})],
+    "true in a column of 1 and 0": [recode("answer", {"yes": "TRUE", "no": "FALSE"}), recode("answer", {"TRUE": 5})],
+    "true in a column of other numbers": [recode("n", {"TRUE": 5, 3: 4})],
+    "a value that isn't there": [recode("sex", {"x": "y", 5: "z"})],
+    "after a mark": [block("markMissing", columns=["score"], values=["one"]), recode("score", {"two": 2, "3": 7})],
+}
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx", "dta"])
+@pytest.mark.parametrize("name", RECODED)
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+def test_a_recode_block_leaves_the_app_s_column(tmp_path, name, fmt):
+    clean = RECODED[name]
+    column = clean[-1]["params"]["column"]
+    frame = pd.DataFrame({"wage": np.random.default_rng(1).normal(10, 2, 80), "n": np.arange(80) % 11})
+    frame["sex"] = [["M", "male", "f", None][i % 4] for i in range(80)]
+    frame["score"] = [["one", "two", "3", None][i % 4] for i in range(80)]
+    frame["answer"] = [["yes", "no", None][i % 3] for i in range(80)]
+    frame["age"] = 20 + frame.index % 7
+    if fmt != "dta":
+        frame["ratio"] = [["inf", 1.5][i % 2] for i in range(80)]
+    elif column == "ratio":
+        pytest.skip("Stata has no infinity to store")
+    cells = [list(frame), *frame.astype(object).where(frame.notna(), None).to_numpy().tolist()]
+    data = xlsx(cells) if fmt == "xlsx" else stored(frame) if fmt == "dta" else frame.to_csv(index=False).encode()
+    f = Fixture(tmp_path)
+    thread = f.thread(f.dataset(f"d.{fmt}", fmt, data), {"column": "n"}, small_sample=False)
+    f.run(thread, "n", AGE | {"regressors": ["n"]}, clean=clean)
+    _, stata = check(f)
+    app, there = next(iter(protocol._frames.values())).frame[column], stata.data[column].replace("", None)
+    assert there.isna().tolist() == app.isna().tolist()
+    if pd.api.types.is_numeric_dtype(app):
+        big = there.abs().max() > 1e300
+        there = there.where(there.abs() < 1e300, np.sign(there) * np.inf) if big else there
+        assert there.astype(float).tolist() == pytest.approx(app.astype(float).tolist(), nan_ok=True, rel=1e-15)
+    else:
+        assert there.dropna().tolist() == app.dropna().tolist()
+
+
+def test_a_recode_in_a_single_precision_column_is_in_single_precision_and_stops_past_it(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["share"] = np.array([0.1, 0.2, 0.3], "float32")[np.arange(len(frame)) % 3]
+    f = Fixture(tmp_path)
+    thread = f.thread(f.dataset("d.dta", "dta", stored(frame)), {"column": "age"}, small_sample=False)
+    clean = [recode("share", {0.1: 0.3, "0.2": 0.7}), block("filter", column="share", op="==", value=0.3)]
+    f.run(thread, "age", AGE, clean=clean)
+    _, stata = check(f)
+    assert stata.runs[1][0]["n"] == sum(frame.share != np.float32(0.2))
+    f.run(thread, "age", AGE, clean=[recode("share", {0.1: 1e300})])
+    stops(f)
+
+
+def test_a_number_too_large_for_stata_stops_a_recode_rather_than_go_missing(tmp_path):
+    stops(one_run(tmp_path, synthetic()[["wage", "age", "tenure"]], AGE, clean=[recode("tenure", {3: 1.7e308})]))
+
+
+@pytest.mark.parametrize("fmt", ["xlsx", "dta"])
+def test_a_recode_of_dates_that_stata_may_hold_as_numbers_isnt_written(tmp_path, fmt):
+    frame = synthetic()[["wage", "age"]].head(60)
+    frame["hired"] = pd.to_datetime([date(2020, 1, 1 + i % 28) for i in range(60)])
+    cells = [list(frame), *([w, a, h.date()] for w, a, h in frame.itertuples(index=False))]
+    f = Fixture(tmp_path)
+    data = f.dataset(f"d.{fmt}", fmt, stored(frame) if fmt == "dta" else xlsx(cells))
+    clean = [recode("hired", {"2020-01-05": "2021-01-05"})]
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE, clean=clean)
+    assert "compares hired with a date" in export_stata(f.project)
+    retype(f, hired="categorical")
+    stops(f, "%td|%tc")
+
+
+def test_an_excel_column_that_a_recode_made_numbers_loaded_as_text_whatever_type_it_was_given_since(tmp_path):
+    with_x = AGE | {"regressors": ["age", "x"]}
+    clean = [block("rename", **{"from": "x", "to": "z"}), recode("z", {"n/a": 9})]
+    f = excel_run(tmp_path / "in-doubt", [[True, "n/a", 2, 3, 4][i % 5] for i in range(60)], AGE, clean, kind="numeric")
+    stops(f, UNSURE)
+    plain = [["n/a", 2, 3][i % 3] for i in range(60)]
+    check(excel_run(tmp_path / "plain", plain, with_x, [recode("x", {"n/a": 9})], kind="numeric"))
+
+
+def test_a_recode_of_a_column_of_long_whole_numbers_stops(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    frame["home"] = [str(START + i % 40) for i in range(len(frame))]
+    stops(one_run(tmp_path, frame, AGE, clean=[recode("home", {str(START + 1): 5})]), UNSURE)

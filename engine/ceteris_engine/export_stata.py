@@ -19,7 +19,7 @@ from . import EngineError
 from .clean import _OPS, BOOLS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
 from .export import _PANEL_ESTIMATORS, _comment, stored_name
-from .io import EXACT, iso_dates
+from .io import EXACT, as_text, iso_dates
 from .regression.panel import POSITIVE
 from .regression.wald import ALONE
 from .terms import built_columns
@@ -987,8 +987,8 @@ def _path(meta: dict[str, Any]) -> str:
 
 def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
     """What the runs show of how the file's columns loaded, by their loaded names, whatever type each was given since:
-    those a step marks text missing in, which may have loaded as text, since a number type is also offered for what
-    Clean leaves as numbers; and those used as numbers, which only a column of numbers can be."""
+    those a step marks text missing in or replaces text in, which may have loaded as text, since a number type is also
+    offered for what Clean leaves as numbers; and those used as numbers, which only a column of numbers can be."""
     hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
     marked, numbers = set(), set()
     for run in project["runs"]:
@@ -1001,10 +1001,10 @@ def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
                 loaded[params["to"]] = loaded.pop(params["from"])
             if block["enabled"] and block["kind"] == "filter" and not isinstance(params["value"], str):
                 numbers.add(loaded[params["column"]])
-            if block["enabled"] and block["kind"] == "markMissing":
-                # An infinity and a long whole number are text only on their way here.
-                text = any(isinstance(v, str) and v not in _INFINITIES and not _long(v) for v in params["values"])
-                marked |= {loaded[name] for name in params["columns"] if text}
+            if block["enabled"] and block["kind"] == "markMissing" and _any_text(params["values"]):
+                marked |= {loaded[name] for name in params["columns"]}
+            if block["enabled"] and block["kind"] == "recode" and _any_text([pair["from"] for pair in params["map"]]):
+                marked.add(loaded[params["column"]])
         used = _variables(run["spec"])
         for recipe in project["recipes"][run["recipeHash"]]:
             used += recipe["inputs"] if recipe["kind"] != "dummies" else []
@@ -1322,7 +1322,7 @@ def _number_in(value: str) -> str | None:
 
 def _meant(data: _Data, x: str, value: str | float, place: int = 1) -> tuple[list[str], str]:
     """A value as a column holds it by now, with the lines that find it out: a value picked from text is a number when
-    Mark as missing has left the column numbers."""
+    Clean has left the column numbers."""
     if not isinstance(value, str):
         return [], _as_stored(data, x, value)
     if (number := _number_in(value)) is None:
@@ -1417,6 +1417,61 @@ def _mark_missing(data: _Data, params: dict[str, Any]) -> list[str]:
     return lines
 
 
+def _recode(data: _Data, params: dict[str, Any]) -> list[str]:
+    pairs = [(pair["from"], pair["to"]) for pair in params["map"]]
+    x = _own(data, params["column"], [value for pair in pairs for value in pair])
+    # Compared with the column as it was, so that a value just put in is never replaced again.
+    texts = [
+        f"replace {x} = {_text(as_text(new))} if ceteris_was == {_text(old)} & !missing(ceteris_was)"
+        for old, new in pairs
+        if isinstance(old, str)
+    ]
+    numbers = []
+    for old, new in ((old, new) for old, new in pairs if None not in (_stored(data, x, old), _stored(data, x, new))):
+        # True and false are numbers only in a column of nothing but 1 and 0.
+        truth = " & `truth' == 1" if old in BOOLS else ""
+        was = f"ceteris_was == {_stored(data, x, old)} & !missing(ceteris_was){truth}"
+        numbers.append(f"replace {x} = {_stored(data, x, new)} if {was}")
+    typed = [f"assert !{_is_date(x)}"] if data.format in _TYPED else []
+    truth = ["quietly count if !inlist(ceteris_was, 0, 1) & !missing(ceteris_was)", "local truth = r(N) == 0"]
+    numeric = [
+        *typed,
+        f"generate double ceteris_was = {x}",
+        *(truth if any(old in BOOLS for old, _ in pairs) else []),
+        *numbers,
+        "* Stata has no room for the largest numbers, and would make them missing.",
+        f"assert !missing({x}) if !missing(ceteris_was)",
+        "drop ceteris_was",
+    ]
+    return [
+        _known([x], compared=True),
+        f"capture confirm string variable {x}",
+        "if _rc == 0 {",
+        f"    generate ceteris_was = {x}",
+        *(f"    {line}" for line in texts),
+        "    drop ceteris_was",
+        f"    ceteris_booleans {x}",
+        f"    ceteris_numbers {x}, marked",
+        "}",
+        "else {",
+        *(f"    {line}" for line in numeric),
+        "}",
+    ]
+
+
+def _stored(data: _Data, x: str, value: str | float) -> str | None:
+    """A value as a column of numbers stores it; None for text that isn't a number."""
+    if not isinstance(value, str):
+        return _as_stored(data, x, value)
+    number = _number_in(value)
+    return number if number is None or number.endswith("()") else _as_stored(data, x, float(number))
+
+
+def _any_text(values: list[str | float]) -> bool:
+    """Whether any is text in the app: an infinity and a long whole number are text only on their way here."""
+    return any(isinstance(value, str) and value not in _INFINITIES and not _long(value) for value in values)
+
+
 def _long(value: str) -> bool:
     return LONG_WHOLE.fullmatch(value) is not None and abs(int(value)) > EXACT
 
@@ -1446,6 +1501,7 @@ _CLEAN = {
     "filter": _filter,
     "markMissing": _mark_missing,
     "dropDuplicates": _drop_duplicates,
+    "recode": _recode,
     "rename": _rename,
 }
 
