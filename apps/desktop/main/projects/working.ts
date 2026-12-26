@@ -16,7 +16,7 @@ const isTemporary = (name: string) => name.startsWith('.') && name.endsWith('.tm
 
 export type DataFile = { hash: string; name: string; bytes: Uint8Array };
 
-/** asks: empty when the project never asked, which is when it has no asks.jsonl. */
+/** asks: empty when the project never asked. */
 type Contents = { project: Project; log: Uint8Array; results: Uint8Array; asks: Uint8Array; data: DataFile[] };
 
 export type WorkingCopy = { project: Project; path: string | null; log: LogEntry[] };

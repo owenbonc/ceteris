@@ -205,11 +205,9 @@ test('a project that asked Claude keeps asks.jsonl in its .ctrs, and has the lin
   const userData = path.join(dir, 'asked');
   const working = path.join(userData, 'working', 'asked', 'asks.jsonl');
   const file = path.join(dir, 'asked.ctrs');
-  // An app of its own: the window holds no session for a project made through IPC, so it must have none of another's.
   await ceteris.close();
   await launch(userData);
   await invoke('project:create', { project: createProject({ id: 'asked', name: 'Asked', track: 'data-first', now: at(0) }), groupId: null });
-  // Written where main's sender appends it: no channel appends a line on the renderer's word.
   await writeFile(working, written);
   await saveTo(file);
   await invoke('project:save', { projectId: 'asked', as: false, analysis: { python: '', stata: '' }, versions });
