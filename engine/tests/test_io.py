@@ -267,6 +267,9 @@ def test_a_separator_that_only_the_names_or_only_the_rows_hold_does_not_split_a_
             'id;first;last\n1;"x,";",y"\n2;"z,";",w"\n',
             {"id": [1, 2], "first": ["x,", "z,"], "last": [",y", ",w"]},
         ),
+        # One that stands only in values the other quotes is text, though text between two of those looks quoted by it.
+        ('a,"b|q"\nx,"|cd|"\nab,"|ab|"\n', {"a": ["x", "ab"], "b|q": ["|cd|", "|ab|"]}),
+        ('id,"b|q",c\n1,"|a|","|b|"\n2,"|c|"\n', {"id": [1, 2], "b|q": ["|a|", "|c|"], "c": ["|b|", None]}),
         ('n\t";"\n1\t";"\nd\t";"\n', {"n": ["1", "d"], ";": [";", ";"]}),
         (
             ',\tyear\t,year\n","\ta,\t,a\n","\tc,\t,c\n',
@@ -399,6 +402,12 @@ def test_titles_count_neither_as_names_nor_as_rows(titles, pay, values):
 
 def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under_it():
     data = b'"Pay; gross",2020\nid;city, st;n\n1;A, B;3\n2;C;4\n3;D\n'
+    with pytest.raises(EngineError, match="could be split at its semicolons or at its commas"):
+        io.read_file(data, "csv", first_row=3)
+
+
+def test_a_quoted_title_that_ends_on_another_line_for_each_separator_settles_nothing():
+    data = b'"T,u","\n;","\n;"\na,b\n""""\n"""",""","""\n'
     with pytest.raises(EngineError, match="could be split at its semicolons or at its commas"):
         io.read_file(data, "csv", first_row=3)
 
