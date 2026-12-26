@@ -219,7 +219,9 @@
   column-gap: var(--space-3);
 }
 .title-more {
+  min-width: 0;
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .card-actions {
   margin-left: auto;

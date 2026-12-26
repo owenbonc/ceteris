@@ -16,18 +16,35 @@
   padding: 9px 18px;
   border-bottom: 1px solid var(--line);
   flex: none;
+  overflow-wrap: anywhere;
+}
+/* A chip that names a long cluster column wraps inside the card. */
+.res-sample > .chip {
+  max-width: 100%;
+  white-space: normal;
+  text-align: left;
 }
 .res-why {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  white-space: nowrap;
+  min-width: 0;
 }
 .res-scroll {
-  flex: 1;
-  min-height: calc-size(max-content, min(size, 11.5rem));
   overflow: auto;
   padding: 0 18px;
+}
+/* On a step the card holds the table to its room. From 0px, since the 0% of "flex: 1" would count the whole table in
+   the card's own height. */
+:is(.res-card, .result-table) .res-scroll {
+  flex: 1 1 0px;
+  min-height: calc-size(max-content, min(size, 11.5rem));
+}
+/* At 200% zoom the step is too short to hold a table that scrolls inside it, so the table shows whole. */
+@container work (max-width: 560px) {
+  :is(.res-card, .result-table) .res-scroll {
+    flex: none;
+  }
 }
 .res-table thead {
   position: sticky;
@@ -48,7 +65,7 @@
   white-space: nowrap;
 }
 /* The unit's name is nowhere else in the table, so it wraps rather than being cut. */
-.res-table .res-absorbed {
+.res-table .res-absorbed[scope='row'] {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -195,7 +212,7 @@
 }
 .res-pairs {
   display: grid;
-  grid-template-columns: repeat(2, max-content max-content);
+  grid-template-columns: repeat(2, minmax(0, max-content) max-content);
   gap: 2px var(--space-3);
   margin: 0;
 }
@@ -203,6 +220,7 @@
   display: contents;
 }
 .res-pairs dt {
+  overflow-wrap: anywhere;
   color: var(--ink-2);
 }
 .res-pairs dd {
@@ -211,7 +229,7 @@
 }
 /* A panel estimator's fit in named groups, one pair to a row (P2.2). */
 .res-group .res-pairs {
-  grid-template-columns: repeat(1, max-content max-content);
+  grid-template-columns: minmax(0, max-content) max-content;
 }
 .res-ftable {
   width: auto;

@@ -138,11 +138,14 @@ test('Check’s bar keeps its numbers whole at 200% zoom, and the lock takes foc
   await expect.poll(inside).toBe('Check');
   await expect(page.locator('.check-mde-rows dd').last()).toHaveText(/^\d\.\d{3}$/, { timeout: 60_000 });
   await at('zoomed', '3-check');
-  expect.soft(await hidden('.check-mde-rows dd', 'Width')).toBeLessThanOrEqual(0);
+  // The SE whole, and the effect's number with it: its names, which come after, may be cut.
+  const values = await page.locator('.check-mde-rows dd').evaluateAll((all: { scrollWidth: number; clientWidth: number }[]) => all.map((el) => [el.scrollWidth, el.clientWidth]));
+  expect.soft((values[0]?.[1] ?? 0), 'the effect').toBeGreaterThan(200);
+  expect.soft((values[1]?.[0] ?? 1), 'the SE').toBeLessThanOrEqual(values[1]?.[1] ?? 0);
   expect.soft(await sideways()).toEqual([]);
   await at('short');
   await press('Lock and see result');
-  await page.getByRole('dialog').getByRole('button', { name: /^Lock/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: /^Lock/ }).click();
   await expect(page.locator('.top-title')).toHaveText('Result', { timeout: 60_000 });
   await expect.poll(inside).toBe('Result');
 });

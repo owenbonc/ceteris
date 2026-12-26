@@ -76,6 +76,11 @@
   font-weight: 400;
   overflow-wrap: anywhere;
 }
+/* A long cluster column wraps, so the numbers after it stay in the card. */
+.rob-se {
+  min-width: 14ch;
+  overflow-wrap: anywhere;
+}
 .rob-main th[scope='row'] {
   font-weight: 600;
 }

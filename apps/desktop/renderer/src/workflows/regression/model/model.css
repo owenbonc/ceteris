@@ -75,6 +75,10 @@
   align-items: center;
   min-width: 0;
 }
+/* A group keeps room for its name and count, so the variables' names beside it give way first. */
+.eq-item:has(> .eq-group) {
+  min-width: calc-size(max-content, min(size, 11em));
+}
 .eq-op {
   padding: 0 0.5em;
   color: var(--ink-2);

@@ -73,6 +73,7 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .check-item > .icon-sm {
   color: var(--ink-2);
@@ -139,7 +140,7 @@
 .check-mde-rows dd {
   font-weight: 600;
 }
-/* At 200% zoom each value goes under its label and wraps, so no number is cut. */
+/* At 200% zoom each value goes under its label, so its number shows and only the names after it are cut. */
 @container work (max-width: 560px) {
   .check-mde-rows {
     grid-template-columns: minmax(0, 1fr);
@@ -147,17 +148,12 @@
   .check-mde-rows dt {
     max-width: none;
   }
-  .check-mde-rows dd {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
   .check-item {
     grid-template-columns: 22px minmax(0, 1fr) auto;
   }
   .check-found {
     grid-column: 2;
     grid-row: 2;
-    overflow-wrap: anywhere;
   }
 }
 .check-mde-full :is(dt, dd) {

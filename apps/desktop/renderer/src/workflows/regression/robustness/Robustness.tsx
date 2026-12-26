@@ -489,7 +489,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
             </span>
           )}
         </th>
-        <Td>{seOf(row.run.spec)}</Td>
+        <Td className="rob-se">{seOf(row.run.spec)}</Td>
         <Td num aria-describedby={whyOf(why)}>{why ? <NoSeMark /> : effect && f.value(effect.estimate)}</Td>
         <Td num aria-describedby={whyOf(effect ? seIn(effect) : undefined)}>{effect && seCell(seIn(effect), f.value)}</Td>
         <Td num>{own && f.p(own.p)}</Td>
