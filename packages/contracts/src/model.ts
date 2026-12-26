@@ -66,6 +66,8 @@ export const renamed = z.strictObject({ column: name, was: z.string() });
 
 /** What reading the file decided (5.1), by loaded-file names. */
 export const reading = z.strictObject({
+  // How a CSV file was split and decoded, by Python's name for the encoding; null for any other format.
+  csv: z.strictObject({ separator: z.enum([',', ';', '\t', '|']), encoding: z.enum(['utf-8-sig', 'utf-16', 'cp1252']) }).nullable(),
   firstRow,
   textAbove: z.array(name),
   renamed: z.array(renamed),
@@ -83,7 +85,7 @@ export const datasetMeta = z.strictObject({
   columns: z.array(columnMeta),
   reading,
   source: z.string().optional(),
-});
+}).refine((meta) => ['csv', 'sample'].includes(meta.format) === (meta.reading.csv !== null), 'a separator and an encoding for a CSV file and no other');
 export type DatasetMeta = z.infer<typeof datasetMeta>;
 
 const block = { id: name, enabled: z.boolean() };

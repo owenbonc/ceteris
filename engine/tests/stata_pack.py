@@ -512,6 +512,21 @@ def _titled(folder: Path) -> Fixture:
     return f
 
 
+def _separated(folder: Path) -> Fixture:
+    """A file for each separator, whose cells hold the others and whose first column has no name."""
+    f = Fixture(folder)
+    i = np.arange(60)
+    for name, separator in {"commas": ",", "semicolons": ";", "tabs": "\t", "bars": "|"}.items():
+        note = np.array(["a;b", "c|d", "e,f", "g"])[i % 4]
+        pay, age = 10 + i % 7, 20 + i * len(name) % 11
+        frame = pd.DataFrame({"": i, "Unnamed: 0": i // 2, "pay": pay, "age": age, "note": note})
+        data = f.dataset(f"{name}.csv", "csv", _csv(frame, sep=separator))
+        thread = f.thread(data, {"column": "age"}, small_sample=False)
+        spec = {"outcome": "pay", "regressors": ["age", "first"], "estimator": {"kind": "ols"}, "se": "HC1"}
+        f.run(thread, "age", spec, terms=[dummies(["note"], ["g"], first=["a;b"], second=["c|d"], third=["e,f"])])
+    return f
+
+
 def _files() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
     """What only a file of each kind has, and the code that a do-file made to stop there ends with."""
     rng = np.random.default_rng(8)
@@ -630,6 +645,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-near-percent": (near_percent, 0),
         "edge-read-number": (_written, 0),
         "edge-titled": (_titled, 0),
+        "edge-separators": (_separated, 0),
         "edge-sizes": (_sizes, 0),
         **_files(),
     }
