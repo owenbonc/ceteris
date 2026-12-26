@@ -15,3 +15,4 @@ export { against, asTable, judgingHc3, namesOf, robustnessSummary, rowName, unre
 export { conclusionOf, leading, readsOf, saidOf, whereAt, whereOf, type Conclusion, type Read } from './verdict';
 export { useHidden, useRunTests, useRunView, type ListedTest } from './hooks';
 export { NoAnswer, Retry } from './NoAnswer';
+export { RunName } from './RunName';

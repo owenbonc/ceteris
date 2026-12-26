@@ -193,18 +193,19 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
   const [b, setB] = useState(second?.id ?? '');
   const [result, setResult] = useState<{ key: string; view: TestView } | null>(null);
   const [busy, setBusy] = useState(false);
-  const runA = runs.find((r) => r.id === a) ?? first;
-  const runB = runs.find((r) => r.id === b && r.id !== runA?.id) ?? runs.find((r) => r.id !== runA?.id);
-  if (!runA || !runB) return null;
+  // A run that gets no answer leaves the ones shown, and no other takes its place unpicked.
+  const runA = runs.find((r) => r.id === a);
+  const runB = runs.find((r) => r.id === b);
   const options = runs.map((run) => ({ value: run.id, label: `Run ${String(number(run))}` }));
-  const pair = difference(runA, runB);
+  const pair = runA && runB && difference(runA, runB);
 
   let body;
-  if ('why' in pair) body = <span className="muted">{pair.why}</span>;
+  if (!pair) body = <span className="muted">Pick two of the runs shown.</span>;
+  else if ('why' in pair) body = <span className="muted">{pair.why}</span>;
   else {
     const { bigger, smaller } = pair;
     // A look at the bigger run (a promote or a lock) changes what the test may show, so it drops the result held before.
-    const key = `${runA.id}:${runB.id}:${bigger.lookedAt ?? ''}`;
+    const key = `${a}:${b}:${bigger.lookedAt ?? ''}`;
     const nBig = views.get(bigger.id)?.n;
     const nSmall = views.get(smaller.id)?.n;
     const test = {
@@ -269,9 +270,9 @@ function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<
       </div>
       <div className="tb-body small">
         <div className="cmp-pick">
-          <Select label="The first run to test" value={runA.id} onChange={setA} options={options} />
+          <Select label="The first run to test" value={runA?.id ?? null} onChange={(next) => { if (next === b) setB(a); setA(next); }} options={options} />
           against
-          <Select label="The second run to test" value={runB.id} onChange={setB} options={options.filter((o) => o.value !== runA.id)} />
+          <Select label="The second run to test" value={runB?.id ?? null} onChange={(next) => { if (next === a) setA(b); setB(next); }} options={options} />
         </div>
         {body}
       </div>
