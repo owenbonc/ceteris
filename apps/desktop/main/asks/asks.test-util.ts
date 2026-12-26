@@ -1,5 +1,7 @@
 // What the tests of the asks share: one request per job on WAGE1's first columns, and a key that is nobody's.
 import type { AskJob, AskRequest } from '@ceteris/contracts';
+import { copyFile, mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 export const KEY = 'sk-ant-fake-0123456789-WXYZ';
@@ -43,3 +45,11 @@ export const requests = {
   points: { job: 'points', ...design, card: { card: 'mlr2', name: 'Random sampling', questions } },
   review: { job: 'review', ...design, se: { type: 'HC1' }, cards: [] },
 } satisfies { [J in AskJob]: Extract<AskRequest, { job: J }> };
+
+/** A folder of recordings whose key check passes and whose terms ask is answered by one recording, as a test chooses an ending. */
+export async function folderWith(name: string): Promise<string> {
+  const folder = await mkdtemp(path.join(tmpdir(), 'ceteris-recordings-'));
+  await copyFile(path.join(RECORDINGS, 'models.json'), path.join(folder, 'models.json'));
+  await copyFile(path.join(RECORDINGS, `${name}.json`), path.join(folder, 'terms.json'));
+  return folder;
+}

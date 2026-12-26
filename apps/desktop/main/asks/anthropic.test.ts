@@ -1,11 +1,10 @@
 import type { ClientOptions } from '@anthropic-ai/sdk';
 import { askAnswer, askJob, type AskJob } from '@ceteris/contracts';
-import { copyFile, mkdtemp, readFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { anthropicProvider } from './anthropic';
-import { ENDINGS, KEY, RECORDINGS, requests } from './asks.test-util';
+import { ENDINGS, folderWith, KEY, RECORDINGS, requests } from './asks.test-util';
 import { recordedProvider } from './recorded';
 
 type Sent = { url: string; headers: Record<string, string>; body: Record<string, unknown>; redirect: string };
@@ -172,9 +171,7 @@ describe('the recorded answers', () => {
 
   test('a silent network answers only once the ask is stopped', async () => {
     const stop = new AbortController();
-    const folder = await mkdtemp(path.join(tmpdir(), 'ceteris-recordings-'));
-    await copyFile(path.join(RECORDINGS, 'endings/silent.json'), path.join(folder, 'terms.json'));
-    const answer = recordedProvider(folder).answer({ ...ask('terms'), signal: stop.signal });
+    const answer = recordedProvider(await folderWith('endings/silent')).answer({ ...ask('terms'), signal: stop.signal });
     await expect(Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 50, 'waiting'))])).resolves.toBe('waiting');
     stop.abort();
     await answer;

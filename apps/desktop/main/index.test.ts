@@ -66,6 +66,7 @@ const electron = vi.hoisted(() => {
     },
     shell: { openExternal: () => Promise.resolve() },
     ipcMain: { handle() {} },
+    safeStorage: {},
     dialog: {},
   };
   return { module, listeners, state };

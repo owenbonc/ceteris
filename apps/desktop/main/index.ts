@@ -6,7 +6,7 @@ import path from 'node:path';
 import { askHandlers } from './asks';
 import { pickDataset } from './dataset';
 import { serve } from './ipc';
-import { keepOffScreen, testHooks } from './hooks';
+import { keepOffScreen, loggedRequest, testHooks } from './hooks';
 import { appMenu, command, holdMenuWhileReloading, menuListening, setExports } from './menu';
 import { fileRequests, holdRequestsWhileReloading, launchPaths, receiveOpenFile } from './opening';
 import { projectFiles } from './projects';
@@ -52,8 +52,7 @@ const { requestLog } = hooks;
 if (requestLog) {
   const send = globalThis.fetch;
   globalThis.fetch = (input, init) => {
-    const url = input instanceof Request ? input.url : String(input);
-    appendFileSync(requestLog, `main ${JSON.stringify({ url, headers: init?.headers ?? null, body: init?.body ?? null })}\n`);
+    appendFileSync(requestLog, loggedRequest(input, init));
     return send(input, init);
   };
 }
@@ -203,7 +202,7 @@ void app.whenReady().then(async () => {
     'file:save': (input) => saveFile(window, input),
     'clipboard:table': ({ html, text }) => clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
     ...projects.handlers,
-    ...askHandlers({ userData, settings, projects }),
+    ...askHandlers({ userData, settings, projects, recordings: hooks.recordings }),
     'app:openRequested': ({ request, versions }) => projects.handlers['project:open']({ path: requests.take(request), groupId: null, versions }),
     'app:openDropped': ({ request }) => {
       requests.drop(request);
