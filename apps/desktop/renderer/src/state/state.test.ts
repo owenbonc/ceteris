@@ -1504,6 +1504,23 @@ describe('log first', () => {
     expect(session().project.runs).toEqual([]);
   });
 
+  it('a run chosen again as another project opened on the same estimand is logged again in neither (P2.2, 5.11)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: 'educ' });
+    await store.actions.saveProject(false);
+    const first = session().path;
+    await store.actions.saveProject(true);
+    const release = main.hold('project:write', () => true);
+    const renaming = store.actions.renameProject('Wages');
+    const estimating = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The project was closed before this finished');
+    const opening = store.actions.openProject(first);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await Promise.all([renaming, estimating, opening]);
+    expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[])).filter((type) => type === 'run')).toHaveLength(1);
+  });
+
   /** The project ready() leaves, a model being estimated in it that waits at the engine's request of this type. */
   async function estimatingAt(waits: string) {
     const threadId = await ready();
