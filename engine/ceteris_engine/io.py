@@ -768,7 +768,8 @@ def _errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False
     how far from zero they lie. steps: read from the step between a column's values too, but for whole numbers in steps
     of 1. steps_only: read from that step alone, whole numbers too, so that it is the same in any units (P2.3)."""
     errors = np.empty(values.shape)
-    for i, half in enumerate(_half_unit(_decimal_places(values), whole=0.0)):
+    halves = np.zeros(values.shape[1]) if steps_only else _half_unit(_decimal_places(values), whole=0.0)
+    for i, half in enumerate(halves):
         errors[:, i] = _error(values[:, i], half, steps, steps_only)
     return errors
 

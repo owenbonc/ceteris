@@ -39,8 +39,7 @@ def relations(frame: pd.DataFrame, *, decimals: bool = False) -> Callable[..., B
     are in."""
     read = _Columns(frame)
     if decimals:
-        read.by_decimals = _Columns(frame, steps_only=False)
-        read.decimals_differ = not np.array_equal(read.errors, read.by_decimals.errors, equal_nan=True)
+        read.read_decimals()
     return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
@@ -193,8 +192,8 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame, *, steps_only: bool = True) -> None:
-        self.frame, self.steps_only = frame, steps_only
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self.frame, self.steps_only = frame, True
         self.counts = frame.nunique()
         self.varying = [name for name in frame.columns if self.counts[name] > 1]
         numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
@@ -203,7 +202,7 @@ class _Columns:
         # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
         # double's range.
         self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
-        self.errors = _errors(self.values, steps=True, steps_only=steps_only)
+        self.errors = _errors(self.values, steps=True, steps_only=True)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
@@ -218,6 +217,12 @@ class _Columns:
         self.by_decimals: _Columns | None = None
         self.decimals_differ = False
         self.missing_codes = {name: _codes_for_missing(values[:, i]) for name, i in self.index.items()}
+
+    def read_decimals(self) -> None:
+        self.by_decimals = columns = copy(self)
+        columns.steps_only, columns.support = False, {}
+        columns.errors = _errors(self.values, steps=True)
+        self.decimals_differ = not np.array_equal(self.errors, columns.errors, equal_nan=True)
 
     @staticmethod
     def _flag(values: np.ndarray) -> np.ndarray:
