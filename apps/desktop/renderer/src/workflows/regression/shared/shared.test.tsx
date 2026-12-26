@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
 import { noSeReasons } from './noSe';
-import { ResultsTable, testsUnderWideTable } from './ResultsTable';
+import { CoefTable, ResultsTable, testsUnderWideTable } from './ResultsTable';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
@@ -592,6 +592,18 @@ describe('Helpers', () => {
     const { container } = render(reasons);
     expect(container.textContent).toBe('Run 2: Without خبرة, عمر: no HC1 SE');
     expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
+  });
+
+  test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
+    render(<TipProvider><ResultsTable runs={[revealed('a', 'خبرة'), revealed('b', 'عمر')]} focus={['خبرة', 'عمر']} /></TipProvider>);
+    const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';
+    expect(screen.getByTitle(both).getAttribute('aria-label')).toBe(both);
+    expect(screen.getByTitle(both).textContent).toBe(both);
+  });
+
+  test('a right-to-left variable of interest read at a number keeps its order in the row’s tooltip and accessible name', () => {
+    render(<TipProvider><CoefTable run={revealed('a', 'عمر')} focus="عمر" only={[{ label: 'عمر, at 0', where: '', effect: { estimate: 0.3, ...told } }]} /></TipProvider>);
+    expect(screen.getByTitle('\u2068عمر\u2069, at 0').getAttribute('aria-label')).toBe('\u2068عمر\u2069, at 0');
   });
 
   test('a right-to-left name is isolated in a reading, a test and its formula, so the number beside it keeps its order', () => {

@@ -7,7 +7,7 @@ import type { CoefView, Effect, RunView } from '@ceteris/contracts';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
 import { InfoLink } from '../../../ui/help';
-import { Cut, Sentence } from '../../../ui/name';
+import { Cut, Sentence, isolated } from '../../../ui/name';
 import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { estimatorLabel } from './EstimatorChip';
@@ -284,9 +284,10 @@ export function CoefTable({ run, focus, unit = null, only, brief = false, classi
       ...ses.map((x) => x !== undefined && seCell(x, (n) => num(n, f.value))),
       ...(brief ? [] : [...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]), num(ci?.[0], f.value), num(ci?.[1], f.value)]),
     ];
+    const whole = isolated(label ?? termLabel(coef.term), names);
     return (
       <tr key={label ?? coef.term} className={isFocus ? 'res-focus' : undefined} aria-describedby={shown ? undefined : waitsId}>
-        <th scope="row" className="nm" title={label ?? termLabel(coef.term)} aria-label={label ?? termLabel(coef.term)}>
+        <th scope="row" className="nm" title={whole} aria-label={whole}>
           {label !== undefined && label !== coef.term ? (
             <span className="res-focus-name">
               <Sentence text={label} names={names} />
@@ -384,7 +385,8 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
 
 function Compared({ runs, focus, titles, precision }: ResultsTableProps) {
   const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
-  const focusLabel = [...new Set(focus.filter((name) => name !== null))].join(' / ');
+  const focuses = [...new Set(focus.filter((name) => name !== null))];
+  const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
   const names = [focusLabel, ...others.map(termLabel)];
   const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>

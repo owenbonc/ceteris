@@ -57,7 +57,7 @@ async function seed(id: string, name: string, groupId: string | null, checked: b
     project = step(recordRun(project, { run, clean: [], terms: [], n: 526, now: at(4) }));
     project = reach(reach(setCard(project, { threadId: 't1', card: confirmCard(threadOf(project, 't1')) }), { threadId: 't1', step: 'model' }), { threadId: 't1', step: 'check' });
   }
-  await invoke(page, 'project:create', { project: created, groupId });
+  await invoke(page, 'project:create', { project: created, groupId, entries: [] });
   await invoke(page, 'project:addData', { projectId: id, hash, name: 'wage1.csv', bytes: new Uint8Array(bytes) });
   await invoke(page, 'project:appendLog', { projectId: id, entries });
   await invoke(page, 'project:write', { project });

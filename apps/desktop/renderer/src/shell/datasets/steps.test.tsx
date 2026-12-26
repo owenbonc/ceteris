@@ -567,9 +567,11 @@ describe('Clean', () => {
     show(<Clean dataset={hash} />);
     const finding = await screen.findByText(/37 missing values/);
     expect(finding.querySelector('bdi')?.textContent).toBe('الدخل');
-    const line = await screen.findByTitle(/^الدخل < 20 · /);
+    const line = await screen.findByTitle(/^\u2068الدخل\u2069 < 20 · /);
     expect(line.querySelector('bdi')?.textContent).toBe('الدخل');
-    expect(line.getAttribute('title')).toBe(line.textContent);
+    expect(line.getAttribute('title')?.replace(/[\u2068\u2069]/g, '')).toBe(line.textContent);
+    const label = 'Filter: \u2068الدخل\u2069 < 20';
+    expect(await expectIconButtonsTipped(screen.getByText('Pipeline').closest('section') ?? document.body)).toEqual(expect.arrayContaining([`Move ${label}`, label, `Delete ${label}`]));
   });
 
   test('two quick switches both land: each change is built from the pipeline the one before it left', async () => {

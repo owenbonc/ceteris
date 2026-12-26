@@ -86,9 +86,9 @@
     padding-inline: var(--space-1);
   }
 }
-/* At 200% zoom the numbers scroll sideways, under the Term column. */
+/* At 200% zoom the numbers scroll sideways, under the first column: the term, or what differs on Robustness. */
 @container work (max-width: 560px) {
-  .res-table :is(td, th):first-child {
+  :is(.res-table, .rob-table) :is(td, th):first-child {
     position: sticky;
     left: 0;
     z-index: 1;

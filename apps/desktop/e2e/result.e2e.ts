@@ -119,7 +119,7 @@ async function seed(): Promise<string> {
   project = markLooked(locked.project, { runId: 'run2', at: at(8) });
   entries.push(...locked.entries, look);
 
-  await support.invoke(page, 'project:create', { project: created, groupId: null });
+  await support.invoke(page, 'project:create', { project: created, groupId: null, entries: [] });
   await support.invoke(page, 'project:addData', {
     projectId: created.id,
     hash: meta.hash,

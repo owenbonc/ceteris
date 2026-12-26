@@ -1036,7 +1036,7 @@ describe('another project opening', () => {
     const stale = bridge.estimate(project, 'A');
     bridge.open(project, []);
     release();
-    await expect(stale).rejects.toThrow('opened');
+    await expect(stale).rejects.toThrow('The project was closed before this finished');
     expect(records).toEqual([]);
     await expect(bridge.reveal('A', logged)).rejects.toThrow('estimated');
   });
@@ -1049,7 +1049,7 @@ describe('another project opening', () => {
     const stale = bridge.reveal('A', () => appended.promise);
     bridge.open(project, []);
     appended.resolve(undefined);
-    await expect(stale).rejects.toThrow('opened');
+    await expect(stale).rejects.toThrow('The project was closed before this finished');
     expect((await bridge.estimate(project, 'A')).visibility).toBe('hidden');
   });
 
@@ -1063,7 +1063,7 @@ describe('another project opening', () => {
     });
     bridge.open(project, []);
     release();
-    await expect(stale).rejects.toThrow('opened');
+    await expect(stale).rejects.toThrow('The project was closed before this finished');
   });
 
   it('drops a test that started before it, without recording it', async () => {
@@ -1075,7 +1075,7 @@ describe('another project opening', () => {
     await Promise.resolve();
     bridge.open(project, []);
     release();
-    await expect(stale).rejects.toThrow('opened');
+    await expect(stale).rejects.toThrow('The project was closed before this finished');
     expect(records.map(([, results]) => results.tests)).toEqual([[]]);
   });
 });

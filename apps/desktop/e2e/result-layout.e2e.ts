@@ -187,6 +187,7 @@ async function seed(): Promise<string> {
   await support.invoke(page, 'project:create', {
     project: created,
     groupId: null,
+    entries: [],
   });
   await support.invoke(page, 'project:addData', {
     projectId: created.id,

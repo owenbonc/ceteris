@@ -14,7 +14,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Name, Sentence } from '../../../ui/name';
+import { Cut, Name, Sentence, isolated } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
@@ -839,7 +839,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       title={
         <>
           Results{' '}
-          <span className="res-run muted nm" title={`Run ${String(number(run))}: ${runName(project, run)}`}>
+          <span className="res-run muted nm" title={isolated(`Run ${String(number(run))}: ${runName(project, run)}`, namesOf(project))}>
             Run {number(run)}: <Sentence text={runName(project, run)} names={namesOf(project)} />
           </span>
           {run.lookedAt && (

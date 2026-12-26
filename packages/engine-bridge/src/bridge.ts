@@ -277,7 +277,7 @@ export class Bridge {
   }
 
   #live(session: number): void {
-    if (session !== this.#session) throw new Error('Another project was opened before this finished.');
+    if (session !== this.#session) throw new Error('The project was closed before this finished, so nothing was changed.');
   }
 
   /** Rule 5's hidden set for a run, on the run's own frame, after the estimand's releases. */

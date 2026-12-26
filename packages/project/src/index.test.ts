@@ -1275,6 +1275,34 @@ describe('a run whose project writes all failed (5.11)', () => {
     expect(lost(story)).toEqual(['B', 'C']);
   });
 
+  it('that is a row the app filled in counts while it is a row of the model now locked, and no longer (5.8)', () => {
+    /** Row R of A, or a user's own model when standard is false, in the log only; then locks another model or none. */
+    const after = (then: 'A' | 'B' | null, { standard, rows }: { standard: boolean; rows?: number[] }) => {
+      const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).run('t1', 'B', ['educ', 'exper'], 4).lock('t1', 'A', 5);
+      const { project } = story;
+      const made = run('R', ['educ'], { spec: spec(['educ'], { se: 'HC0', ...(rows && { excludeRows: rows }) }), parentId: 'A', createdAt: at(6) });
+      story.apply(addRun(story.project, { run: made, clean: [], terms: [], now: at(6), ...(standard && { standard }) })).promote('t1', 'R', 6, standard || undefined);
+      story.project = project;
+      if (then !== 'A') story.unlock('t1', 7);
+      if (then === 'B') story.lock('t1', 'B', 8);
+      return lost(story);
+    };
+    expect(after('A', { standard: true })).toEqual(['R']);
+    expect(after('A', { standard: true, rows: [3] })).toEqual(['R']);
+    expect(after(null, { standard: true, rows: [3] })).toEqual([]);
+    expect(after(null, { standard: true })).toEqual([]);
+    expect(after('B', { standard: true })).toEqual([]);
+    expect(after(null, { standard: false })).toEqual(['R']);
+
+    // One lost before it became a row was never one, whatever other rows the model has.
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4);
+    const { project } = story;
+    for (const [id, se] of [['Q', 'HC0'], ['R', 'HC2']] as const) story.apply(addRun(story.project, { run: run(id, ['educ'], { spec: spec(['educ'], { se }), parentId: 'A', createdAt: at(5) }), clean: [], terms: [], now: at(5), standard: true }));
+    story.promote('t1', 'Q', 6, true);
+    story.project = project;
+    expect(lost(story)).toEqual(['Q']);
+  });
+
   it('whose estimand was lost with it is found under the one started in its place', () => {
     const story = new Story().dataset();
     const { project } = story;
