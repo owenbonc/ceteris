@@ -387,7 +387,9 @@ def test_a_title_above_the_first_data_row_the_user_sets_never_decides_the_separa
     assert frame.to_dict("list") == {"wage": [3.5, 4.0], "educ": [12, 13]}
 
 
-@pytest.mark.parametrize("titles", [["T"], ["T, x"], ["T, x", "y, z"], ["T; x; y", "z, z"], ['"Pay; gross",2020']])
+@pytest.mark.parametrize(
+    "titles", [["T"], ["T, x"], ["T, x", "y, z"], ["T; x; y", "z, z"], ['"Pay; gross",2020'], ['"T\nx, y"']]
+)
 @pytest.mark.parametrize(("pay", "values"), [("pay", ["1,5", "3,5"]), ("pay, EUR", [1, 3])])
 def test_titles_count_neither_as_names_nor_as_rows(titles, pay, values):
     lines = [*titles, f"{pay};n", f"{values[0]};2", f"{values[1]};4"]
