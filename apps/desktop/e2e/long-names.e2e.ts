@@ -130,14 +130,29 @@ async function size(width: number, height: number) {
 const SIZES = [[1280, 800], [1024, 700]] as const;
 const step = (name: string) => page.locator('.steps').getByRole('button', { name, exact: true });
 
-test.beforeEach(async () => {
+// One app for every test: starting one, its engine included, takes most of a test's time. After a failure Playwright starts another.
+test.beforeAll(async () => {
   dir = await mkdtemp(path.join(tmpdir(), 'ceteris-e2e-long-names-'));
   await mkdir(shots, { recursive: true });
   ({ ceteris, page } = await support.launch(path.join(dir, 'user-data')));
 });
-test.afterEach(async () => {
+test.afterAll(async () => {
   await ceteris.close();
   await rm(dir, { recursive: true, force: true });
+});
+/** Back to the start screen as a launch shows it: no project open, Concise, at 100%. */
+test.afterEach(async () => {
+  await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1); });
+  while (await page.locator('[role="dialog"], [role="menu"]').count()) {
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(200);
+  }
+  if (await page.getByRole('button', { name: 'Detailed explanations', pressed: true }).count()) await detailed();
+  await ceteris.evaluate(({ Menu }) => {
+    const close = Menu.getApplicationMenu()?.items.find((m) => m.label === 'File')?.submenu?.items.find((m) => m.label === 'Close Project');
+    (close?.click as () => void)();
+  });
+  await expect(page.getByRole('button', { name: /^Attach a dataset/ })).toBeVisible({ timeout: 30_000 });
 });
 
 /** What each of the elements shows of its text on screen: the letters inside every box that cuts them, before its ellipsis. */
@@ -466,7 +481,7 @@ test('Check’s panel: three SE types fit MLR.5 with no sideways scroll, and MLR
 });
 
 test('at a display scale of 150% a table in Check’s panel that fits its room shows its last row', async () => {
-  await ceteris.close();
+  const shared = { ceteris, page };
   ({ ceteris, page } = await support.launch(path.join(dir, 'scaled'), {}, ['--force-device-scale-factor=1.5']));
   expect(await page.evaluate('devicePixelRatio')).toBe(1.5);
   await openResult(await seed('scaled', 'HC1', 526, undefined, SETS));
@@ -479,6 +494,8 @@ test('at a display scale of 150% a table in Check’s panel that fits its room s
     await size(1512, height);
     expect.soft(await rowsShown(), `at 1512 × ${String(height)}`).toEqual([[rows, 0]]);
   }
+  await ceteris.close();
+  ({ ceteris, page } = shared);
 });
 
 test('several rows the engine refuses never squeeze Robustness’s table', async () => {
@@ -487,6 +504,7 @@ test('several rows the engine refuses never squeeze Robustness’s table', async
     type Message = { id: string; type?: string; payload?: { spec?: { se: string; excludeRows?: number[] } } };
     const scope = globalThis as unknown as { Worker: { prototype: { postMessage: (message: Message) => void } } };
     const post = scope.Worker.prototype.postMessage;
+    Object.assign(scope, { answerAll: () => { scope.Worker.prototype.postMessage = post; } });
     scope.Worker.prototype.postMessage = function (this: { onmessage: (event: { data: string }) => void }, message) {
       const spec = message.payload?.spec;
       if (message.type !== 'estimate' || !spec || (spec.se === 'HC1' && !spec.excludeRows)) { post.call(this as never, message); return; }
@@ -504,10 +522,14 @@ test('several rows the engine refuses never squeeze Robustness’s table', async
     await page.locator('.rob-foot').scrollIntoViewIfNeeded();
     await expect(page.locator('.rob-foot')).toBeInViewport({ ratio: 1 });
   }
+  await page.evaluate('answerAll()');
 });
 
+let zooms = 0;
 async function zoomed() {
-  await openResult(await seed('zoom', 'HC1', 200));
+  zooms += 1;
+  // A project of its own each time: one opened again would keep the place the last test left it at.
+  await openResult(await seed(`zoom-${String(zooms)}`, 'HC1', 200));
   await size(1280, 800);
   await ceteris.evaluate(({ BrowserWindow }) => { BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(2); });
   await expect.poll(() => page.evaluate('innerWidth')).toBe(640);
@@ -531,6 +553,7 @@ test('at 200% zoom the start screen never scrolls sideways with a long-named dat
   expect.soft(await beyond('main', 'Width')).toBeLessThanOrEqual(0);
   await expect.soft(page.getByText(name)).toHaveAttribute('title', name);
   for (const label of ['Start', `Remove ${name}`]) await expect.soft(page.getByRole('button', { name: label, exact: true })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
 });
 
 test('Summary prints a balanced panel’s unit and year as uncorrelated and its years as years, and no number on its scatter plot covers another', async () => {
@@ -562,6 +585,44 @@ test('Summary prints a balanced panel’s unit and year as uncorrelated and its 
     expect.soft(covered, `at ${String(width)}`).toEqual([]);
     expect.soft(boxes.filter((box) => box.cut).map((box) => box.text), `at ${String(width)}`).toEqual([]);
   }
+});
+
+test('Data shows long whole numbers and a long description whole, and Summary’s scatter plot names both its columns', async () => {
+  // Past the 13 digits a column has room for; parcel is past 2⁵³ with gaps, so it is text.
+  const ids = ['wage,educ,person,account,balance,parcel,share,a,b,c', ...Array.from({ length: 30 }, (_, i) =>
+    [3 + i / 10, 8 + (i % 9), `12345678901${String(23456 + i)}`, `184467440737095${String(51600 + i)}`, `-98765432109${String(876 + i)}`, i % 5 ? `90071992547409${String(920 + i)}` : '', (i + 1) / 7, i, i * 2, i * 3].join(','))];
+  const chosen = path.join(dir, 'ids.csv');
+  await writeFile(chosen, ids.join('\n'));
+  await ceteris.evaluate(({ dialog }, target) => {
+    Object.assign(dialog, { showOpenDialog: () => Promise.resolve({ canceled: false, filePaths: [target] }) });
+  }, chosen);
+  await page.getByRole('button', { name: /^Attach a dataset/ }).click();
+  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  const description = page.getByRole('textbox', { name: 'Description of educ' });
+  await description.fill('years of education completed by 1976, from 0 to 18, with a high school diploma counted as 12 and a degree as 16', { timeout: 60_000 });
+  await description.press('Enter');
+  await expect(page.locator('.grid tbody td.nm').first()).toHaveText('3');
+  await atEach('long-numbers', async () => {
+    // The text against the cell inside its padding: an ellipsis is drawn before the text runs past the cell itself.
+    const cells = await page.evaluate<{ text: string; cut: boolean }[]>(`[...document.querySelectorAll('.grid tbody td.nm')].map((cell) => {
+      const text = document.createRange();
+      text.selectNodeContents(cell);
+      const style = getComputedStyle(cell);
+      return { text: cell.title, cut: text.getBoundingClientRect().width > cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) };
+    })`);
+    expect.soft(cells.filter((cell) => /^-?\d{14,}$/.test(cell.text)).length).toBeGreaterThan(20);
+    expect.soft(cells.filter((cell) => cell.cut && /^-?\d+$/.test(cell.text)).map((cell) => cell.text), 'whole numbers cut').toEqual([]);
+    for (const side of ['Width', 'Height'] as const) expect.soft(await beyond('.ds-desc', side), `descriptions cut, ${side}`).toBeLessThanOrEqual(0);
+    expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'the variables scroll sideways').toBeLessThanOrEqual(0);
+  });
+  await page.getByRole('button', { name: 'Next: Clean', exact: true }).click();
+  await page.getByRole('button', { name: 'Next: Summary', exact: true }).click();
+  await page.getByRole('button', { name: 'Scatter plot of any pair' }).click({ timeout: 60_000 });
+  await expect(page.locator('.su-pair canvas')).toBeVisible();
+  await atEach('scatter-pickers', async () => {
+    expect.soft(await read('.su-pairhead .select .nm')).toEqual(['wage', 'educ', 'wage']);
+    expect.soft(await beyond('.su-pair .su-plot', 'Height'), 'the plot runs over what is under it').toBeLessThanOrEqual(0);
+  });
 });
 
 test('at 200% zoom every decision button stays in view, cards stack, the question stays in its card, and every table of Check’s panel shows a whole row', async () => {

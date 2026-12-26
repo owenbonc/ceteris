@@ -12,8 +12,8 @@ import { TryAgain } from './TryAgain';
 const ROW = 35;
 /** A column's least width: the widest ending a cut heading keeps, twelve capitals, and the cell's padding. */
 const COLUMN = 124;
-/** A digit's width, and a cell's padding on both sides. */
-const [DIGIT, PADDING] = [8, 20];
+/** Room for a digit, and a cell's padding on both sides. */
+const [DIGIT, PADDING] = [9, 20];
 /** The grid's space at each side of its card. */
 const EDGE = 18;
 const PAGE = 200;

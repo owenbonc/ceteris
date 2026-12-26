@@ -121,6 +121,10 @@
 .ds-vartable th:first-child {
   min-width: 220px;
 }
+/* A field asks for no width of its own, so without this a long type leaves it a few letters. */
+.ds-vartable th:nth-child(3) {
+  min-width: 160px;
+}
 .tbl.ds-vartable td {
   vertical-align: middle;
   padding-top: 4px;
@@ -158,10 +162,15 @@
 .ds-typecell {
   max-width: 320px;
 }
+/* What a column is built from goes under its type where the two don't fit; the plus that adds it stays beside it. */
+.ds-typecell:has(.ds-built) {
+  flex-wrap: wrap;
+}
 .ds-type > :first-child {
   flex: none;
 }
 .ds-built {
+  flex-wrap: wrap;
   gap: var(--space-1);
 }
 .ds-built-add {
@@ -196,7 +205,8 @@
   display: block;
   field-sizing: content;
   resize: none;
-  width: 100%;
+  min-width: 100%;
+  max-width: 100%;
   border: 1px solid transparent;
   border-radius: var(--r-control);
   background: none;
@@ -314,7 +324,7 @@
 }
 .su-paired {
   /* The plot keeps its height over a correlation whose line wraps. */
-  grid-template-rows: minmax(270px, 1fr) minmax(260px, 1fr);
+  grid-template-rows: minmax(310px, 1fr) minmax(260px, 1fr);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr);
   grid-template-areas:
     'pair sum'
@@ -519,6 +529,7 @@ th > .su-name {
   .ds-vartable th:is(:nth-child(2), :nth-child(3)) {
     position: absolute;
     width: 1px;
+    min-width: 0;
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
