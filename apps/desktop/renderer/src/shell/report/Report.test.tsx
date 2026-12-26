@@ -1011,7 +1011,7 @@ describe('Report', () => {
     test('the first stage and the reduced form print whole, the instruments first, between the result and the robustness table', async () => {
       await report(await lockedOn(['south', 'married']));
       const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-      expect(headings.slice(headings.indexOf('Result'), headings.indexOf('Robustness') + 1)).toEqual(['Result', 'First stage · F = 49.53', 'Reduced form · F = 81.81', 'Reasoning for the instruments (2SLS.4)', 'Robustness']);
+      expect(headings.slice(headings.indexOf('Result'), headings.indexOf('Robustness') + 1)).toEqual(['Result', 'First stage · F = 49.53', 'Reduced form · F(2, 520) = 81.81', 'Reasoning for the instruments (2SLS.4)', 'Robustness']);
       const tables = section(/^First stage/).querySelectorAll('table');
       expect(rowsOf(tables[0])).toEqual([
         ['Term', 'Estimate', 'SE (HC1)', 't', 'p', '[95% conf. interval]'],
@@ -1038,7 +1038,7 @@ describe('Report', () => {
       const named = (texts: string[] | undefined, heading: string) => texts?.find((text) => text.startsWith(heading)) ?? '';
       expect(named(display, 'First stage')).toMatch(/^First stage · F = 49\.53/);
       for (const exact of ['F = 49.5312', '0.2701', '0.0361', '0.1971', 'F(1, 520) = 49.5312', 'Partial R-squared0.207643']) expect(named(full, 'First stage')).toContain(exact);
-      for (const exact of ['F = 81.8123', '0.7191', '0.0361', '0.1971', '0.7191 ÷ 0.2701 = 0.2222']) expect(named(full, 'Reduced form')).toContain(exact);
+      for (const exact of ['F(1, 520) = 81.8123', '0.7191', '0.0361', '0.1971', '0.7191 ÷ 0.2701 = 0.2222']) expect(named(full, 'Reduced form')).toContain(exact);
     });
 
     test('Copy table copies each one’s coefficients, with every digit', async () => {

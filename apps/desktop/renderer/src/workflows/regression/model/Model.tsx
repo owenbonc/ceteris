@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, TestRequest, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, followsUnit, frameOf, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, followsUnit, frameOf, groupedBy, lastLock, panelNow, refOf, runName, sameRef, sameValue, seStart, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actions, engine, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -51,7 +51,7 @@ import {
 import { arrange, move } from './line';
 import { Equation } from './Equation';
 import { InstrumentRow, instrumentsNow, type InstrumentDraft } from './InstrumentRow';
-import { marksOf, Refusal, refusalNow, type Refused } from './Refusal';
+import { marksOf, Refusal, refusalNow, type Refused, type RefusedInstrument } from './Refusal';
 import { periodSet, usePanelFacts, type PeriodSet } from './panel';
 import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
 import { frameOf as currentFrame } from './terms/frame';
@@ -108,13 +108,15 @@ function trayItems(dataset: Dataset, outcome: string, periods: PeriodSet | null)
     else items.push({ key: 'column' in v.ref ? `c:${v.ref.column}` : `t:${v.ref.term}`, name: v.name, section, terms: [v.name], ref: v.ref });
   }
   const time = dataset.panel?.time;
+  // One dummy alone goes by its own name, so its details are its own too.
+  const lone = periods?.dummies.length === 1 ? refOf(periods.name, dataset.meta.columns, dataset.clean, dataset.terms) : null;
   if (periods && time)
     items.push({
       key: 'periods',
       name: periods.name,
       section: periods.dummies.every((d) => d.inFile) ? 'binary' : 'built',
       terms: periods.dummies.map((d) => d.name),
-      ref: periods.recipe === null ? { column: time } : { term: periods.recipe },
+      ref: lone ?? (periods.recipe === null ? { column: time } : { term: periods.recipe }),
     });
   return items;
 }
@@ -204,6 +206,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [entering, setEntering] = useState(false);
   // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
   const [toRow, setToRow] = useState(false);
+  // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
+  const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
+  const drops = useRef(0);
+  const judged = useRef(Promise.resolve());
+  const here = useRef(true);
   const card = useRef<HTMLElement>(null);
   const top = useRef<number | null>(null);
   // The terms as last set, read by a drop that lands after a keyboard change in the same moment.
@@ -313,12 +320,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     });
   }, [estimated]);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
       window.clearTimeout(drop.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const announce = (words: string) => {
     // A repeated message is still read out: the region's text changes each time.
@@ -337,24 +345,27 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setInstruments('none');
       return;
     }
-    setRefused(stillRefused);
+    setRefused((was) => stillRefused(was));
     setFailure(null);
     changed({ ...next, regressors });
   };
-  // A drop's refusal answers that drop alone.
-  const stillRefused = (was: Refused | null) => (was && 'message' in was && was.dropped ? null : was);
+  // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
+  const stillRefused = (was: Refused | null, drop = Infinity) => (was && 'message' in was && was.dropped !== undefined && drop > was.dropped ? null : was);
 
   /** The row as it becomes. A model that gains its first instrument, or loses its last, starts from a new model's SEs. */
-  const setInstruments = (held: InstrumentDraft | 'none') => {
+  const setInstruments = (held: InstrumentDraft | 'none', drop?: number) => {
     latestRow.current = held;
     setRow(held);
-    setRefused(stillRefused);
+    setRefused((was) => stillRefused(was, drop));
     setFailure(null);
     if (held === 'none') setToRow(false);
+    const to = nextWith(held);
+    if (kindOf(to.estimator) !== kindOf(estimator)) setDraftSe(null);
+    changed(to);
+  };
+  const nextWith = (held: InstrumentDraft | 'none'): Next => {
     const to = estimatorWith(latestTerms.current, held);
-    const other = kindOf(to) !== kindOf(estimator);
-    if (other) setDraftSe(null);
-    changed({ regressors: latestTerms.current, estimator: to, se: other ? startSe(to) : se });
+    return { regressors: latestTerms.current, estimator: to, se: kindOf(to) === kindOf(estimator) ? se : startSe(to) };
   };
   const openRow = (name: string) => {
     const endogenous = refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
@@ -365,15 +376,63 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     // Once the details card has closed and given its focus back.
     requestAnimationFrame(() => requestAnimationFrame(() => rowCard.current?.querySelector<HTMLElement>('.iv-slot')?.focus()));
   };
-  const addInstruments = (item: TrayItem) => {
+  /** The row with the item's terms in it that it and the equation lack, or null when there is nothing to add or no row. */
+  const rowWith = (item: TrayItem) => {
     const held = latestRow.current;
     const now = instrumentsNow(held, latestTerms.current, dataset);
-    if (held === 'none' || !now) return;
+    if (held === 'none' || !now) return null;
     const fresh = item.terms.filter((t) => !now.instruments.includes(t) && !latestTerms.current.includes(t));
-    if (fresh.length === 0) return;
-    setInstruments({ ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] });
+    if (fresh.length === 0) return null;
+    return { fresh, endogenous: now.endogenous, row: { ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] } };
+  };
+  /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
+  const judge = async (item: TrayItem): Promise<RefusedInstrument | null> => {
+    const to = rowWith(item);
+    const made = to && specToEstimate(dataset, { outcome, ...nextWith(to.row) }, 0);
+    if (!made || !('spec' in made)) return null;
+    const { spec } = made;
+    const columns = datasetColumns(dataset, dataset.clean).map(({ name, inputs }) => ({ name, inputs: [...inputs] }));
+    const recorded = findRunNow(project, dataset, thread.id, spec)?.lookedAt === undefined ? columns : null;
+    try {
+      const { key } = await currentFrame(dataset);
+      for (const instrument of to.fresh) await engine.request('judgeInstrument', { key, spec, instrument, recipes: columnRecipes(dataset.meta.columns, dataset.clean), recorded });
+    } catch (error) {
+      if (!(error instanceof EngineError)) return null;
+      const { failure } = error;
+      if (failure.kind === 'bad-instrument' || failure.kind === 'collinear') return { message: failure.message, terms: item.terms, dropped: drops.current };
+      // It can be another variable of the model that the engine can't use, so the item isn't marked.
+      if (failure.kind === 'bad-request') return { message: failure.message, terms: [], dropped: drops.current };
+    }
+    return null;
+  };
+  /** endogenous: whose instruments it was dropped among; a row opened since for another regressor doesn't get it. */
+  const land = (item: TrayItem, endogenous: string, drop: number, why: RefusedInstrument | null) => {
+    const to = rowWith(item);
+    if (to?.endogenous !== endogenous) return;
+    if (why) {
+      setRefused(why);
+      announce(why.message);
+      return;
+    }
+    setInstruments(to.row, drop);
     dragged();
-    announce(`Added ${item.name} to the instruments for ${now.endogenous}.`);
+    announce(`Added ${item.name} to the instruments for ${to.endogenous}.`);
+  };
+  // As last drawn, since the model can change while the engine judges.
+  const latest = useRef({ judge, land });
+  latest.current = { judge, land };
+  const addInstruments = (item: TrayItem) => {
+    const to = rowWith(item);
+    if (!to || judging.some((i) => i.key === item.key)) return;
+    const drop = ++drops.current;
+    setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
+    announce(`Checking ${item.name}.`);
+    judged.current = judged.current.then(async () => {
+      const why = await latest.current.judge(item);
+      if (!here.current) return;
+      setJudging((items) => items.filter((i) => i.key !== item.key));
+      latest.current.land(item, to.endogenous, drop, why);
+    });
   };
   const removeInstrument = (name: string) => {
     const held = latestRow.current;
@@ -586,7 +645,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       }
       if (to === 'iv-row' && from.startsWith('eq:')) {
         const message = `${from.slice(3)} can’t be an instrument. It is already in the equation.`;
-        setRefused({ message, terms: [from.slice(3)], dropped: true });
+        setRefused({ message, terms: [from.slice(3)], dropped: drops.current });
         announce(message);
         return;
       }
@@ -641,7 +700,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const estimateAction = (
     <>
       {willBe && <span className="small muted">{willBe}</span>}
-      <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} onClick={() => void estimate(next)}>
+      <Button ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -720,6 +779,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             recipes={dataset.terms}
             periods={dummies}
             refused={marked}
+            judging={judging.filter((i) => i.endogenous === iv.endogenous)}
             open={toRow || (dragging?.startsWith('tray:') ?? false)}
             refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
             onRemove={removeInstrument}
@@ -734,6 +794,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       <Tray
         items={items}
         target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
+        refused={why && 'message' in why && why.dropped !== undefined ? why.terms : []}
         search={search}
         onAdd={iv && toRow ? addInstruments : add}
         onBuild={() => {
@@ -895,7 +956,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     >
       {shownTests.length > 0 ? (
         <div className="spec-scroll">
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} />
         </div>
       ) : (
         <ul className="spec-asks">
@@ -1062,7 +1123,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             <Button
               variant="primary"
               trailingIcon="arrowr"
+              aria-disabled={judging.length > 0}
               onClick={() => {
+                if (judging.length > 0) return;
                 attempt(
                   actions.reach({
                     screen: 'estimand',
@@ -1143,7 +1206,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title="Specification tests"
         >
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} precision="full" />
+          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(project, run)} precision="full" />
         </ExpandView>
       )}
     </>

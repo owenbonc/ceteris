@@ -38,8 +38,13 @@ describe('the period dummies as one set (P2.2)', () => {
   it('is there only with a time column that has dummies, and follows its Rename', () => {
     expect(periodSet(dataset([inFile('d81', 1981)], [], null), [])).toBeNull();
     expect(periodSet(dataset([]), [1980, 1981])).toBeNull();
-    const renamed = dataset([inFile('d81', 1981)], [], 'year', [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'year', to: 'period' } }]);
-    expect(periodSet(renamed, [1980, 1981])).toEqual({ name: 'period', recipe: null, dummies: [{ value: 1981, name: 'd81', inFile: true }] });
+    const renamed = dataset([inFile('d81', 1981), inFile('d82', 1982)], [], 'year', [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'year', to: 'period' } }]);
+    expect(periodSet(renamed, [1980, 1981, 1982])).toEqual({ name: 'period', recipe: null, dummies: [{ value: 1981, name: 'd81', inFile: true }, { value: 1982, name: 'd82', inFile: true }] });
+  });
+
+  it('goes by its dummy’s own name when it has only one, never by the time column’s', () => {
+    expect(periodSet(dataset([inFile('y2016', 2016)]), [2015, 2016])?.name).toBe('y2016');
+    expect(periodSet(dataset([], [made(1981)]), [1980, 1981])?.name).toBe('year_1981');
   });
 
   it('folds into one group in the equation, wherever its dummies came from', () => {

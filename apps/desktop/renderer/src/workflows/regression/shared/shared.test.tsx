@@ -453,7 +453,7 @@ describe('TestList', () => {
   ];
 
   test('shows every kind the engine returns, each with its question, reading and null, and nothing of a withheld one', () => {
-    render(<TestList tests={all} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={all} seLabel="HC1" binary={new Set()} groups="units" />);
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(8);
     expect(items.map((li) => li.querySelector('b')?.textContent)).toEqual([
@@ -491,7 +491,7 @@ describe('TestList', () => {
       { request: nestedRequest, view: { state: 'shown', test: 'nested', unavailable: why, terms: ['exper', 'tenure'] } },
       { request: { kind: 'reset' }, view: { state: 'shown', test: 'reset', unavailable: why, terms: [] } },
     ];
-    render(<TestList tests={tests} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={tests} seLabel="HC1" binary={new Set()} groups="units" />);
     expect(screen.getAllByRole('listitem').map((li) => [...li.children].map((part) => part.textContent))).toEqual([
       ['Do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
       ['Test the difference: do exper and tenure matter together?', why, 'H0: βexper = βtenure = 0'],
@@ -505,12 +505,12 @@ describe('TestList', () => {
     ['HC3', ['HC3', 'classical']],
   ] as const)('rule 10: a test on a %s model lists no SE type twice', (seLabel, ses) => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel={seLabel} binary={new Set()} groups="units" />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[0])).toEqual(ses);
   });
 
   test('a test that doesn’t depend on the SE type is named for itself, never for the model’s SEs (5.7)', () => {
-    render(<TestList tests={all.slice(0, 5)} seLabel="clustered" binary={new Set()} />);
+    render(<TestList tests={all.slice(0, 5)} seLabel="clustered" binary={new Set()} groups="units" />);
     expect(screen.getAllByRole('listitem').map((li) => rowsOf(li).map((row) => row[0]))).toEqual([
       ['SEs', 'clustered', 'classical'],
       ['Test', 'Breusch-Pagan'],
@@ -522,13 +522,25 @@ describe('TestList', () => {
 
   test('each SE type’s row has its own degrees of freedom', () => {
     const clustered = result('joint', { df: [2, 59], hc3: { statistic: 3.9, df: [2, 270], p: 0.021 }, classical: { statistic: 8.38, df: [2, 271], p: 0.0003 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: clustered }]} seLabel="clustered" binary={new Set()} groups="units" />);
     expect(rowsOf(screen.getByRole('listitem')).slice(1).map((row) => row[1])).toEqual(['F(2, 59) = 4.20', 'F(2, 270) = 3.90', 'F(2, 271) = 8.38']);
+  });
+
+  test.each([
+    [4, ['exper', 'tenure'], 'units', 'Only 4 units identify these terms: clustered SEs tend to be too small with few units.'],
+    [9, ['exper'], 'clusters', 'Only 9 clusters identify this term: clustered SEs tend to be too small with few clusters.'],
+    [1, ['exper'], 'units', 'Only 1 unit identifies this term: clustered SEs tend to be too small with few units.'],
+    [10, ['exper'], 'units', null],
+    [null, ['exper'], 'units', null],
+    [undefined, ['exper'], 'units', null],
+  ] as const)('a test that %s units identify warns under 10, and only then (P2-6)', (identifyingUnits, terms, groups, warning) => {
+    render(<TestList tests={[{ request: { kind: 'joint', terms: [...terms] }, view: result('joint', { terms: [...terms], identifyingUnits }) }]} seLabel="clustered" binary={new Set()} groups={groups} />);
+    expect(screen.getByRole('listitem').querySelector('.tl-few')?.textContent ?? null).toBe(warning);
   });
 
   test('a test’s SE types come in the results table’s order: the model’s own, HC3, then classical', () => {
     const small = result('joint', { classical: { statistic: 4.1, df: [2, 520], p: 0.02 }, hc3: { statistic: 3.9, df: [2, 520], p: 0.021 } });
-    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'joint', terms: ['exper', 'tenure'] }, view: small }]} seLabel="HC1" binary={new Set()} groups="units" />);
     expect(rowsOf(screen.getByRole('listitem')).map((row) => row[0])).toEqual(['SEs', 'HC1', 'HC3', 'classical']);
   });
 
@@ -623,7 +635,7 @@ describe('Helpers', () => {
     expect(isolated()).toEqual(['متزوج', 'متزوج', 'أنثى', 'أنثى']);
     cleanup();
     const test: TestView = { state: 'shown', test: 'linear', statistic: 2.1, p: 0.04, df: [90], reading: 'عمر is different from -2.', conclusion: { significant: true, borderline: false } };
-    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} seLabel="HC1" binary={new Set()} />);
+    render(<TestList tests={[{ request: { kind: 'linear', combination: [{ term: 'عمر', weight: 1 }], value: -2 }, view: test }]} seLabel="HC1" groups="units" binary={new Set()} />);
     expect(screen.getByRole('listitem').textContent).toContain('Is عمر different from −2?');
     expect(isolated()).toEqual(['عمر', 'عمر', 'عمر']);
   });
