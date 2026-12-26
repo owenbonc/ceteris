@@ -512,6 +512,9 @@
 .model-results:has(.stage) > .model-side {
   contain: none;
 }
+.model-results:has(.stage) .res-scroll {
+  flex: none;
+}
 .model-results:has(.stage) .hist-card {
   flex: none;
   max-height: 320px;

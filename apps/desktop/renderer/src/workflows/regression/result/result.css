@@ -104,6 +104,12 @@
 .result:has(> .stage) > .model-results > :first-child {
   height: auto;
 }
+.result:has(> .stage) .model-side {
+  contain: none;
+}
+.result:has(> .stage) .result-table .res-scroll {
+  flex: none;
+}
 /* The focus row under the reading: the results table's headings and one row, kept tight so the full table keeps its rows. */
 .result-row {
   overflow-x: auto;
