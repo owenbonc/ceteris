@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, lastLock, panelOf, readAs, refOf, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { actions, engine, failureKind, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
@@ -19,7 +19,7 @@ import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/sta
 import { screenKey } from '../../../shell/tree';
 import type { InstrumentDraft } from '../model/InstrumentRow';
 import { periodSet } from '../model/panel';
-import { DataChanged, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
+import { DataChanged, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision, type RowGroups } from '../shared';
 import {
   asksWhySwitch,
   cardOf,
@@ -689,6 +689,7 @@ function CheckStep({
                 columns={columns}
                 controls={controls}
                 unit={declared?.unit ?? null}
+                groups={groupedBy(run)}
                 panel={panel}
                 left={left}
                 iv={iv}
@@ -751,6 +752,7 @@ function CheckStep({
               columns={columns}
               controls={controls}
               unit={declared?.unit ?? null}
+              groups={groupedBy(run)}
               panel={panel}
               left={left}
               iv={iv}
@@ -826,6 +828,7 @@ function CardBody({
   columns,
   controls,
   unit,
+  groups,
   panel,
   left,
   iv,
@@ -843,6 +846,8 @@ function CardBody({
   controls: ControlRow[];
   /** The declared panel's unit, a pooled OLS model's too. */
   unit: string | null;
+  /** What the model's clustered SEs group its rows by. */
+  groups: RowGroups;
   panel: PanelModel | null;
   left: LeftOut | null;
   iv: IvModel | null;
@@ -858,14 +863,14 @@ function CardBody({
     case 'mlr3':
       return <Mlr3 evidence={evidence} precision={precision} />;
     case 'mlr5':
-      return <Mlr5 evidence={evidence} precision={precision} />;
+      return <Mlr5 evidence={evidence} groups={groups} precision={precision} />;
     case 'fe3':
     case 're3':
       return <Mlr3 evidence={evidence} precision={precision} unit={unit ?? ''} varies={card === 'fe3'} />;
     case 'fe5':
     case 're5':
     case 'fe6':
-      return <HandledBySes card={card} evidence={evidence} unit={unit ?? ''} />;
+      return <HandledBySes card={card} evidence={evidence} unit={unit ?? ''} groups={groups} />;
     case 'hausman':
       return panel && <Hausman evidence={evidence} panel={panel} left={left} precision={precision} />;
     case 'fe1':
@@ -876,7 +881,7 @@ function CardBody({
     case 'iv4':
       return iv && <Exclusion evidence={evidence} model={iv} each={savedInstruments(thread.id, thread.cards, iv).each} se={evidence.view?.seType ?? 'HC1'} precision={precision} />;
     case 'iv5':
-      return <ErrorSpread evidence={evidence} />;
+      return <ErrorSpread evidence={evidence} groups={groups} />;
     case 'endogeneity':
       return iv && <Endogeneity evidence={evidence} model={iv} precision={precision} />;
     case 'fe7':

@@ -14,7 +14,7 @@ import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel, unmatchedGrouping } from '../../workflows/regression/check';
 import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
-import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Division, FewClustersCell, FewClustersNote, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -305,7 +305,10 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         <th scope="row">
           <Sentence text={label} names={names} />
         </th>
-        <Td>{runSe(row)}</Td>
+        <Td>
+          {runSe(row)}
+          {row.view && <FewClustersCell run={row.view} groups={groupedBy(row.run)} />}
+        </Td>
         {cells(effect).map((cell, at) => (
           // The SE follows the estimate.
           <Td key={at} num aria-describedby={at === 0 ? whyOf(refusal) : at === 1 ? whyOf(effect && seIn(effect)) : undefined}>
@@ -371,6 +374,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               </tbody>
             </Table>
           </div>
+          <FewClustersNote rows={named.map(({ row }) => ({ run: row.view, groups: groupedBy(row.run) }))} />
           {withHc3 && <p className="small muted">HC3 p judges each line that has one. Every other line is judged by its own p.</p>}
           {reasons}
         </>

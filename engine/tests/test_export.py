@@ -1490,6 +1490,31 @@ def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path
     assert "There is no HC3 SE" in missing.split("x's effect")[1].split("exactly")[0]
 
 
+def test_the_coefficients_of_an_hc3_model_print_its_ses_once(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    for se in ("HC3", "HC1"):
+        model = {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": se}
+        f.run(thread, "educ", model)
+    check(f)
+    headings = [line.split() for line in printed(f).splitlines() if line.lstrip().startswith("estimate ")]
+    assert headings == [["estimate", "SE", "(HC3)", "t", "p"], ["estimate", "SE", "(HC1)", "t", "p", "HC3", "SE"]]
+
+
+def test_an_hc3_model_says_once_why_a_coefficient_has_no_se(tmp_path):
+    """No one is a union member in the base region and the south, so robust SEs of both are zero."""
+    f = Fixture(tmp_path)
+    region = np.repeat(np.arange(4), 50)
+    frame = pd.DataFrame({name: (region == i) * 1 for i, name in enumerate(["base", "south", "east", "west"])})
+    frame["member"] = np.where(region > 1, np.random.default_rng(3).random(200) < 0.4, False) * 1
+    data = f.dataset("regions.csv", "csv", frame.to_csv(index=False).encode())
+    model = {"outcome": "member", "regressors": ["south", "east", "west"], "estimator": {"kind": "ols"}, "se": "HC3"}
+    f.run(f.thread(data, {"column": "west"}, small_sample=True), "west", model)
+    check(f)
+    assert printed(f).count("\nconst, south: There is no HC3 SE, because") == 1
+
+
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
