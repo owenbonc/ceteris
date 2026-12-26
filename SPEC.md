@@ -831,7 +831,7 @@ Settled with Owen on December 25, 2026. With an Anthropic key of the user's own,
 | `terms` | Model | A button | Controls to consider, each as a column, its log, its square or its dummies | Meaning |
 | `omitted` | The omitted-variable card (MLR.4, and its tab on FE.4 and RE.4) | A button | Candidates the model leaves out, each with a guessed sign of $\beta_2$ and of $\operatorname{Cov}(x_1,x_2)$ | Meaning |
 | `badControls` | The bad-control card and its tab on FE.4 and RE.4 | A button | For each control, whether it may be a channel or may be caused by the outcome | Meaning |
-| `points` | The measurement-error, proxy and selection cards (MLR.2, FE.2), the feedback, lagged-outcome and unit-effect tabs of FE.4 and RE.4, and 2SLS.4 | A button | Up to five points to consider on that card, for this question and this data | Meaning |
+| `points` | The measurement-error, proxy and selection cards (MLR.2, FE.2, 2SLS.2), the feedback, lagged-outcome and unit-effect tabs of FE.4 and RE.4, and 2SLS.4 | A button | Up to five points to consider on that card, for this question and this data | Meaning |
 | `review` | Check, once the model has been estimated | A button, Review my design | Up to eight things a referee would question in the question, the model and the user's reasoning, each pointing to where it can be looked at | Meaning, and the reasoning cards' answers |
 | `values` | Clean | A button, with every value shown first (P3.8) | Recode values and Mark as missing blocks, and types | Meaning, and the values of the columns the user sends |
 
