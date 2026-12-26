@@ -75,6 +75,11 @@ table{border-collapse:separate;border-spacing:0;width:100%}
 .full{display:flex;flex-direction:column;gap:10px;scroll-margin-top:16px}
 .full h3{font-size:15px;display:flex;align-items:center;gap:8px}
 
+.anno{border:1.5px dashed #B9B1C6;border-radius:12px;background:#F6F4F9;padding:10px 14px;display:flex;gap:12px;align-items:flex-start}
+.anno .tag{flex:none;margin-top:1px}.anno p{max-width:120ch;text-wrap:pretty}
+.cmp.stack{grid-template-columns:1fr;gap:26px}
+.strip{display:flex;flex-direction:column;gap:4px}
+
 /* ---------- app frame ---------- */
 .frame{width:1512px;height:945px;background:#fff;border-radius:20px;border:1px solid var(--line);box-shadow:0 12px 40px -12px rgba(79,63,99,.25);display:flex;overflow:hidden;position:relative;font-size:13px}
 .f-sm .frame{width:1280px;height:800px}
@@ -146,29 +151,14 @@ table{border-collapse:separate;border-spacing:0;width:100%}
 .set>.card:last-child{flex:0 1 820px;max-height:100%}
 .keyform{display:flex;gap:8px;margin-top:12px}
 .under{margin-top:8px;display:flex;gap:12px;justify-content:space-between;align-items:flex-start}
-.gh{font-weight:600;font-size:14px}
 
-/* the model picker */
-.mt{display:grid;grid-template-columns:18px minmax(0,1fr) 72px 72px;column-gap:12px;align-items:start}
-.mt>.mh{font-size:11px;font-weight:600;color:var(--ink-2);padding-bottom:6px;text-align:right}
-.mr{display:grid;grid-template-columns:subgrid;grid-column:1/-1;padding:9px 0;border-top:1px solid var(--line-soft);cursor:pointer;text-align:left}
-.mr .pr{text-align:right;font-variant-numeric:tabular-nums}
-.rb{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--nc);margin-top:2px;display:grid;place-items:center}
-.on>.rb{border-color:var(--ink)}.on>.rb::after{content:"";width:8px;height:8px;border-radius:50%;background:var(--ink)}
-.on b{font-weight:600}.mr b{font-weight:500}.mr.on b{font-weight:600}
-.dead{cursor:default}.dead>*{color:var(--ink-2)}
-.dead .rb{border-style:dashed}
+/* the model menu */
 .sel{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:#fff;border-radius:10px;padding:5px 10px;font-weight:500;flex:none}
 .sel.open{border-color:var(--ink-2)}
 .pop{border:1px solid var(--line);border-radius:16px;background:#fff;box-shadow:0 14px 34px -12px rgba(79,63,99,.18)}
 .mmenu{position:absolute;right:0;top:calc(100% + 6px);width:440px;padding:6px;z-index:4}
 .mmenu>div{display:grid;grid-template-columns:18px 1fr max-content;gap:0 10px;padding:9px 10px;border-radius:10px}
 .mmenu .hi{background:rgba(79,63,99,.07)}
-.mchips{display:flex;gap:8px;margin-top:10px}
-.mchips .chip{padding:6px 12px}
-.mchips .chip.on{border-color:var(--ink-2);font-weight:500;box-shadow:inset 0 0 0 1px var(--ink-2)}
-.mchips .chip.off{border-style:dashed;color:var(--ink-2)}
-
 .set>.card:last-child .scroll:has(.mmenu){overflow:visible}
 
 /* tables */
@@ -180,38 +170,51 @@ tr:last-child td{border-bottom:0}
 
 /* overlays */
 .scrim{position:absolute;inset:0;z-index:8;display:grid;place-items:center;background:rgba(79,63,99,.2);backdrop-filter:blur(7px)}
-.scrim.peek-s{background:rgba(79,63,99,.07);backdrop-filter:blur(2.5px);place-items:stretch end}
 .dlg{background:#fff;border-radius:20px;padding:24px 26px;box-shadow:0 30px 60px -20px rgba(79,63,99,.5);display:flex;flex-direction:column;gap:16px;max-width:calc(100% - 64px);max-height:calc(100% - 48px)}
-.dlg h3,.peek h3{font-size:18px;line-height:1.3}
+.dlg h3,.drawer h3{font-size:18px;line-height:1.3}
 .acts{display:flex;justify-content:flex-end;gap:10px;align-items:center}
 .acts .apart{margin-right:auto}
-.peek{width:max(50%,600px);background:#fff;border-left:1px solid var(--line);box-shadow:-30px 0 60px -34px rgba(79,63,99,.5);display:flex;flex-direction:column;min-height:0}
-.peek>header{padding:16px 26px;border-bottom:1px solid var(--line);display:flex;align-items:center}
-.peek>header .ib{margin-left:auto}
-.peek>.pb{flex:1;overflow:auto;padding:20px 26px;display:flex;flex-direction:column;gap:18px}
-.peek>footer{padding:14px 26px;border-top:1px solid var(--line)}
 .nt{display:grid;grid-template-columns:136px 1fr;gap:12px 16px}
 .nt dt{font-weight:600}
 .nt dd{max-width:66ch;text-wrap:pretty}
 .own{border-top:1px solid var(--line);padding-top:14px;font-weight:500;font-size:14px;line-height:1.45;text-wrap:pretty}
-.ex{border:0}
-.ex td,.ex th{padding:6px 10px;font-size:12px;white-space:normal;text-align:left;vertical-align:top}
-.ex td:first-child,.ex th:first-child{padding-left:0}
-.stay td{color:var(--ink-2);text-decoration:line-through;text-decoration-color:var(--nc)}
 pre{margin:0;font:12px/1.55 var(--code);white-space:pre-wrap;overflow-wrap:anywhere}
 
-/* the dataset line */
-.dl{display:flex;align-items:center;gap:14px}
-.dl>.w{flex:1;min-width:0;display:flex;gap:9px;align-items:flex-start;text-wrap:pretty}
-.dl>.w .i{color:var(--action);margin-top:1px}
+/* a provider's rows read as one group: no line between them */
+.grp{border-bottom:0;padding-bottom:6px}.grp+.sec{padding-top:8px}
+/* the limit's meter */
+.mrow{display:flex;align-items:center;gap:12px;margin:3px 0 2px}
+.mrow b{font-weight:600}
+.meter{width:200px;height:6px;border-radius:3px;background:var(--line);overflow:hidden;flex:none}
+.meter i{display:block;height:100%;border-radius:3px;background:#5B6BD0}
+/* model usage */
+.sec.ut{border-bottom:0;padding-bottom:2px}
+.use{table-layout:fixed}
+.use tbody .g th{font-size:12px;color:var(--ink);text-align:left;padding:12px 18px 5px;border-bottom:1px solid var(--line-soft)}
+.use td{padding-top:5px;padding-bottom:5px}
+.use .tot td{font-weight:600;border-bottom:0}
+.use .st td{text-align:left;white-space:normal;padding:6px 18px 12px;border:0}
+/* the project's page */
+.col{width:100%;max-width:820px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.lab.grouphd{margin:0;padding:12px 18px 4px}
+.item{display:flex;align-items:center;gap:12px;border:0;background:none;text-align:left;padding:8px 18px 12px;width:100%}
+.item:hover{background:rgba(79,63,99,.04)}
+.item:last-child{border-radius:0 0 16px 16px}
+.item>.tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.item>.i{color:var(--ink-2)}
+/* the dataset line in the decision bar */
+.lineA{display:flex;gap:9px;align-items:flex-start;text-wrap:pretty}
+.lineA>.i{color:var(--action);margin-top:2px}
+.lineB{display:flex;gap:12px;align-items:center}
+.lineB>span{display:flex;flex-direction:column;gap:1px}
+.lineC{display:flex;flex-direction:column;gap:2px;align-items:flex-start;text-wrap:pretty}
+.disc{display:inline-flex;align-items:center;gap:3px;border:0;background:none;padding:0;margin-left:-4px;color:var(--action);font-weight:500}
+.disc .i{transition:rotate .15s}.disc[aria-expanded=true] .i{rotate:-90deg}
+.drawer{flex:0 0 52%;min-height:0;border-top:1px solid var(--line);background:#fff;display:flex;flex-direction:column}
 .ps{display:inline-flex;align-items:center;gap:9px;white-space:nowrap;font-size:12px}
-.float{position:absolute;right:24px;bottom:84px;width:392px;padding:16px 18px;z-index:5;display:flex;flex-direction:column;gap:12px}
-.float .w{display:flex;gap:9px}
-.float .w .i{color:var(--action);margin-top:1px}
 .qgrid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:22px 40px;padding:28px 30px;margin:auto 0}
 .stk{display:flex;flex-direction:column;gap:20px}
 .tap{display:flex;gap:8px;flex-wrap:wrap}.tap .chip{padding:6px 12px}
-.f-sm .hide-sm{display:none}
 @media (max-width:900px){.cmp{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition-duration:0s!important}}
 </style>
@@ -227,7 +230,7 @@ pre{margin:0;font:12px/1.55 var(--code);white-space:pre-wrap;overflow-wrap:anywh
         <button class="btn sm" id="prev" aria-label="Previous screen" title="Previous screen (left arrow)"></button><button class="btn sm" id="next" aria-label="Next screen" title="Next screen (right arrow)"></button>
       </div>
     </div>
-    <p class="note">Options for Owen to choose from, beside the approved docs/design/wireframes.html and in DESIGN.md's type and colours. Each screen shows its options side by side, close up on what differs, then each one in the whole app at desktop size. Dashed index buttons are states that look the same whichever option is picked. White frames are the app; costs, tokens and key endings are illustrative. The app has a light mode only.</p>
+    <p class="note">Round 2. What Owen picked is drawn once (dashed index buttons). Two questions are still open, and only they show options side by side, with a recommendation: where a project's own switch lives, and how the dataset line sits in the decision bar. This file sits beside the approved docs/design/wireframes.html, in DESIGN.md's type and colours. White frames are the app; dashed boxes like this one are not. Costs, tokens and key endings are illustrative. The app has a light mode only.</p>
     <nav class="idx" id="idx" aria-label="Screen index"></nav>
   </header>
   <main id="view" class="wrap" style="width:100%"></main>
@@ -246,117 +249,127 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const go=(to,h,c='btn')=>`<button class="${c}" data-go="${to}">${h}</button>`;
 
 // ---------- the app's shell ----------
-const PROJ='Returns to education';
-// where: settings | data | question; open: the project shown open in the sidebar (null: none)
-const side=(where,open=PROJ)=>{
+const PROJ='Returns to education', Q='How does education affect hourly wage?';
+// where: settings | new (WAGE1 just added, on Data) | data | question | page (the project's own page) | ai (option B's page); open: the project open in the sidebar (null: none)
+// ai: option B's row in the project's group, 'On' or 'Off' ('' draws none)
+const side=(where,open=PROJ,ai='')=>{
   const row=(n,d)=>`<button class="nav"><span class="nm">${n}</span><span class="end">${d}</span></button>`;
   const steps=(l,cur)=>l.map(s=>`<button class="nav ${s==cur?'cur':''}" ${s==cur?'aria-current="step"':''} style="padding-top:5px;padding-bottom:5px">${s}</button>`).join('');
-  const isNew=where=='data';
-  const proj=!open?row(PROJ,'WAGE1'):`<button class="nav" style="font-weight:500"><span class="nm">${isNew?'WAGE1':PROJ}</span>${ic('chev','sm tw open')}</button><div class="tree">
-     <button class="nav" style="font-weight:600;font-size:12px">Datasets${ic('chev','sm tw open')}</button><div class="tree"><button class="nav"><span class="nm">WAGE1</span>${ic('chev','sm tw'+(isNew?' open':''))}</button>${isNew?`<div class="tree">${steps(['Data'],'Data')}</div>`:''}</div>
-     ${isNew?'':`<button class="nav" style="font-weight:600;font-size:12px">Estimands${ic('chev','sm tw open')}</button><div class="tree"><button class="nav ${where=='question'?'cur':''}" style="line-height:1.35">How does education affect hourly wage?</button>${where=='question'?'':steps(['Model','Check'])}</div>`}</div>`;
+  const isNew=where=='new',onData=isNew||where=='data',onPage=where=='page';
+  const proj=!open?row(PROJ,'WAGE1'):`<button class="nav ${onPage?'cur':''}" ${onPage?'aria-current="page"':'data-go="project-on"'} style="font-weight:${onPage?600:500}"><span class="nm">${isNew?'WAGE1':PROJ}</span>${ic('chev','sm tw open')}</button><div class="tree">
+     <button class="nav" style="font-weight:600;font-size:12px">Datasets${ic('chev','sm tw open')}</button><div class="tree"><button class="nav"><span class="nm">WAGE1</span>${ic('chev','sm tw'+(onData?' open':''))}</button>${onData?`<div class="tree">${steps(isNew?['Data']:['Data','Clean','Summary'],'Data')}</div>`:''}</div>
+     ${isNew?'':`<button class="nav" style="font-weight:600;font-size:12px">Estimands${ic('chev','sm tw open')}</button><div class="tree"><button class="nav ${where=='question'||where=='blank'?'cur':''}" style="line-height:1.35">${where=='blank'?'New estimand':Q}</button>${where=='question'||where=='blank'?'':steps(['Model','Check'])}</div>`}
+     ${ai?`<button class="nav ${where=='ai'?'cur':''}" ${where=='ai'?'aria-current="page"':''} style="font-weight:600;font-size:12px">AI autofill<span class="end" style="font-weight:400">${ai}</span></button>`:''}</div>`;
   return `<aside class="side"><div class="brand"><span class="dot"></span>Ceteris<button class="ib" title="Collapse sidebar" aria-label="Collapse sidebar">${ic('panel')}</button></div>
    <button class="nav">${ic('plus')}New</button><button class="nav">${ic('search')}Search</button>
    <h4 class="navh">Groups</h4><button class="nav">${ic('folder')}Labour economics${ic('chev','sm tw')}<span class="end">2</span></button>
    <h4 class="navh">Projects</h4>${proj}${row('House prices and lot size','HPRICE1')}${row('CEO pay and firm sales','CEOSAL1')}
-   <button class="nav foot ${where=='settings'?'cur':''}">${ic('gear')}Settings</button></aside>`};
-const frame=(where,title,body,{bar='',over='',open}={})=>`<div class="frame">${side(where,open)}<div class="main"><header class="top">${title}<button class="coin" title="Explanations: Concise" aria-label="Explanations: Concise">${ic('lines','sm')}</button></header>
+   <button class="nav foot ${where=='settings'?'cur':''}" data-go="together">${ic('gear')}Settings</button></aside>`};
+const frame=(where,title,body,{bar='',over='',open,ai}={})=>`<div class="frame">${side(where,open,ai)}<div class="main"><header class="top">${title}<button class="coin" title="Explanations: Concise" aria-label="Explanations: Concise">${ic('lines','sm')}</button></header>
   <div class="body">${body}</div>${bar?`<footer class="abar">${bar}</footer>`:''}</div>${over}</div>`;
 const sw=(on,label,to='')=>`<button class="sw" role="switch" aria-checked="${on}" aria-label="${label}" ${to?`data-go="${to}"`:''}></button>`;
-const row=(t,s,end='',more='')=>`<div class="sec"><div class="r"><div class="tx"><b>${t}</b>${s?`<div class="small muted"><p>${s}</p></div>`:''}</div>${end}</div>${more}</div>`;
-const settings=(cards,{over='',nav='Claude',title='Claude',open=PROJ,extra=''}={})=>{
-  const n=l=>`<button class="nav ${l==nav?'cur':''}" ${l==nav?'aria-current="true"':''}>${l}</button>`;
-  return frame('settings','<h2>Settings</h2>',`<div class="set"><nav class="card" aria-label="Settings sections">${n('General')}${n('Claude')}${extra?`<h4 class="navh">This project</h4>${n(extra)}`:''}<h4 class="navh">Help</h4>${n('About')}${n('How to use Ceteris')}${n('Why Ceteris works this way')}</nav>
-   <div class="card"><div class="hd">${title}</div><div class="scroll">${cards}</div></div></div>`,{over,open})};
+const row=(t,s,end='',more='',c='')=>`<div class="sec ${c}"><div class="r"><div class="tx"><b>${t}</b>${s?`<div class="small muted"><p>${s}</p></div>`:''}</div>${end}</div>${more}</div>`;
+const settings=(cards,{over='',open=PROJ,ai}={})=>{
+  const n=(l,c)=>`<button class="nav ${c?'cur':''}" ${c?'aria-current="true"':''}>${l}</button>`;
+  return frame('settings','<h2>Settings</h2>',`<div class="set"><nav class="card" aria-label="Settings sections">${n('General')}${n('AI autofill',1)}<h4 class="navh">Help</h4>${n('About')}${n('How to use Ceteris')}${n('Why Ceteris works this way')}</nav>
+   <div class="card"><div class="hd">AI autofill</div><div class="scroll">${cards}</div></div></div>`,{over,open,ai})};
 const msg=(k,i,t)=>`<div class="msg ${k}" role="status">${ic(i,'sm')}<span>${t}</span></div>`;
 
-// ---------- 1. the key ----------
-const INTRO=`<div class="sec"><p style="max-width:74ch;text-wrap:pretty">With AI autofill, Claude suggests in gray what you would otherwise work out and type: column descriptions, what a missing code means, an estimand's fields, controls to consider. You accept or dismiss each one.</p></div>`;
-const WHYKEY='Ceteris asks Claude with your own key. It is encrypted on this computer and used only for requests to Anthropic.';
+// ---------- the switch, the provider and its key ----------
+const INTRO=`<div class="sec"><p style="max-width:74ch;text-wrap:pretty">AI autofill suggests in gray what you would otherwise work out and type: column descriptions, what a missing code means, an estimand's fields, controls to consider. You accept or dismiss each one.</p></div>`;
+const PROV=row('Provider','The company whose model writes the suggestions.','<span>Claude, from Anthropic</span>','','grp');
+const WHYKEY='Ceteris calls Claude with your own key. It is encrypted on this computer and used only for requests to Anthropic.';
 const NOCHAIN="This system offers no keychain encryption, so the key can't be encrypted. Ceteris never stores a key as plain text, so it can't save one here.";
 const ERR={bad:"Anthropic doesn't recognise this key.",net:"Couldn't reach Anthropic, so the key isn't saved."};
 const field=(st)=>`<div class="inp ${st=='none'?'foc':''} ${ERR[st]?'err foc':''} ${st=='busy'?'dis':''}">${st=='none'?'<span class="caret"></span><span class="ph">Paste the key</span>':'<span class="dots">••••••••••••••••••••••••••••••••••••</span>'}</div>`;
 const saveB=(st,to='key-checking')=>st=='busy'?`<button class="btn pri busy" aria-disabled="true"><span class="spin"></span>Checking</button>`:go(to,'Save key','btn pri');
 const getKey=`<a href="#" class="small" style="white-space:nowrap" onclick="return false">Create a key at Anthropic</a>`;
-const under=st=>ERR[st]?msg('bad','alert',ERR[st]):st=='busy'?`<span class="small muted" role="status">Asking Anthropic which models this key can use. Nothing else is sent.</span>`:`<span class="small muted">Ceteris checks the key with Anthropic before saving it.</span>`;
-const keyA=st=>settings(INTRO+(st=='chain'?row('Anthropic API key','','',`<div style="margin-top:6px">${msg('amb','alert',NOCHAIN)}</div>`):
+const under=st=>ERR[st]?msg('bad','alert',ERR[st]):st=='busy'?`<span class="small muted" role="status">Checking which of Anthropic's models this key can use. Nothing else is sent.</span>`:`<span class="small muted">Ceteris checks the key with Anthropic before saving it.</span>`;
+const keyF=st=>settings(INTRO+PROV+(st=='chain'?row('Anthropic API key','','',`<div style="margin-top:6px">${msg('amb','alert',NOCHAIN)}</div>`):
   row('Anthropic API key',WHYKEY,'',`<div class="keyform">${field(st)}${st=='busy'?go('key-none','Cancel'):''}${saveB(st)}</div><div class="under">${under(st)}${st=='busy'?'':getKey}</div>`)));
-const keyB=st=>settings(`<div style="padding:44px 32px 40px;display:flex;justify-content:center"><div style="width:460px;display:flex;flex-direction:column;gap:18px">
-  <div style="text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center"><span class="muted">${ic('key')}</span><h3 style="font-size:18px">Have Claude draft the routine parts</h3><p style="text-wrap:pretty">With AI autofill, Claude suggests column descriptions, an estimand's fields and controls to consider, in gray. You accept or dismiss each one.</p></div>
-  ${st=='chain'?'':`<ol style="margin:0;padding:0 0 0 18px;display:flex;flex-direction:column;gap:4px"><li><b>Add your Anthropic API key</b></li><li class="muted">Read what is sent, and turn AI autofill on</li></ol>`}
-  ${st=='chain'?msg('amb','alert',NOCHAIN):`<div><span class="lab">Anthropic API key</span>${field(st)}<div class="under">${under(st)}${st=='busy'?'':getKey}</div></div><div class="acts">${st=='busy'?go('key-none','Cancel'):''}${saveB(st)}</div>`}
-  ${st=='chain'?'':`<p class="small muted" style="border-top:1px solid var(--line);padding-top:14px;text-wrap:pretty">${WHYKEY}</p>`}</div></div>`);
-const keyC=st=>settings(INTRO+row('Anthropic API key',WHYKEY,`<button class="btn" ${st=='none'?'':''}>Add key</button>`),{over:`<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-label="Add your Anthropic API key" style="width:480px"><h3>${st=='chain'?"A key can't be saved here":'Add your Anthropic API key'}</h3>
-  ${st=='chain'?`${msg('amb','alert',NOCHAIN)}<div class="acts">${go('key-none','Close')}</div>`:`<p class="muted" style="text-wrap:pretty">${WHYKEY}</p><div><span class="lab">Key</span>${field(st)}<div class="under">${under(st)}</div></div><div class="acts"><span class="apart">${getKey}</span>${go('key-none','Cancel')}${saveB(st)}</div>`}</div></div>`});
-const K=o=>st=>({A:keyA,B:keyB,C:keyC})[o](st);
+const rowKey=(dead)=>dead?row('Anthropic API key',"Anthropic no longer accepts this key. AI autofill is paused until a key is saved.",`<span class="muted small">Ends in 4fQA</span>${go('key-none','Forget key')}`,`<div class="keyform">${field('none')}${saveB('none')}</div>`,'grp').replace('<p>Anthropic no longer','<p style="color:var(--bad)">Anthropic no longer')
+  :row('Anthropic API key','Saved. It ends in <span class="tn" style="color:var(--ink);font-weight:500">4fQA</span>.',go('key-none','Forget key'),'','grp');
+// link: what Settings says about the open project's own switch (open question 1), or nothing
+const rowSw=(on,to,link='')=>row('AI autofill in every project',on?`On, except where a project's own switch is off. <button class="lnk" style="font-size:12px">What is sent and what never is</button>${link}`:'Gray suggestions you accept or dismiss. Nothing is sent while this is off.',sw(on,'AI autofill',to));
 
-// ---------- rows shared by the saved states ----------
-const rowKey=(dead)=>dead?row('Anthropic API key',"Anthropic no longer accepts this key. AI autofill is paused until a key is saved.",`<span class="muted small">Ends in 4fQA</span>${go('key-none','Forget key')}`,`<div class="keyform">${field('none')}${saveB('none')}</div>`).replace('<p>Anthropic no longer','<p style="color:var(--bad)">Anthropic no longer')
-  :row('Anthropic API key','Saved. It ends in <span class="tn" style="color:var(--ink);font-weight:500">4fQA</span>.',go('key-none','Forget key'));
-const rowSw=(on,to,more='')=>row('AI autofill',on?"On in every project whose own switch is on. <button class=\"lnk\" style=\"font-size:12px\">What is sent and what never is</button>":'Claude suggests in gray; you accept or dismiss. Nothing is sent while this is off.',sw(on,'AI autofill',to),more);
-
-// ---------- 3. the model ----------
-const M=[['Claude Sonnet 5.6','2.00','10.00','The default'],['Claude Opus 5.6','4.00','20.00',"Anthropic keeps requests to this model for 30 days. An organization with zero data retention can't use it."],['Claude Haiku 5.5','0.10','0.50','0.50 in and 2.50 out for an ask above 100,000 tokens']];
+// ---------- the model ----------
+const M=[['Claude Sonnet 5.6','2.00','10.00','The default'],['Claude Opus 5.6','4.00','20.00',"Anthropic keeps requests to this model for 30 days. An organization with zero data retention can't use it."],['Claude Haiku 5.5','0.10','0.50','$0.50 in and $2.50 out for a call above 100,000 tokens']];
 const NOUSE="This key can't use Claude Opus 5.6.";
-const PRICES="Anthropic's list prices in US dollars for a million tokens, December 2026.";
-const pickA=(sel=0,dead=-1)=>`<div class="sec"><b>Model</b><p class="small muted" style="margin:2px 0 8px">One model answers every ask. ${PRICES}</p><div class="mt" role="radiogroup" aria-label="Model"><span></span><span></span><span class="mh">In</span><span class="mh">Out</span>
-  ${M.map((m,i)=>`<div class="mr ${i==sel?'on':''} ${i==dead?'dead':''}" role="radio" tabindex="${i==sel?0:-1}" aria-checked="${i==sel}" ${i==dead?'aria-disabled="true"':`data-go="${['model-sonnet','model-opus','model-sonnet'][i]}"`}><span class="rb"></span><span><b>${m[0]}</b><span class="small muted" style="display:block;max-width:62ch">${i==dead?`<b style="color:var(--ink)">${NOUSE}</b> `:''}${m[3]}</span></span><span class="pr">${m[1]}</span><span class="pr">${m[2]}</span></div>`).join('')}</div></div>`;
-const pickB=(sel,open,dead=-1,hi=sel)=>`<div class="sec"><div class="r"><div class="tx"><b>Model</b><div class="small muted"><p>${sel==1?M[1][3]:'One model answers every ask.'}</p><p>$${M[sel][1]} in and $${M[sel][2]} out for a million tokens, Anthropic's list price in December 2026.</p></div></div>
-  <span style="position:relative"><button class="sel ${open?'open':''}" aria-haspopup="listbox" aria-expanded="${!!open}">${M[sel][0]}${ic('chevd','sm')}</button>${open?`<div class="pop mmenu" role="listbox">${M.map((m,i)=>`<div class="${i==hi?'hi':''}" role="option" aria-selected="${i==sel}" ${i==dead?'aria-disabled="true"':''}><span>${i==sel?ic('check','sm'):''}</span><span style="font-weight:500" class="${i==dead?'muted':''}">${m[0]}</span><span class="tn small ${i==dead?'muted':''}">$${m[1]} in · $${m[2]} out</span><span></span><span class="small muted" style="grid-column:2/-1;max-width:52ch">${i==dead?NOUSE+' ':''}${m[3]}</span></div>`).join('')}<div class="small muted" style="display:block;border-top:1px solid var(--line);border-radius:0;margin-top:4px;padding-bottom:5px">List prices for a million tokens, December 2026</div></div>`:''}</span></div></div>`;
-const pickC=(sel,dead=-1)=>`<div class="sec"><b>Model</b><div class="mchips" role="radiogroup" aria-label="Model">${M.map((m,i)=>`<button class="chip ${i==sel?'on':''} ${i==dead?'off':''}" role="radio" tabindex="${i==sel?0:-1}" aria-checked="${i==sel}" ${i==dead?'aria-disabled="true"':`data-go="${['model-sonnet','model-opus','model-sonnet'][i]}"`}>${m[0]}</button>`).join('')}</div>
-  <p class="small muted" style="margin-top:9px">$${M[sel][1]} in and $${M[sel][2]} out for a million tokens, Anthropic's list price in December 2026.${sel==1?' '+M[1][3]:''}</p>${dead>=0?`<div style="margin-top:6px">${msg('amb','alert',NOUSE)}</div>`:''}</div>`;
+const model=(sel=0,open=false,dead=-1,hi=sel)=>`<div class="sec"><div class="r"><div class="tx"><b>Model</b><div class="small muted">${sel==1?`<p>${M[1][3]}</p>`:''}<p>$${M[sel][1]} in and $${M[sel][2]} out for a million tokens, Anthropic's list price in December 2026.</p></div></div>
+  <span style="position:relative">${go(open?'model-sonnet':'model-opus',M[sel][0]+ic('chevd','sm'),`sel ${open?'open':''}`).replace('<button',`<button aria-haspopup="listbox" aria-expanded="${open}"`)}${open?`<div class="pop mmenu" role="listbox" aria-label="Model">${M.map((m,i)=>`<div class="${i==hi?'hi':''}" role="option" aria-selected="${i==sel}" ${i==dead?'aria-disabled="true"':`data-go="${i==1?'model-picked':'model-sonnet'}"`}><span>${i==sel?ic('check','sm'):''}</span><span style="font-weight:500" class="${i==dead?'muted':''}">${m[0]}</span><span class="tn small ${i==dead?'muted':''}">$${m[1]} in · $${m[2]} out</span><span class="small muted" style="grid-column:2/-1;max-width:52ch">${i==dead?`<b style="color:var(--ink);font-weight:500;display:block">${NOUSE}</b>`:''}${m[3]}</span></div>`).join('')}<div class="small muted" style="display:block;border-top:1px solid var(--line);border-radius:0;margin-top:4px;padding-bottom:5px">List prices for a million tokens, December 2026</div></div>`:''}</span></div></div>`;
 
-// ---------- 2. the notice ----------
-const SENT=`Your question, your estimand and the model's terms; the dataset's row count, where it is from, and each column's name, type and description, with the labels of categories held by 10 rows or more. On Data and Clean also a summary of each column: its share missing, how many different values it holds, its mean and standard deviation, and the likely missing codes and duplicate rows found, when 10 rows or more hold them. When you ask for a review, your answers on the reasoning cards.`;
+// ---------- the usage limit ----------
+const bar=(p)=>`<div class="meter" role="meter" aria-label="Used of this month's limit" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${p}"><i style="width:${p}%"></i></div>`;
+const WHATSTOPS='At the limit, automatic calls stop and buttons offer to raise it.';
+const limit=(st='none')=>st=='none'?row('Monthly usage limit','No limit. About $1.84 used in December, in every project on this computer.',go('limit-edit','Set a limit'))
+ :st=='edit'?row('Monthly usage limit',`About $1.84 used in December, in every project on this computer. ${WHATSTOPS}`,'',`<div class="keyform" style="align-items:center"><div class="inp foc" style="width:120px"><span class="muted">$</span><span class="tn">5.00</span><span class="caret"></span></div><span class="muted">a month</span><span style="flex:1"></span>${go('limit-none','Cancel')}${go('limit-set','Save limit','btn pri')}</div>`)
+ :st=='set'?`<div class="sec"><div class="r"><div class="tx"><b>Monthly usage limit: $5.00</b><div class="mrow">${bar(37)}<span class="tn"><b>About $3.16 left</b> <span class="muted">of $5.00 for December, $1.84 used</span></span></div><p class="small muted">${WHATSTOPS}</p></div>${go('limit-edit','Change')}</div></div>`
+ :`<div class="sec"><div class="r"><div class="tx"><b>Monthly usage limit: $5.00</b><div class="mrow">${bar(100)}<span class="tn"><b>Nothing left</b> <span class="muted">of $5.00 for December, $5.01 used</span></span></div>${msg('amb','alert','Automatic calls have stopped until January 1. Nothing is sent before then unless you raise the limit.')}</div>${go('limit-raise','Raise the limit')}</div></div>`;
+const raise=()=>`<div class="sec"><div class="r"><div class="tx"><b>Monthly usage limit</b><p class="small muted">About $5.01 used in December, in every project on this computer. ${WHATSTOPS}</p></div></div><div class="keyform" style="align-items:center"><div class="inp foc" style="width:120px"><span class="muted">$</span><span class="tn">10.00</span><span class="caret"></span></div><span class="muted">a month</span><span style="flex:1"></span><button class="btn">Remove limit</button>${go('limit-reached','Cancel')}${go('limit-set','Save limit','btn pri')}</div></div>`;
+
+// ---------- the notice ----------
+const SENT=`Your question, your estimand and the model's terms; the dataset's row count, where it is from, and each column's name, type and description, with the labels of categories held by 10 rows or more. On Data and Clean also a summary of each column: its share missing, how many different values it holds, its mean and standard deviation, and the likely missing codes and duplicate rows found, when 10 rows or more hold them. When you have your design reviewed, also your answers on the reasoning cards.`;
 const NEVER=`A row of your data, or two columns' values side by side. A minimum, a maximum or a quartile. An estimate or a test. A column's own values leave only when you press Read values, which first shows you every one.`;
-const BILL="Anthropic bills the key's account. Ceteris shows what each ask cost, approximately.";
+const BILL="Anthropic bills the key's account. Ceteris shows what each call cost, approximately.";
 const KEEPS="Anthropic keeps requests as its own terms say.";
 const OWN="Claude's suggestions are guesses and can be wrong. What you accept is your decision and your responsibility.";
 const HELP='<button class="lnk">Read more in Help</button>';
 const dl=`<dl class="nt"><dt>What is sent</dt><dd>${SENT}</dd><dt>What never is</dt><dd>${NEVER}</dd><dt>What it costs</dt><dd>${BILL}</dd><dt>What is kept</dt><dd>${KEEPS}</dd></dl>`;
-const agree=(c='')=>`<div class="acts ${c}"><span class="apart">${HELP}</span>${go('switch-off','Cancel')}${go('switch-on','Turn on AI autofill','btn pri')}</div>`;
-const base=(on,more='')=>rowKey()+rowSw(on,on?'switch-off':'switch-notice',more);
-const notA=()=>settings(base(false)+pickA(),{over:`<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-label="Turn on AI autofill?" style="width:640px"><h3>Turn on AI autofill?</h3>${dl}<p class="own">${OWN}</p>${agree()}</div></div>`});
-const notB=()=>settings(rowKey()+rowSw(false,'',`<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:16px;display:flex;flex-direction:column;gap:16px" role="group" aria-label="Before AI autofill is turned on"><h4 style="font-size:14px">Before it is turned on</h4>${dl}<p class="own">${OWN}</p>${agree()}</div>`)+pickA());
-const notC=()=>settings(base(false)+pickA(),{over:`<div class="scrim peek-s"><aside class="peek" role="dialog" aria-modal="true" aria-label="Turn on AI autofill?"><header><h3>Turn on AI autofill?</h3><button class="ib" data-go="switch-off" title="Close (Escape)" aria-label="Close">${ic('x')}</button></header><div class="pb">
-  <section><h4 style="margin-bottom:4px">What goes, from ${PROJ}</h4><table class="ex"><tr><th>Column</th><th>Type</th><th>Description</th><th>Missing</th><th>Mean</th><th>SD</th></tr><tr><td>wage</td><td>numeric</td><td>average hourly earnings</td><td>none</td><td>5.90</td><td>3.69</td></tr><tr><td>educ</td><td>numeric</td><td>years of education</td><td>none</td><td>12.6</td><td>2.77</td></tr><tr><td>female</td><td>binary</td><td>=1 if female</td><td>none</td><td></td><td></td></tr></table><p class="small muted" style="margin-top:6px;text-wrap:pretty">${SENT}</p></section>
-  <section><h4 style="margin-bottom:4px">What stays on this computer</h4><table class="ex stay"><tr><th>Row</th><th>wage</th><th>educ</th><th>exper</th><th>tenure</th><th>female</th><th>married</th></tr><tr><td>1</td><td>3.10</td><td>11</td><td>2</td><td>0</td><td>1</td><td>0</td></tr><tr><td>2</td><td>3.24</td><td>12</td><td>22</td><td>2</td><td>1</td><td>1</td></tr></table><p class="small muted" style="margin-top:6px;text-wrap:pretty">${NEVER}</p></section>
-  <dl class="nt"><dt>What it costs</dt><dd>${BILL}</dd><dt>What is kept</dt><dd>${KEEPS}</dd></dl><p class="own">${OWN}</p></div><footer>${agree()}</footer></aside></div>`});
+const notice=`<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-label="Turn on AI autofill?" style="width:640px"><h3>Turn on AI autofill?</h3>${dl}<p class="own">${OWN}</p><div class="acts"><span class="apart">${HELP}</span>${go('switch-off','Cancel')}${go('switch-on','Turn on AI autofill','btn pri')}</div></div></div>`;
 
-// ---------- 4 and 5. cost, the record and the project's switch ----------
+// ---------- model usage ----------
+// each row: model, calls, tokens in, tokens out, approximate cost at list prices
+const U={ok:{day:[['Claude Sonnet 5.6',17,'28,000','5,800','0.11'],['Claude Opus 5.6',2,'2,400','400','0.02'],['Total',19,'30,400','6,200','0.13']],
+             proj:[['Claude Sonnet 5.6',12,'18,900','3,700','0.07'],['Claude Opus 5.6',2,'2,400','400','0.02'],['Total',14,'21,300','4,100','0.09']]},
+  cap:{day:[['Claude Sonnet 5.6',39,'61,600','12,000','0.24'],['Claude Opus 5.6',2,'2,400','400','0.02'],['Total',41,'64,000','12,400','0.26']],
+       proj:[['Claude Sonnet 5.6',35,'55,600','11,100','0.22'],['Claude Opus 5.6',2,'2,400','400','0.02'],['Total',37,'58,000','11,500','0.24']]}};
+U.fail=U.ok;
 const APPROX="Approximate, at list prices. Anthropic's bill is the figure that counts.";
-const CO={ok:{p:'0.08',n:14,ti:'21,300',to:'4,100',d:'0.12',dn:19,di:'30,400',do:'6,200'},limit:{p:'0.23',n:37,ti:'58,000',to:'11,500',d:'0.25',dn:41,di:'64,000',do:'12,600'}};
-CO.fail=CO.ok;
-const FAILT='No connection. Nothing was sent.', LIMIT='30 automatic asks today: gray text waits for tomorrow. The buttons still work.';
-const seeAll=n=>`<button class="btn" title="What was sent, the answer, the tokens and the cost of each">See every ask</button>`;
-const projSw=(on,name='In this project',more='',end='')=>row(name,on?`${PROJ} has its own switch, saved in its project file.`:`Off in ${PROJ}. Nothing about it is sent. 3 waiting suggestions are kept and come back with the switch.`,sw(on,`AI autofill in ${PROJ}`,on?'project-off':'project-on'),more);
-const status=(s)=>s=='fail'?`<div class="r" style="margin-top:10px"><div class="tx">${msg('amb','alert',`The last automatic ask failed: column descriptions, today at 14:05. ${FAILT}`)}</div><button class="btn sm">Ask again</button></div>`:s=='limit'?`<div style="margin-top:10px">${msg('inf','info',LIMIT)}</div>`:'';
-const costA=(s='ok',on=true)=>{const c=CO[s];return settings(rowKey()+rowSw(true,'project-alloff')+projSw(on)+pickA()+
-  `<div class="sec"><div class="r"><div class="tx"><b>What the asks have cost</b><p class="small muted">${APPROX}</p></div><dl style="display:grid;grid-template-columns:auto auto;gap:2px 14px;text-align:right"><dt class="muted small">This project</dt><dd class="tn">about $${c.p}</dd><dt class="muted small">Today, every project</dt><dd class="tn">about $${c.d}</dd></dl></div></div>`+
-  (s=='fail'?row('Last automatic ask that failed',`Column descriptions, today at 14:05. ${FAILT}`,'<button class="btn">Ask again</button>'):s=='limit'?row('Automatic asks',LIMIT):'')+row('Asks in this project',`${c.n} asks: what was sent, the answer, the tokens and the cost of each.`,seeAll()))};
-const costB=(s='ok')=>{const c=CO[s];return settings((s=='fail'?`<div class="sec r" style="padding-top:10px;padding-bottom:10px"><div class="tx">${msg('amb','alert',`The last automatic ask failed: column descriptions, today at 14:05. ${FAILT}`)}</div><button class="btn sm">Ask again</button></div>`:s=='limit'?`<div class="sec" style="padding-top:12px;padding-bottom:12px">${msg('inf','info',LIMIT)}</div>`:'')+
-  rowKey()+rowSw(true)+projSw(true)+pickA()+`<div class="sec r" style="border-bottom:0;padding-bottom:4px"><div class="tx"><b>Asks and what they cost</b><p class="small muted">${APPROX}</p></div>${seeAll()}</div><table><tr><th></th><th>Asks</th><th>Tokens in</th><th>Tokens out</th><th>Approximate cost</th></tr><tr><td>${PROJ}</td><td>${c.n}</td><td>${c.ti}</td><td>${c.to}</td><td>$${c.p}</td></tr><tr><td>Today, every project</td><td>${c.dn}</td><td>${c.di}</td><td>${c.do}</td><td>$${c.d}</td></tr></table>`)};
-const today=(d)=>row('Today, every project',APPROX,`<span class="tn">about $${d}</span>`);
-const projHead=`<div class="sec" style="padding-top:22px;padding-bottom:10px;border-bottom:0"><h3 class="gh">This project: ${PROJ}</h3></div>`;
-const projSec=(s,on)=>projHead+(on===null?'':`<div class="sec" style="padding-top:4px"><div class="r"><div class="tx"><b>AI autofill in this project</b><p class="small muted">${on?'Saved in the project file, so it holds for whoever opens it.':'Off, and saved in the project file. Nothing about this project is sent. 3 waiting suggestions are kept and come back with the switch.'}</p></div>${sw(on,`AI autofill in ${PROJ}`,on?'project-off':'project-on')}</div>${on?status(s):''}</div>`)+
-  `<div class="sec" ${on===null?'style="padding-top:4px"':''}><div class="r"><div class="tx"><b>About $${CO[s].p} so far</b><p class="small muted">${CO[s].n} asks: what was sent, the answer, the tokens and the cost of each.</p></div>${seeAll()}</div></div>`;
-const costC=(s='ok',on=true)=>settings(rowKey()+rowSw(true,'project-alloff')+pickA()+today(CO[s].d)+projSec(s,on));
-const projC=(on)=>settings(`<div class="sec"><div class="r"><div class="tx"><b>AI autofill in this project</b><p class="small muted">${on?'Saved in the project file, so it holds for whoever opens it.':'Off, and saved in the project file. Nothing about this project is sent. 3 waiting suggestions are kept and come back with the switch.'}</p></div>${sw(on,`AI autofill in ${PROJ}`,on?'project-off':'project-on')}</div></div>${row('About $0.08 so far',APPROX)}
-  <div class="sec" style="border-bottom:0;padding-bottom:4px"><b>Every ask</b></div><table><tr><th>When</th><th class="l">What for</th><th class="l">How it ended</th><th>Approximate cost</th></tr>${[['14:05','Column descriptions','No connection'],['13:52','Controls to consider','Answered','$0.01'],['13:40',"The estimand's fields",'Answered','$0.01'],['13:31','Likely missing codes','Answered','under $0.01']].map(r=>`<tr><td>Today ${r[0]}</td><td class="l">${r[1]}</td><td class="l">${r[2]}</td><td>${r[3]||''}</td></tr>`).join('')}<tr><td class="muted" colspan="4">10 earlier asks</td></tr></table>`,{nav:PROJ,title:PROJ,extra:PROJ});
+const FAILT='The last automatic call failed: column descriptions, today at 14:05. No connection. Nothing was sent.', CAP='30 automatic calls today: gray text waits for tomorrow. The buttons still work.';
+const status=s=>s=='fail'?`<div class="r">${msg('amb','alert',FAILT)}<button class="btn sm" style="margin-left:auto">Try again</button></div>`:s=='cap'?msg('inf','info',CAP):'';
+const seeAll='<button class="btn sm" title="What was sent, the answer, the tokens and the cost of each">See every call</button>';
+const uRows=l=>l.map(r=>`<tr ${r[0]=='Total'?'class="tot"':''}><td>${r[0]}</td>${r.slice(1,4).map(v=>`<td>${v}</td>`).join('')}<td>$${r[4]}</td></tr>`).join('');
+const uCols='<colgroup><col><col style="width:90px"><col style="width:110px"><col style="width:110px"><col style="width:150px"></colgroup>';
+const uHead=`<tr><th>Model</th><th>Calls</th><th>Tokens in</th><th>Tokens out</th><th>Approximate cost</th></tr>`;
+const usage=(s='ok',proj=true)=>`<div class="sec ut"><b>Model usage</b><p class="small muted">${APPROX}</p></div><table class="use">${uCols}<thead>${uHead}</thead>
+  <tbody><tr class="g"><th colspan="5" scope="rowgroup">Today, every project</th></tr>${uRows(U[s].day)}</tbody>
+  ${proj?`<tbody><tr class="g"><th colspan="5" scope="rowgroup"><div class="r"><span class="nm">${PROJ}, since it began</span><span style="margin-left:auto">${seeAll}</span></div></th></tr>${uRows(U[s].proj)}${s=='ok'?'':`<tr class="st"><td colspan="5">${status(s)}</td></tr>`}</tbody>`:''}</table>`;
+const page=({on=true,lim='none',s='ok',proj=true,m=model(),use=true,link='',dead}={})=>(dead?row('AI autofill in every project','Paused until a key is saved.',sw(true,'AI autofill')):rowSw(on,on?'switch-off':'switch-on',link))+PROV+rowKey(dead)+m+(typeof lim=='string'&&lim[0]=='<'?lim:limit(lim))+(use?usage(s,proj):'');
+const first=on=>rowSw(on,on?'switch-off':'switch-notice')+PROV+rowKey()+model()+limit('none').replace('About $1.84 used in December, in every project on this computer.','Nothing used in December.');
 
-// ---------- 6. the dataset line on Data ----------
+// ---------- the project's own switch: open question 1 ----------
+const LINKA=`</p><p>${PROJ} has its own switch, and it is on. <button class="lnk" data-go="project-on" style="font-size:12px">Open its page</button>`;
+const projSw=on=>row('AI autofill in this project',on?'Saved in the project file, so it holds for whoever opens it.':'Off, and saved in the project file. Nothing about this project is sent. 3 waiting suggestions are kept and come back with the switch.',sw(on,`AI autofill in ${PROJ}`,on?'project-off':'project-on'));
+const projUse=(end=seeAll)=>`<div class="sec ut"><div class="r"><div class="tx"><b>Model usage</b><p class="small muted">${APPROX}</p></div>${end}</div></div><table class="use">${uCols}<thead>${uHead}</thead><tbody>${uRows(U.ok.proj)}</tbody></table>`;
+const item=(icon,t,s,end)=>`<button class="item">${ic(icon,'sm')}<span class="tx"><span style="font-weight:500">${t}</span><span class="small muted">${s}</span></span><span class="small muted">${end}</span>${ic('chev','sm')}</button>`;
+const contents=`<div class="card" style="flex:none"><div class="hd">In this project</div><div class="lab grouphd">Datasets</div>${item('tbl','WAGE1','526 rows × 24 columns. Current Population Survey, 1976','Last on Summary')}<div class="lab grouphd" style="border-top:1px solid var(--line)">Estimands</div>${item('help',Q,'WAGE1','Last on Check')}</div>`;
+// st: on | off | alloff
+const projA=st=>frame('page',`<h2>${PROJ}</h2>`,`<div class="col">${contents}<div class="card" style="flex:none"><div class="hd">${st=='alloff'?'Model usage':'AI autofill'}</div>${st=='alloff'?projUse().replace('<b>Model usage</b>','<b>Calls made before AI autofill was turned off</b>'):projSw(st=='on')+projUse()}</div></div>`);
+const CALLS=[['14:05','Column descriptions','Claude Sonnet 5.6','No connection',''],['13:52','Controls to consider','Claude Opus 5.6','Answered','$0.01'],['13:40',"The estimand's fields",'Claude Sonnet 5.6','Answered','$0.01'],['13:31','Likely missing codes','Claude Sonnet 5.6','Answered','under $0.01']];
+const projB=st=>st=='alloff'?settings(page({on:false})):frame('ai',`<h2>AI autofill</h2><span class="small muted">${PROJ}</span>`,`<div class="col"><div class="card" style="flex:none">${projSw(st=='on')}${projUse('')}</div>
+  <div class="card" style="flex:none"><div class="hd">Every call</div><table><tr><th>When</th><th class="l">What for</th><th class="l">Model</th><th class="l">How it ended</th><th>Approximate cost</th></tr>${CALLS.map(r=>`<tr><td>Today ${r[0]}</td>${r.slice(1,4).map(v=>`<td class="l">${v}</td>`).join('')}<td>${r[4]}</td></tr>`).join('')}<tr><td class="muted" colspan="5">10 earlier calls</td></tr></table></div></div>`,{ai:st=='on'?'On':'Off'});
+const projC=st=>dataF('data',st=='alloff'?'':`<div class="ctx lineB">${sw(st=='on','AI autofill in this project',st=='on'?'project-off':'project-on')}<span><b>AI autofill in this project</b>${st=='off'?'<span class="small muted">Off. Nothing about this project is sent.</span>':''}</span></div>`);
+const place={A:projA,B:projB,C:projC};
+const placeSet={A:()=>settings(page({link:LINKA})),B:()=>settings(page(),{ai:'On'}),C:()=>settings(page({link:"</p><p>Each project's switch is at the bottom of its datasets' Data step."}))};
+
+// ---------- the dataset line in the decision bar: open question 2 ----------
 const LINE="Claude will be sent this dataset's column names, descriptions and summaries, never its rows.", LOFF='AI autofill is off in this project, so nothing about this dataset is sent.';
-const seeB=go('line-sent','See what is sent','lnk'), psw=on=>`<span class="ps">AI autofill in this project${sw(on,'AI autofill in this project',on?'line-off':'line-added')}</span>`;
-const lineIn=(on)=>`<div class="dl" role="status"><span class="w">${ic(on?'info':'ban','sm')}<span>${on?LINE:LOFF}</span></span>${on?seeB:''}${psw(on)}</div>`;
-const lineFloat=(on)=>`<div class="pop float" role="status"><div class="w">${ic(on?'info':'ban','sm')}<span>${on?LINE:LOFF}</span></div><div class="r" style="justify-content:space-between">${psw(on)}${on?seeB:''}</div></div>`;
+const psw=on=>`<span class="ps">AI autofill in this project${sw(on,'AI autofill in this project',on?'line-off':'line-added')}</span>`;
+const see=c=>go('line-sent','See what is sent',c);
+// act: the step's own buttons, at the bar's right end
+const line={
+ A:(on,act)=>`<div class="ctx lineA" role="status">${ic(on?'info':'ban','sm')}<span>${on?`${LINE} ${see('lnk')}`:LOFF}</span></div>${psw(on)}${act}`,
+ B:(on,act)=>`<div class="ctx lineB">${sw(on,'AI autofill in this project',on?'line-off':'line-added')}<span role="status"><b>AI autofill in this project</b><span class="small muted">${on?LINE:'Off, so nothing about this dataset is sent.'}</span></span></div>${on?see('btn'):''}${act}`,
+ C:(on,act,open)=>`<div class="ctx lineC" role="status"><span>${on?LINE:LOFF}</span>${on?`<button class="disc" aria-expanded="${!!open}" data-go="${open?'line-added':'line-sent'}">${ic('chev','sm')}See what is sent</button>`:''}</div>${psw(on)}${act}`};
 const V=[['wage','numeric','average hourly earnings'],['educ','numeric','years of education'],['exper','numeric','years potential experience'],['tenure','numeric','years with current employer'],['nonwhite','binary','=1 if nonwhite'],['female','binary','=1 if female'],['married','binary','=1 if married'],['numdep','numeric','number of dependents']];
 const G=['3.10,11,2,0,0,1,0,2','3.24,12,22,2,0,1,1,3','3.00,11,2,0,0,0,0,2','6.00,8,44,28,0,0,1,0','5.30,12,7,2,0,0,1,1','8.75,16,9,8,0,0,1,0','11.25,18,15,7,0,0,0,0','5.00,12,5,3,0,1,0,0'];
-const dataF=(o,on,over='')=>frame('data','<span class="small muted">Datasets · WAGE1</span><h2>Data</h2>',`<div class="card" style="flex:1.35 1 0"><div class="hd">WAGE1<span class="sub">526 rows × 24 columns</span><span class="end"><button class="ib" title="Search columns" aria-label="Search columns">${ic('search')}</button></span></div>
-  ${o=='A'?`<div class="sec" style="padding-top:11px;padding-bottom:11px;border-color:var(--line-soft)">${lineIn(on)}</div>`:''}
+const dataF=(where,bar='',over='')=>frame(where,'<h2>Data</h2><span class="small muted">Datasets · WAGE1</span>',`<div class="card" style="flex:1.35 1 0"><div class="hd">WAGE1<span class="sub">526 rows × 24 columns</span><span class="end"><button class="ib" title="Search columns" aria-label="Search columns">${ic('search')}</button></span></div>
   <div class="sec" style="padding-top:9px;padding-bottom:9px"><label class="r" style="gap:10px"><span class="lab" style="margin:0;flex:none">Where is this data from? <span style="font-weight:400">(optional)</span></span><span class="inp" style="height:32px">Current Population Survey, 1976 (Wooldridge sample)</span></label></div>
   <div class="scroll"><table><tr><th>Variable</th><th class="l">Type</th><th class="l">Description</th><th>Missing</th></tr>${V.map(c=>`<tr><td><b style="font-weight:600">${c[0]}</b></td><td class="l"><button class="chip">${c[1]}${ic('chevd','sm')}</button></td><td class="l" style="width:50%">${c[2]}</td><td>0</td></tr>`).join('')}<tr><td class="muted" colspan="4">16 more variables</td></tr></table></div></div>
   <div class="card" style="flex:1 1 0"><div class="hd">Preview<span class="sub">as loaded</span></div><div class="scroll"><table><tr><th>Row</th>${V.map(c=>`<th>${c[0]}</th>`).join('')}</tr>${G.map((r,i)=>`<tr><td class="muted">${i+1}</td>${r.split(',').map(v=>`<td>${v}</td>`).join('')}</tr>`).join('')}<tr><td class="muted" colspan="9">518 more rows, 16 more columns</td></tr></table></div></div>`,
-  {bar:`<div class="ctx">${o=='B'?lineIn(on):''}</div>${go('line-gone','Next: Clean'+ic('arrowr'),'btn pri')}`,over:(o=='C'?lineFloat(on):'')+over});
+  {bar:/NEXT/.test(bar)?bar.replace('NEXT',NEXT):(bar||'<div class="ctx"></div>')+NEXT,over});
+const NEXT=go('line-gone','Next: Clean'+ic('arrowr'),'btn pri');
+const added=(o,on,open)=>dataF('new',line[o](on,'NEXT',open));
 const SENTJSON=`{ "dataset": { "rows": 526, "source": "Current Population Survey, 1976 (Wooldridge sample)" },
   "columns": [
     {"id": "c1", "name": "wage", "type": "numeric", "description": "average hourly earnings", "missing": "none", "distinct": 241, "mean": 5.9, "sd": 3.69},
@@ -384,94 +397,93 @@ const SENTJSON=`{ "dataset": { "rows": 526, "source": "Current Population Survey
     {"id": "c23", "name": "expersq", "type": "numeric", "description": "exper^2", "builtFrom": {"kind": "square", "of": ["c3"]}, "missing": "none", "distinct": 51, "mean": 473, "sd": 616},
     {"id": "c24", "name": "tenursq", "type": "numeric", "description": "tenure^2", "builtFrom": {"kind": "square", "of": ["c4"]}, "missing": "none", "distinct": 34, "mean": 78.2, "sd": 199} ],
   "codes": [], "duplicates": null }`;
-const sentDlg=`<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-label="What Claude will be sent" style="width:900px;padding:0;gap:0;overflow:hidden"><div style="padding:18px 16px 14px 24px;border-bottom:1px solid var(--line)" class="r"><div class="tx"><h3>What Claude will be sent</h3><p class="small muted" style="max-width:none">To Claude Sonnet 5.6, to suggest descriptions, types and what a column is built from. This is the whole request, exactly as it will go.</p></div><button class="ib" data-go="line-added" title="Close (Escape)" aria-label="Close">${ic('x')}</button></div>
-  <div class="scroll"><div class="sec" style="padding-left:24px;padding-right:24px"><button class="nav" style="padding:0;font-weight:600" aria-expanded="false">Ceteris's instructions for this ask${ic('chev','sm')}</button><p class="small muted" style="margin-top:2px">The same for every dataset.</p></div>
-  <div style="padding:16px 24px 22px"><b>About this dataset</b><pre style="margin-top:8px;max-height:410px;overflow:auto" tabindex="0">${SENTJSON.split('\n').map(l=>{const n=l.search(/\S/);return `<span style="display:block;padding-left:${n+4}ch;text-indent:-4ch">${l.trim()}</span>`}).join('')}</pre></div></div></div></div>`;
-const estF=(o)=>frame('question','<span class="small muted">Returns to education</span><h2>Estimand</h2>',`${o=='A'?`<div class="card" style="flex:none;margin:auto 0"><div class="sec" style="padding-top:11px;padding-bottom:11px;border-color:var(--line-soft)">${lineIn(true)}</div>${estGrid('')}</div>`:estGrid('card')}`,
-  {bar:`<div class="ctx">${o=='B'?lineIn(true):''}</div><button class="btn">Back</button>`,over:o=='C'?lineFloat(true):''});
+const sentHd='<h3>What Claude will be sent</h3><p class="small muted" style="max-width:none">To Claude Sonnet 5.6, to suggest descriptions, types and what a column is built from. This is the whole request, exactly as it will go.</p>';
+const closeB=`<button class="ib" data-go="line-added" title="Close (Escape)" aria-label="Close">${ic('x')}</button>`;
+const sentBody=h=>`<div class="sec" style="padding-left:24px;padding-right:24px"><button class="nav" style="padding:0;font-weight:600" aria-expanded="false">Ceteris's instructions for this call${ic('chev','sm')}</button><p class="small muted" style="margin-top:2px">The same for every dataset.</p></div>
+  <div style="padding:16px 24px 22px"><b>About this dataset</b><pre style="margin-top:8px;${h}" tabindex="0">${SENTJSON.split('\n').map(l=>{const n=l.search(/\S/);return `<span style="display:block;padding-left:${n+4}ch;text-indent:-4ch">${l.trim()}</span>`}).join('')}</pre></div>`;
+const sentDlg=`<div class="scrim"><div class="dlg" role="dialog" aria-modal="true" aria-label="What Claude will be sent" style="width:900px;padding:0;gap:0;overflow:hidden"><div style="padding:18px 16px 14px 24px;border-bottom:1px solid var(--line)" class="r"><div class="tx">${sentHd}</div>${closeB}</div><div class="scroll">${sentBody('max-height:410px;overflow:auto')}</div></div></div>`;
+const sentIn=`<section class="drawer" aria-label="What Claude will be sent"><div style="padding:14px 24px 12px;border-bottom:1px solid var(--line)" class="tx">${sentHd}</div><div class="scroll">${sentBody('')}</div></section>`;
+const sentF=o=>o=='C'?added('C',true,true).replace('<footer class="abar">',sentIn+'<footer class="abar">'):dataF('new',line[o](true,'NEXT'),sentDlg);
 const fld=(l,v,c=1)=>`<div style="flex:1;min-width:0"><span class="lab">${l}</span><div class="inp">${v?`<span class="nm">${v}</span>`:`<span class="ph">Pick a column</span>`}${c?`<span class="end">${ic('chevd','sm')}</span>`:''}</div></div>`;
-const estGrid=c=>`<div class="qgrid ${c}" style="display:grid;${c?'':'margin:0'}"><div class="stk"><div><span class="lab">Question</span><div class="inp foc" style="height:46px;font-size:16px">How does education affect hourly wage?<span class="caret" style="margin-left:-6px"></span></div></div>${fld('Dataset','WAGE1 <span class="muted small">526 rows</span>')}<div class="r" style="gap:14px">${fld('Outcome (y)','')}${fld('Variable of interest','')}</div>${fld('Unit of observation','').replace('Pick a column','What one row is')}</div>
-  <div class="stk"><div><span class="lab">Reading</span><div class="tap"><button class="chip">Causal effect</button><button class="chip">Descriptive association</button></div></div><div><span class="lab">Expected sign</span><div class="tap"><button class="chip">${ic('plus','sm')}Positive</button><button class="chip">${ic('minus','sm')}Negative</button><button class="chip">${ic('ban','sm')}None</button><button class="chip">${ic('help','sm')}Unsure</button></div></div><div><span class="lab">Why <span style="font-weight:400">(optional)</span></span><div class="inp" style="height:84px"></div></div></div></div>`;
+// q: the question typed so far; more: what shows under its field
+const est=(q,more,bar)=>frame(q?'question':'blank',`<span class="${q?'':'muted'}" style="font-weight:500">${q||'New estimand'}</span>`,`<div class="card qgrid"><div class="stk"><div><span class="lab">Question</span><div class="inp ${more?'':'foc'}" style="height:46px;font-size:16px">${q||'<span class="ph">What do you want to find out?</span>'}${more?'':'<span class="caret" style="margin-left:-6px"></span>'}</div>${more}</div>${fld('Dataset','WAGE1 <span class="muted small">526 rows</span>')}<div class="r" style="gap:14px">${fld('Outcome (y)','')}${fld('Variable of interest','')}</div>${fld('Unit of observation','').replace('Pick a column','What one row is')}</div>
+  <div class="stk"><div><span class="lab">Reading</span><div class="tap"><button class="chip">Causal effect</button><button class="chip">Descriptive association</button></div></div><div><span class="lab">Expected sign</span><div class="tap"><button class="chip">${ic('plus','sm')}Positive</button><button class="chip">${ic('minus','sm')}Negative</button><button class="chip">${ic('ban','sm')}None</button><button class="chip">${ic('help','sm')}Unsure</button></div></div><div><span class="lab">Why <span style="font-weight:400">(optional)</span></span><div class="inp" style="height:84px"></div></div></div></div>`,{bar});
+const estF=o=>est(Q,'',line[o](true,'<button class="btn">Back</button>'));
+const limitBtn=()=>est('',`<div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;align-items:flex-start"><button class="btn sm">Suggest questions</button><div class="r" style="width:100%;gap:12px">${msg('amb','alert',"This month's $5.00 limit is reached, so nothing was sent.")}${go('limit-raise','Raise the limit','btn sm')}</div></div>`,'<div class="ctx"></div><button class="btn">Back</button>');
 
-// ---------- the screens: each has its design question, its options and its states ----------
-const SETC=[606,70,848,560], DLG=[446,150,620,650], MAIN=[272,0,1240,945];
+// ---------- the screens: settled ones are drawn once; the two open questions keep options ----------
+const PROVNOTE=['Where a second provider goes','The words "Claude, from Anthropic" on the Provider row become a menu, in the same place. The key under it is that provider\'s key, and Model lists that provider\'s models. The switch, the limit and the usage table (a row per model) stay as they are. Only Claude ships now, so no menu is drawn.'];
+const LIMNOTE=["Whose figure this is","An ordinary API key can't read the Anthropic account's own balance or limits. The amount used and left is Ceteris's own estimate: the tokens Anthropic counted for each call, at list prices, for the calls made on this device. Calls made with the same key elsewhere aren't in it."];
 const S=[
 {g:'All together',spec:'P3.1 · P3.9',states:[
- {id:'together',t:'The recommended page',one:true,f:()=>costC('ok'),note:"The Claude section with every recommended option in it, while a project is open: the key's row (1 A), the switch (2 A opens over it), the model list (3 A), today's cost for the whole app, then a section for this project alone (4 C and 5 B)."}]},
-{g:'1 The key',spec:'P3.1',q:'Where does the key go in, and where does the answer to it show?',crop:SETC,crops:{C:[446,268,620,409]},
- opts:{A:['In its row','The field sits in the row that later shows the saved key. The answer shows under it.'],B:['A set-up page','Until a key is saved, the whole section is one short set-up that says what comes next.'],C:['A dialog from Add key','The page keeps one button. A dialog takes the key and shows the answer.']},
- good:{A:'One place for the whole life of the key: paste, answer, last four, Forget key. Nothing opens or closes.',B:'Explains itself to someone who has never seen the feature. Best first impression.',C:'The page stays short, and the key has the window to itself while it is checked.'},
- bad:{A:'Plain. The explanation is one paragraph, easy to skip.',B:'The page changes shape the moment a key is saved, and after Forget key it sells a feature the user already knows.',C:"A press and a layer for one field. Without a keychain, it opens only to say no."},
- rec:"A, because a key is pasted once and the row is where the user will look for it afterwards. It matches General's rows and never moves the page.",
- states:[{id:'key-none',t:'No key',f:o=>K(o)('none')},{id:'key-checking',t:'Being checked',f:o=>K(o)('busy')},{id:'key-unknown',t:'Not recognised',f:o=>K(o)('bad')},{id:'key-offline',t:"Couldn't reach Anthropic",f:o=>K(o)('net')},{id:'key-nokeychain',t:'No keychain encryption',f:o=>K(o)('chain'),note:'Known before anything is pasted, so A and B draw no field at all.'},
-  {id:'key-saved',t:'Saved',one:true,f:()=>settings(base(false)+pickA()),note:'Whichever way the key went in, it ends as this row. The switch and the model appear with it: neither can be used before. Forget key asks nothing first, because the key can be pasted again; it also turns AI autofill off.'},
-  {id:'key-dead',t:'No longer accepted',one:true,f:()=>settings(rowKey(true)+row('AI autofill','Paused until a key is saved.',sw(true,'AI autofill'))+pickA()+today('0.12')+projSec('ok',true)),note:"An ask came back saying the key is no longer valid. The row says so and takes a new key in place; the switch keeps its position, so saving a key resumes AI autofill. With option C, the field is the Add key button."}]},
-{g:'2 The switch and the notice',spec:'P3.1 · 5.13',q:'How does the user agree, the first time AI autofill is turned on: a dialog, a panel in the page, or a sheet?',crop:DLG,
- opts:{A:['A dialog','Turning the switch opens the notice over Settings. The switch turns on when the user agrees.'],B:['A panel in the page','The switch\'s own row opens and holds the notice, with the same two buttons.'],C:['A sheet from the right','The side peek that Check uses, with room for an example from the open project.']},
- good:{A:'Asks for one decision and keeps everything else out of reach until it is made. The text is short enough to be read.',B:'No layer, and the page around it stays usable. The notice sits beside the switch it is about.',C:'Shows instead of telling: real columns that go, and real rows that stay.'},
- bad:{A:'A dialog is easy to agree to without reading.',B:'Pushes the model out of view, and can be scrolled past or left half read with the switch neither on nor off.',C:'The longest read, on a surface that elsewhere means a card to study. With no project open the example has nothing to show.'},
- rec:'A, because agreeing to send data out is the one moment in Settings that deserves an interruption, and it happens once. The line on Data (6) does what C does, with the real dataset.',
- states:[{id:'switch-off',t:'Off, never turned on',one:true,f:()=>settings(base(false)+pickA()),note:'A key is saved and nothing is sent. Pressing the switch shows the notice.'},
-  {id:'switch-notice',t:'The notice',f:o=>({A:notA,B:notB,C:notC})[o](),crops:{A:[396,165,720,615],B:[606,64,848,724],C:[756,0,756,646]}},
-  {id:'switch-on',t:'On, before any ask',one:true,f:()=>settings(base(true)+pickA()+projHead+`<div class="sec" style="padding-top:4px"><div class="r"><div class="tx"><b>AI autofill in this project</b><p class="small muted">Saved in the project file, so it holds for whoever opens it.</p></div>${sw(true,'AI autofill in this project','project-off')}</div></div>`),note:'The notice shows once: turning the switch off and on again later is immediate, and its text stays in Help, one link away. No cost and no list of asks is drawn until there is an ask.'}]},
-{g:'3 The model',spec:'P3.1 · P3-9',q:'How are three models, their prices and their conditions compared?',crop:[606,110,848,470],
- opts:{A:['A list, always open','Three rows with prices in two aligned columns. Notes sit under the model they are about.'],B:['A menu','The compact picker used elsewhere, with prices and notes inside its menu.'],C:['Three chips and a line','A row of chips. The line under it describes the one picked.']},
- good:{A:"Prices line up, Opus's note is read before it is picked, and an unavailable model shows its reason without a press.",B:'One row high. The same control as every other picker in the app.',C:'Short, and all three names are visible.'},
- bad:{A:'The tallest thing on a page of one-line rows, for a choice made rarely.',B:'Hides prices and conditions until it is opened, and its menu is taller than a menu should be.',C:"Shows one price at a time, so nothing can be compared, and Opus's note comes after the press."},
- rec:'A, because the choice is about price and one retention condition, and only the list shows both before the choice is made.',
- states:[{id:'model-sonnet',t:'Sonnet 5.6, the default',f:o=>settings(base(true)+({A:()=>pickA(0),B:()=>pickB(0,false),C:()=>pickC(0)})[o](),{open:null})},
-  {id:'model-opus',t:'Choosing Opus 5.6',f:o=>settings(base(true)+({A:()=>pickA(1),B:()=>pickB(0,true,-1,1),C:()=>pickC(1)})[o](),{open:null})},
-  {id:'model-cant',t:"A model the key can't use",f:o=>settings(base(true)+({A:()=>pickA(0,1),B:()=>pickB(0,true,1),C:()=>pickC(0,1)})[o](),{open:null})}]},
-{g:'4 Cost and the record',spec:'P3.9 · P3.10 · P3.3',q:'Where do the cost, the last failure and the daily limit show, so that someone wondering why the gray text stopped finds out?',crop:[606,56,848,840],
- opts:{A:['Rows at the end','Cost, the last failure or the limit, and the way to every ask, each a row under the model.'],B:['A table, and a line at the top','A small table with asks, tokens and cost. A failure or the limit is a line at the top of the card.'],C:['Each on the row it explains',"This project's failure or limit sits under its own switch and its cost beside its asks. Today's cost stays with the app's settings."]},
- good:{A:'Easy to build and to read down. Every fact has its own title.',B:'The most numbers for the space, with tokens beside the money. The line at the top is hard to miss.',C:'Answers the question where it is asked: the switch is on, and just under it is why nothing comes. Keeps what is the project\'s apart from what is the app\'s.'},
- bad:{A:'A failure sits at the bottom, far from the switch, among rows that are always there.',B:'Tokens mean little to most users, and the line at the top speaks for the whole app when it is about one project.',C:'The two costs are in two places.'},
- rec:'C, because the failure, the limit of 30 and the list of asks all belong to one project, and SPEC gives that project its own switch.',
- states:[{id:'cost-normal',t:'Some asks made',f:o=>({A:costA,B:costB,C:costC})[o]('ok')},{id:'cost-failed',t:'The last automatic ask failed',f:o=>({A:costA,B:costB,C:costC})[o]('fail'),note:"The reason is P3.10's own wording. It goes once a later automatic ask is answered."},{id:'cost-limit',t:'30 automatic asks today',f:o=>({A:costA,B:costB,C:costC})[o]('limit')}]},
-{g:"5 The project's switch",spec:'P3.1',q:"How does Settings, which is about the app, show a switch that belongs to the open project?",crop:[334,56,1120,840],
- opts:{A:["Under the app's switch",'The next row down, named for the project.'],B:['A section, This project',"At the end of the same page, under the project's name, with its cost and its asks."],C:['A page of its own','An entry in the Settings list while a project is open, which also holds every ask.']},
- good:{A:'The two switches read as a pair: on everywhere, except here.',B:'One page, with a clear line between the app and the project, named so nobody turns off the wrong thing.',C:'The most room: the list of every ask fits without another view.'},
- bad:{A:"The project's cost and asks end up elsewhere on the page.",B:'The two switches are a list apart. In the smallest window the page scrolls to reach the end of it.',C:'A second place to look, and an entry in the Settings list that comes and goes with the project.'},
- rec:"B, because the switch, the reason nothing came, the cost and the asks are one project's story and read best together.",
- states:[{id:'project-on',t:'On',f:o=>({A:()=>costA('ok'),B:()=>costC('ok'),C:()=>projC(true)})[o]()},{id:'project-off',t:'Off in this project',f:o=>({A:()=>costA('ok',false),B:()=>costC('ok',false),C:()=>projC(false)})[o](),note:'Turning it off ends the ask under way and drops the ones waiting. The cost and the record stay.'},
-  {id:'project-alloff',t:'Off everywhere',one:true,f:()=>settings(rowKey()+rowSw(false,'switch-on')+pickA()+today('0.12')+projSec('ok',null)),note:"Drawn as option B. The project's switch isn't drawn, since it can do nothing while the app's is off; it comes back as it was left. What was already asked stays reachable. In A and C the same things go."},
-  {id:'project-none',t:'No project open',one:true,f:()=>settings(rowKey()+rowSw(true,'project-alloff')+pickA()+today('0.12'),{open:null}),note:"Drawn as option B, without the project's section. In A the row goes, and in C the entry."}]},
-{g:'6 The dataset line',spec:'P3.1 · P3.2 · P3-10',q:'Where does the line sit so that it is read before the next press, and what happens to the page when it goes?',crop:MAIN,
- opts:{A:["At the top of the step's card","On Data, between the dataset's name and its source, the way the app already puts a note inside a card."],B:['In the decision bar','On the left of the pinned bar, beside Next.'],C:['A small floating card','Above Next, over whatever the step shows there, with the popover shadow.']},
- good:{A:'First in the reading order, directly under the name of the dataset it is about.',B:'Always in view, at any window size and on any step. When it goes nothing on the page moves, and it is beside the most likely next press.',C:'The hardest to miss, and nothing moves when it goes.'},
- bad:{A:'It goes on the very press that sends the ask, so the table under the pointer moves up as it is pressed. Off Data, each step needs a place of its own.',B:'Last in the reading order: a user who starts with the table may press before reading it. Shares the bar with whatever that step says there.',C:'Covers data, and looks like a passing message when it is the last chance to say no.'},
- rec:'B, because the line has to survive any first press without moving the page, and has to work unchanged on Clean and on the Estimand page.',
- states:[{id:'line-added',t:'WAGE1 just added',f:o=>dataF(o,true),note:"Nothing has been sent. The next press or key outside the line sends the ask: Next, a type, the source field, the sidebar. Scrolling, and anything inside the line or the view it opens, sends nothing."},
-  {id:'line-sent',t:'See what is sent',one:true,f:()=>dataF('B',true,sentDlg),note:'The same view from A, B or C: the columns ask as it will go, character for character, 24 columns long. Closing it returns to the line and sends nothing.'},
-  {id:'line-off',t:'Turned off there',f:o=>dataF(o,false),note:'The line stays, saying so, until the user leaves Data, so a slip can be undone where it was made. After that the switch is in Settings.'},
-  {id:'line-gone',t:'Gone, or AI autofill off',one:true,f:()=>dataF('',true),note:"The ask has gone and so has the line. An automatic ask shows nothing until it answers, so this is also exactly what Data looks like with no key, with AI autofill off, or with the project's switch off: the approved page."},
-  {id:'line-estimand',t:'On the Estimand page',f:o=>estF(o),note:'WAGE1 was already in the project when AI autofill was turned on, so the line waits on the step its first ask goes from. Leaving the question field is the press that sends it. Asks from here carry no summaries, so the line, drawn as SPEC words it, says more than would go.'}]}
+ {id:'together',t:'The whole section',f:()=>settings(page({lim:'set',link:LINKA})),anno:PROVNOTE,note:"Settings › AI autofill while a project is open. The switch, then the provider with its key and its models, then the limit and what has been used. The link to the project's page is the recommended answer to open question 1."}]},
+{g:'The key',spec:'P3.1',states:[{id:'key-none',t:'No key',f:()=>keyF('none'),anno:PROVNOTE,note:"The field sits in the key's own row, under the provider it belongs to. The switch, the model and the limit aren't drawn until a key is saved, because none can be used before."},{id:'key-checking',t:'Being checked',f:()=>keyF('busy')},{id:'key-unknown',t:'Not recognised',f:()=>keyF('bad')},{id:'key-offline',t:"Couldn't reach Anthropic",f:()=>keyF('net')},{id:'key-nokeychain',t:'No keychain encryption',f:()=>keyF('chain'),note:'Known before anything is pasted, so no field is drawn.'},
+  {id:'key-saved',t:'Saved',f:()=>settings(first(false)),note:'The field becomes the last four characters. The switch takes the place of the introduction, so the provider and the key stay where they were. Forget key asks nothing first, because the key can be pasted again; it also turns AI autofill off.'},
+  {id:'key-dead',t:'No longer accepted',f:()=>settings(page({dead:true})),note:'A call came back saying the key is no longer valid. The row says so and takes a new key in place. The switch keeps its position, so saving a key resumes AI autofill.'}]},
+{g:'The switch and notice',spec:'P3.1 · 5.13',states:[{id:'switch-off',t:'Off, never turned on',f:()=>settings(first(false)),note:'A key is saved and nothing is sent. Pressing the switch shows the notice.'},
+  {id:'switch-notice',t:'The notice',f:()=>settings(first(false),{over:notice}),note:'The switch turns on when the user agrees. The notice shows once; its text stays in Help.'},
+  {id:'switch-on',t:'On, before any call',f:()=>settings(first(true)),note:'No usage table is drawn until there is a call to count.'}]},
+{g:'The model',spec:'P3.1 · P3-9',states:[{id:'model-sonnet',t:'Closed',f:()=>settings(page({proj:false}),{open:null}),note:'The row shows the price of the model picked, so it can be read without opening the menu.'},
+  {id:'model-opus',t:'The menu, open',f:()=>settings(page({proj:false,m:model(0,true,-1,1)}),{open:null}),note:"Every model of the provider, with its list prices and its note. Opus's note is read before it is picked."},
+  {id:'model-cant',t:"A model the key can't use",f:()=>settings(page({proj:false,m:model(0,true,1,0)}),{open:null}),note:'Listed and disabled, with the reason first.'},
+  {id:'model-picked',t:'Opus 5.6 picked',f:()=>settings(page({proj:false,m:model(1)}),{open:null}),note:"Opus's note stays on the row for as long as Opus is the model."}]},
+{g:'The usage limit',spec:'New',states:[{id:'limit-none',t:'No limit, the default',f:()=>settings(page()),anno:LIMNOTE},
+  {id:'limit-edit',t:'Setting one',f:()=>settings(page({lim:'edit'})),anno:LIMNOTE,note:'The amount is in dollars for the calendar month and covers every project on this device. Once a limit is set, Remove limit joins these buttons.'},
+  {id:'limit-set',t:'Set, with some left',f:()=>settings(page({lim:'set'})),anno:LIMNOTE},
+  {id:'limit-reached',t:'Reached',f:()=>settings(page({lim:'reached'})),anno:LIMNOTE,note:'The call that reaches the limit finishes, so the amount used can end a little above it.'},
+  {id:'limit-raise',t:'Raising it',f:()=>settings(page({lim:raise()})),anno:LIMNOTE,note:'Raise the limit opens the same field, from Settings or from a button on a step.'},
+  {id:'limit-button',t:'A button at the limit',f:limitBtn,note:"Pressing a button that calls Claude sends nothing. The reason shows under the button, with the way to raise the limit. Automatic calls stay silent, as they do whenever they can't go."}]},
+{g:'Model usage',spec:'P3.9 · P3.10 · P3.3',states:[{id:'cost-normal',t:'Some calls made',f:()=>settings(page({lim:'set'})),note:'A row for each model used. Today covers every project; the second part covers the open project since its first call, and leads to the list of every call.'},
+  {id:'cost-failed',t:'The last automatic call failed',f:()=>settings(page({lim:'set',s:'fail'})),note:"Under the project it happened in, in P3.10's own words. It goes once a later automatic call is answered."},
+  {id:'cost-limit',t:'30 automatic calls today',f:()=>settings(page({lim:'set',s:'cap'})),note:'The daily limit belongs to one project, so it shows under that project.'},
+  {id:'project-none',t:'No project open',f:()=>settings(page({lim:'set',proj:false}),{open:null}),note:"Only today's part is drawn."}]},
+{g:"Open 1: project's switch",open:true,spec:'P3.1 · 4.1',q:"Where in a project does its own AI autofill switch live, and what does Settings say about it?",crop:[0,0,1512,945],
+ opts:{A:["The project's own page","A click on the project's name in the sidebar opens a page: what is in the project, its switch and its usage. The arrow beside the name folds it."],B:["A row in the project's group",'AI autofill sits under Datasets and Estimands, says On or Off, and opens a page with the switch, the usage and every call.'],C:["On each dataset's Data step",'The switch stays in the decision bar of Data after the dataset line has gone. The usage is on the project page of A.']},
+ good:{A:"One home for everything that is the project's own, and the name finally opens something, as a dataset's name does. No row is added to the sidebar.",B:'The easiest to find, and the state can be read from any step without a press.',C:'The switch is where the data would leave from, inside the flow, with no page to visit.'},
+ bad:{A:"Nothing in the sidebar says the switch is there. A click on the open project's name folds it today, so that changes.",B:'Gives a setting the same rank as the work. With AI autofill off everywhere the row goes, and the list of calls is left to Settings.',C:'The switch is for the whole project but looks as if it belongs to one dataset. It is out of reach from an estimand, and the usage is somewhere else.'},
+ rec:"A, because it is a page inside the project, reached from the sidebar as Owen described. It holds the switch, the usage and the calls together, and gives later project settings a place to go. The dataset line still offers the switch at the moment it matters most.",
+ states:[{id:'project-on',t:'On',f:o=>place[o]('on')},{id:'project-off',t:'Off in this project',f:o=>place[o]('off'),note:'Turning it off ends the call under way and drops the ones waiting. The usage and the record stay.'},
+  {id:'project-alloff',t:'Off everywhere',f:o=>place[o]('alloff'),note:"No project switch is drawn, since it can do nothing while the app's is off; it comes back as it was left. A keeps the usage because calls were made; a project with none has no such card. B's row leaves the sidebar, so its record is reached from Settings, drawn here. C's Data step is the approved page."},
+  {id:'project-settings',t:'What Settings says',f:o=>placeSet[o](),note:"A: the project's state and a link to its page, under the app's switch. B: nothing, because the sidebar beside it shows the row and its state. C: a sentence saying where to look."}]},
+{g:'Open 2: the dataset line',open:true,spec:'P3.1 · P3.2 · P3-10',q:'How do the sentence, See what is sent and the switch read as one row of the decision bar?',crop:[272,0,1240,945],
+ opts:{A:['The link ends the sentence','The sentence runs straight into See what is sent. The switch sits beside Next.'],B:['The switch first, a button beside Next','The switch and what it means are one block on the left. See what is sent is a secondary button paired with Next on the right.'],C:['It opens in place','See what is sent is a disclosure under the sentence. The request opens above the bar, with the bar where it was.']},
+ good:{A:'The link is read where it is wondered about, and nothing floats between the two ends.',B:'Two groups, on the two edges of the page. The switch says what it turns off, and both buttons share one height and one line. The same two lines at both window sizes.',C:'No dialog: the request is read with the switch and Next still in reach.'},
+ bad:{A:'The switch still floats on its own beside Next, and at 1280 the sentence breaks in two.',B:'The sentence is in the small size, and a second button sits beside Next.',C:'Covers most of the table it describes, and a long request is read in a shallow panel.'},
+ rec:"B, because everything on the bar then belongs to one of two groups that start and end exactly where the page's cards do, and it holds at 1280 without rewrapping.",
+ states:[{id:'line-added',t:'WAGE1 just added',strip:true,f:o=>added(o,true),note:'Nothing has been sent. The next press or key outside the line sends the call. Scrolling, and anything inside the line or the view it opens, sends nothing.'},
+  {id:'line-sent',t:'See what is sent',crop:[0,0,1512,945],f:sentF,note:'The columns call as it will go, character for character, 24 columns long. A and B open the same dialog; C opens it in place. Closing it sends nothing.'},
+  {id:'line-off',t:'Turned off there',strip:true,f:o=>added(o,false),note:'The line stays, saying so, until the user leaves Data, so a slip can be undone where it was made. See what is sent goes, because nothing is.'},
+  {id:'line-estimand',t:'On the Estimand page',strip:true,f:estF,note:'WAGE1 was already in the project when AI autofill was turned on, so the line waits on the step its first call goes from.'},
+  {id:'line-gone',t:'Gone, or AI autofill off',one:true,f:()=>dataF('new'),note:'The call has gone and so has the line. This is also what Data looks like with no key, with AI autofill off, or with the project\'s switch off: the approved page.'}]}
 ];
-const VIEWS=S.flatMap(s=>s.states.map(st=>({...st,s})));
-$('#idx').innerHTML=S.map(s=>`<div class="idx-g"><b>${s.g}</b>${s.states.map(v=>`<button data-go="${v.id}" class="${v.one?'one':''}">${v.t}</button>`).join('')}</div>`).join('');
+const VIEWS=S.flatMap(s=>s.states.map(st=>({...st,one:st.one||!s.opts,s})));
+$('#idx').innerHTML=S.map(s=>`<div class="idx-g"><b>${s.g}</b>${s.states.map(v=>`<button data-go="${v.id}" class="${s.opts&&!v.one?'':'one'}">${v.t}</button>`).join('')}</div>`).join('');
 $('#prev').innerHTML=`<svg class="i sm" style="transform:scaleX(-1)"><use href="#chev"/></svg>`;$('#next').innerHTML=ic('chev','sm');
 let cur=null,size='';
-const full=(h,l)=>`<div class="fitw"><div class="fz">${h}</div></div>`;
+const full=h=>`<div class="fitw"><div class="fz">${h}</div></div>`;
+// the bar alone, at one window size, with the bottom of the cards above it so the edges can be compared
+const strip=(o,h,sm)=>{const [w,ht]=sm?[1280,800]:[1512,945];return `<div class="strip ${sm?'f-sm':''}"><span class="small muted">Bar at ${w} × ${ht}</span><div class="shot" role="link" tabindex="0" data-full="${o}" aria-label="Option ${o}, bar at ${w} wide: go to the whole frame"><div inert data-fix="${[272,ht-128,w-272,128].join()}">${h}</div></div></div>`};
 function draw(id){
   const v=VIEWS.find(x=>x.id==id)||VIEWS[0],s=v.s;cur=v;
   $$('#idx button').forEach(b=>b.setAttribute('aria-current',b.dataset.go==v.id));
-  const head=`<div class="vh"><div class="crow"><span class="spec">SPEC ${s.spec}</span><h2>${s.g.replace(/^\d /,'')}: ${v.t}</h2></div>${s.q&&!v.one?`<p>${s.q}</p>`:''}${v.note?`<p class="muted">${v.note}</p>`:''}</div>`;
-  const pick=(s.rec||'')[0];
-  if(v.one)$('#view').innerHTML=head+`<section class="full">${s.opts?`<h3>${v.id=='project-alloff'||v.id=='project-none'?'The same in A, B and C but for its place':'The same in A, B and C'}</h3>`:''}${full(v.f())}</section>`;
-  else $('#view').innerHTML=head+`<div class="cmp">${'ABC'.split('').map(o=>`<section class="opt"><h3><span class="let">${o}</span>${s.opts[o][0]}${o==pick?'<span class="pick">Recommended</span>':''}</h3>
-     <div class="shot" role="link" tabindex="0" data-full="${o}" aria-label="Option ${o}: go to the whole frame"><div inert data-crop="${(v.crops?.[o]||s.crops?.[o]||s.crop).join()}">${v.f(o)}</div></div>
+  const head=`<div class="vh"><div class="crow"><span class="spec">${s.spec=='New'?'Not in SPEC yet':'SPEC '+s.spec}</span><h2>${s.g.replace(/^Open \d: ./,m=>m.slice(-1).toUpperCase())}: ${v.t}</h2></div>${s.q&&!v.one?`<p>${s.q}</p>`:''}${v.note?`<p class="muted">${v.note}</p>`:''}</div>`;
+  const anno=v.anno?`<aside class="anno"><span class="tag">Note, not part of the app</span><p><b>${v.anno[0]}.</b> ${v.anno[1]}</p></aside>`:'';
+  if(v.one)$('#view').innerHTML=head+anno+`<section class="full">${full(v.f())}</section>`;
+  else{const pick=s.rec[0],name=o=>`<h3><span class="let">${o}</span>${s.opts[o][0]}${o==pick?'<span class="pick">Recommended</span>':''}</h3>`;
+    $('#view').innerHTML=head+`<div class="cmp ${v.strip?'stack':''}">${'ABC'.split('').map(o=>`<section class="opt">${name(o)}
+     ${v.strip?(size?'':strip(o,v.f(o),false))+strip(o,v.f(o),true):`<div class="shot" role="link" tabindex="0" data-full="${o}" aria-label="Option ${o}: go to the whole frame"><div inert data-crop="${(v.crop||s.crop).join()}">${v.f(o)}</div></div>`}
      <p>${s.opts[o][1]}</p><dl class="pc"><dt>Good</dt><dd>${s.good[o]}</dd><dt>Bad</dt><dd>${s.bad[o]}</dd></dl></section>`).join('')}</div>
      <p class="rec"><b>Recommended: ${s.rec.replace(/^(.), because/,'$1</b>, because')}</p>`+
-     'ABC'.split('').map(o=>`<section class="full" id="${v.id}-${o}"><h3><span class="let">${o}</span>${s.opts[o][0]}</h3>${full(v.f(o))}</section>`).join('');
+     'ABC'.split('').map(o=>`<section class="full" id="${v.id}-${o}">${name(o)}${full(v.f(o))}</section>`).join('')}
   document.body.className=size;fit();
   history.replaceState(null,'','#'+v.id);
 }
 function fit(){
   const W=size?1280:1512,H=size?800:945;
   $$('.fz').forEach(e=>{e.style.zoom=Math.min(1,e.parentElement.clientWidth/W)});
-  $$('.shot>div').forEach(e=>{const w=e.parentElement.clientWidth;let [x,y,cw,ch]=e.dataset.crop.split(',').map(Number);
-    if(size){x=Math.max(0,x-116);if(x+cw>W)cw=W-x;ch=Math.min(ch,H-y)}
-    const k=w/cw;e.style.zoom=k;e.style.left=-x+'px';e.style.top=-y+'px';e.parentElement.style.height=Math.round(ch*k)+'px'});
+  $$('.shot>div').forEach(e=>{const w=e.parentElement.clientWidth,fix=e.dataset.fix;let [x,y,cw,ch]=(fix||e.dataset.crop).split(',').map(Number);
+    if(size&&!fix){cw=Math.min(cw,W-x);ch=Math.min(ch,H-y)}
+    const k=fix?Math.min(1,w/cw):w/cw;e.style.zoom=k;e.style.left=-x+'px';e.style.top=-y+'px';e.parentElement.style.height=Math.round(ch*k)+'px';if(fix)e.parentElement.style.maxWidth=cw+2+'px'});
 }
 const step=d=>{const i=VIEWS.indexOf(cur);draw(VIEWS[(i+d+VIEWS.length)%VIEWS.length].id)};
 document.addEventListener('click',e=>{
@@ -485,3 +497,4 @@ draw(location.hash.slice(1));document.fonts.ready.then(fit);
 </script>
 </body>
 </html>
+
