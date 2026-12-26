@@ -4,7 +4,7 @@ import { article } from '../../../shell/datasets/logic';
 import { formatCount } from '../../../ui/format';
 import type { CardId, IvCardId, PanelCardId, PanelKind, PanelReasoningId, ReasoningId, Verdicts } from './cards';
 
-type Note = [title: string, text: string];
+export type Note = [title: string, text: string];
 type Names = { focus: string; outcome: string };
 
 export const LIST_NOTES: Note[] = [
@@ -139,7 +139,7 @@ export function panelNotes(card: PanelCardId, tab: PanelReasoningId, { focus, ou
       return [
         ['What it compares', 'Fixed effects is right whether or not what is fixed about a unit is related to the regressors; random effects only if it is not. If the two estimates differ by more than chance, that assumption is in doubt.'],
         ['Two tests', `The robust one allows the errors of one ${clusterBy ?? unit} to move together. The textbook one needs classical SEs to be right, which they rarely are on a panel, so it never sets the status.`],
-        ['Before the lock', 'It shows as a statistic and a p value: whether the estimates differ, never either one or its sign.'],
+        ['Before the lock', 'It shows as a statistic and a p value: whether the estimates differ, never either one or its sign. With the standard errors on screen it can give the size of the gap between them.'],
       ];
     case 'fe4':
     case 're4':
@@ -197,7 +197,7 @@ export function ivNotes(card: IvCardId, { focus, outcome, endogenous }: Names & 
     case 'endogeneity':
       return [
         ['What it compares', `If nothing left out drives both ${endogenous} and ${outcome}, OLS and 2SLS estimate the same thing and OLS is more precise. The test adds the first stage's residual to the OLS equation and asks whether it matters.`],
-        ['Before the lock', 'It shows as an F and a p value: whether the estimates differ, never either one or its sign.'],
+        ['Before the lock', 'It shows as an F and a p value: whether the estimates differ, never either one or its sign. With the standard errors on screen it can give the exact size of the gap between them.'],
       ];
   }
 }

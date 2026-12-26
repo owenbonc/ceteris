@@ -181,7 +181,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
         estimator: spec.estimator.kind,
         n: 200,
         df: 200 - spec.regressors.length - 1,
-        rowsLost: { educ: 3 },
+        rowsLost: { educ: 3, college16: 4 },
         coefs: ['const', ...spec.regressors].map(coef),
         binary: [],
         ...(focus === 'educ_female' && { gap: { term: 'educ_female', of: 'female', at: 'educ' } }),
@@ -328,7 +328,10 @@ describe('the bridge before a run is revealed', () => {
     for (const term of ['const', ...others]) expect(states(view)[term]).toBe('shown');
     expect(view.coefs.find((c) => c.term === 'educ')).toEqual({ state: 'hidden', term: 'educ', se: 0.02, classicalSe: 0.04, hc3: { se: 0.06 } });
     expect(view.fit).toEqual({ state: 'hidden' });
-    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } }, rowsLost: { educ: 3 } });
+    // A built dummy's rows count under the column its set was built from, before the look and after it (5.2).
+    const rowsLost = { educ: 3, educsq: 4 };
+    expect((await bridge.reveal('A', () => Promise.resolve())).rowsLost).toEqual(rowsLost);
+    expect(view).toMatchObject({ visibility: 'hidden', n: 200, mde: { value: 0.0123, se: 0.0074, unit: 'percent', at: { educ: 12.56 } }, rowsLost });
     expect(engine.focuses).toEqual(['educ']);
   });
 

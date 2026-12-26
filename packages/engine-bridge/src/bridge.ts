@@ -215,7 +215,7 @@ export class Bridge {
     await log({ type: 'look', at: this.#now(), runId, threadId: run.threadId });
     this.#live(session);
     this.#revealed.set(runId, run);
-    return runView(run, this.#visibility(context), result, hidden);
+    return runView(run, this.#visibility(context), result, hidden, context.recipes);
   }
 
   /** Whether the run's instruments are still judged: a recipe recorded after the look must not take back what was seen (rule 5). */
@@ -305,7 +305,7 @@ export class Bridge {
   }
 
   async #view(context: RunContext, held: Held, session: number): Promise<RunView> {
-    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session));
+    return runView(context.run, this.#visibility(context), held.result, await this.#hidden(context, session), context.recipes);
   }
 }
 
