@@ -39,7 +39,8 @@ export function useRunTests(run: Run | null): [TestItem[], (request: TestRequest
     setListed({ runId: run.id, tests: [] });
     let live = true;
     Promise.all(run.tests.filter(isRestrictionTest).map(async (request) => ({ request, view: await actions.runTest(run.id, request) }))).then((done) => {
-      if (live) setListed({ runId: run.id, tests: done });
+      // A test asked meanwhile may have joined the list already.
+      if (live) setListed((now) => ({ runId: run.id, tests: [...done, ...(now?.tests ?? []).filter((t) => !done.some((d) => sameValue(d.request, t.request)))] }));
     }, (error: unknown) => {
       if (live) actions.fail(error);
     });
