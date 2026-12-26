@@ -2139,7 +2139,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
     show(threadId);
     const card = await openRow(/Fixed or random effects/);
-    await waitFor(() => { expect(rowsOf()[2]?.[2]).toBe('No evidence that they differ'); });
+    await waitFor(() => { expect(card.textContent).toContain('Leaves out d81 and d82'); });
     expect(card.textContent).not.toContain('period dummies');
   });
 

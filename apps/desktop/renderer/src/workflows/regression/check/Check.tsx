@@ -319,7 +319,7 @@ function CheckStep({
     { columns: dataset.meta.columns, clean, recipes, loaded },
   );
   const reasoned = (card: AnyCardId) => reasonedLine(card === 'iv4' && ivContext ? ivContext.reasoned : tabsOf(card).map((t) => reasonedStatus(thread.cards, t.id) === 'reasoned'));
-  const left = useLeftOut(run.spec, { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash }, panel, tests, new Set(periodSet(snapshot, [], panel?.time ?? null)?.dummies.map((d) => d.name)));
+  const left = useLeftOut(run.spec, { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash }, panel, tests, new Set(periodSet(snapshot, [], panel?.time)?.dummies.map((d) => d.name)));
 
   function finding(card: AnyCardId, precision: Precision): string {
     const f = formats(precision);

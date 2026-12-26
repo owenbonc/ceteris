@@ -1841,7 +1841,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'classical', null, 'union,exper']); });
   });
 
-  test('starting from a standard row keeps the pooled OLS its locked model chose on the panel, whatever run is on screen', async () => {
+  test('starting from a standard row keeps its SEs and the pooled OLS its locked model chose on the panel', async () => {
     const threadId = await panel();
     const spec: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
     const { run } = await store.actions.estimate(threadId, draftOf(spec));
@@ -1849,12 +1849,12 @@ describe('Model on a declared panel (P2.2)', () => {
     const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'classical' }, true);
     await store.actions.promote(threadId, run.id, row?.id ?? '', true);
     show(threadId);
-    await waitFor(chip);
-    await choose('Fixed effects');
-    await waitFor(() => { expect(runs()?.at(-1)?.[0]).toBe('fe'); });
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
     await userEvent.setup().click(chip());
     expect((await screen.findAllByRole('menuitemradio')).map((o) => o.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
+    await userEvent.setup().keyboard('{Escape}');
+    await estimate();
+    await waitFor(() => { expect(seChip().textContent).toBe('SE: classical'); });
   });
 
   test('starting from a row the app filled in after a declaration chooses no pooled OLS for a locked model asked for under none', async () => {
@@ -1878,6 +1878,9 @@ describe('Model on a declared panel (P2.2)', () => {
       await user.keyboard('{Escape}');
       return on;
     };
+    await waitFor(chip);
+    await choose('Random effects');
+    await waitFor(() => { expect(runs()?.at(-1)?.[0]).toBe('re'); });
     await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
     expect(await ticked()).toEqual(['false', 'false', 'false']);
     expect(estimateButton()).toBeNull();
