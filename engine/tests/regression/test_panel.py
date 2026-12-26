@@ -833,6 +833,41 @@ def test_random_effects_beside_a_near_copy_a_million_from_zero_has_the_exact_ses
     assert [result["by"][term]["se"] for term in ("x0", "x1")] == pytest.approx(exact, rel=1e-6)
 
 
+@pytest.mark.parametrize("level", [0, 0.3, 1990, 1e6])
+def test_a_prediction_with_one_average_in_every_unit_has_no_between_r_squared(panel_answer, level):
+    rng = np.random.default_rng(36)
+    units = np.repeat(np.arange(24), 5)
+    # Tenths in another order in each unit, so that rounding tells their averages apart.
+    rows = np.array([[0.1, 0.3], [0.2, 0.1], [0.3, 0.4], [0.4, 0.1], [0.6, 0.5]])
+    x = level + np.concatenate([rng.permutation(rows) for _ in range(24)])
+    y = 5 * x[:, 0] + rng.normal(size=24)[units] + rng.normal(size=120)
+    r2 = panel_answer(Design("one average", y, x, units, np.eye(3)[1:], np.zeros(2), 1.0), "re")["panel"]["r2"]
+    assert r2["between"] == 0 < r2["within"]
+
+
+def test_near_copies_with_one_average_in_every_unit_have_no_between_r_squared(panel_answer):
+    """Their large slopes cancel in the prediction, and leave it the rounding of numbers far larger than it is."""
+    rng = np.random.default_rng(36)
+    units, moves = np.repeat(np.arange(24), 4), rng.integers(-9, 10, (24, 2, 2))
+    a, b = 0.7 + np.stack([moves[:, 0], moves[:, 1], -moves.sum(axis=1), 0 * moves[:, 0]], axis=1).reshape(96, 2).T / 10
+    y = 5 * (a + b) + rng.normal(size=24)[units] + rng.normal(size=96)
+    x = np.column_stack([a, a + 1e-5 * b])
+    r2 = panel_answer(Design("near copies", y, x, units, np.eye(3)[1:], np.zeros(2), 1.0), "re")["panel"]["r2"]
+    assert r2["between"] == 0 < r2["within"]
+
+
+def test_units_far_apart_keep_their_within_r_squared(panel_answer):
+    """With one regressor it is that of the changes within units, whose averages the numbers here hold exactly."""
+    rng = np.random.default_rng(8)
+    units = np.repeat(np.arange(30), 4)
+    moves = np.array([rng.permutation([-3.0, -1.0, 0.0, 4.0]) for _ in range(30)]).ravel()
+    y = moves + rng.integers(-4, 5, 120)
+    r2 = np.corrcoef(moves, y - (np.bincount(units, y) / 4)[units])[0, 1] ** 2
+    x = 2.0**41 * rng.permutation(30)[units] + moves
+    found = panel_answer(Design("far apart", y, x[:, None], units, np.eye(2)[1:], np.zeros(1), 1.0), "re")
+    assert found["panel"]["r2"]["within"] == pytest.approx(r2, rel=1e-2)
+
+
 def test_random_effects_between_regression_leaves_out_unit_averages_that_are_rounding():
     """A regressor taken from its unit averages has averages of rounding alone, which are no regressor between units."""
     rng = np.random.default_rng(0)
