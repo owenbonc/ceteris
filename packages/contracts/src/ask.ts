@@ -13,6 +13,8 @@ const count = z.int().nonnegative();
  * questions: one card's. The builder cuts to them; the schemas refuse what is over.
  */
 export const ASK_LIMITS = { name: 80, description: 300, question: 500, columns: 500, labels: 50, codes: 500, terms: 200, inputs: 10, instruments: 50, cards: 16, questions: 400 } as const;
+/** The most suggestions an answer's list may hold (P3.0); what is over is dropped when the answer is read (P3.10). */
+export const ASK_COUNTS = { builtFromFocus: 5, questions: 5, terms: 8, candidates: 6, points: 5, concerns: 8 } as const;
 /** The fewest rows a count, a share or a mean may stand for (rule 1). */
 const MIN_ROWS = 10;
 
