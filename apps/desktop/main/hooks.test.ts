@@ -1,16 +1,22 @@
 import type { App, Certificate, Dialog, Shell } from 'electron';
 import { expect, test, vi } from 'vitest';
-import { keepOffScreen, testHooks } from './hooks';
+import { keepOffScreen, loggedRequest, testHooks } from './hooks';
 import { LATEST } from './update';
 
-const env = { CETERIS_USER_DATA: '/tmp/data', CETERIS_REQUEST_LOG: '/tmp/requests.log', CETERIS_UPDATE_FEED: 'http://127.0.0.1:1/feed', CETERIS_INACTIVE: '1' };
+const env = { CETERIS_USER_DATA: '/tmp/data', CETERIS_REQUEST_LOG: '/tmp/requests.log', CETERIS_UPDATE_FEED: 'http://127.0.0.1:1/feed', CETERIS_AGENT_FIXTURES: '/tmp/recordings', CETERIS_INACTIVE: '1' };
 
 test('without --test-hooks every harness variable is ignored and the check asks the real feed', () => {
-  expect(testHooks(false, env)).toEqual({ userData: undefined, requestLog: undefined, feed: LATEST, inactive: false });
+  expect(testHooks(false, env)).toEqual({ userData: undefined, requestLog: undefined, feed: LATEST, recordings: undefined, inactive: false });
 });
 
-test('under --test-hooks the variables redirect the data folder, the request log and the feed, and keep windows inactive', () => {
-  expect(testHooks(true, env)).toEqual({ userData: '/tmp/data', requestLog: '/tmp/requests.log', feed: 'http://127.0.0.1:1/feed', inactive: true });
+test('under --test-hooks the variables redirect the data folder, the request log, the feed and the asks, and keep windows inactive', () => {
+  expect(testHooks(true, env)).toEqual({
+    userData: '/tmp/data',
+    requestLog: '/tmp/requests.log',
+    feed: 'http://127.0.0.1:1/feed',
+    recordings: '/tmp/recordings',
+    inactive: true,
+  });
 });
 
 test('under --test-hooks windows activate as usual unless CETERIS_INACTIVE is set', () => {
@@ -21,6 +27,17 @@ test('under --test-hooks windows activate as usual unless CETERIS_INACTIVE is se
 test('under --test-hooks with no feed, or an empty one, there is no update check', () => {
   expect(testHooks(true, {}).feed).toBeNull();
   expect(testHooks(true, { CETERIS_UPDATE_FEED: '' }).feed).toBeNull();
+});
+
+const url = 'https://api.anthropic.com/v1/messages';
+const headers = { 'X-Api-Key': 'fake-key', Authorization: 'Bearer fake-key', 'Content-Type': 'application/json' };
+test.each<[string, Parameters<typeof loggedRequest>]>([
+  ['a plain object', [url, { headers, body: '{}' }]],
+  ['Headers', [new URL(url), { headers: new Headers(headers), body: '{}' }]],
+  ['an array', [url, { headers: Object.entries(headers), body: '{}' }]],
+  ['a Request’s own', [new Request(url, { headers }), { body: '{}' }]],
+])('the request log keeps a request without its credentials, its headers given as %s', (_, request) => {
+  expect(loggedRequest(...request)).toBe(`main ${JSON.stringify({ url, headers: { 'content-type': 'application/json' }, body: '{}' })}\n`);
 });
 
 test('keepOffScreen hides the Dock icon, and every native dialog, Finder and the browser fail until a test answers them', async () => {
