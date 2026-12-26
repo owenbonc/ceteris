@@ -6,7 +6,7 @@ import { sameValue } from '@ceteris/project';
 import { mkdir, open, readdir, readFile, rename, rm, stat, truncate } from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
-import { isMissing, parseJson, readDataset, readText, safeName, sha256, writeAtomic } from './files';
+import { isMissing, parseJson, readNamed, readText, safeName, sha256, writeAtomic } from './files';
 
 const results = z.record(z.string(), runResults);
 const where = z.strictObject({ path: z.string().min(1).nullable() });
@@ -234,7 +234,7 @@ export function workingCopies(userData: string) {
     async readData(projectId: string, hash: string): Promise<DataFile & { bytes: Uint8Array<ArrayBuffer> }> {
       const name = await dataName(projectId, hash);
       if (!name) throw new Error(`The project has no data file for dataset ${hash}.`);
-      const bytes = await readDataset(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
+      const bytes = await readNamed(path.join(dir(projectId), 'data', hash, name), `its copy of ${name}`);
       if (sha256(bytes) !== hash) throw new Error(`${name} no longer matches its SHA-256 hash, so it was changed outside Ceteris.`);
       return { hash, name, bytes };
     },

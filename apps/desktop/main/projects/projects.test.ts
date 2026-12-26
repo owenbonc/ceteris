@@ -717,6 +717,72 @@ describe('a run holding a coefficient whose SE the data can’t give (section 8)
   });
 });
 
+it('a project that can’t be made leaves no trace of it in its group', async () => {
+  const group = await invoke('groups:create', { name: 'Dissertation' });
+  secondListWriteFails();
+  const { project } = story();
+  // Whatever the list still takes, none of it may name the project.
+  await invoke('project:create', { project, groupId: group.id, entries: [] }).catch(() => undefined);
+  const { projects: filed } = (await invoke('groups:list'))[0] ?? {};
+  expect(filed).toEqual((await invoke('project:recent')).map((r) => r.id));
+});
+
+describe('a system error on a project’s files says in plain words what couldn’t be done, and why (5.11)', () => {
+  const full = (file: string) => Object.assign(new Error(`ENOSPC: no space left on device, open '${file}'`), { code: 'ENOSPC', syscall: 'open' });
+  /** Every file opened to be written under a folder fails, as on a full disk. */
+  const fullUnder = (folder: string) =>
+    vi.mocked(open).mockImplementation((file, flags, mode) => (String(file).startsWith(folder) ? Promise.reject(full(String(file))) : fs.open(file, flags, mode)));
+  /** p1 saved to a file and closed. */
+  async function listed() {
+    await started();
+    const file = path.join(dir, 'returns.ctrs');
+    saveTo(file);
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: '', versions });
+    return file;
+  }
+  const close = () => invoke('project:close', { projectId: 'p1', file: { analysis: '', versions }, place: null });
+  const said = (answer: Promise<unknown>) => answer.then(() => 'went through', (error: unknown) => (error as Error).message);
+  afterEach(() => vi.mocked(open).mockImplementation(fs.open));
+
+  it('opening or renaming a listed file that is gone', async () => {
+    const file = await listed();
+    await close();
+    await rm(file);
+    expect(await said(invoke('project:open', { path: file, groupId: null, versions }))).toBe('Ceteris couldn’t read returns.ctrs: it was moved or deleted');
+    expect(await said(invoke('project:rename', { projectId: 'p1', name: 'Wages' }))).toBe('Ceteris couldn’t read returns.ctrs: it was moved or deleted');
+  });
+
+  it('unpacking a file, and renaming one, on a full disk', async () => {
+    const file = await listed();
+    await close();
+    fullUnder(dir);
+    expect(await said(invoke('project:open', { path: file, groupId: null, versions }))).toBe('Ceteris couldn’t open returns.ctrs: the disk is full');
+    expect(await said(invoke('project:rename', { projectId: 'p1', name: 'Wages' }))).toBe('Ceteris couldn’t write returns.ctrs: the disk is full');
+  });
+
+  it('renaming a project with no file on a full disk', async () => {
+    await started();
+    await invoke('project:close', { projectId: 'p1', file: null, place: null });
+    fullUnder(path.join(userData, 'working'));
+    expect(await said(invoke('project:rename', { projectId: 'p1', name: 'Wages' }))).toBe('Ceteris couldn’t rename “Returns to education”: the disk is full');
+  });
+
+  it('a Save As whose copy can’t be made, which leaves the project open', async () => {
+    const file = await listed();
+    fullUnder(path.join(userData, 'working'));
+    saveTo(path.join(dir, 'again.ctrs'));
+    expect(await said(invoke('project:save', { projectId: 'p1', as: true, analysis: '', versions }))).toBe('Ceteris couldn’t save again.ctrs: the disk is full. Your project is still open as returns.ctrs, with all your work.');
+    vi.mocked(open).mockImplementation(fs.open);
+    await close();
+    expect(await said(invoke('project:open', { path: file, groupId: null, versions }))).toBe('went through');
+  });
+
+  it('a change to its own list', async () => {
+    fullUnder(userData);
+    expect(await said(invoke('groups:create', { name: 'Labour' }))).toBe('Ceteris couldn’t update its own records: the disk is full');
+  });
+});
+
 describe('opening a project', () => {
   async function saved(edit?: (files: Record<string, Uint8Array>) => Record<string, Uint8Array>) {
     await started();

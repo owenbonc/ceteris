@@ -217,7 +217,7 @@ describe('Result', () => {
     await kit.store.actions.lock(threadId, run.id, []);
     showResult(threadId);
     await waitFor(() => {
-      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average عمر (17.020)`);
+      expect(document.querySelector('.result-headline .result-whole')?.textContent).toContain(`at the average ${long} (5.100) and the average \u2068عمر\u2069 (17.020)`);
     });
     const names = [...document.querySelectorAll('.result-headline bdi')].map((name) => name.textContent);
     expect(names).toHaveLength(2);

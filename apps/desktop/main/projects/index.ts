@@ -3,11 +3,11 @@ import type { ChannelInput, Project } from '@ceteris/contracts';
 import { renameProject } from '@ceteris/project';
 import { dialog, shell, type BrowserWindow, type MessageBoxOptions, type OpenDialogOptions, type SaveDialogOptions } from 'electron';
 import { randomUUID } from 'node:crypto';
-import { access, readFile, realpath } from 'node:fs/promises';
+import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
-import { serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
+import { inWords, readNamed, serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
 import { libraryFile } from './library';
 import { workingCopies, type WorkingCopy } from './working';
 
@@ -84,7 +84,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   async function recordSaved(project: Project, target: string, original: { id: string; path: string | null }): Promise<void> {
     try {
       await working.setPath(project.id, target);
-      await library.opened(project, target, now(), original.id);
+      await library.opened(project, target, now(), { original: original.id });
       if (project.id !== original.id) await working.clearPath(original.id);
     } catch (error) {
       const next =
@@ -154,7 +154,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
       await working.clearPath(id);
       await working.remove(id).catch(() => undefined);
     } else {
-      if (kept !== null) await library.opened(kept, null, now(), id);
+      if (kept !== null) await library.opened(kept, null, now(), { original: id });
       await working.setAside(id, keptId, kept);
     }
     return kept === null
@@ -195,7 +195,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         await working.unpack(contents, file);
       } catch (error) {
         await undo();
-        throw alsoKept(error, apart);
+        throw alsoKept(inWords(error, `open ${path.basename(file)}`), apart);
       }
       return open({ project: unpacked.project, path: file, log: unpacked.log }, apart === null ? [] : [apart], undo, apart);
     });
@@ -250,8 +250,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         if (await working.exists(project.id)) throw new Error('That project already has a working copy, so Ceteris won’t start it over.');
         try {
           await working.create(project, entries, data);
-          if (groupId !== null) await library.move(project.id, groupId);
-          await library.opened(project, null, now());
+          await library.opened(project, null, now(), { groupId });
         } catch (error) {
           await working.remove(project.id).catch(() => undefined);
           throw error;
@@ -265,7 +264,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     'project:open': ({ path: file, groupId, versions }) =>
       inTurn(async () => {
         if (groupId !== null) await library.group(groupId);
-        const unpacked = await unpack(await readFile(file));
+        const unpacked = await unpack(await readNamed(file, path.basename(file)));
         let before: string | null = null;
         const { copy, warnings, undo, apart } = await opening(unpacked, file, (id) => {
           before = current;
@@ -273,8 +272,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         });
         const { id } = copy.project;
         try {
-          if (groupId !== null) await library.move(id, groupId);
-          await library.opened(copy.project, copy.path ?? file, now());
+          await library.opened(copy.project, copy.path ?? file, now(), { groupId });
           return {
             ...copy,
             warnings: [...warnings, ...versionWarnings(unpacked.versions, { app: version, ...versions })],
@@ -287,7 +285,7 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           await inCopy(id, async () => {
             if (current !== id) await undo();
           });
-          throw alsoKept(error, apart);
+          throw alsoKept(inWords(error, `open ${path.basename(file)}`), apart);
         }
       }),
 
@@ -324,14 +322,16 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
           if (projectId === current) throw new Error('That project is open: rename it from its row while it is open.');
           if (entry.path === null) {
             const changed = renameProject(await working.project(projectId), name);
-            await working.write(changed);
+            await working.write(changed).catch((error: unknown) => {
+              throw inWords(error, `rename “${entry.name}”`);
+            });
             return changed;
           }
-          const changed = await renamed(await readFile(entry.path), name);
+          const changed = await renamed(await readNamed(entry.path, path.basename(entry.path)), name);
           if (changed.project.id !== projectId) throw new Error('That file holds another project now, so Ceteris won’t rename it.');
           // Asked before the file is written, so a copy that can't be checked leaves both names as they were.
           const copied = await working.exists(projectId);
-          await writeAtomic(entry.path, changed.bytes);
+          await writeExport(entry.path, changed.bytes);
           if (copied) await working.write(renameProject(await working.project(projectId), name));
           return changed.project;
         });
@@ -354,7 +354,11 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
         const id = before === null || target === before ? projectId : randomUUID();
         const saved = { ...project, id };
         try {
-          if (id !== projectId) await working.copy(projectId, saved);
+          if (id !== projectId) {
+            await working.copy(projectId, saved).catch((error: unknown) => {
+              throw inWords(error, `save ${path.basename(target)}`, `. Your project is still open as ${path.basename(before ?? '')}, with all your work.`);
+            });
+          }
           await writeLinked(id, target, analysis, versions);
           await recordSaved(saved, target, { id: projectId, path: before });
         } catch (error) {

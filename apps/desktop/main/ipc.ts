@@ -3,6 +3,7 @@
 import { channels, type Channel, type ChannelInput, type ChannelOutput } from '@ceteris/contracts';
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { z } from 'zod';
+import { inWords } from './projects/files';
 
 export type Handler<C extends Channel> = (input: ChannelInput<C>) => Promise<ChannelOutput<C>> | ChannelOutput<C>;
 export type Handlers = { [C in Channel]: Handler<C> };
@@ -12,7 +13,15 @@ const channel = z.enum(Object.keys(channels) as [Channel, ...Channel[]]);
 const schemas: { [C in Channel]: { input: z.ZodType<ChannelInput<C>>; output: z.ZodType<ChannelOutput<C>> } } = channels;
 
 export async function call<C extends Channel>(handlers: Pick<Handlers, C>, name: C, input: unknown): Promise<ChannelOutput<C>> {
-  return schemas[name].output.parse(await handlers[name](schemas[name].input.parse(input)));
+  const parsed = schemas[name].input.parse(input);
+  let answer: unknown;
+  try {
+    answer = await handlers[name](parsed);
+  } catch (error) {
+    // A handler words what it does to the user's files, so what is left is Ceteris's own (5.11).
+    throw inWords(error, 'update its own records');
+  }
+  return schemas[name].output.parse(answer);
 }
 
 /** Answers the preload's invoke, only for the app's own page. */

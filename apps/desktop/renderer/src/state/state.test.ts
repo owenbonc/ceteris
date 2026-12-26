@@ -1346,6 +1346,26 @@ describe('log first', () => {
     expect(session()).toEqual(before);
   });
 
+  it.each([
+    ['a Clean change', () => store.actions.changeClean(file, () => []), 'so nothing was changed'],
+    ['a first data row', () => store.actions.setFirstRow(file, 3), 'so nothing was changed'],
+    ['a save', () => store.actions.saveProject(false), 'and every change to it is kept'],
+  ])('%s asked for while its project closes says so (5.11)', async (_, ask, then) => {
+    await ready();
+    const closing = store.actions.closeProject();
+    const asked = ask();
+    await expect(asked).rejects.toThrow(`The project was closed before this finished, ${then}.`);
+    await closing;
+  });
+
+  it('a dataset added whose save fails opens all the same, the failure said (5.11)', async () => {
+    await store.actions.start({ question, dataset: null, groupId: null });
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.addDataset(wage1)).resolves.toBe(file);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+    expect(store.useFailure()).toContain('Ceteris couldn’t save the project: disk full');
+  });
+
   it('a dataset added while its project is closing for another goes into neither (5.11)', async () => {
     await store.actions.start({ question, dataset: null, groupId: null });
     await store.actions.saveProject(false);
@@ -1770,7 +1790,7 @@ describe('log first', () => {
     await crashAndRestore();
     expect(lockOf(threadId)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
-    const warning = 'The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate it again on Model to have it back.';
+    const warning = 'The last changes before Ceteris failed to save this project weren’t kept: 1 model estimated then is in its log but not in the project. Estimate the model again on Model to have it back.';
     expect(session().warnings).toEqual([warning]);
     await crashAndRestore();
     expect(session().warnings).toEqual([warning]);
@@ -1790,7 +1810,7 @@ describe('log first', () => {
     main.writesFail(null);
     await crashAndRestore();
     expect(lockOf(threadId)).toBe(a);
-    expect(session().warnings).toEqual([expect.stringContaining('1 model estimated then is in its log but not in the project')]);
+    expect(session().warnings).toEqual(['The last changes before Ceteris failed to save this project weren’t kept: 1 standard robustness row is in its log but not in the project. Robustness fills the row in again when you open it.']);
     await store.actions.unlock(threadId);
     await crashAndRestore();
     expect(session().warnings).toEqual([]);

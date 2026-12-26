@@ -301,10 +301,13 @@ const queuedSidebar = queue();
  * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
  * opened: the session it was begun in, for one that waited on the engine first.
  */
-function persist<C extends domain.Change>(change: (project: Project) => C, opened = sessions): Promise<C> {
+const persist = <C extends domain.Change>(change: (project: Project) => C, opened = sessions): Promise<C> => queuedHere(() => save(change(current().project)), { opened });
+
+/** A job on the open project in its turn, refused once that project has closed; opened: the session it was begun in. */
+function queuedHere<T>(job: () => Promise<T>, { opened = sessions, closed }: { opened?: number; closed?: string } = {}): Promise<T> {
   return queued(() => {
-    stillOpen(opened);
-    return save(change(current().project));
+    stillOpen(opened, closed);
+    return job();
   });
 }
 
@@ -324,8 +327,8 @@ async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<
 const closedFirst = (then = 'so nothing was changed') => new Error(`The project was closed before this finished, ${then}.`);
 
 /** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
-function stillOpen(session: number): void {
-  if (session !== sessions) throw closedFirst();
+function stillOpen(session: number, then?: string): void {
+  if (session !== sessions) throw closedFirst(then);
 }
 
 /**
@@ -575,9 +578,16 @@ let closed: { session: number; projectId: string } | null = null;
 /** The project as it was when a failed quit said what quitting again would leave behind; null once those words no longer hold. */
 let warned: Project | null = null;
 
-const lostWarning = (lost: number) => {
-  const [models, them] = lost === 1 ? ['1 model estimated then is', 'it'] : [`${String(lost)} models estimated then are`, 'them'];
-  return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
+/** rows: those of the lost runs that Ceteris made for a standard robustness row, which Robustness makes again (5.8). */
+const lostWarning = (lost: number, rows: number) => {
+  const models = lost - rows;
+  const some = (n: number, what: string, then = '') => (n === 0 ? [] : [`${String(n)} ${what}${n === 1 ? '' : 's'}${then}`]);
+  const them = [...some(models, 'model', ' estimated then'), ...some(rows, 'standard robustness row')].join(' and ');
+  const again = [
+    ...(models === 0 ? [] : [models === 1 ? 'Estimate the model again on Model to have it back.' : 'Estimate the models again on Model to have them back.']),
+    ...(rows === 0 ? [] : [`Robustness fills the row${rows === 1 ? '' : 's'} in again when you open it.`]),
+  ];
+  return `The last changes before Ceteris failed to save this project weren’t kept: ${them} ${lost === 1 ? 'is' : 'are'} in its log but not in the project. ${again.join(' ')}`;
 };
 
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
@@ -593,8 +603,8 @@ function enter(saved: OpenedProject, route?: Route): void {
   const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held), smallSample: t.smallSample || domain.smallSampleIn(saved.log, t.id) })) };
   // What the log decided is written before a file is made from the working copy.
   unwritten = !domain.sameValue(project, saved.project);
-  const lost = domain.lostRuns(project, saved.log).size;
-  const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
+  const lost = [...domain.lostRuns(project, saved.log)];
+  const warnings = lost.length === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost.length, lost.filter((id) => domain.appMade(saved.log, id)).length)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
   set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
@@ -800,7 +810,7 @@ export const actions = {
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
-    await queued(async () => {
+    const save = async () => {
       await catchUp();
       const { project } = current();
       const [analysis, running] = await Promise.all([script(project), versions()]);
@@ -810,7 +820,8 @@ export const actions = {
       });
       saving = written.catch(() => undefined);
       await written;
-    });
+    };
+    await queuedHere(save, { closed: 'and every change to it is kept' });
     await refreshLibrary();
   },
 
@@ -846,7 +857,7 @@ export const actions = {
         await save({ project: domain.renameProject(current().project, name), entries: [] });
         return;
       }
-      if (closed?.session !== opened) throw new Error('No project is open.');
+      if (closed?.session !== opened) throw closedFirst();
       await api().invoke('project:rename', { projectId: closed.projectId, name });
       await refreshLibrary();
     });
@@ -990,7 +1001,7 @@ export const actions = {
           await api().invoke('project:addData', { projectId: current().project.id, hash: meta.hash, name, bytes }).catch((error: unknown) => {
             throw new Error(`Ceteris couldn’t keep a copy of ${name} in the project, so it wasn’t added. Try again: ${plainMessage(error)}`, { cause: error });
           });
-          await save(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
+          await saveShown(domain.addDataset(current().project, { dataset: { meta, clean: [], terms: [], overlap, recipeHistory: [] }, now: now() }));
           return true;
         });
         if (!landed) return null;
@@ -1002,7 +1013,7 @@ export const actions = {
   /** Reads the dataset's file again with another first data row, while nothing is built on it (5.1). */
   setFirstRow: (hash: string, firstRow: number): Promise<void> =>
     trying(`first row ${hash}`, () =>
-      queued(async () => {
+      queuedHere(async () => {
         const { project } = current();
         const fixed = domain.readingFixed(project, hash);
         if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
@@ -1019,7 +1030,7 @@ export const actions = {
    * update runs on the pipeline as the queue reaches it, so a change queued earlier is never undone.
    */
   changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
-    queued(async () => {
+    queuedHere(async () => {
       const at = now();
       const { clean: old, meta } = domain.datasetOf(current().project, dataset);
       const read = domain.readAs(meta);
@@ -1138,8 +1149,7 @@ export const actions = {
       const asked = existing ?? fresh;
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
       const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
-      return queued(async () => {
-        stillOpen(opened);
+      return queuedHere(async () => {
         const latest = current().project;
         // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
         const held = domain.findRunNow(latest, own, threadId, spec);
@@ -1157,7 +1167,7 @@ export const actions = {
         }
         show(threadId, run.id);
         return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
-      });
+      }, { opened });
     }),
 
   /**
