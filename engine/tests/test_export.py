@@ -657,7 +657,7 @@ def test_a_file_whose_reading_takes_every_rule_reruns_as_the_engine_reads_it(tmp
     check(f)
 
 
-@pytest.mark.parametrize(("data", "fmt", "first_row"), READINGS)
+@pytest.mark.parametrize(("data", "fmt", "first_row"), [*READINGS, (b"a,b\r07,2\r\r 5,6\r", "csv", None)])
 def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, monkeypatch, data, fmt, first_row):
     monkeypatch.setitem(script, "DATA", tmp_path)
     (tmp_path / "h").mkdir()
