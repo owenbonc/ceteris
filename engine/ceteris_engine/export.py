@@ -32,8 +32,10 @@ from .io import (
     PADDED,
     PADDED_CELL,
     PLAIN,
+    SEPARATORS,
     SIGNS,
     TOO_LONG,
+    Undecided,
     as_number,
     as_text,
     bare,
@@ -46,6 +48,7 @@ from .io import (
     numbers_in,
     opened,
     padded,
+    quoted,
     read_csv,
     read_excel,
     rows_above,
@@ -159,7 +162,19 @@ _RULE += [exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_
 _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
-_READING = [read_csv, without_returns, bare, separator_of, opened, rows_above, filled, names_row, named]
+_READING = [
+    read_csv,
+    without_returns,
+    bare,
+    quoted,
+    Undecided,
+    separator_of,
+    opened,
+    rows_above,
+    filled,
+    names_row,
+    named,
+]
 _READING += [why_text, padded, read_excel, excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of]
 _READING += [comparable, held, meant, without, numbers_if_all, read_number, by_date]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
@@ -1036,7 +1051,7 @@ def export_python(project: Project) -> str:
                 [
                     f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
                     f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
-                    f"\nTOO_LONG = {TOO_LONG!r}\n",
+                    f"\nTOO_LONG = {TOO_LONG!r}\nSEPARATORS = {SEPARATORS!r}\n",
                     *map(inspect.getsource, _READING),
                 ]
             ).strip(),
