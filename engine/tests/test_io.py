@@ -263,7 +263,8 @@ def test_a_separator_that_only_the_names_or_only_the_rows_hold_does_not_split_a_
         ('id;"pay\n(EUR)"\n7\n', {"id": [7], "pay\n(EUR)": [None]}),
         ('id;"pay, x\n(EUR)"\n7\n8,5\n', {"id": ["7", "8,5"], "pay, x\n(EUR)": [None, None]}),
         ('id;"pay\n(EUR, gross)"\n7\n8,5\n', {"id": ["7", "8,5"], "pay\n(EUR, gross)": [None, None]}),
-        ("city, state\nBoston\nParis\n", {"city": ["Boston", "Paris"], " state": [None, None]}),
+        # Commas alone in the names split them, whatever the rows hold.
+        ("city, state\nBoston\nParis; TX\n", {"city": ["Boston", "Paris; TX"], " state": [None, None]}),
     ],
 )
 def test_quotes_and_each_row_s_count_show_the_separator(text, values):
@@ -360,10 +361,11 @@ def test_a_title_above_the_first_data_row_the_user_sets_never_decides_the_separa
 
 
 @pytest.mark.parametrize("titles", [["T"], ["T, x"], ["T, x", "y, z"], ["T; x; y", "z, z"], ['"Pay; gross",2020']])
-def test_titles_count_neither_as_names_nor_as_rows(titles):
-    lines = [*titles, "pay;n", "1,5;2", "3,5;4"]
+@pytest.mark.parametrize(("pay", "values"), [("pay", ["1,5", "3,5"]), ("pay, EUR", [1, 3])])
+def test_titles_count_neither_as_names_nor_as_rows(titles, pay, values):
+    lines = [*titles, f"{pay};n", f"{values[0]};2", f"{values[1]};4"]
     frame = io.read_file("\n".join(lines).encode(), "csv", first_row=len(titles) + 2).frame
-    assert frame.to_dict("list") == {"pay": ["1,5", "3,5"], "n": [2, 4]}
+    assert frame.to_dict("list") == {pay: values, "n": [2, 4]}
 
 
 def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under_it():
@@ -374,7 +376,7 @@ def test_a_quoted_title_settles_nothing_between_the_separators_of_the_rows_under
 
 @pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
 def test_a_title_over_the_names_is_refused_whatever_separates_the_rows(separator):
-    text = "Table 1\nname,pay\nAnn,1\nBob,2\n".replace(",", separator)
+    text = "Table 1\nname,pay\nAnn,1\n\nBob,2\n".replace(",", separator)
     with pytest.raises(EngineError, match="delete the lines above the names if the file starts with a title"):
         io.read_file(text.encode(), "csv")
     frame = io.read_file(text.encode(), "csv", first_row=3).frame

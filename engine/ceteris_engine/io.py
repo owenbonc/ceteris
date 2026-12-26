@@ -331,7 +331,7 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
             splits.append(separator)
             if set(rows) == {names}:
                 fits.append(separator)
-    # Where the names hold one and no row does, a file of one column looks the same. Names with commas alone are split.
+    # Where only the names hold one, a file of one column looks the same, but commas alone in the names split them.
     either = could or (splits if splits == [","] or len(splits) > 1 else [*splits, ""])
     pool = [*either, *(separator for separator in splits if separator not in either)]
     if len(pool) > 1:
@@ -342,8 +342,8 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
 
         # One that stands in a quoted cell between others gives way to one that doesn't.
         whole = outside(SEPARATORS)
-        if kept := [mark for mark in pool if outside(mark).count(mark) == whole.count(mark)]:
-            either = [mark for mark in either if mark in kept] or kept
+        if uncut := [mark for mark in pool if outside(mark).count(mark) == whole.count(mark)]:
+            either = [mark for mark in either if mark in uncut] or uncut
         if any(separator in either for separator in fits):
             either = [separator for separator in either if separator in splits]
     if len(either) > 1:
