@@ -110,7 +110,7 @@ function focusIn(project: Project, data: Dataset, focus: Focus, recipe: TermReci
   const [a, b] = focus.interaction;
   const pair = [columnName(numberColumn(data, a), data.clean), columnName(numberColumn(data, b), data.clean)] as const;
   const already = productOf(data, pair);
-  if (already) return { project, ref: already };
+  if (already) return { project, ref: 'column' in already ? { column: numberColumn(data, already.column) } : already };
   if (!recipe) throw new Error(`${pair.join(' × ')} has yet to be built.`);
   if (!isProductOf(recipe, pair)) throw new Error(`${recipe.name} isn’t ${pair.join(' × ')}.`);
   return { project: changeTerms(project, { dataset: data.meta.hash, terms: [...data.terms, recipe] }), ref: { term: recipe.id } };

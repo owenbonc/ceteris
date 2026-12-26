@@ -382,6 +382,8 @@ describe('accepting on Model', () => {
     refuses(chosen(), (p) => accept(p, 'square-exper', { recipe: { ...square, params: { power: 3 } }, terms: ['exper_sq'] }), 'suggested');
     refuses(chosen(), (p) => accept(p, 'log-tenure', { recipe: { ...square, inputs: ['tenure'] }, terms: ['exper_sq'] }), 'suggested');
     refuses(chosen(), (p) => accept(p, 'exper', { recipe: square, terms: ['exper'] }), 'suggested');
+    const city = waiting(chosen(), [inThread('term', 'city', { form: 'column', column: 'city' })]);
+    refuses(city, (p) => accept(p, 'city', { terms: ['city'] }), 'numbers');
   });
 
   it('a model grown from it is a model change like any other (rule 2)', () => {
@@ -492,7 +494,10 @@ describe('the user’s own in its place', () => {
     replaces(project, off, []);
     replaces(off.project, clean([mark('own', 'kids', 99)], off.project), ['kids-verdict', 'kids-block']);
     replaces(project, clean([mark('own', 'kids', 98), mark('own2', 'tenure', 99)]), []);
-    replaces(project, clean([{ id: 'f', enabled: true, kind: 'dropMissing', params: { columns: ['kids'] } }]), []);
+    const dropMissing: CleanBlock = { id: 'f', enabled: true, kind: 'dropMissing', params: { columns: ['kids'] } };
+    replaces(project, clean([dropMissing]), []);
+    const handled = waiting(clean([mark('own', 'kids', 99)]).project);
+    replaces(handled, clean([mark('own', 'kids', 99), dropMissing], handled), []);
   });
 
   it('each field of the page, and the question', () => {
