@@ -1149,6 +1149,13 @@ export const actions = {
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
+      /** Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one (5.4). */
+      const stillAsked = () => {
+        const now = domain.threadOf(current().project, threadId);
+        if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
+          throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
+      };
+      stillAsked();
       const key = { threadId, spec, pipelineHash, recipeHash };
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
@@ -1162,11 +1169,8 @@ export const actions = {
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
       const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
       return queuedHere(async () => {
+        stillAsked();
         const latest = current().project;
-        // Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one (5.4).
-        const asks = domain.threadOf(latest, threadId);
-        if (asks.dataset !== dataset || !domain.sameRef(asks.estimand.outcome, estimand.outcome) || !domain.sameRef(asks.estimand.focus, estimand.focus))
-          throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
         // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
         const held = domain.findRunNow(latest, own, threadId, spec);
         const { run, ...change } = !held

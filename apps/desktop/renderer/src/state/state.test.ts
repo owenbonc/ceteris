@@ -931,6 +931,18 @@ describe('the Estimand page’s edits (5.4)', () => {
     expect((await store.actions.estimate(threadId, { ...spec([]), outcome: 'lwage', regressors: ['exper', 'educ'] })).reopened).toBe(false);
   });
 
+  it('a variable of interest cleared before the first estimate’s fit is asked for says so, and asks for none', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, spec(['educ']))).rejects.toThrow('The estimand changed while');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, { focus: null });
+    answer.resolve(undefined);
+    await refused;
+  });
+
   it('another dataset picked while the first estimate is at the engine keeps that model out of the estimand', async () => {
     const threadId = await ready();
     await store.actions.addDataset({ sample: 'wage1' });
