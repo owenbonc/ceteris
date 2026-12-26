@@ -76,9 +76,9 @@
   align-items: center;
   gap: var(--space-2);
 }
-.cmp-card .card-title {
+.cmp-card.res-card .card-title {
   align-items: center;
-  gap: var(--space-2);
+  column-gap: var(--space-2);
 }
 /* A test named by a long term wraps inside the builder instead of scrolling it sideways. */
 .cmp-diff .tb-body {
