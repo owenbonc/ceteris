@@ -114,8 +114,9 @@
   flex: none;
   color: var(--amber);
 }
-.ds-perunit th:first-child {
+.tbl.ds-perunit th:first-child {
   font-weight: 400;
+  white-space: normal;
   overflow-wrap: anywhere;
 }
 .ds-source .ds-firstrow {
