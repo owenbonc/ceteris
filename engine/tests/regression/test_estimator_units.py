@@ -458,19 +458,21 @@ def test_a_copy_among_cents_in_single_precision_with_a_gap_between_them_is_refus
 def test_a_copy_of_a_few_prices_that_span_many_steps_is_refused_at_any_level():
     for seed in range(5):
         rng = np.random.default_rng([44, seed])
-        x = rng.choice(rng.uniform(1, 20, 7), 60)
-        frame = pd.DataFrame({"y": rng.normal(size=60), "x": x.round(2), "w": rng.normal(size=60)})
+        x = rng.choice(rng.uniform(1, 60, 7), 120)
+        frame = pd.DataFrame({"y": rng.normal(size=120), "x": x.round(2), "w": rng.normal(size=120)})
         frame["z"] = (0.79 * x).round(2)
         for level in (0, 1e5):
-            assert ENDOGENOUS in (verdict(frame.assign(z=frame.z + level)) or ""), (seed, level)
+            there = frame.assign(x=frame.x + level, z=frame.z + level)
+            assert ENDOGENOUS in (verdict(there) or ""), (seed, level)
 
 
 def test_a_variable_near_the_endogenous_regressor_by_more_than_its_rounding_is_allowed_in_any_units():
-    rng = np.random.default_rng(45)
-    x = rng.normal(0, 20, 200)
-    z = (x + rng.uniform(-0.45, 0.45, 200)).round()
-    frame = pd.DataFrame({"y": rng.normal(size=200), "x": x, "w": rng.normal(size=200), "z": z})
-    assert [verdict(frame.assign(z=z * unit)) for unit in (1, *UNITS)] == [None] * (1 + len(UNITS))
+    for seed in range(5):
+        rng = np.random.default_rng([45, seed])
+        x = rng.uniform(0, 60, 120)
+        z = (x + rng.uniform(-0.45, 0.45, 120)).round()
+        frame = pd.DataFrame({"y": rng.normal(size=120), "x": x, "w": rng.normal(size=120), "z": z})
+        assert [verdict(frame.assign(z=z * unit)) for unit in (1, *UNITS)] == [None] * (1 + len(UNITS)), seed
 
 
 def test_a_rounded_product_seldom_past_1_is_refused_in_any_units_in_a_large_file():
