@@ -148,6 +148,7 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
   - a column rounded more than once on the way, as 3·wage to cents and then to tenths;
   - a column rounded to a number of significant figures rather than to one step, as printed rates often are;
   - for an instrument, a column in cents that a `.dta` file stored in single precision and that holds fewer than 10 different values, too few to show its step;
+  - for an instrument, cents above about 8,000 in single precision, whose own step there is a tenth of a cent or more;
   - a rounded column with a value off its step, as one whose missing values were filled in with its mean;
   - a rounded column with fewer than 100 steps from least to most, once a change of units has hidden its decimals, or with steps too fine for a double to show there, as cents in other units can be once ten billion is added to them;
   - a triple product without any of its pairs loaded: educ·exper·tenure without educ·exper, exper·tenure or educ·tenure;

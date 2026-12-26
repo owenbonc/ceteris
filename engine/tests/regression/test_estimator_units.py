@@ -467,6 +467,18 @@ def test_a_copy_among_cents_in_single_precision_is_refused_once_centred_or_raise
             assert ENDOGENOUS in (verdict(there) or ""), seed
 
 
+def test_a_copy_among_cents_in_single_precision_is_refused_at_either_end_of_what_a_level_hides():
+    """Loaded at 200 times the spread, where the step is under single precision's own share of the number, and centred
+    from under 3 times, where the least error is the one that shows it."""
+    for seed in range(10):
+        rng = np.random.default_rng([49, seed])
+        for middle, spread, centred in ((6000, 30, False), (5000, 1800, True)):
+            x = rng.normal(middle, spread, 150)
+            cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32).astype(float)
+            there = (cents - cents.mean() if centred else cents).assign(y=rng.normal(size=150), w=rng.normal(size=150))
+            assert ENDOGENOUS in (verdict(there) or ""), (seed, middle)
+
+
 def test_a_copy_of_ten_different_prices_in_single_precision_is_refused():
     for seed in range(10):
         rng = np.random.default_rng([48, seed])
