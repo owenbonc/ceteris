@@ -446,3 +446,190 @@ def test_a_column_may_be_called_self():
     frame = io_read("self,x\n1,2\n-99,3\n")
     marked, _ = clean.apply_pipeline(frame, [block("markMissing", {"columns": ["self"], "values": [-99]})])
     assert marked["self"].isna().tolist() == [False, True]
+
+
+def recode(column: str, pairs: dict | list[tuple], id_: str = "b1") -> dict:
+    listed = pairs.items() if isinstance(pairs, dict) else pairs
+    return block("recode", {"column": column, "map": [{"from": old, "to": new} for old, new in listed]}, id_)
+
+
+# A survey whose sex and grade are written several ways, with a missing cell in each and text among the scores.
+WRITTEN = "sex,grade,score,hours\n" + "".join(
+    f"{['male', 'M', 'Female', 'female', ''][i % 5]},{[1, 2, 9, ''][i % 4]},{['one', '2', '3.5'][i % 3]},{20 + i % 7}\n"
+    for i in range(60)
+)
+
+
+@pytest.mark.parametrize(
+    ("column", "pairs"),
+    [
+        ("sex", {"male": "Male", "M": "Male", "female": "Female"}),
+        ("sex", {"M": "male", "male": "M"}),
+        ("sex", {"m": "Male"}),
+        ("grade", {9: 3, 1: 1.5}),
+        ("grade", {7: 3}),
+        ("hours", {20: 21, 21: 20, 26: 0.5}),
+        ("hours", {"20": 21}),
+        ("score", {"one": "uno"}),
+    ],
+    ids=["text", "a swap", "text not there", "numbers", "a number not there", "whole", "text of a number", "some"],
+)
+def test_recode_values_is_pandas_replace_whatever_the_order_of_its_map(column, pairs):
+    frame, native = io_read(WRITTEN), as_loaded(WRITTEN)
+    if column == "hours" and "20" in pairs:
+        pairs, expected = pairs, {20: 21}
+    else:
+        expected = pairs
+    want = native[column].replace(expected)
+    for listed in (list(pairs.items()), list(pairs.items())[::-1]):
+        recoded, effects = clean.apply_pipeline(frame, [recode(column, listed)])
+        pd.testing.assert_series_equal(recoded[column], want, check_dtype=False)
+        pd.testing.assert_frame_equal(recoded.drop(columns=column), frame.drop(columns=column))
+        changed = int((want.fillna("") != native[column].fillna("")).sum())
+        assert effects == [{"block": "b1", "dropped": 0, "changed": changed, "kept": len(native)}]
+    pd.testing.assert_frame_equal(frame, io_read(WRITTEN))
+
+
+def test_recode_values_on_wage1_is_pandas_replace_and_gives_the_same_answer_again(wooldridge_data):
+    native = wooldridge_data("wage1")
+    dataset = ask("loadSample", {"name": "wage1"})["meta"]["hash"]
+    blocks = [recode("educ", {0: 2, 18: 17}), recode("wage", {float(native["wage"][0]): 3.25}, "b2")]
+    result = built(dataset, blocks)
+    assert built(dataset, blocks) == result
+    page = ask("rows", {"key": key(dataset, result), "offset": 0, "limit": 526})
+    names = [column["name"] for column in result["meta"]["columns"]]
+    frame = pd.DataFrame(page["values"], columns=names)
+    want = native.assign(
+        educ=native["educ"].replace({0: 2, 18: 17}), wage=native["wage"].replace({native["wage"][0]: 3.25})
+    )
+    pd.testing.assert_frame_equal(frame.astype(float), want[names].astype(float))
+    assert [effect["changed"] for effect in result["effects"]] == [
+        int((want[name] != native[name]).sum()) for name in ("educ", "wage")
+    ]
+    assert min(effect["changed"] for effect in result["effects"]) > 0
+    assert [(effect["dropped"], effect["kept"]) for effect in result["effects"]] == [(0, 526)] * 2
+
+
+@pytest.mark.parametrize("one", [1, "1", "1.0"])
+def test_a_text_column_recode_values_leaves_only_numbers_becomes_a_number_column(one):
+    dataset = load(WRITTEN)
+    result = built(dataset, [recode("score", {"one": one})])
+    assert {"name": "score", "kind": "numeric"} in result["meta"]["columns"]
+    recoded, _ = clean.apply_pipeline(io_read(WRITTEN), [recode("score", {"one": one})])
+    assert recoded["score"].tolist() == [1.0, 2.0, 3.5] * 20
+    still_text, _ = clean.apply_pipeline(io_read(WRITTEN), [recode("score", {"2": 7})])
+    assert still_text["score"].tolist() == ["one", "7", "3.5"] * 20
+    yes = "union\nyes\nno\n\nyes\n"
+    truth, _ = clean.apply_pipeline(io_read(yes + "no\n"), [recode("union", {"yes": "TRUE", "no": "FALSE"})])
+    assert truth["union"].tolist() == [1, 0, 1, 0]
+
+
+@pytest.mark.parametrize("word", ["nan", "NaN", "NA", "None", " ", "null", "NaT", "."])
+def test_recode_values_never_makes_a_value_missing(word):
+    """Text that often stands for missing stays text (5.1), and among numbers it is refused."""
+    frame = io_read(WRITTEN)
+    recoded, _ = clean.apply_pipeline(frame, [recode("score", {"one": word, "2": word, "3.5": word})])
+    assert recoded["score"].tolist() == [word] * 60
+    for column, old in (("sex", "male"), ("score", "one")):
+        recoded, _ = clean.apply_pipeline(frame, [recode(column, {old: word})])
+        assert recoded[column].isna().tolist() == frame[column].isna().tolist()
+    with pytest.raises(EngineError):
+        clean.apply_pipeline(frame, [recode("hours", {20: word})])
+
+
+@pytest.mark.parametrize(
+    ("column", "pairs", "words"),
+    [
+        ("hours", [(20, "young")], "holds numbers"),
+        ("day", [("2020-01-05", "soon")], "Write the date as year-month-day"),
+        ("day", [("2020-01-05", 7)], "holds dates"),
+        ("sex", [("male", "Male"), ("male", "M")], "twice"),
+        ("hours", [(20, 1), ("20", 2)], "twice"),
+        ("hours", [("20.0", 1), ("20", 2)], "twice"),
+        ("age", [(20, 1)], "no column called age"),
+    ],
+)
+def test_a_recode_the_column_cant_take_is_refused_in_plain_english(column, pairs, words):
+    frame = io_read(WRITTEN)
+    frame["day"] = pd.to_datetime("2020-01-05")
+    with pytest.raises(EngineError) as raised:
+        clean.apply_pipeline(frame, [recode(column, pairs)])
+    assert raised.value.kind == "bad-request"
+    assert words in str(raised.value)
+
+
+def test_a_recode_whose_value_is_gone_does_nothing_even_where_its_new_value_wouldnt_fit():
+    frame = io_read("x\n1\n2\nunknown\n")
+    mark = block("markMissing", {"columns": ["x"], "values": ["unknown"]})
+    recoded, effects = clean.apply_pipeline(frame, [mark, recode("x", {"unknown": "other"}, "b2")])
+    assert recoded["x"].tolist()[:2] == [1, 2] and effects[1]["changed"] == 0
+
+
+@pytest.mark.parametrize(("old", "new", "left"), [("1", "5", [5, 2]), ("2", 7, [1, 7]), ("TRUE", "3", [1, 2])])
+def test_a_recode_built_on_text_picks_the_same_values_once_a_marked_code_leaves_it_numbers(old, new, left):
+    mark = block("markMissing", {"columns": ["x"], "values": ["NA"]})
+    recoded, _ = clean.apply_pipeline(io_read("x\n1\n2\nNA\n"), [mark, recode("x", {old: new}, "b2")])
+    assert recoded["x"].dropna().tolist() == left
+
+
+def test_recode_values_keeps_a_date_column_dates_an_infinity_reachable_and_long_whole_numbers_apart():
+    frame = pd.DataFrame({"day": pd.to_datetime(["2020-01-05", "2020-02-01", None])})
+    recoded, effects = clean.apply_pipeline(frame, [recode("day", {"2020-02-01T00:00:00": "2021-03-04"})])
+    assert recoded["day"].tolist()[:2] == [pd.Timestamp("2020-01-05"), pd.Timestamp("2021-03-04")]
+    assert pd.isna(recoded["day"][2]) and effects[0]["changed"] == 1
+    ratio, _ = clean.apply_pipeline(io_read("ratio\n1.5\ninf\n-inf\n"), [recode("ratio", {"inf": 9, "-inf": -9})])
+    assert ratio["ratio"].tolist() == [1.5, 9, -9]
+    ids = io_read("id\n9007199254740992\n9007199254740993\n5\n")
+    kept_apart, _ = clean.apply_pipeline(ids, [recode("id", {"9007199254740993": "9007199254740995"})])
+    assert kept_apart["id"].tolist() == [9007199254740992, 9007199254740995, 5]
+
+
+def test_recode_values_takes_a_number_too_long_or_large_for_the_column_that_holds_it():
+    whole, _ = clean.apply_pipeline(io_read("x\n1\n2\n"), [recode("x", {1: 1e25})])
+    assert whole["x"].tolist() == [1e25, 2]
+    long, _ = clean.apply_pipeline(io_read("x\n1\n2\n"), [recode("x", {1: "123456789012345678901234567890"})])
+    assert long["x"].tolist() == [123456789012345678901234567890.0, 2]
+    for new in (1000, 2**63, -(2**70), 1.5, 1e25, "inf"):
+        for dtype in ("int8", "int64", "uint64", "float32", "float64"):
+            frame = pd.DataFrame({"x": np.array([1, 2, 3], dtype)})
+            recoded, effects = clean.apply_pipeline(frame, [recode("x", {1: new, 2: 2**65})])
+            assert recoded["x"].tolist() == pytest.approx([float(new), 2**65, 3], rel=1e-7), (new, dtype)
+            assert effects[0]["changed"] == 2
+    past = io_read("id\n9223372036854775809\n9223372036854775810\n5\n")
+    exact, _ = clean.apply_pipeline(past, [recode("id", {"9223372036854775809": 7})])
+    assert exact["id"].tolist() == [7, 9223372036854775810, 5]
+
+
+def test_recode_values_stores_a_single_precision_column_s_new_value_in_single_precision():
+    frame = pd.DataFrame({"share": np.array([0.1, 0.2, 0.3], "float32")})
+    alike = [recode("share", {0.1: 0.3}), block("filter", {"column": "share", "op": "==", "value": 0.3}, "b2")]
+    assert clean.apply_pipeline(frame, alike)[0].index.tolist() == [0, 2]
+    huge, _ = clean.apply_pipeline(frame, [recode("share", {0.1: 1e300})])
+    assert huge["share"].tolist() == [1e300, float(np.float32(0.2)), float(np.float32(0.3))]
+
+
+def test_the_health_check_reads_a_recoded_pipeline_and_a_recode_handles_no_finding():
+    dataset = load()
+    blocks = [recode("income", {-99: 0}), recode("hours", {"NA": 0}, "b2")]
+    report = ask("healthCheck", {"panel": None, "key": key(dataset, built(dataset, blocks))})
+    assert report["created"] == []
+    assert not any(finding["handled"] for finding in [*report["codes"], *report["missing"], report["duplicates"]])
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"column": "sex", "map": []},
+        {"column": "sex"},
+        {"map": [{"from": "a", "to": "b"}]},
+        {"column": "sex", "map": [{"from": "a"}]},
+        {"column": "sex", "map": [{"from": "", "to": "b"}]},
+        {"column": "sex", "map": [{"from": "a", "to": ""}]},
+        {"column": "sex", "map": [{"from": "a", "to": None}]},
+        {"column": "sex", "map": [{"from": None, "to": "b"}]},
+        {"column": "sex", "map": [{"from": "a", "to": True}]},
+        {"column": "sex", "map": {"a": "b"}},
+    ],
+)
+def test_a_malformed_recode_is_refused_at_the_engine_s_door(params):
+    assert built(load(WRITTEN), [block("recode", params)])["kind"] == "bad-request"

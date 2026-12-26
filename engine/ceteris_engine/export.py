@@ -24,7 +24,20 @@ import scipy
 import statsmodels
 
 from . import EngineError
-from .clean import _OPS, BOOLS, LONG_WHOLE, comparable, held, meant, numbers_if_all, renamed, without
+from .clean import (
+    _OPS,
+    BOOLS,
+    LONG_WHOLE,
+    comparable,
+    exchanges,
+    held,
+    meant,
+    numbers_if_all,
+    recoded,
+    renamed,
+    stored,
+    without,
+)
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
 from .io import EXACT, as_text, dates_of, iso_dates, read_csv, separator_of, unify, widths
 from .panel_data import periods_of
@@ -112,7 +125,7 @@ _RULE += [exactly_added, powers_of_fitted, with_powers, white_regressors, lm_sta
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, between_units]
 _RULE += [identifying_units]
 _READING = [read_csv, separator_of, widths, unify, as_text, iso_dates, dates_of, periods_of]
-_READING += [comparable, held, meant, without, numbers_if_all]
+_READING += [comparable, held, meant, without, recoded, exchanges, stored, numbers_if_all]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
 
@@ -205,6 +218,13 @@ def mark_missing(frame, columns, values):
     frame = frame.copy()
     for name in columns:
         frame[name] = without(frame[name], values)
+    return frame
+
+
+def recode(frame, column, pairs):
+    """Each value replaced by its pair's other one; a text column left holding only numbers becomes a number column."""
+    frame = frame.copy()
+    frame[column] = numbers_if_all(recoded(frame[column], pairs))
     return frame
 
 
@@ -952,6 +972,10 @@ def _mark_missing(frame: str, params: dict[str, Any]) -> str:
     return f"{frame} = mark_missing({frame}, {_literal(params['columns'])}, {_literal(params['values'])})"
 
 
+def _recode(frame: str, params: dict[str, Any]) -> str:
+    return f"{frame} = recode({frame}, {_literal(params['column'])}, {_literal(params['map'])})"
+
+
 def _drop_duplicates(frame: str, _: dict[str, Any]) -> str:
     return f"{frame} = {frame}[~{frame}.duplicated()]"
 
@@ -965,6 +989,7 @@ _CLEAN = {
     "filter": _filter,
     "markMissing": _mark_missing,
     "dropDuplicates": _drop_duplicates,
+    "recode": _recode,
     "rename": _rename,
 }
 

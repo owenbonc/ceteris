@@ -11,7 +11,7 @@ import pandas as pd
 
 from . import EngineError
 from .contracts import BlockEffect, CleanBlock, HealthReport
-from .io import EXACT, cell, dates_of, iso_dates
+from .io import EXACT, as_text, cell, dates_of, iso_dates
 
 _MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "missing"}
 LONG_WHOLE = re.compile(r"-?\d{16,40}")
@@ -96,6 +96,56 @@ def without(values: pd.Series, codes: list[Any]) -> pd.Series:
     return numbers_if_all(values.mask(hit))
 
 
+def _recode(frame: pd.DataFrame, params: dict[str, Any]) -> tuple[pd.DataFrame, int]:
+    values, given = column(frame, params["column"]), {}
+    dates = pd.api.types.is_datetime64_any_dtype(values)
+    fits = pd.Timestamp if dates else (int, float, np.floating) if pd.api.types.is_numeric_dtype(values) else str
+    holds = "dates. Write the date as year-month-day, such as 2020-01-31." if dates else "numbers."
+    for pair, (old, new) in zip(params["map"], exchanges(values, params["map"]), strict=True):
+        if given.setdefault(old, new) != new:
+            raise EngineError("bad-request", f"Recode values replaces {pair['from']!r} in {values.name} twice.")
+        if not isinstance(new, fits) and (values == old).any():
+            raise EngineError(
+                "bad-request", f"Recode values can't put {pair['to']!r} into {values.name}, which holds {holds}"
+            )
+    result = recoded(values, params["map"])
+    frame = frame.copy()
+    frame[values.name] = numbers_if_all(result)
+    return frame, int(((result != values) & values.notna()).sum())
+
+
+def recoded(values: pd.Series, pairs: list[dict[str, Any]]) -> pd.Series:
+    """The column with each pair's from replaced by its to, all at once: a value just put in is never replaced again."""
+    result = values
+    for old, new in exchanges(values, pairs):
+        hit = values == old
+        if not hit.any():
+            continue
+        if pd.api.types.is_integer_dtype(values):
+            room = np.iinfo(f"{values.dtype.kind}8")
+            new = new if room.min <= new <= room.max else float(new)
+        # pandas refuses a number past the column's own type, or makes it infinite, so such a column takes doubles.
+        result = (result.astype(float) if isinstance(new, float) else result).mask(hit, new)
+    return result
+
+
+def exchanges(values: pd.Series, pairs: list[dict[str, Any]]) -> list[tuple[Any, Any]]:
+    """Each pair's from and to as the column holds them: a number put among text is its text."""
+    if pd.api.types.is_numeric_dtype(values):
+        return [(stored(values, pair["from"]), stored(values, pair["to"])) for pair in pairs]
+    if pd.api.types.is_datetime64_any_dtype(values):
+        return [(held(values, pair["from"]), held(values, pair["to"])) for pair in pairs]
+    return [(pair["from"], as_text(pair["to"])) for pair in pairs]
+
+
+def stored(values: pd.Series, value: Any) -> Any:
+    """A value as a column of numbers stores it, where single precision rounds it; text when it isn't a number."""
+    value = meant(values, value)
+    if isinstance(value, str) or not pd.api.types.is_float_dtype(values):
+        return value
+    return values.dtype.type(value) if abs(value) <= float(np.finfo(values.dtype).max) else float(value)
+
+
 def numbers_if_all(values: pd.Series) -> pd.Series:
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return values
@@ -159,6 +209,7 @@ _BLOCKS: dict[str, Callable[[pd.DataFrame, dict[str, Any]], tuple[pd.DataFrame, 
     "filter": _filter,
     "markMissing": _mark_missing,
     "dropDuplicates": _drop_duplicates,
+    "recode": _recode,
     "rename": _rename,
 }
 

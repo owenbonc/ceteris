@@ -28,7 +28,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, export_stata, io, panel_data, summary, terms  # noqa: E402
+from . import EngineError, built_from, clean, column_values, export, export_stata, io, panel_data, summary, terms  # noqa: E402
 from .contracts import BuiltColumn, BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, iv, panel, refine  # noqa: E402
 
@@ -279,6 +279,13 @@ def _summarize(p: dict[str, Any]) -> Any:
     return result
 
 
+def _column_values(p: dict[str, Any]) -> Any:
+    _check(p.get("columns"), _Each(_NAME), "columns")
+    held = _frame(p)
+    loaded = _dataset(_hash(_object(p, "key"), "dataset")).table.frame
+    return column_values.column_values(loaded, held.frame, held.blocks, p["columns"])
+
+
 def _built_from_focus(p: dict[str, Any]) -> BuiltFromFocusResult:
     return built_from.built_from(_frame(p).frame, _names(p, "focus"), _names(p, "released"))
 
@@ -398,6 +405,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], Any]] = {
     "healthCheck": _health_check,
     "rows": _rows,
     "summarize": _summarize,
+    "columnValues": _column_values,
     "builtFromFocus": _built_from_focus,
     "fixedEffectsTerms": _fixed_effects_terms,
     "judgeInstrument": _judge_instrument,
@@ -533,6 +541,7 @@ _NAME = _Is(lambda value: isinstance(value, str) and value != "", "a non-empty s
 _FLAG = _Is(lambda value: isinstance(value, bool), "true or false")
 _NUMBER = _Is(_number, "a number")
 _CELL = _Is(lambda value: isinstance(value, str) or _number(value), "a text or number value")
+_PRESENT = _Is(lambda value: value != "" and _CELL.ok(value), "a text or number value that isn't missing")
 _HASH = _Is(lambda value: isinstance(value, str) and _SHA256.fullmatch(value) is not None, "a SHA-256 hash")
 _NONZERO = _Is(lambda value: _number(value) and value != 0, "a non-zero number")
 _COMBINATION = _Each({"term": _NAME, "weight": _NUMBER})
@@ -545,6 +554,7 @@ _BLOCKS: dict[str, dict[str, _Shape]] = {
     "filter": _BLOCK | {"params": {"column": _NAME, "op": _one_of("==", "!=", "<", "<=", ">", ">="), "value": _CELL}},
     "markMissing": _BLOCK | {"params": {"columns": _Each(_NAME), "values": _Each(_CELL)}},
     "dropDuplicates": _BLOCK | {"params": {}},
+    "recode": _BLOCK | {"params": {"column": _NAME, "map": _Each({"from": _PRESENT, "to": _PRESENT})}},
     "rename": _BLOCK | {"params": {"from": _NAME, "to": _NAME}},
 }
 _RECIPE: dict[str, _Shape] = {"id": _NAME, "name": _NAME, "note?": _Is(lambda value: isinstance(value, str), "text")}
