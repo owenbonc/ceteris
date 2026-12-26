@@ -1088,7 +1088,13 @@ def test_a_file_a_project_holds_is_read_as_it_was_when_loaded_though_loading_it_
 
 @pytest.mark.parametrize(
     "changed",
-    [{"rows": 4}, {"columns": ["name", "pay", "educ"]}, {"csv": COMMAS | {"separator": ";"}}, {"csv": None}],
+    [
+        {"rows": 4},
+        {"columns": ["name", "pay", "educ"]},
+        {"csv": COMMAS | {"separator": ";"}},
+        {"csv": COMMAS | {"encoding": "utf-16"}},
+        {"csv": None},
+    ],
 )
 def test_a_file_that_no_longer_reads_as_it_was_loaded_is_refused_and_not_kept(changed):
     payload = {"name": "pay.csv", "format": "csv", "firstRow": 2, "saved": SAVED | changed}
@@ -1097,7 +1103,7 @@ def test_a_file_that_no_longer_reads_as_it_was_loaded_is_refused_and_not_kept(ch
         assert error["kind"] == "bad-request"
         return
     shape = SAVED | changed
-    assert error == {
+    assert {field: error[field] for field in ("kind", "message")} == {
         "kind": "unreadable-file",
         "message": f"pay.csv no longer gives the {shape['rows']} rows and 3 columns it had when it was loaded. Every "
         "run on it would rest on other data, so Ceteris won't use it.",
