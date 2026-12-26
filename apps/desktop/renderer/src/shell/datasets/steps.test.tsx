@@ -60,7 +60,7 @@ let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
 // first row, some columns' statistics, and the columns Clean leaves as numbers.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [] };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], row: null as (number | string)[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -245,7 +245,7 @@ describe('Data', () => {
   });
 
   test('a number cut short in the rows grid keeps its power of ten apart from the digits that are cut', async () => {
-    said.row = [7.431573945123e299, -1.5000001e-60, 311];
+    said.row = [7.431573945123e299, -1.5000001e-60, 'a long text with an e'];
     open([]);
     show(<Data dataset={hash} />);
     const grid = await screen.findByRole('region', { name: /^Rows of / });
@@ -1097,7 +1097,7 @@ describe('Summary', () => {
     try {
       const user = userEvent.setup();
       const histogram = { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] };
-      said.stats = { wage: { min: 1976, max: 1983, whole: true, histogram }, lwage: { min: 123456789012, max: 123456989012, whole: true } };
+      said.stats = { wage: { min: 1976, max: 1983, whole: true, histogram }, lwage: { min: 123456789012, max: 123456989012, whole: true, histogram: { ...histogram, edges: [123456789012, 123456889012, 123456989012] } } };
       open([], [thread('lwage', 'wage')]);
       const { container } = show(<Summary dataset={hash} />);
       await screen.findByRole('img', { name: /^Scatter plot of lwage against wage/ });
@@ -1108,6 +1108,12 @@ describe('Summary', () => {
       await user.click(await screen.findByRole('option', { name: 'wage' }));
       const bars = await screen.findByRole('img', { name: 'Histogram of wage: 2 bins from 1976 to 1983' });
       expect([...bars.querySelectorAll('.tick')].map((tick) => tick.textContent)).toEqual(expect.arrayContaining(['1976', '1983']));
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'lwage' }));
+      const long = await screen.findByRole('img', { name: /^Histogram of lwage/ });
+      expect([...long.querySelectorAll('.tick')].map((tick) => tick.textContent)).toEqual(expect.arrayContaining(['1.234568 × 10¹¹', '1.234570 × 10¹¹']));
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'wage' }));
       await user.click(screen.getByRole('button', { name: /^Expand Distribution/ }));
       expect(within(await screen.findByRole('dialog')).getByText('1976 to 1979.5000')).toBeTruthy();
     } finally {

@@ -46,14 +46,17 @@ test('a table with more than three columns of numbers is stacked at Full precisi
 });
 
 test.each([
-  ['1,234,567.000', true],
-  ['−123,456.000', false],
-])('the normal view stacks a table of five numbers as long as %s: %s', (number, stacked) => {
+  ['1,234,567.000', '', true],
+  ['−123,456.000', '', false],
+  // Words count by their longest, since they wrap at spaces.
+  ['−1,234.567', 'Doesn’t hold', false],
+  ['−1,234.567', 'heteroskedasticity', true],
+])('the normal view stacks a table of five numbers as long as %s beside “%s”: %s', (number, words, stacked) => {
   const five = [1, 2, 3, 4, 5];
   const table = (
     <Table className="five">
-      <thead><tr><Th scope="col">Term</Th>{five.map((i) => <Th key={i} scope="col" num>t</Th>)}</tr></thead>
-      <tbody><tr><th scope="row">educ</th>{five.map((i) => <Td key={i} num>{number}</Td>)}</tr></tbody>
+      <thead><tr><Th scope="col">Term</Th>{five.map((i) => <Th key={i} scope="col" num>t</Th>)}{words && <Th scope="col">Note</Th>}</tr></thead>
+      <tbody><tr><th scope="row">educ</th>{five.map((i) => <Td key={i} num>{number}</Td>)}{words && <Td>{words}</Td>}</tr></tbody>
     </Table>
   );
   document.body.innerHTML = reportFile('Report', '1.0.0', () => table);

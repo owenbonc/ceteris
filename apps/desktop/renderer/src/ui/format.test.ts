@@ -168,6 +168,7 @@ describe('formatTicks: a chart axis’s ends stay short, and apart', () => {
     [[1e-300, 1e300], ['1.0 × 10⁻³⁰⁰', '1.000 × 10³⁰⁰']],
     [[20200101, 20201231], ['2.0200 × 10⁷', '2.0201 × 10⁷']],
     [[20200101, 20200102], ['20,200,101', '20,200,102']],
+    [[123456789012, 123456789013], ['123,456,789,012', '123,456,789,013']],
     [[5e6, 5e6], ['5.000 × 10⁶', '5.000 × 10⁶']],
   ] as [[number, number], string[]][])('%j shows as %j', (ends, shown) => {
     expect(formatTicks(ends, formatValue)).toEqual(shown);
