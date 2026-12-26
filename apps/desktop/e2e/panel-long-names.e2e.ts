@@ -42,8 +42,9 @@ async function at(size: keyof typeof SIZES, name?: string) {
   if (name) await page.screenshot({ path: path.join(shots, `panel-names-${name}-${size}.png`) });
 }
 const press = (name: string) => page.getByRole('button', { name, exact: true }).click();
+/** A right-to-left name sits between invisible marks. */
 async function add(name: string) {
-  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: `${name}. Enter adds it to the equation`, exact: true }).focus();
+  await page.getByRole('group', { name: 'Variables not in the equation' }).getByRole('button', { name: new RegExp(`^\\u2068?${name}\\u2069?\\. Enter adds it to the equation$`) }).focus();
   await page.keyboard.press('Enter');
 }
 async function choose(label: string | RegExp, option: string) {
