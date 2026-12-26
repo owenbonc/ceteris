@@ -862,7 +862,7 @@ Every ask is built on the device from two things only: the project as the interf
 
 **Summaries**, added in `columns` and `findings` only:
 
-- for each column: its missing values as "none", "fewer than 10 rows", a share to the nearest percent, "all but fewer than 10 rows" or "all"; how many different values it holds, unless fewer than 10 rows hold one; and, for a number column with at least 3 different values and 10 rows that aren't missing, its mean and standard deviation to 3 significant figures, unless fewer than 10 rows hold more than half of the column's total (its values added up by size, whatever their sign), when the mean would describe those rows;
+- for each column: its missing values as "none", "fewer than 10 rows", a share to the nearest percent, "all but fewer than 10 rows" or "all"; how many different values it holds, unless fewer than 10 rows hold one; and, for a number column with at least 3 different values and 10 rows that aren't missing, its mean and standard deviation to 3 significant figures, unless fewer than 10 rows hold more than half of the column's total (its values added up by size, whatever their sign) or of its spread (its values' squared distances from the mean, added up), when the mean or the standard deviation would describe those rows;
 - for each likely missing code held by 10 rows or more: the code and its share of rows to the nearest percent; a code held by fewer isn't sent and gets no verdict;
 - for duplicate rows, when there are 10 or more: how many, and whether the data has an identifier, a column that holds a different value on every row once each set of duplicates is counted once.
 
