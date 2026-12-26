@@ -563,6 +563,8 @@ describe('an ask that ended', () => {
     next = answered(next, SUBJECTS.columns, describeExper, { askId: 'c' }).project;
     next = answered(next, SUBJECTS.points, points('new'), { askId: 'd' }).project;
     expect(next.suggestions.map((s) => [s.id, s.value])).toEqual([['pinned', 'old'], ['b-1', 'another card'], ['c-1', 'Years of work'], ['d-1', 'new']]);
+    // Another job of the same dataset leaves the columns' suggestions waiting.
+    expect(answered(next, SUBJECTS.findings, () => ({ codes: [], duplicates: null })).project.suggestions).toEqual(next.suggestions);
     // An answer with nothing to suggest replaces them too.
     expect(answered(next, SUBJECTS.points, () => ({ points: [] })).project.suggestions.map((s) => s.id)).toEqual(['pinned', 'b-1', 'c-1']);
   });
@@ -736,6 +738,13 @@ describe('an answer about the estimand', () => {
   it('never goes over the user’s own, filled while Claude answered included', () => {
     const filled = (project: Project) => new Story(project).set('t1', 5, { outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'a worker', reading: 'association' }).project;
     expect(fields(answered(blank.project, SUBJECTS.estimand, full, { before: filled }).said)).toEqual(['educ', 'wage', 'nr', 'year', 'female'].map((column) => ['builtFromFocus', { column }]));
+  });
+
+  it('names no outcome the user’s own variable of interest is built from', () => {
+    const focus = new Story(blank.project).set('t1', 5, { focus: { term: 'r6' } }).project;
+    const outcome = (name: string) => fields(answered(focus, SUBJECTS.estimand, (id) => ({ outcome: { column: id(name), ...why }, focus: null, unit: null, reading: null, builtFromFocus: [] })).said);
+    expect(outcome('exper')).toEqual([]);
+    expect(outcome('wage')).toEqual([['outcome', { column: 'wage' }]]);
   });
 
   it('names no column already recorded as built from it, nor any once the user pressed No others', () => {

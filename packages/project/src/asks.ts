@@ -29,7 +29,7 @@ import {
 } from '@ceteris/contracts';
 import { draftOf, panelNow, panelOf, type ModelDraft } from './panel';
 import { confirmed, datasetOf, estimated, runOf, sameValue, threadOf, unchanged, type Change } from './project';
-import { builtFrom, columnName, datasetColumns, frameOf, isNumberKind, refOf, sameRef, termNames, variableName } from './variables';
+import { builtFrom, columnName, datasetColumns, frameOf, isNumberKind, refOf, termNames, variableName } from './variables';
 
 /**
  * A card's question as the app words it. key: the field of the card's stored answers (thread.cards) that holds what the
@@ -423,7 +423,7 @@ function recipeOf({ form, of, factor, categories }: BuiltAnswer, columnOf: Colum
       return recipe('power', { power: form === 'square' ? 2 : 3 });
     case 'rescale':
       // By 1 it would be the column itself.
-      return Number(factor) === 1 ? null : recipe(form, { factor: Number(factor ?? NaN) });
+      return Number(factor) === 1 ? null : recipe(form, { factor: Number(factor) });
     case 'dummy': {
       const values = categories.map((category, i) => {
         const held = summary.columns.find((c) => c.column === inputs?.[i])?.labels?.filter((label) => cellText(label) === category) ?? [];
@@ -446,7 +446,7 @@ function readColumns({ meta }: Dataset, answer: AnswerTo<'columns'>, columnOf: C
     ...answer.descriptions.flatMap((said): Read[] => {
       const column = columnOf(said.column);
       const value = words(said.description, ASK_LIMITS.description);
-      return column && column.description === undefined && value ? [{ target: on('description', column), value, ...because(said) }] : [];
+      return column && !column.description?.trim() && value ? [{ target: on('description', column), value, ...because(said) }] : [];
     }),
     ...answer.types.flatMap((said): Read[] => {
       const column = columnOf(said.column);
@@ -511,8 +511,8 @@ function readEstimand(project: Project, threadId: string, frame: Dataset, answer
   const fields: Read[] = [];
 
   const named = answer.outcome && numberColumn(answer.outcome.column, columnOf);
-  const taken = estimand.focus !== null && sameRef(estimand.focus, { column: named ?? '' });
-  if (answer.outcome && named && open && !estimand.outcome && !taken) fields.push({ target: on('outcome'), value: { column: named }, ...because(answer.outcome) });
+  const own = estimand.focus && columnsIn(frame, estimand.focus);
+  if (answer.outcome && named && open && !estimand.outcome && !own?.includes(named)) fields.push({ target: on('outcome'), value: { column: named }, ...because(answer.outcome) });
   const outcome = estimand.outcome ? ('column' in estimand.outcome ? estimand.outcome.column : undefined) : (named ?? undefined);
   const focus = answer.focus && open && !estimand.focus ? focusOf(answer.focus.columns, columnOf, outcome) : null;
   if (answer.focus && focus) fields.push({ target: on('focus'), value: focus, ...because(answer.focus) });
@@ -520,7 +520,7 @@ function readEstimand(project: Project, threadId: string, frame: Dataset, answer
   if (answer.unit && unit && !estimand.unit?.trim()) fields.push({ target: on('unit'), value: unit, ...because(answer.unit) });
   if (answer.reading && open && !estimand.reading) fields.push({ target: on('reading'), value: answer.reading.reading, ...because(answer.reading) });
 
-  const interest = estimand.focus ? columnsIn(frame, estimand.focus) : focus && ('column' in focus ? [focus.column] : focus.interaction);
+  const interest = own ?? (focus && ('column' in focus ? [focus.column] : focus.interaction));
   // No others is the user's own confirmation that there are none (P3.6).
   if (!interest || confirmed(thread)) return reasoned(fields);
   const name = variableName(estimand.focus ?? { column: interest[0] ?? '' }, frame.clean, frame.terms);
