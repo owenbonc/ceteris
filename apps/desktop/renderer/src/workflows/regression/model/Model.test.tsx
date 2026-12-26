@@ -1303,6 +1303,28 @@ describe('Model', () => {
     expect(listed()).toBe(2);
   });
 
+  test('one of the run’s own tests asked again while they load is listed once (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], se: 'HC1' });
+    await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
+    const runTest = store.actions.runTest.bind(store.actions);
+    const kept = Promise.withResolvers<undefined>();
+    vi.spyOn(store.actions, 'runTest').mockImplementationOnce(async (...args) => {
+      await kept.promise;
+      return runTest(...args);
+    });
+    show(threadId);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    await user.click(within(builder).getByRole('button', { name: 'exper' }));
+    await user.click(within(builder).getByRole('button', { name: /Run test/ }));
+    await waitFor(() => { expect(document.querySelectorAll('.spec-card .tl-item')).toHaveLength(1); });
+    kept.resolve(undefined);
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.querySelectorAll('.spec-card .tl-item')).toHaveLength(1);
+  });
+
   test('a term dragged out lands after a keyboard add made in the same moment, and neither is lost', async () => {
     show(await ready());
     await add('exper');
