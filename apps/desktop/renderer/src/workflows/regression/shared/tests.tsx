@@ -3,14 +3,16 @@
 // version beside them and HC3 where the small-sample rule applies (rule 10).
 import type { TestRequest, TestView } from '@ceteris/contracts';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { plainMessage } from '../../../state';
+import { actions, plainMessage } from '../../../state';
 import { Button, IconButton, cx } from '../../../ui/buttons';
 import { Teach } from '../../../ui/explain';
 import { Select } from '../../../ui/fields';
+import { focusPart } from '../../../ui/focus';
 import { formatCount } from '../../../ui/format';
-import { Name, Sentence } from '../../../ui/name';
+import { Name, Sentence, isolated } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { ASKS, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import type { ListedTest, UnansweredTest } from './hooks';
 import { formats, type Precision } from './ResultsTable';
 import './shared.css';
 
@@ -167,10 +169,15 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
   const root = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const errorId = useId();
+  const open = useRef(true);
   useEffect(() => {
+    open.current = true;
     const opener = document.activeElement as HTMLElement | null;
     root.current?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')?.focus();
-    return () => opener?.focus();
+    return () => {
+      open.current = false;
+      opener?.focus();
+    };
   }, []);
   const request = requestOf(draft, direction);
   const set = (change: Partial<Draft>) => {
@@ -186,9 +193,11 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
     setBusy(true);
     try {
       await onRun(request);
-      onClose();
+      // Closed meanwhile, it leaves alone a builder opened since.
+      if (open.current) onClose();
     } catch (failure) {
-      setError(plainMessage(failure));
+      if (open.current) setError(plainMessage(failure));
+      else actions.fail(failure);
     } finally {
       setBusy(false);
     }
@@ -358,14 +367,44 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
 export type TestItem = { request: TestRequest; view: TestView };
 
 export type TestListProps = {
-  /** Tests run on the run, each with its masked view; a withheld one shows nothing (rule 5). */
-  tests: TestItem[];
+  /** Tests run on the run, each with its masked view, or why it has none; a withheld one shows nothing (rule 5). */
+  tests: ListedTest[];
   /** The run's SE type, named before the statistics of a test that depends on it. */
   seLabel: string;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;
   precision?: Precision;
 };
+
+function Unanswered({ test: { request, failed, retry } }: { test: UnansweredTest }) {
+  const question = questionOf(request);
+  const names = isRestrictionTest(request) ? termsOf(request) : [];
+  return (
+    <li className="tl-item">
+      <b>
+        <Sentence text={question} names={names} />
+      </b>
+      <span className="muted" aria-live="polite">
+        {failed ?? 'Waiting for the engine…'}
+        {failed !== null && (
+          <>
+            {' '}
+            <Button
+              variant="quiet"
+              aria-label={`Retry: ${isolated(question, names)}`}
+              onClick={(event) => {
+                focusPart(event.currentTarget);
+                retry();
+              }}
+            >
+              Retry
+            </Button>
+          </>
+        )}
+      </span>
+    </li>
+  );
+}
 
 /**
  * Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
@@ -375,7 +414,9 @@ export function TestList({ tests, seLabel, binary, precision }: TestListProps) {
   const f = formats(precision);
   return (
     <ul className="tl">
-      {tests.map(({ request, view }) => {
+      {tests.map((test) => {
+        const { request, view } = test;
+        if (!view) return <Unanswered key={JSON.stringify(request)} test={test} />;
         if (view.state !== 'shown') return null;
         const terms = view.terms ?? [];
         const names = isRestrictionTest(request) ? termsOf(request) : terms;

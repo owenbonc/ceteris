@@ -75,16 +75,19 @@ export function leaveDraft(key: string, name: string, value: unknown): void {
 
 /**
  * A value typed or set on a screen but not yet submitted, such as a question, a note or a folded panel: it comes back
- * when the user returns.
+ * when the user returns. Set by a function, it changes from what the screen holds now, not as it was last drawn.
  * clear() once it is submitted. The screen is remounted for each key, so a value never carries over to another screen.
  */
-export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T) => void, () => void] {
+export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T | ((now: T) => T)) => void, () => void] {
   const [value, setValue] = useState<T>(() => (places.get(key)?.drafts.get(name) as T | undefined) ?? initial);
   const empty = useRef(initial);
   const set = useCallback(
-    (next: T) => {
-      place(key).drafts.set(name, next);
-      setValue(next);
+    (change: T | ((now: T) => T)) => {
+      const { drafts } = place(key);
+      const now = drafts.has(name) ? (drafts.get(name) as T) : empty.current;
+      const next = change instanceof Function ? change(now) : change;
+      drafts.set(name, next);
+      setValue(() => next);
     },
     [key, name],
   );

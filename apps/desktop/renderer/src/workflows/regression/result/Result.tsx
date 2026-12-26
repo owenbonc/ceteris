@@ -23,6 +23,8 @@ import {
   ResultsTable,
   TestBuilder,
   TestList,
+  answeredAt,
+  askedAt,
   atDummyValues,
   conclusionOf,
   formats,
@@ -150,15 +152,16 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
     await testLocked(test);
   };
   const readAt: Parameters<typeof Helpers>[0]['onAt'] = (request, next) => {
+    setSizes((current) => current && { ...current, helpers: askedAt(current.helpers, request, next) });
     attempt(
       actions.runHelper(locked.id, next).then((result) => {
-        setSizes((current) => current && { ...current, helpers: current.helpers.map((h) => (h.request === request ? { request: next, view: result } : h)) });
+        setSizes((current) => current && { ...current, helpers: answeredAt(current.helpers, next, result) });
       }),
     );
   };
 
   // Result lists only the tests with the variable of interest or a term built from it (5.7).
-  const shownTests = tests.filter((t) => t.view.state === 'shown' && isRestrictionTest(t.request) && about(t.request));
+  const shownTests = tests.filter((t) => t.view?.state !== 'withheld' && isRestrictionTest(t.request) && about(t.request));
   const seLabel = seName(locked.spec.se);
   const reading = (precision: Precision) =>
     shown &&

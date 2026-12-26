@@ -1368,6 +1368,18 @@ describe('log first', () => {
     expect(main.sent('project:appendLog').flatMap((sent) => types(sent.entries as LogEntry[]))).not.toContain('run');
   });
 
+  it('an estimate the engine gives no answer, its project closed meanwhile, says it was closed (5.11)', async () => {
+    const threadId = await ready();
+    const gate = Promise.withResolvers<undefined>();
+    const asked = vi.fn(() => gate.promise);
+    engine.intercept((type) => type === 'estimate', asked);
+    const estimating = store.actions.estimate(threadId, spec(['educ'])).then(() => 'went through', (error: unknown) => (error as Error).message);
+    await vi.waitFor(() => { expect(asked).toHaveBeenCalled(); });
+    await store.actions.closeProject();
+    gate.reject(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    expect(await estimating).toBe('The project was closed before this finished, so nothing was changed.');
+  });
+
   it.each(['no project', 'another project'])('an estimate recorded as its project closes, with %s to open next, keeps the model and waits for the refits it asks for (5.11, rule 10)', async (then) => {
     const threadId = await ready();
     const { id } = session().project;
@@ -3531,6 +3543,20 @@ describe('on main’s own project handlers', () => {
     await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The engine stopped.');
     underRule((await working())[second.id]);
     // The model is in the project, so it shows, not the earlier one as it was before the rule.
+    expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
+  });
+
+  it('the user’s Stop during the refits ends them all, and the model shows, said to be estimated (rule 10, section 8)', async () => {
+    const threadId = await ready();
+    for (const regressors of [['educ'], ['educ', 'exper']]) await store.actions.estimate(threadId, spec(regressors));
+    let refits = 0;
+    engine.intercept(isRefit, () => {
+      refits += 1;
+      return Promise.reject(new EngineError({ kind: 'cancelled', message: 'You stopped this.' }));
+    });
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, spec(['exper']))).rejects.toThrow('The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. You stopped this.');
+    expect(refits).toBe(1);
     expect(store.shownRun(threadId)?.id).toBe(session().project.runs.at(-1)?.id);
   });
 
