@@ -548,7 +548,7 @@ class Stata:
         if function == "group":
             assert kind == "long" and not condition and not options
             values = values.mask(absent(values.to_numpy()))
-            self.data[name] = pd.Series(pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
+            self.data[name] = pd.Series(1 + pd.factorize(values, sort=True)[0], dtype=float).where(values.notna())
             return
         by = self.data[re.fullmatch(r"by\((\w+)\)", options)[1]] if options else pd.Series(0, index=self.data.index)
         groups = values[rows].groupby(by[rows].to_numpy(), dropna=False)

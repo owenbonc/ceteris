@@ -11,6 +11,7 @@ from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
+from ..panel_data import by_date
 from .wald import (
     Ols,
     combined,
@@ -81,7 +82,8 @@ def perfect(fit: Ols) -> bool:
 
 def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None) -> tuple[pd.DataFrame, dict[str, int]]:
     """The rows a model uses, of its variables, unit and clusterBy: spec's excludeRows left out, then every row missing
-    any of them, with the rows each one's missing values cost. Refuses absent, text and infinite variables."""
+    any of them, with the rows each one's missing values cost. A unit or cluster that is a date is given as one, however
+    a row writes it. Refuses absent, text and infinite variables."""
     outcome, regressors = spec["outcome"], spec["regressors"]
     groups = [name for name in (unit, spec.get("clusterBy")) if name is not None]
     names = list(dict.fromkeys([outcome, *regressors, *groups]))
@@ -94,7 +96,9 @@ def complete_rows(frame: pd.DataFrame, spec: ModelSpec, unit: str | None = None)
     if "const" in regressors:
         raise EngineError("bad-request", "A variable called const clashes with the intercept's name: rename it.")
 
-    kept = frame.loc[~frame.index.isin(spec.get("excludeRows", [])), names]
+    kept = frame.loc[~frame.index.isin(spec.get("excludeRows", [])), names].copy()
+    for name in groups:
+        kept[name] = by_date(frame[name])
     lost = {name: int(kept[name].isna().sum()) for name in names}
     rows = kept.dropna()
     for name in [outcome, *regressors]:

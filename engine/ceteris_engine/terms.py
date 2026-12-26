@@ -9,7 +9,7 @@ import pandas as pd
 from . import EngineError
 from .clean import column, comparable, numbers
 from .contracts import TermRecipe
-from .panel_data import periods_of
+from .panel_data import by_date
 from .regression.estimate import listed
 
 type Built = tuple[dict[str, pd.Series], list[str]]
@@ -110,7 +110,7 @@ def _interaction(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
 
 
 def _dummies(frame: pd.DataFrame, recipe: TermRecipe) -> Built:
-    inputs = [periods_of(column(frame, name)) for name in recipe["inputs"]]
+    inputs = [by_date(column(frame, name)) for name in recipe["inputs"]]
     dummies, base = recipe["params"]["dummies"], recipe["params"]["base"]
     groups = [tuple(dummy["values"]) for dummy in dummies] + [tuple(base)]
     if any(len(group) != len(inputs) for group in groups):

@@ -42,10 +42,10 @@ def _time_kind(values: pd.Series) -> int | None:
     return _DATE if inferred_kind(values) == "date" else None
 
 
-def periods_of(times: pd.Series) -> pd.Series:
-    """A time column as its periods compare, which is as a filter compares it: a date written two ways is one."""
-    dates = dates_of(times)
-    return times if dates is None else dates
+def by_date(values: pd.Series) -> pd.Series:
+    """A column as a filter compares its values: a date written two ways is one, where the column holds only dates."""
+    dates = dates_of(values)
+    return values if dates is None else dates
 
 
 def _panel_column(values: pd.Series) -> _Column | None:
@@ -55,7 +55,7 @@ def _panel_column(values: pd.Series) -> _Column | None:
     kind = _time_kind(values)
     if kind is None and pd.api.types.is_numeric_dtype(values):
         return None
-    codes, distinct = pd.factorize(periods_of(values) if kind == _DATE else values)
+    codes, distinct = pd.factorize(by_date(values) if kind == _DATE else values)
     if 2 * len(distinct) > len(codes):
         return None
     returns = bool(np.bincount(codes).min() > 1)
@@ -84,7 +84,7 @@ def suggest_panel(table: Table) -> Panel | None:
 
 def _repeats(units: pd.Series, periods: pd.Series) -> pd.Index:
     """The rows that share a unit and period with another; a row missing either can't."""
-    periods = periods_of(periods)
+    units, periods = by_date(units), by_date(periods)
     known = units.notna() & periods.notna()
     pairs = pd.DataFrame({"unit": units[known], "period": periods[known]})
     return pairs.index[pairs.duplicated(keep=False)]
@@ -95,7 +95,7 @@ def panel_shape(frame: pd.DataFrame, declared: Panel) -> PanelShape:
     noUnit, periods}, rowsPerUnit [0, 0, 0] when no row has a unit; periods is None without a time column, otherwise
     {count, balanced, repeats, noTime}. noUnit, repeats and noTime are {count, rows}, rows the first 100 positions.
     Raises EngineError("not-a-time", column=...) for a time column of anything but whole numbers or dates."""
-    units = column(frame, declared["unit"])
+    units = by_date(column(frame, declared["unit"]))
     counts = units.value_counts()
     shape = {
         "units": len(counts),
@@ -113,7 +113,7 @@ def panel_shape(frame: pd.DataFrame, declared: Panel) -> PanelShape:
             "values.",
             column=declared["time"],
         )
-    periods = periods_of(periods)
+    periods = by_date(periods)
     seen = periods[units.notna()].nunique()
     held = periods.groupby(units).nunique()
     return shape | {
@@ -138,6 +138,7 @@ def repeated_rows(frame: pd.DataFrame, blocks: list[CleanBlock], declared: Panel
 
 def constant_within(frame: pd.DataFrame, names: list[str], unit: str) -> dict[str, bool]:
     """For each named column, whether it never changes within a unit."""
-    units = column(frame, unit).dropna()
-    changes = changes_within(frame.loc[units.index, names], units.to_numpy())
+    units = by_date(column(frame, unit)).dropna()
+    columns = pd.DataFrame({name: by_date(frame[name]) for name in names}).loc[units.index]
+    changes = changes_within(columns, units.to_numpy())
     return {name: not changes[name] for name in names}
