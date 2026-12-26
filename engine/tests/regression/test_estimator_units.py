@@ -265,7 +265,9 @@ def test_random_effects_at_any_level_are_the_exact_ones(answer, level, unit):
     result, _ = answer("re", framed(design)[0].assign(region=base.clusters), "classical")
     assert result["panel"]["unitShare"] == pytest.approx(own / (own + row), rel=1e-9)
     found = {coef["term"]: coef for coef in result["coefs"]}
-    for term, estimate, variance in zip(("x0", "x1", "x2"), exact.estimates(), exact.variances("classical"), strict=True):
+    for term, estimate, variance in zip(
+        ("x0", "x1", "x2"), exact.estimates(), exact.variances("classical"), strict=True
+    ):
         assert found[term]["estimate"] == pytest.approx(float(estimate), rel=1e-9), term
         assert not off(1, Fraction(found[term]["se"]) ** 2 / variance), term
 

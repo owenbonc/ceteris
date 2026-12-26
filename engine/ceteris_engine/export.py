@@ -857,7 +857,7 @@ def hausman(run, time=None):
             f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
-    # An average rounds at its level, which only the choice above needs, so the averages tested are of less than that.
+    # An average is rounded at its column's level, so those tested are of the columns less their means.
     both = pd.concat([data, averages(data[compared] - data[compared].mean(), units)], axis=1)
     robust = panel_ols(random.y, both, units, shares_kept(units, random.spread))
     robust = robust._replace(se="cluster", groups=random.groups)

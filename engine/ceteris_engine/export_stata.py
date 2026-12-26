@@ -271,17 +271,19 @@ end
 * xtreg works from the units' averages, whose rounding shows once a column's level is this many times its range.
 program ceteris_level
     syntax varlist
+    generate byte ceteris_sample = e(sample)
     foreach column of local varlist {
-        egen double ceteris_low = min(`column') if e(sample) == 1
-        egen double ceteris_high = max(`column') if e(sample) == 1
-        quietly count if e(sample) == 1 & abs(ceteris_low) > 1e9 * (ceteris_high - ceteris_low)
+        egen double ceteris_low = min(`column') if ceteris_sample == 1
+        egen double ceteris_high = max(`column') if ceteris_sample == 1
+        quietly count if ceteris_sample == 1 & abs(ceteris_low) > 1e9 * (ceteris_high - ceteris_low)
         if r(N) > 0 {
-            display as error "`column' is so far from zero for what it varies by that Stata's averages may round away digits"
-            display as error "Ceteris keeps, so the do-file stops here."
+            display as error "`column' lies so far from zero that Stata's averages may round away digits Ceteris keeps."
+            display as error "The do-file stops here."
             exit 459
         }
         drop ceteris_low ceteris_high
     }
+    drop ceteris_sample
 end
 
 * The last model again, with its covariance times a factor and with t and F on the degrees of freedom given.

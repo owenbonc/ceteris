@@ -1,6 +1,7 @@
 """The Stata do-file (P2-24). CI has no Stata, so each line is checked against the command the manual gives for it, and
 the whole file runs in a small Stata (stata.py), which must give the engine's numbers for every run."""
 
+import contextlib
 import csv
 import re
 import zipfile
@@ -55,7 +56,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped"]
+PROGRAMS += ["clustered", "basis", "grouped", "level"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -2270,13 +2271,14 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:13] == [
+    assert body(script, 3)[:14] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
         "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
         "quietly xtset ceteris_unit",
         f"quietly xtreg {model} if !missing(ceteris_unit), re vce(cluster ceteris_unit)",
+        f"ceteris_level {model}",
         "ceteris_complete",
         f"ceteris_factor {model}, cluster(ceteris_unit)",
         "quietly ceteris_posted 1 e(N_clust)-1",
@@ -2515,6 +2517,21 @@ def test_a_clustered_se_that_is_only_rounding_is_named_and_stops_nothing(tmp_pat
     assert not f.expected["run-0"]["result"]["coefs"][0].get("se")
     _, stata = check(f)
     assert any("may give no standard error for late" in e.get("says", "") for e in stata.runs[1])
+
+
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("se", ["cluster", "classical"])
+@pytest.mark.parametrize(("name", "level", "stops"), [("y", -2, True), ("z", 2, True), ("z", 0.5, False)])
+def test_a_panel_column_a_billion_ranges_from_zero_stops_the_do_file(tmp_path, kind, se, name, level, stops):
+    """The imitation of xtreg loses digits long before Stata would, so what counts is which reason stops it."""
+    frame = small_panel(5)
+    far = frame[name] + level * 1e9 * np.ptp(frame[name])
+    f = one_run(tmp_path, frame.assign(**{name: far}), panel_spec(kind, ["x", "z"], se, "y"))
+    stata = Stata(f.folder)
+    with contextlib.suppress(StataError):
+        stata.run(export_stata(f.project))
+    said = [entry.get("error", "") for run in stata.runs.values() for entry in run]
+    assert any(f"{name} lies so far from zero" in line for line in said) == stops
 
 
 def test_a_small_clustered_se_that_isnt_rounding_is_still_held_to_ceteris_factor(tmp_path):

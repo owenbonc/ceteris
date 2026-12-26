@@ -477,7 +477,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
-    # An average rounds at its level, which only the choice above needs, so the averages tested are of less than that.
+    # An average is rounded at its column's level, so those tested are of the columns less their means.
     tested = _averages(regressors[compared] - regressors[compared].mean(), s.units).add_suffix(" average")
     exog = pd.concat([regressors, tested], axis=1)
     robust = _results(s._replace(exog=exog), shares_kept(s.units, model.spread))._replace(se="cluster", groups=clusters)
