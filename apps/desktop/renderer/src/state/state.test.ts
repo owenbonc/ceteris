@@ -815,6 +815,104 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(engine.of('panelShape')).toHaveLength(checks + 1);
   });
 
+  /** Holds the engine's next answer of this type: until resolves once it is asked for. */
+  function holding(type: string) {
+    const [asked, answer] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    let first = true;
+    engine.intercept((t) => t === type && first && !(first = false), () => { asked.resolve(undefined); return answer.promise.then(() => undefined); });
+    return { asked: asked.promise, answer: () => { answer.resolve(undefined); } };
+  }
+  const CHANGED = 'The panel declared on Data changed while this model was being estimated, so the model wasn’t kept.';
+
+  it.each([
+    ['declared', 'applyPipeline', null, panel, 'ols'],
+    ['declared', 'estimate', null, panel, 'ols'],
+    ['given another unit', 'estimate', panel, { unit: 'educ', time: null }, 'fe'],
+    ['given another time', 'estimate', { ...panel, time: null }, panel, 're'],
+    ['removed', 'panelShape', panel, null, 'fe'],
+    ['removed', 'estimate', panel, null, 'ols'],
+  ] as const)('a panel %s while the first estimate is at the engine (%s) keeps that model out of the project, and says so (P2.2, 5.4)', async (_what, at, before, after, estimator) => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, before);
+    const held = holding(at);
+    const refused = expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, after);
+    held.answer();
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+    expect(engine.of('estimate')).toHaveLength(at === 'estimate' ? 1 : 0);
+    // Nothing was chosen on the new declaration, so the next model starts as any first one on it does.
+    expect(startingModel(session().project, session().log, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toBe(after ? null : 'ols');
+  });
+
+  it('a panel declared while a later model is estimated, or a run chosen again, records neither on it (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    let held = holding('estimate');
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, panel);
+    held.answer();
+    await refused;
+    expect(session().project.runs.map((r) => r.id)).toEqual([run.id]);
+
+    // Another declaration is still being checked as the run is chosen again on this one.
+    held = holding('panelShape');
+    const changing = store.actions.setPanel(file, { ...panel, unit: 'lwage' });
+    await held.asked;
+    const again = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow(CHANGED);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    held.answer();
+    await Promise.all([changing, again]);
+    expect(types(session().log).filter((type) => type === 'run')).toHaveLength(1);
+  });
+
+  it('a panel declared while a run the engine has yet to give is chosen again says so, and shows no other run (P2.2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const later = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.saveProject(false);
+    const { path } = session();
+    await store.actions.closeProject();
+    await store.actions.openProject(path);
+    store.actions.showRun(threadId, later.run.id);
+    const held = holding('estimate');
+    const again = expect(store.actions.estimate(threadId, draftOf(run.spec))).rejects.toThrow(CHANGED);
+    await held.asked;
+    await store.actions.setPanel(file, panel);
+    held.answer();
+    await again;
+    expect(store.shownRun(threadId)?.id).toBe(later.run.id);
+  });
+
+  it('a panel changed while a robustness row is estimated keeps the row, which stands on the locked model (P2.2, 5.8)', async () => {
+    const threadId = await ready();
+    await store.actions.setPanel(file, panel);
+    const fixed: ModelSpec = { ...spec(['educ']), estimator: { kind: 'fe', unit: 'exper' }, se: 'cluster', clusterBy: 'exper' };
+    const locked = (await store.actions.estimate(threadId, draftOf(fixed))).run.id;
+    await store.actions.lock(threadId, locked, []);
+    const held = holding('estimate');
+    const row = store.actions.estimateAlternative(threadId, locked, { ...spec(['educ']), estimator: fixed.estimator, se: 'classical' }, true);
+    await held.asked;
+    await store.actions.setPanel(file, null);
+    held.answer();
+    expect((await row)?.spec).toMatchObject({ estimator: fixed.estimator, se: 'classical' });
+    expect(session().project.runs).toHaveLength(2);
+  });
+
+  it('the panel of another dataset declared while a model is estimated keeps the model (P2.2)', async () => {
+    const threadId = await ready();
+    await store.actions.addDataset({ sample: 'wage1' });
+    const held = holding('estimate');
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await held.asked;
+    await store.actions.setPanel(sample, { unit: 'exper', time: null });
+    held.answer();
+    expect((await estimating).reopened).toBe(false);
+  });
+
   it('keeps pooled OLS as the choice when it reopens a run made before the panel was declared (P2.2)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
@@ -1108,6 +1206,66 @@ describe('the Estimand page’s edits (5.4)', () => {
     release();
     await Promise.allSettled([estimating, editing]);
     expect(session().project.threads.map((t) => t.estimand.outcome)).toEqual([{ column: 'lwage' }, { column: 'exper' }]);
+  });
+
+  it.each([
+    ['variable of interest', 'applyPipeline', { focus: { column: 'exper' } }],
+    ['variable of interest', 'estimate', { focus: { column: 'exper' } }],
+    ['outcome', 'estimate', { outcome: { column: 'exper' } }],
+  ])('a new %s set while the first estimate is at the engine (%s) keeps that model out of the changed estimand, and says so', async (_what, at, change) => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === at && (asked = true), () => answer.promise.then(() => undefined));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const refused = expect(estimating).rejects.toThrow('The estimand changed while this model was being estimated, so the model wasn’t kept.');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, change);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+    expect(session().project.threads).toMatchObject([{ id: threadId, estimand: change }]);
+    expect((await store.actions.estimate(threadId, draftOf({ ...spec([]), outcome: 'lwage', regressors: ['exper', 'educ'] }))).reopened).toBe(false);
+  });
+
+  it('a variable of interest cleared before the first estimate’s fit is asked for says so, and asks for none', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, { focus: null });
+    answer.resolve(undefined);
+    await refused;
+  });
+
+  it('another dataset picked while the first estimate is at the engine keeps that model out of the estimand', async () => {
+    const threadId = await ready();
+    await store.actions.addDataset({ sample: 'wage1' });
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand changed while');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.pickDataset(threadId, sample);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+  });
+
+  it('a new reading, sign or unit set while the first estimate is at the engine keeps the model, whose numbers they don’t change', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.editEstimand(threadId, { reading: 'association', unit: 'worker' });
+    answer.resolve(undefined);
+    const { run } = await estimating;
+    expect(session().project).toMatchObject({ runs: [{ id: run.id, threadId }], threads: [{ estimand: { reading: 'association', unit: 'worker' } }] });
   });
 
   it('one that changes nothing writes nothing', async () => {
