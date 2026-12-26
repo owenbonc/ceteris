@@ -40,6 +40,7 @@ import {
 import { EngineError, createBridge, wentUnanswered, type Bridge, type Waiting } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
+import { unmatchedAnswers } from '../workflows/regression/check/answers';
 
 /**
  * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
@@ -572,6 +573,13 @@ const lostWarning = (lost: number) => {
   return `The last changes before Ceteris failed to save this project weren’t kept: ${models} in its log but not in the project. Estimate ${them} again on Model to have ${them} back.`;
 };
 
+const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
+  const answers = unmatchedAnswers(cards);
+  return answers.length === 0
+    ? []
+    : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check.`];
+};
+
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
@@ -584,7 +592,7 @@ function enter(saved: OpenedProject, route?: Route): void {
     lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
   const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held) })) };
   const lost = domain.lostRuns(project, saved.log).size;
-  const warnings = lost === 0 ? saved.warnings : [...saved.warnings, lostWarning(lost)];
+  const warnings = [...saved.warnings, ...(lost === 0 ? [] : [lostWarning(lost)]), ...project.threads.flatMap(unmatchedWarning)];
   const opened = { ...saved, project, warnings };
   theBridge().open(project, opened.log);
   set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });

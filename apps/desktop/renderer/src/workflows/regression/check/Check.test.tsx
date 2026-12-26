@@ -79,8 +79,8 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
     case 'loadDataset':
       return { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: READING, columns };
     case 'applyPipeline':
-      // Each recipe list hashes apart, as the engine's does.
-      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: 'b'.repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
+      // Each pipeline and recipe list of another length hashes apart, as the engine's do.
+      return { meta: { name: 'wage1.csv', format: 'csv', rows: 520, hash, reading: READING, columns }, pipelineHash: String((payload.clean as unknown[]).length).repeat(64), recipeHash: String((payload.terms as unknown[]).length).repeat(64), effects: [], warnings: [] };
     case 'estimate': {
       sentRecipes.push(payload.recipes);
       const spec = payload.spec as ModelSpec;
@@ -1792,6 +1792,64 @@ describe('Check', () => {
     expect(within(screen.getByRole('dialog')).getByRole('combobox', { name: 'Is \u2068خبرة\u2069, \u2068مربع\u2069 a channel of educ?' })).toBeTruthy();
   });
 
+  test('an answer about a variable stays with it through a Rename, under its new name once the model is estimated again (5.6)', async () => {
+    const threadId = await ready();
+    const before = show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    const tab = async (name: string) => {
+      await user.keyboard('{Escape}');
+      await user.click(row('MLR.4 Zero'));
+      await user.click(within(await screen.findByRole('dialog')).getByRole('tab', { name }));
+      return screen.getByRole('dialog');
+    };
+    await user.click(row('MLR.2 Random'));
+    await screen.findByRole('dialog');
+    await pick(user, /Do observations come in groups\?/, 'firm');
+    await tab('Proxy variables');
+    await pick(user, 'Proxy column', 'exper');
+    const recorded = await tab('Measurement error');
+    await user.click(within(within(recorded).getByRole('radiogroup', { name: 'How was educ recorded?' })).getByRole('radio', { name: 'Rounded' }));
+    await user.click(within(within(recorded).getByRole('radiogroup', { name: 'How was lwage recorded?' })).getByRole('radio', { name: 'Estimated' }));
+    await tab('Bad controls');
+    await pick(user, 'Is tenure a channel of educ?', 'Maybe');
+    before.unmount();
+
+    // exper's old name goes to another column, which no answer is about.
+    const to = { firm: 'employer', educ: 'schooling', lwage: 'logpay', tenure: 'years', exper: 'work', female: 'exper' };
+    await store.actions.changeClean(hash, () => Object.entries(to).map(([from, name], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to: name } })));
+    await store.actions.estimate(threadId, { outcome: 'logpay', regressors: ['schooling', 'work', 'years'], se: 'HC1' });
+    show(threadId);
+    await settled();
+    await user.click(row('MLR.2 Random'));
+    const selection = await screen.findByRole('dialog');
+    expect(selection.textContent).toContain('cluster-robust SEs by employer suit this model');
+    expect(within(selection).getByRole('combobox', { name: /Do observations come in groups\?/ }).textContent).toContain('employer');
+    expect(within(await tab('Proxy variables')).getByRole('combobox', { name: 'Proxy column' }).textContent).toContain('work');
+    const measured = await tab('Measurement error');
+    const chosen = (question: string) => within(within(measured).getByRole('radiogroup', { name: question })).getByRole('radio', { checked: true }).textContent;
+    expect(chosen('How was schooling recorded?')).toBe('Rounded');
+    expect(chosen('How was logpay recorded?')).toBe('Estimated');
+    const bad = await tab('Bad controls');
+    expect(within(bad).getByRole('combobox', { name: 'Is years a channel of schooling?' }).textContent).toContain('Maybe');
+    expect(within(bad).getByRole('combobox', { name: 'Is work a channel of schooling?' }).textContent).toContain('Choose');
+  });
+
+  test('a grouping column saved under a bare name is no choice, and MLR.2 says so until it is chosen again (5.6)', async () => {
+    const threadId = await ready();
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'firm' } });
+    show(threadId);
+    await settled();
+    const user = userEvent.setup();
+    await user.click(row('MLR.2 Random'));
+    const peek = await screen.findByRole('dialog');
+    expect(peek.textContent).toContain('The grouping column was saved only as the name firm');
+    expect(peek.textContent).not.toContain('suit this model');
+    await pick(user, /Do observations come in groups\?/, 'firm');
+    await waitFor(() => { expect(screen.getByRole('dialog').textContent).toContain('cluster-robust SEs by firm suit this model'); });
+    expect(screen.getByRole('dialog').textContent).not.toContain('saved only as the name');
+  });
+
   test('criterion 24: MLR.2 suggests cluster-robust SEs by the grouping column the user names, and No grouping column takes it back', async () => {
     const threadId = await ready();
     show(threadId);
@@ -1804,7 +1862,7 @@ describe('Check', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog').textContent).toContain('cluster-robust SEs by firm suit this model');
     });
-    expect(written?.threads[0]?.cards.find((c) => c.card === 'mlr2')?.answers.groups).toBe('firm');
+    expect(written?.threads[0]?.cards.find((c) => c.card === 'mlr2')?.answers.groups).toEqual({ column: 'firm' });
     expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Fix in Model' })).toBeTruthy();
     await pick(user, /Do observations come in groups\?/, 'No grouping column');
     await waitFor(() => {

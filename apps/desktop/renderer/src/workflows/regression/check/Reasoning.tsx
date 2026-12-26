@@ -1,7 +1,7 @@
 // The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
 // and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
 // when the user marks it (rule 7).
-import type { CardState, RunView, VariableRef } from '@ceteris/contracts';
+import type { CardState, Estimand, RunView, VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
 import { useState, type ReactNode } from 'react';
 import { actions } from '../../../state';
@@ -15,13 +15,17 @@ import { Icon } from '../../../ui/icons';
 import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
-import { debatableControls } from './answers';
+import { answersAbout, columnIn, debatableControls, unmatchedGrouping, withAnswers } from './answers';
 import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
 export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
+
+/** The data's columns for a picker: each as loaded, which its answer keeps, under its name in the run's frame. */
+export type Columns = { value: string; label: string }[];
+const chosenIn = (columns: Columns, answer: unknown) => columns.find((c) => c.value === columnIn(answer)) ?? null;
 
 /** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
 export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId): Saved {
@@ -109,6 +113,7 @@ export function MarkReasoned({ saved }: { saved: Saved }) {
 
 export function Selection({
   saved,
+  cards,
   view,
   loaded,
   cleaned,
@@ -116,16 +121,19 @@ export function Selection({
   fixInModel,
 }: {
   saved: Saved;
+  cards: CardState[];
   view: RunView | null;
   /** Rows in the file as loaded, and after the run's Clean pipeline (null until the engine answers). */
   loaded: number;
   cleaned: number | null;
-  columns: string[];
+  columns: Columns;
   fixInModel: () => void;
 }) {
   const cut = pick(saved.answers.cut, ['none', 'x', 'y', 'unsure'] as const);
   const missing = pick(saved.answers.missing, ['no', 'yes', 'unsure'] as const);
-  const groups = text(saved.answers.groups);
+  const grouping = chosenIn(columns, saved.answers.groups);
+  const groups = grouping?.label ?? null;
+  const unmatched = unmatchedGrouping(cards);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
   const clustered = view?.seType === 'cluster' && groups !== null && view.clusterBy === groups;
   return (
@@ -196,15 +204,16 @@ export function Selection({
               <span className="field-label">Do observations come in groups?</span>
               <Select
                 label="Do observations come in groups? The grouping column"
-                value={groups ?? NONE}
-                options={[{ value: NONE, label: 'No grouping column' }, ...columns.map((c) => ({ value: c, label: c }))]}
+                value={grouping?.value ?? NONE}
+                options={[{ value: NONE, label: 'No grouping column' }, ...columns]}
                 onChange={(next) => {
-                  saved.save({ answers: { groups: next === NONE ? null : next } });
+                  saved.save({ answers: { groups: next === NONE ? null : { column: next } } });
                 }}
               />
             </div>
           </div>
         </div>
+        {unmatched && <Notice>{unmatched}</Notice>}
         {groups !== null && (
           <Notice tone="info" actions={clustered ? undefined : <Button onClick={fixInModel}>Fix in Model</Button>}>
             {clustered
@@ -423,13 +432,12 @@ export function Omitted({ saved, focus, outcome }: { saved: Saved; focus: string
 const RECORDED = ['administrative', 'self-reported', 'rounded', 'estimated'] as const;
 const recordedOptions = RECORDED.map((value) => ({ value, label: value.charAt(0).toUpperCase() + value.slice(1) }));
 
-export function Measurement({ saved, focus, outcome }: { saved: Saved; focus: string; outcome: string }) {
-  const recorded = (typeof saved.answers.recorded === 'object' && saved.answers.recorded !== null ? saved.answers.recorded : {}) as Record<string, unknown>;
-  const how = (variable: string) => pick(recorded[variable], RECORDED);
-  const set = (variable: string, value: string) => {
-    saved.save({ answers: { recorded: { ...recorded, [variable]: value } } });
+export function Measurement({ saved, estimand, focus, outcome }: { saved: Saved; estimand: Estimand; focus: string; outcome: string }) {
+  const how = (variable: VariableRef | null) => variable && pick(answersAbout(saved.answers.recorded, variable).how, RECORDED);
+  const set = (variable: VariableRef | null, value: string) => {
+    if (variable) saved.save({ answers: { recorded: withAnswers(saved.answers.recorded, variable, { how: value }) } });
   };
-  const x = how(focus);
+  const x = how(estimand.focus);
   return (
     <>
       <MeasurementDiagram focus={focus} outcome={outcome} />
@@ -439,15 +447,15 @@ export function Measurement({ saved, focus, outcome }: { saved: Saved; focus: st
           value={x}
           options={recordedOptions}
           onChange={(value) => {
-            set(focus, value);
+            set(estimand.focus, value);
           }}
         />
         <Question
           label={`How was ${outcome} recorded?`}
-          value={how(outcome)}
+          value={how(estimand.outcome)}
           options={recordedOptions}
           onChange={(value) => {
-            set(outcome, value);
+            set(estimand.outcome, value);
           }}
         />
       </div>
@@ -500,9 +508,10 @@ const CONDITION = [
   { value: 'unsure', label: unsure },
 ] as const;
 
-export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus: string; outcome: string; columns: string[] }) {
+export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus: string; outcome: string; columns: Columns }) {
   const [standsFor, setStandsFor] = useDraft(usePlaceKey(), 'stands-for', text(saved.answers.for) ?? '');
-  const proxy = text(saved.answers.proxy);
+  const chosen = chosenIn(columns, saved.answers.proxy);
+  const proxy = chosen?.label ?? null;
   const c1 = pick(saved.answers.c1, ['holds', 'fails', 'unsure'] as const);
   const c2 = pick(saved.answers.c2, ['holds', 'fails', 'unsure'] as const);
   const missing = text(saved.answers.for) ?? 'the missing variable';
@@ -524,10 +533,10 @@ export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus:
           <span className="field-label">Proxy</span>
           <Select
             label="Proxy column"
-            value={proxy ?? NONE}
-            options={[{ value: NONE, label: 'No column chosen' }, ...columns.filter((c) => c !== focus && c !== outcome).map((c) => ({ value: c, label: c }))]}
+            value={chosen?.value ?? NONE}
+            options={[{ value: NONE, label: 'No column chosen' }, ...columns.filter((c) => c.label !== focus && c.label !== outcome)]}
             onChange={(next) => {
-              saved.save({ answers: { proxy: next === NONE ? null : next } });
+              saved.save({ answers: { proxy: next === NONE ? null : { column: next } } });
             }}
           />
         </div>
@@ -572,14 +581,9 @@ const badOptions = [
 ];
 
 export function BadControls({ saved, cards, focus, outcome, controls }: { saved: Saved; cards: CardState[]; focus: string; outcome: string; controls: ControlRow[] }) {
-  const answers = (typeof saved.answers.controls === 'object' && saved.answers.controls !== null ? saved.answers.controls : {}) as Record<string, unknown>;
-  const answer = (row: ControlRow, question: 'channel' | 'caused') => {
-    const found = answers[row.key];
-    return typeof found === 'object' && found !== null ? pick((found as Record<string, unknown>)[question], BAD) : null;
-  };
+  const answer = (row: ControlRow, question: 'channel' | 'caused') => pick(answersAbout(saved.answers.controls, row.about)[question], BAD);
   const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
-    const found = answers[row.key];
-    saved.save({ answers: { controls: { ...answers, [row.key]: { ...(typeof found === 'object' ? found : {}), [question]: value } } } });
+    saved.save({ answers: { controls: withAnswers(saved.answers.controls, row.about, { [question]: value }) } });
   };
   const said = (row: ControlRow, options: readonly string[]) =>
     (['channel', 'caused'] as const).some((question) => {

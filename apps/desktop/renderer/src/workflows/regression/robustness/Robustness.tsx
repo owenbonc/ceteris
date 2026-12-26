@@ -18,6 +18,7 @@ import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
 import { formats, listed, namesOf, noSeReasons, readBeyondCoefficient, robustnessSummary, seCell, seIn, rowName, type Precision, type RobustnessSummary, type ShownCoef } from '../shared';
+import { unmatchedGrouping } from '../check';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { automaticRows, leftOut, rowInputs, stillAsked, type Alternative } from './alternatives';
 import './robustness.css';
@@ -184,6 +185,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const summary = main.coef && ready ? robustnessSummary({ coef: main.coef, se: locked.spec.se }, rows.flatMap(({ coef, run }) => (coef ? [{ coef, se: run.spec.se }] : [])), readBeyondCoefficient(project, dataset, locked, focus)) : null;
   const inputs = rowInputs(project, thread, dataset, locked, focus, main.coef);
   const { debatable, grouping } = inputs;
+  const unmatched = unmatchedGrouping(thread.cards);
 
   // The standard rows and the debatable controls' rows, filled in once the main result shows (5.8).
   useEffect(() => {
@@ -286,6 +288,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                 Couldn’t find the influential points, so the row without them is missing. {influence.message}
               </Notice>
             )}
+            {unmatched && <Notice>{unmatched}</Notice>}
             <div className="rob-refusals" aria-live="polite">
               {refusals.map(({ spec, run, reason, label }) => (
                 <p key={run?.id ?? label} className="rob-refused small muted">

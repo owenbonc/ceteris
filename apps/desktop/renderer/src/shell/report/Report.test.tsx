@@ -819,7 +819,7 @@ describe('Report', () => {
     const main = await run(threadId, ['educ', 'exper']);
     const switched = await run(threadId, ['educ', 'exper', 'tenure'], main);
     await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
     const base = { outcome: 'lwage', regressors: ['educ', 'exper'] };
     await store.actions.refuseRow(threadId, main, { ...base, se: 'cluster', clusterBy: 'south' }, 'Only 2 clusters.');
     await store.actions.refuseRow(threadId, main, { ...base, se: 'HC1', excludeRows: [3, 5] }, 'Too few rows.');
@@ -840,12 +840,23 @@ describe('Report', () => {
     expect(saved.at(-1)?.content).toContain('Couldn’t add Without 2 influential points: Too few rows.');
   });
 
+  test('a grouping column saved under a bare name: the report and its file say no row clusters by it (5.6)', async () => {
+    const threadId = await ready();
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } });
+    await store.actions.lock(threadId, await run(threadId, ['educ', 'exper']), []);
+    await report(threadId);
+    const said = /The grouping column was saved only as the name south, which can’t be matched to a column of this data, so no row clusters by it\./;
+    expect(await screen.findByText(said)).toBeTruthy();
+    await exportAs('report', session(), threadId);
+    expect(saved.at(-1)?.content).toMatch(said);
+  });
+
   test('a right-to-left name in a row the app couldn’t add is isolated from the reason after it', async () => {
     const threadId = await ready();
     await store.actions.changeClean(hash, () => [{ id: 'r1', enabled: true, kind: 'rename', params: { from: 'south', to: 'منطقة' } }]);
     const main = await run(threadId, ['educ', 'exper']);
     await store.actions.lock(threadId, main, []);
-    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: 'منطقة' } });
+    await store.actions.setCard(threadId, { card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } });
     await store.actions.refuseRow(threadId, main, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'منطقة' }, '2 clusters.');
     await report(threadId);
     const line = await screen.findByText(/^Couldn’t add/);
