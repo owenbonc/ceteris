@@ -440,6 +440,51 @@ def test_a_copy_among_cents_in_single_precision_that_lie_away_from_0_is_refused(
             assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
 
 
+@pytest.mark.parametrize(
+    "clusters",
+    [((500, 25, 149), (7000, 0, 1)), ((3000, 60, 75), (6500, 130, 75)), ((98, 1, 149), (999, 0, 1))],
+    ids=["one far value", "two clusters", "one missing code"],
+)
+def test_a_copy_among_cents_in_single_precision_with_a_gap_between_them_is_refused(clusters):
+    for seed in range(20):
+        rng = np.random.default_rng([43, seed])
+        x = np.concatenate([rng.normal(middle, spread, size) for middle, spread, size in clusters])
+        cents = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32)
+        frame = cents.assign(y=rng.normal(size=150), w=rng.normal(size=150))
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
+
+
+def test_a_copy_of_a_few_prices_that_span_many_steps_is_refused_at_any_level():
+    for seed in range(5):
+        rng = np.random.default_rng([44, seed])
+        x = rng.choice(rng.uniform(1, 20, 7), 60)
+        frame = pd.DataFrame({"y": rng.normal(size=60), "x": x.round(2), "w": rng.normal(size=60)})
+        frame["z"] = (0.79 * x).round(2)
+        for level in (0, 1e5):
+            assert ENDOGENOUS in (verdict(frame.assign(z=frame.z + level)) or ""), (seed, level)
+
+
+def test_a_variable_near_the_endogenous_regressor_by_more_than_its_rounding_is_allowed_in_any_units():
+    rng = np.random.default_rng(45)
+    x = rng.normal(0, 20, 200)
+    z = (x + rng.uniform(-0.45, 0.45, 200)).round()
+    frame = pd.DataFrame({"y": rng.normal(size=200), "x": x, "w": rng.normal(size=200), "z": z})
+    assert [verdict(frame.assign(z=z * unit)) for unit in (1, *UNITS)] == [None] * (1 + len(UNITS))
+
+
+def test_a_rounded_product_seldom_past_1_is_refused_in_any_units_in_a_large_file():
+    for seed in range(4):
+        rng = np.random.default_rng([46, seed])
+        x, w = rng.uniform(-0.9, 0.9, 20_000), rng.integers(0, 2, 20_000) * 1.0
+        x[rng.choice(20_000, 40, replace=False)] = rng.uniform(5, 90, 40)
+        z = (x * w).round()
+        assert np.unique(z).size >= 10
+        frame = pd.DataFrame({"y": rng.normal(size=20_000), "x": x, "w": w, "z": z})
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(z=z * unit)) or ""), (seed, unit)
+
+
 def test_a_rounded_product_of_the_endogenous_regressor_and_a_dummy_is_refused_in_any_units():
     rng = np.random.default_rng(40)
     x, w = rng.uniform(1, 9, 40) * rng.choice([-1, 1], 40), np.arange(40) % 2 * 1.0
