@@ -387,11 +387,6 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   );
 }
 
-/**
- * The main result first, then each row, a line for each effect its reading gives: what differs and where it is read, its
- * SE type, then the estimate, SE, p and interval under that type, and HC3's SE and p in their own columns wherever rule
- * 10 puts them. Why the data can't give an SE, or the engine a reading, is under it.
- */
 function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, precision }: { main: Row; rows: Row[]; holds: RobustnessSummary['holds']; adding: boolean; names: string[]; precision?: Precision }) {
   const f = formats(precision);
   const { models, whereOf } = asTable([mainRow, ...rowsUnder].map((row) => row.judged));
@@ -537,7 +532,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
   );
 }
 
-/** Each line's interval against the main estimates it is held against, dashed, on one scale; the numbers are in the line's cells. */
+/** For the eye alone: its numbers are in the line's cells. */
 function Interval({ estimate, ci, mains, domain }: { estimate: number; ci: [number, number]; mains: number[]; domain: [number, number] }) {
   const [lo, hi] = domain;
   const x = (v: number) => 4 + ((v - lo) / (hi - lo || 1)) * 112;
