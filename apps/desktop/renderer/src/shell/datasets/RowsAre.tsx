@@ -184,7 +184,7 @@ function ShapeNotes({ hash, panel: { unit, time }, shape: { rowsPerUnit, noUnit,
             <b>
               {counted(repeats, 'row')} {repeats === 1 ? 'repeats' : 'repeat'} {article(unit)} {unit} and {time}.
             </b>{' '}
-            Fixed and random effects wait until each {unit} has one row {article(time)} {time}.
+            Fixed and random effects wait until no two rows share {article(unit)} {unit} and {time}.
           </span>
           <Button
             onClick={() => {
