@@ -67,6 +67,8 @@ function pair({ combination: [a, b, ...rest], value }: Restriction): [string, st
 
 type Diagnostic = Extract<TestRequest['kind'], 'reset' | 'breuschPagan' | 'white' | 'jarqueBera' | 'hausman' | 'overid' | 'endogeneity'>;
 
+export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test', overid: 'The overidentification test', endogeneity: 'The endogeneity test' };
+
 /** Check's diagnostics (5.6): the question, the statistic, the null with its components (5.12) and that null in words. */
 const DIAGNOSTICS: Record<Diagnostic, { question: string; stat: string; null: Line; words: string }> = {
   reset: {
@@ -117,6 +119,9 @@ const isDiagnostic = (test: TestRequest): test is Extract<TestRequest, { kind: D
 
 /** What stands for the textbook Hausman statistic when the engine can't compute it (P2.2). */
 export const NO_TEXTBOOK = 'Can’t be computed here: the difference between the two estimates’ variances isn’t positive definite';
+
+/** The name of a test that doesn't depend on the SE type, which its row has in place of one; null for one that does. */
+export const freeOfSe = (test: TestRequest): string | null => (test.kind === 'breuschPagan' || test.kind === 'white' || test.kind === 'jarqueBera' ? TEST_NAMES[test.kind] : null);
 
 /** The statistic a test reports: t for a linear test, F for joint, restrictions and nested, the diagnostics' own. */
 export const statOf = (test: TestRequest): string => (isDiagnostic(test) ? DIAGNOSTICS[test.kind].stat : test.kind === 'linear' ? 't' : 'F');

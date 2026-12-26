@@ -1,8 +1,10 @@
 // Check's assumption cards (5.6) as plain data and rules: the catalogue, each card's status, the cards a lock leaves open
 // and what a lock would say (4.3). Statistics and every test's verdict come from the engine.
+import { TEST_NAMES } from '../shared/hypothesis';
 import type { CardState, DiagnoseResult, EngineErrorBody, Estimator, LogEntry, SeType, TestKind, TestView } from '@ceteris/contracts';
 import { modelLabel, threadLog, type ModelLabel } from '@ceteris/project';
 import type { Status } from '../../../ui/status';
+import { unmatchedIn } from './answers';
 
 export type CardId = 'mlr1' | 'mlr2' | 'mlr3' | 'mlr4' | 'mlr5' | 'mlr6' | 'influence';
 /** MLR.4's reasoning cards, each saved on its own and reasoned through on its own. */
@@ -90,8 +92,6 @@ export function hausmanVerdict(answer: Tests['hausman']): PanelContext['hausman'
   return answer && verdictOf(answer);
 }
 
-export const TEST_NAMES: Record<Diagnostic, string> = { reset: 'RESET', breuschPagan: 'Breusch-Pagan', white: 'White (special form)', jarqueBera: 'Jarque-Bera', hausman: 'The Hausman test', overid: 'The overidentification test', endogeneity: 'The endogeneity test' };
-
 export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
@@ -129,9 +129,9 @@ export function cardWithoutNumbers(card: AnyCardId, tests: Tests, diagnose: Diag
 
 const stored = (cards: CardState[], id: string) => cards.find((c) => c.card === id);
 
-/** A reasoning card is reasoned through once the user marks it, whatever else was saved; otherwise it can't be tested. */
+/** A reasoning card is reasoned through once the user marks it, unless it holds an answer that can't be matched to a variable; otherwise it can't be tested. */
 export function reasonedStatus(cards: CardState[], id: string): 'reasoned' | 'cant-test' {
-  return stored(cards, id)?.status === 'reasoned' ? 'reasoned' : 'cant-test';
+  return stored(cards, id)?.status === 'reasoned' && unmatchedIn(cards, id) === null ? 'reasoned' : 'cant-test';
 }
 
 /**

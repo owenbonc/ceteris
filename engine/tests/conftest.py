@@ -7,6 +7,7 @@ import wooldridge
 
 from ceteris_engine import protocol
 from ceteris_engine.export import export_python
+from ceteris_engine.regression import estimate
 
 
 def _read(name: str) -> pd.DataFrame:
@@ -19,9 +20,11 @@ def fresh_engine():
     """Each test starts with an engine that holds nothing, as after a worker restart."""
     protocol._datasets.clear()
     protocol._frames.clear()
+    estimate.forget()
     yield
     protocol._datasets.clear()
     protocol._frames.clear()
+    estimate.forget()
 
 
 @pytest.fixture

@@ -7,11 +7,11 @@ import { refOf, termNames } from '@ceteris/project';
 type Frame = { columns: readonly ColumnMeta[]; clean: CleanBlock[]; recipes: TermRecipe[]; loaded: Record<string, ColumnRecipe> };
 
 /**
- * One row: its terms in the model's order, the variable they ride with (null when the frame can't name it), and the key
- * its answers are stored under: the variable's own name when it is in the model, else the row's first term, the key a
- * per-term answer had.
+ * One row: its terms in the model's order, the variable they ride with (null when the frame can't name it), the name
+ * that stands for the row (the variable's own when it is in the model, else its first term), and what its answers are
+ * about: the variable, or that first term when the frame can't name it.
  */
-export type ControlRow = { key: string; ref: VariableRef | null; terms: string[] };
+export type ControlRow = { key: string; ref: VariableRef | null; about: VariableRef; terms: string[] };
 
 /** The variable a term rides with: its recipe's first input's, or its own; a dummy set built in Model as a whole. */
 function rootOf(name: string, frame: Frame, seen = new Set<string>()): { name: string; ref: VariableRef | null } {
@@ -30,7 +30,10 @@ export function controlRows(controls: string[], frame: Frame): ControlRow[] {
     if (row) row.terms.push(term);
     else rows.set(root.name, { ref: root.ref, terms: [term] });
   }
-  return [...rows].map(([root, { ref, terms }]) => ({ key: terms.includes(root) ? root : (terms[0] ?? root), ref, terms }));
+  return [...rows].map(([root, { ref, terms }]) => {
+    const first = terms[0] ?? root;
+    return { key: terms.includes(root) ? root : first, ref, about: ref ?? refOf(first, frame.columns, frame.clean, frame.recipes) ?? { column: first }, terms };
+  });
 }
 
 /** Why two terms move together when one is built from the other by a recipe, built or loaded, in words; '' otherwise. */

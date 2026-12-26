@@ -3,6 +3,7 @@
   "compilerOptions": {
     "lib": ["es2024", "dom"],
     "types": ["node", "vite/client"],
+    "jsx": "react-jsx",
     "allowJs": true,
     "checkJs": true,
     "tsBuildInfoFile": "../../node_modules/.tmp/engine-bridge.tsbuildinfo"

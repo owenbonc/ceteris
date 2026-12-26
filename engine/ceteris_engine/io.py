@@ -5,7 +5,7 @@ import json
 import math
 import re
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
 from typing import Any
@@ -49,12 +49,13 @@ MISSING_TEXT = {"", "na", "n/a", "#n/a", "none", "null", "nan", ".", "?", "-", "
 SIGNS = "$\u00a2-\u00a5\u058f\u060b\u09f2\u09f3\u0e3f\u17db\u20a0-\u20cf\ufdfc\ufe69\uff04\uffe0\uffe1\uffe5\uffe6"
 # Text that Read as number may read, however it is written (5.2).
 _LIKE_A_NUMBER = re.compile(
-    rf"\s*[+\u2212-]?\s*[{SIGNS}]?\s*[+\u2212-]?\s*[0-9]+([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*)?([eE][+-]?[0-9]+)?\s*[{SIGNS}]?\s*%?\s*"
+    rf"\s*+[+\u2212-]?\s*+[{SIGNS}]?\s*+[+\u2212-]?\s*+[0-9]++([.,'\u2019\s][0-9]{{3}})*([.,][0-9]*+)?([eE][+-]?[0-9]++)?"
+    rf"\s*+[{SIGNS}]?\s*+%?\s*+"
 )
-# A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell in a CSV's bytes.
+# A number as text that reads one way only (5.1), and one with a leading zero: alone, and as a cell of what bare gives.
 PLAIN = re.compile(r"[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)")
 PADDED = re.compile(r"\s*[+-]?0[0-9]")
-PADDED_CELL = re.compile(rb'[,;"\s][+-]?0[0-9]')
+PADDED_CELL = re.compile(rb"\n([+-]?0[0-9]+(?:\.[0-9]*)?(?:[eE][+-]?[0-9]+)?)(?=[\n\0]|\Z)")
 
 
 def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: int | None = None) -> Table:
@@ -111,15 +112,16 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     for name in frame.columns:
         frame[name] = unify(frame[name])
     if fmt != "dta":
-        reading["textAbove"] = [name for name in frame.columns if _text_above(frame, name)]
+        first = frame.notna().any(axis=1).idxmax()
+        reading["textAbove"] = [name for name in frame.columns if _text_above(frame[name], first)]
     for name in frame.columns:
         if not _like_numbers(frame[name]):
             continue
         # As Clean leaves it once the text that stands for missing is marked so.
         marked = frame[name].mask(frame[name].str.strip().str.lower().isin(MISSING_TEXT))
         plain = marked.dropna().str.fullmatch(PLAIN).all()
-        # Plain numbers alone that still loaded as text are whole ones past what a number column holds.
-        if why := why_text(marked) or ("longWhole" if plain and not marked.hasnans else None):
+        # A whole number past what a number column holds keeps a CSV's column text beside a fraction too.
+        if why := why_text(marked) or ("longWhole" if fmt == "csv" and plain and not marked.hasnans else None):
             reading["keptText"].append({"column": name, "why": why})
         # Read as number takes no exponent.
         elif not plain and not marked.str.contains("e", case=False, na=False).any():
@@ -127,17 +129,17 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
     return Table(frame, descriptions, reading)
 
 
-def _text_above(frame: pd.DataFrame, name: str) -> bool:
+def _text_above(values: pd.Series, first: int) -> bool:
     """Whether the first row that isn't empty holds text in the column and every other value is a number (5.1)."""
-    if pd.api.types.is_numeric_dtype(frame[name]) or pd.api.types.is_datetime64_any_dtype(frame[name]):
+    if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return False
-    first = frame.notna().any(axis=1).idxmax()
-    top, rest = frame[name][first], frame[name].drop(first).dropna()
+    top = values[first]
     if pd.isna(top) or top.strip().lower() in MISSING_TEXT or _LIKE_A_NUMBER.fullmatch(top):
         return False
+    rest = values.drop(first)
     # A few values settle most text columns at a fraction of the cost.
-    parts = (rest.head(100), rest)
-    return len(rest) > 0 and all(pd.to_numeric(part, errors="coerce").notna().all() for part in parts)
+    parts = (rest.head(100).dropna(), rest.dropna())
+    return len(parts[1]) > 0 and all(pd.to_numeric(part, errors="coerce").notna().all() for part in parts)
 
 
 def _like_numbers(values: pd.Series) -> bool:
@@ -145,12 +147,13 @@ def _like_numbers(values: pd.Series) -> bool:
     missing."""
     if pd.api.types.is_numeric_dtype(values) or pd.api.types.is_datetime64_any_dtype(values):
         return False
-    distinct = pd.Series(values.dropna().unique()).astype("str")
-    distinct = distinct[~distinct.str.strip().str.lower().isin(MISSING_TEXT)]
     # A few values settle most text columns at a fraction of the cost.
-    if distinct.empty or not distinct.head(100).str.fullmatch(_LIKE_A_NUMBER).all():
-        return False
-    return distinct.str.fullmatch(_LIKE_A_NUMBER).all()
+    for part in (values.head(100), values):
+        distinct = pd.Series(part.dropna().unique()).astype("str")
+        distinct = distinct[~distinct.str.strip().str.lower().isin(MISSING_TEXT)]
+        if not distinct.str.fullmatch(_LIKE_A_NUMBER).all():
+            return False
+    return not distinct.empty
 
 
 def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -168,6 +171,11 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
             # text in another; index_col would read values under the next column's name where rows are longer than the
             # names.
             stream, _, _ = opened(data, encoding, separator, first_row)
+            # Where lines end in a lone carriage return and a row starts with a space, pandas can refuse the file, add a
+            # row, or take memory without end.
+            if re.search(rb"\r(?!\n)", data):
+                text = without_returns(stream.read(), separator).encode()
+                stream = TextIOWrapper(BytesIO(text), "utf-8", newline="")
             return pd.read_csv(
                 stream,
                 sep=separator,
@@ -181,6 +189,11 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 **options,
             )
 
+        def as_written(columns: list[str], **options: Any) -> Any:
+            # pandas refuses usecols where no row it reads reaches the last column, whose empty cells a suspect hides.
+            alone = {} if frame[names[-1]].hasnans or names[-1] in suspects else {"usecols": columns}
+            return cells(dtype=dict.fromkeys(columns, str), **alone, **options)
+
         with warnings.catch_warnings():
             warnings.simplefilter("error", pd.errors.ParserWarning)
             try:
@@ -193,16 +206,40 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
                 message = f"{longer[1]}{len(above) + int(longer[2])}{longer[3]}"
                 raise pd.errors.ParserError(message) from error
             numeric = [name for name in names if pd.api.types.is_numeric_dtype(frame[name])]
-            suspects = [name for name in numeric if frame[name].hasnans and frame[name].abs().max() > EXACT]
-            # Most files have no leading zero, which their bytes tell at a fraction of the cost of reading them again,
-            # in pieces since a cell of text takes several times the memory of a number.
-            if encoding == "utf-16" or PADDED_CELL.search(data):
-                for piece in cells(dtype=str, usecols=numeric, chunksize=50_000) if numeric else ():
-                    suspects += [name for name in numeric if name not in suspects and padded(piece[name])]
-            text = cells(dtype=str, usecols=suspects) if suspects else frame
+            # pandas gives whole numbers too long for a number column without their leading zeros, signs and spaces. And
+            # after a column of text that starts as a number past every double, it takes any whole numbers for too long:
+            # unsigned, with 0 for an empty cell, or as if text.
+            suspects = [
+                name
+                for name in names
+                if frame[name].dtype == "uint64"
+                or (frame[name].dtype == object and pd.api.types.infer_dtype(frame[name]) == "integer")
+            ]
+            written = bare(data.decode(encoding).encode() if encoding == "utf-16" else data, separator)
+            # pandas takes the least whole number a column holds, -2**63, for a missing value where another is missing,
+            # and rounds one of 2**63 or more with a space after it.
+            least = str(2**63).encode() in written
+            for name in (name for name in numeric if name not in suspects):
+                if (least and frame[name].hasnans) or (frame[name].dtype == float and frame[name].abs().max() > EXACT):
+                    suspects.append(name)
+            # Past the last name, where any value refuses the file, only a read as text tells it from an empty cell.
+            for _ in cells(dtype=str, chunksize=50_000) if least else ():
+                pass
+            # Reading a column again as text is slow, so only one with the value of a cell that has a leading zero is.
+            if codes := {float(cell) for cell in set(PADDED_CELL.findall(written))}:
+                coded = [
+                    name for name in numeric if name not in suspects and frame[name].astype(float).isin(codes).any()
+                ]
+                # In pieces, since a cell of text takes several times the memory of a number.
+                for piece in as_written(coded, chunksize=50_000) if coded else ():
+                    suspects += [name for name in coded if name not in suspects and padded(piece[name])]
+            text = as_written(suspects) if suspects else frame
             for name in suspects:
+                present = text[name].dropna()
                 if why_text(text[name]):
                     frame[name] = text[name]
+                elif len(present) and present.str.fullmatch(r"\s*[+-]?[0-9]+\s*").all():
+                    frame[name] = present.map(int).reindex(frame.index)
         return frame, reading
 
     if data.startswith((b"\xff\xfe", b"\xfe\xff")):
@@ -212,6 +249,22 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
     except UnicodeDecodeError:
         # Excel on Windows saves CSV in its own code page, which cp1252 reads.
         return read("cp1252")
+
+
+def without_returns(text: str, separator: str) -> str:
+    """A CSV's text with a line feed for each lone carriage return that ends a line. A quoted cell keeps its own."""
+    # UTF-16's bytes don't tell a lone one from a pair.
+    if not re.search(r"\r(?!\n)", text):
+        return text
+    quoted = rf'"(?<![^{separator}\r\n]")[^"]*+(?:""[^"]*+)*+(?:"|\Z)'
+    return re.sub(rf"\r(?!\n)|{quoted}", lambda found: "\n" if found[0] == "\r" else found[0], text)
+
+
+def bare(data: bytes, separator: str) -> bytes:
+    """A CSV's bytes without quotes and blanks, which can stand anywhere in a cell that is a number, and with a line
+    feed at each edge of a cell."""
+    split = separator.encode()
+    return data.translate(bytes.maketrans(b"\r" + split, b"\n\n"), b'" \t\v\f'.replace(split, b""))
 
 
 def separator_of(data: bytes, encoding: str, first_row: int | None = None) -> str:
@@ -276,43 +329,54 @@ def named(above: list[list[Any]]) -> tuple[list[str], list[dict[str, str]]]:
 
 
 def why_text(values: pd.Series) -> str | None:
-    """Why a column of text that reads as numbers stays text (5.1): a number has no leading zero, and a column with gaps
-    holds doubles, which merge long whole numbers."""
+    """Why a column of text that reads as numbers stays text (5.1): a value has a leading zero, or they are whole
+    numbers too long for a number column, which holds doubles when it has gaps."""
     if padded(values):
         return "leadingZero"
-    text = values.dropna().str.strip().str.lstrip("+-")
-    # Of whole numbers of one length, the later in the alphabet is the larger.
-    long = (text.str.len() > 16) | ((text.str.len() == 16) & (text > str(EXACT)))
-    return "longWhole" if values.hasnans and long.any() and text.str.fullmatch("[0-9]+").all() else None
+    text = values.dropna().str.strip()
+    if text.empty or not text.str.fullmatch("[+-]?[0-9]+").all():
+        return None
+    # Python makes no number of text with thousands of digits, and 20 are the most a number column holds.
+    if text.str.len().max() > 21:
+        return "longWhole"
+    whole = [int(value) for value in text]
+    long = max(map(abs, whole)) > EXACT if values.hasnans else pd.Series(whole).dtype == object
+    return "longWhole" if long else None
 
 
 def padded(values: pd.Series) -> bool:
-    return bool(values.dropna().str.match(PADDED).any())
+    return any(map(PADDED.match, values.dropna().unique()))
 
 
 def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, dict[str, Any]]:
     book = pd.ExcelFile(BytesIO(data), engine="calamine").book
-    rows = [[excel_cell(cell) for cell in row] for row in book.get_sheet_by_index(0).to_python(skip_empty_area=False)]
-    above = rows_above(rows, first_row)
+    rows = book.get_sheet_by_index(0).to_python(skip_empty_area=False)
+    above = [[excel_cell(cell) for cell in row] for row in rows_above(rows, first_row)]
     names, renamed = named(above)
     frame = pd.DataFrame(rows[len(above) :], columns=names, dtype=object)
     reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}
     for name in names:
         values = frame[name] = frame[name].mask(frame[name] == "")
         present = values.dropna()
-        kinds = set(present.map(type))
-        text = present[present.map(lambda cell: isinstance(cell, str))]
+        kinds = set(map(type, present.tolist()))
         if kinds <= {int, float, bool}:
-            present = present.astype(float)
+            # Adding 0 makes a cell's -0 a plain 0.
+            present = present.astype(float) + 0
             if not values.hasnans and (present == present.round()).all() and (present.abs() < 2**63).all():
-                present = present.astype(int)
-        elif kinds == {str} and text.isin(BOOLS).all():
+                # Python's own int, in Pyodide, is too short for some.
+                present = present.astype("int64")
+            frame[name] = present.reindex(values.index)
+            continue
+        if kinds != {str}:
+            values = pd.Series([excel_cell(cell) for cell in values], dtype=object)
+            present = values.dropna()
+        text = [cell for cell in present if isinstance(cell, str)]
+        if kinds == {str} and present.isin(BOOLS).all():
             present = present.map(BOOLS)
-        elif kinds <= {str, int, float} and text.str.fullmatch(PLAIN).all():
+        elif kinds <= {str, int, float} and all(map(PLAIN.fullmatch, text)):
             if not why_text(values.map(str, na_action="ignore")):
                 present = numbers_in(present, values.hasnans)
-                if present.dtype != object:
-                    reading["textNumbers"].append(name)
+                reading["textNumbers"].append(name)
         else:
             present = present.infer_objects()
         frame[name] = present.reindex(values.index)
@@ -320,17 +384,21 @@ def read_excel(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame,
 
 
 def excel_cell(value: Any) -> Any:
-    """A whole number without its decimal point, and a day as the date and time pandas holds."""
+    """A whole number without its decimal point, a day as the date and time pandas holds, and a length of time as text,
+    the way a time of day is written."""
     if isinstance(value, float) and value.is_integer():
         return int(value)
     if isinstance(value, date) and not isinstance(value, datetime):
         return datetime(value.year, value.month, value.day)
+    if isinstance(value, timedelta):
+        hours, rest = divmod(abs(value), timedelta(hours=1))
+        return f"{'-' if value < timedelta(0) else ''}{hours:02}:{str(rest)[2:]}"
     return value
 
 
 def numbers_in(present: pd.Series, gaps: bool) -> pd.Series:
     """Plain numbers, some of them text, as numbers: whole ones exactly unless the column has gaps or fractions, which
-    only doubles hold. Whole numbers too long for that stay as they are."""
+    only doubles hold."""
     numbers = present.map(as_number)
     fractions = numbers.map(lambda cell: isinstance(cell, float)).any()
     return numbers.astype(float) if gaps or fractions else numbers.infer_objects()
@@ -358,7 +426,7 @@ def unify(column: pd.Series) -> pd.Series:
     if isinstance(column.dtype, pd.CategoricalDtype):
         column = column.astype(column.cat.categories.dtype)
     if pd.api.types.infer_dtype(column, skipna=True) == "boolean":
-        return column.astype(float if column.hasnans else int)
+        return column.astype(float if column.hasnans else "int64")
     if pd.api.types.is_string_dtype(column) or column.dtype == object:
         column = column.mask(column == "")
     return column.map(as_text, na_action="ignore").astype("str") if column.dtype == object else column
@@ -399,13 +467,20 @@ def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, Col
     """The recipe each column equals row by row, comparing columns only and never with an outcome (rule 4): a numeric
     column's log, power, rescale or product of others, a binary column's dummy for a category or a combination of two.
     Rows where an input is missing don't count; a constant column, or one only equal to another, gets none."""
-    numeric = [name for name, kind in kinds.items() if kind == "numeric" and frame[name].nunique() > 1]
-    binary = [name for name, kind in kinds.items() if kind == "binary" and frame[name].nunique() > 1]
+    distinct = {name: _distinct(frame[name]) for name, kind in kinds.items() if kind not in ("date", "text")}
+    numeric = [name for name, kind in kinds.items() if kind == "numeric" and distinct[name] > 1]
+    binary = [name for name, kind in kinds.items() if kind == "binary" and distinct[name] > 1]
     found: dict[str, ColumnRecipe] = {
         y: {"kind": "log", "inputs": [x], "params": {}} for y, x in _logs(frame[numeric]).items()
     }
     found |= _arithmetic(frame, [name for name in numeric if name not in found], numeric + binary)
-    return found | _dummies(frame, kinds, binary)
+    return found | _dummies(frame, kinds, distinct, binary)
+
+
+def _distinct(values: pd.Series) -> int:
+    """How many different values a column holds, or only its first rows when that is past _FEW_CATEGORIES."""
+    first = values.head(1000).nunique()
+    return first if first > _FEW_CATEGORIES else values.nunique()
 
 
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
@@ -440,15 +515,13 @@ def _log_fits(
     return ((np.abs(y - log_x) <= tolerance) | ~both).all(axis=0), both.any(axis=0)
 
 
-def _dummies(frame: pd.DataFrame, kinds: dict[str, ColumnKind], targets: list[str]) -> dict[str, ColumnRecipe]:
+def _dummies(
+    frame: pd.DataFrame, kinds: dict[str, ColumnKind], distinct: dict[str, int], targets: list[str]
+) -> dict[str, ColumnRecipe]:
     """Each binary target that is 1 exactly where one column takes one category, or two categorical or binary columns
     one combination, among the rows where they and it are present. One column may also be a numeric one with few
     values, such as a code."""
-    sources = [
-        name
-        for name, kind in kinds.items()
-        if kind in ("categorical", "binary", "numeric") and 1 < frame[name].nunique() <= _FEW_CATEGORIES
-    ]
+    sources = [name for name, count in distinct.items() if 1 < count <= _FEW_CATEGORIES]
     if not sources:
         return {}
     codes = {name: pd.factorize(frame[name]) for name in sources}
@@ -668,7 +741,7 @@ def inferred_kind(column: pd.Series) -> ColumnKind:
         return "date"
     values = column.dropna()
     if pd.api.types.is_numeric_dtype(column):
-        return "binary" if len(values) and values.isin([0, 1]).all() else "numeric"
+        return "binary" if len(values) and all(v.isin([0, 1]).all() for v in (values.head(100), values)) else "numeric"
     distinct = values.unique()
     sample = pd.Series(distinct[:100]).astype(str)
     if len(distinct) and iso_dates(sample).notna().all():

@@ -1962,6 +1962,27 @@ describe('log first', () => {
     expect(session().warnings).toEqual([]);
   });
 
+  it('lists the answers on Check saved under a bare name when the project opens, until each is given again (5.6)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: 'IQ' } }));
+    await crashAndRestore();
+    const asks = (list: string) => `“${session().project.threads[0]?.estimand.text ?? ''}”: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${list}. Answer them again on Check, then mark each card as reasoned through.`;
+    expect(session().warnings).toEqual([asks('the grouping column (south), the proxy column (IQ)')]);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: { column: 'south' } } }));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([asks('the proxy column (IQ)')]);
+    await store.actions.setCard(threadId, () => ({ card: 'mlr4-proxy', status: 'reasoned', answers: { proxy: null } }));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([]);
+    await store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: { groups: 'south' } }));
+    await store.actions.setCard(threadId, () => ({ card: 'fe4-measurement', status: 'reasoned', answers: { recorded: { educ: 'rounded' } } }));
+    await store.actions.setCard(threadId, () => ({ card: 'fe4-bad', status: 'reasoned', answers: { controls: { exper: { channel: 'maybe' } } } }));
+    await crashAndRestore();
+    expect(session().warnings).toEqual([asks('the grouping column in 2SLS.2 (south), how variables were recorded in FE.4 or RE.4 (educ), the questions about controls in FE.4 or RE.4 (exper)')]);
+  });
+
   it('counts a lost row the app filled in under a lock only the log has, and no longer once it is unlocked (5.8, 5.11)', async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;

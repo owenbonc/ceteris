@@ -64,21 +64,23 @@ scan_secrets() {
   return 1
 }
 
-# The exact-arithmetic tests of test_fit.py take as long as all the others together, so the two halves run side by side.
+# The exact-arithmetic tests of test_fit.py, the other regression tests and the rest take about as long as each other, so the three run side by side.
 engine_checks() (
   cd engine && uv sync --frozen || exit 1
-  # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the halves starve each other.
+  # On Linux, OpenBLAS's threads spin between these tests' tiny solves: twice the CPU for no speed, and the parts starve each other.
   export OPENBLAS_NUM_THREADS=1
-  fit="$tmp/fit"
-  uv run --frozen pytest -q tests/regression/test_fit.py >"$fit" 2>&1 &
-  # A script's background command ignores Ctrl-C, so this half would run on to its end.
-  trap 'kill $!; exit 130' INT
-  uv run --frozen pytest -q --ignore=tests/regression/test_fit.py
-  rest=$?
-  wait $!
-  half=$?
-  cat "$fit"
-  uv run --frozen ruff check && uv run --frozen ruff format --check && [ "$rest" -eq 0 ] && [ "$half" -eq 0 ]
+  uv run --frozen pytest -q tests/regression/test_fit.py >"$tmp/fit" 2>&1 &
+  fit=$!
+  uv run --frozen pytest -q tests/regression --ignore=tests/regression/test_fit.py >"$tmp/regression" 2>&1 &
+  regression=$!
+  # A script's background command ignores Ctrl-C, so these parts would run on to their end.
+  trap 'kill $fit $regression; exit 130' INT
+  uv run --frozen pytest -q --ignore=tests/regression
+  failed=$?
+  wait $fit || failed=1
+  wait $regression || failed=1
+  cat "$tmp/fit" "$tmp/regression"
+  uv run --frozen ruff check && uv run --frozen ruff format --check && [ "$failed" -eq 0 ]
 )
 
 # Parallel agents share the machine, so uncapped test workers time each other out.

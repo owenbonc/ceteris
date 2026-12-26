@@ -28,7 +28,7 @@ from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.io import read_file
-from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
+from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS, interaction_by, mde_form
 from ceteris_engine.regression.wald import ALONE
 
 # Words that describe a result rather than measure it.
@@ -55,22 +55,26 @@ GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
 # double in two.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
-# The sections the reading rules cite, their code points and digits, the rows read at a time, and the sizes of the whole
-# numbers csv and an integer column take.
-GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63"}
+# The sections the reading rules cite, their code points and digits, the rows read at a time, the sizes of the whole
+# numbers csv and an integer column take, the longest an integer column's is written, and the two digits of an hour.
+GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63", "21", "02"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
 
+def respond(type_: str, payload: dict, data: bytes | None = None) -> str:
+    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data)
+
+
 def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
-    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data))
+    response = json.loads(respond(type_, payload, data))
     assert response["ok"], response
     return response["result"]
 
 
 def answer(payload: dict) -> dict:
     """A listed test's result as the bridge holds it: the engine's answer, or its reason when it refuses one."""
-    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
+    response = json.loads(respond("runTest", payload))
     if response["ok"]:
         return response["result"]
     assert response["error"]["kind"] in ("no-test", "nothing-to-compare", "bad-request"), response
@@ -150,6 +154,19 @@ class Fixture:
             "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
         }
+        unit, held = mde_form(spec, focus, recipes=list(terms), columns=recipes)
+        if held or unit == "perPercent":
+            by = interaction_by(spec, focus, recipes=list(terms), columns=recipes)
+            request = {"kind": "average" if held else "logs", "term": focus}
+            if by in self.expected[run["id"]]["result"]["binary"]:
+                request = {"kind": "interaction", "term": focus, "by": by, "interaction": held[0].term, "at": [0, 1]}
+            read = json.loads(respond("helper", keyed | {"recipes": recipes, "helper": request}))
+            assert read["ok"] or "divides by it" in read["error"]["message"], read
+            found = read.get("result", {"effects": []})
+            effects = found.get("effects", [found.get("effect", {}) | {"at": found.get("at", {})}])
+            if request["kind"] == "interaction":
+                effects = [effect | {"at": {by: effect["at"]}} for effect in effects]
+            self.expected[run["id"]]["effects"] = effects
         return run
 
     def recipes(self, dataset: str, clean) -> dict:
@@ -1110,7 +1127,7 @@ def test_a_file_whose_reading_takes_every_rule_reruns_as_the_engine_reads_it(tmp
     check(f)
 
 
-@pytest.mark.parametrize(("data", "fmt", "first_row"), READINGS)
+@pytest.mark.parametrize(("data", "fmt", "first_row"), [*READINGS, (b"a,b\r07,2\r\r 5,6\r", "csv", None)])
 def test_the_script_reads_each_file_exactly_as_the_app_does(script, tmp_path, monkeypatch, data, fmt, first_row):
     monkeypatch.setitem(script, "DATA", tmp_path)
     (tmp_path / "h").mkdir()
@@ -1150,6 +1167,8 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
     check(f)
     _, rerun = f.rerun()
     assert rerun[gap]["result"].get("gap") == {"term": "both", "of": "married", "at": "female"}
+    # A difference of differences is no percentage change of the outcome.
+    assert rerun[gap]["effects"] == []
     assert (rerun[gap]["result"]["mde"]["unit"], rerun[rate]["result"]["mde"]["unit"]) == ("level", "level")
     assert rerun[rate]["result"]["mde"]["percentTooLarge"] is True
     assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
@@ -1199,7 +1218,7 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
         (["educ_female"], dummy),
         (["educsq", "educ_female", "educ_tenure"], {"kind": "average", "term": "educ"}),
         (["educ_tenuresq", "tenuresq"], {"kind": "average", "term": "educ"}),
-        ([], None),
+        ([], {"kind": "logs", "term": "educ"}),
     ):
         for outcome in ("wage", "lwage"):
             spec = {
@@ -1211,21 +1230,123 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
             run = f.run(thread, "educ", spec, terms=terms)
             key = {"dataset": data, "pipeline": run["pipelineHash"], "recipes": run["recipeHash"]}
             payload = {"key": key, "spec": spec, "recipes": f.recipes(data, []), "smallSample": True}
-            asked[run["id"]] = ask("helper", payload | {"helper": request}) if request else {"effects": []}
+            # With wage in levels, educ alone has no reading beyond its coefficient.
+            asked[run["id"]] = ask("helper", payload | {"helper": request}) if built or outcome == "lwage" else None
     # A log beside its level: what moves with it is a column of the data, built from nothing.
     spec = {"outcome": "wage", "regressors": ["lexper", "exper"], "estimator": {"kind": "ols"}, "se": "HC1"}
-    beside = f.run(f.thread(data, {"term": "l"}, small_sample=True), "lexper", spec, terms=terms)["id"]
+    lexper = f.thread(data, {"term": "l"}, small_sample=True)
+    beside = f.run(lexper, "lexper", spec, terms=terms)["id"]
+    alone = f.run(lexper, "lexper", spec | {"regressors": ["lexper"]}, terms=terms)["id"]
     check(f)
     _, rerun = f.rerun()
     assert rerun[beside]["effects"][0]["at"].keys() == {"exper"}
     for run_id, app in asked.items():
+        if app is None:
+            assert rerun[run_id]["effects"] == []
+            continue
         effects = app.get("effects", [app.get("marginal", app.get("effect"))])
+        if app["kind"] == "logs":
+            # The app's log reading is 100 times the coefficient; the script's is in the outcome's own units.
+            effects = [{"exact": app["exact"]}]
         assert len(rerun[run_id]["effects"]) == len(effects)
         for script, effect in zip(rerun[run_id]["effects"], effects, strict=True):
-            same(script, {key: value for key, value in effect.items() if key not in ("at", "exact")}, run_id)
+            same(script, {key: value for key, value in effect.items() if key != "at"}, run_id)
     shown = printed(f)
-    assert "educ's effect at female = 1: " in shown and "educ's effect at educ = " in shown
-    assert "Smallest detectable effect of educ: " in shown
+    educ, female, tenure = wooldridge_data("wage1").head(200)[["educ", "female", "tenure"]].mean()
+    coefficient = next(c for c in rerun[alone]["result"]["coefs"] if c["term"] == "lexper")["estimate"]
+    # A 1 percent change is of the variable before its log.
+    assert f"\nlexper's effect per 1 percent more exper: {coefficient / 100:.4g}\n" in shown
+    assert "\nlexper's effect per 1 percent more exper at the average exper (" in shown
+    assert re.search(r"\nSmallest detectable effect of lexper: \S+ per 1 percent more exper\n", shown)
+    assert "educ's effect at female = 1: " in shown and f"educ's effect at the average educ ({educ:.4g}): " in shown
+    assert "\neduc's effect: " in shown
+    means = (
+        f"at the average educ ({educ:.4g}), the share of female ({female:.4g}) and the average tenure ({tenure:.4g})"
+    )
+    assert f"educ's effect {means}: " in shown
+    assert re.search(rf"\nSmallest detectable effect of educ: \S+ percent, {re.escape(means)}\n", shown)
+    exact = rerun[next(iter(asked))[:-1] + "1"]["effects"][0]["exact"]
+    assert f"    exactly {exact['estimate']:.4g} percent, SE (HC1) {exact['se']:.4g}, SE (HC3) " in shown
+
+
+def readings(folder: Path) -> Fixture:
+    """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
+    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent
+    there and alone, where it would divide by an average of 0 and where one cluster alone identifies one of the two."""
+    rng = np.random.default_rng(3)
+    unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
+    effect = rng.normal(size=40)[unit]
+    z1, z2, w, apart = rng.normal(size=(4, 200))
+    x = np.exp(0.4 * (z1 + z2 + w) + 0.2 * effect)
+    frame = pd.DataFrame({"nr": unit, "year": 2000 + year, "region": unit % 12, "x": x, "w": w, "z1": z1, "z2": z2})
+    frame["d"], frame["black"] = rng.integers(0, 2, 200), unit % 3 // 2
+    frame["own"] = ((frame.region == 3) & (year >= 2)) * 1
+    frame["u"] = np.where(np.arange(200) % 2, 1, -1)
+    frame["v"], frame["q"] = frame.u * np.exp(apart), z1 - z2 + w + rng.normal(size=200)
+    frame["y"] = (
+        x - 0.1 * x**2 + 0.4 * x * frame.d - 0.6 * x * frame.black + 0.3 * x * w + effect + rng.normal(size=200)
+    )
+    frame = frame.round(4)
+    frame.loc[::17, "w"], frame.loc[5::23, "x"] = np.nan, np.nan
+
+    def term(name: str, kind: str, *inputs: str, **params) -> dict:
+        return {"id": name, "name": name, "kind": kind, "inputs": list(inputs), "params": params}
+
+    terms = [term("xsq", "power", "x", power=2), term("lx", "log", "x", dropNonPositive=False)]
+    terms += [term(f"x_{by}", "interaction", "x", by) for by in ("d", "black", "w", "own")]
+    terms.append(term("lx_d", "interaction", "lx", "d"))
+    terms += [term("uv", "interaction", "u", "v"), term("luv", "log", "uv", dropNonPositive=False)]
+    f = Fixture(folder)
+    data = f.dataset("readings.csv", "csv", frame.to_csv(index=False).encode())
+    x, lx, u = (
+        f.thread(data, focus, small_sample=True) for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"})
+    )
+    models = [
+        (x, ["x", "xsq", "d"]),
+        (x, ["x", "x_d", "d"]),
+        (x, ["x", "x_black", "black"]),
+        (x, ["x", "xsq", "x_w"]),
+        (x, ["x", "x_own", "own"]),
+        (lx, ["lx", "d"]),
+        (lx, ["lx", "x"]),
+        (u, ["u", "luv"]),
+        (x, ["x", "x_w", "w"]),
+        (lx, ["lx", "lx_d", "d"]),
+    ]
+    region = {"se": "cluster", "clusterBy": "region"}
+    kinds = {
+        "ols": [{"se": "HC1"}, {"se": "HC3"}, region],
+        "fe": [{"se": "classical"}, {"se": "cluster", "clusterBy": "nr"}, region],
+        "re": [{"se": "classical"}, region],
+        "2sls": [{"se": "HC1"}, region],
+    }
+    for thread, regressors in models:
+        for kind, errors in kinds.items():
+            estimator = {"kind": kind} | ({"unit": "nr"} if kind in ("fe", "re") else {})
+            if kind == "2sls":
+                # What is built from the endogenous regressor would need instruments of its own.
+                estimator |= {"endogenous": "q", "instruments": ["z1", "z2"]}
+            own = [name for name in regressors if kind != "fe" or name != "black"] + ["q"] * (kind == "2sls")
+            for se in errors:
+                f.run(
+                    thread, regressors[0], {"outcome": "y", "regressors": own, "estimator": estimator} | se, terms=terms
+                )
+    return f
+
+
+def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path):
+    f = readings(tmp_path)
+    check(f)
+    # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
+    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
+    by_model = [effects[i : i + 10] for i in range(0, 100, 10)]
+    counts = [{len(found) for found in model} for model in by_model]
+    assert counts == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
+    # Fixed effects hold black, so its share is where their one effect is read.
+    assert [len(found) for found in by_model[2]] == [2, 2, 2, 1, 1, 1, 2, 2, 2, 2]
+    assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
+    # A share, though the model leaves black out.
+    assert f.expected["run-23"]["result"]["binary"] == ["black"]
 
 
 @pytest.mark.parametrize("kind", ["ols", "fe", "re", "2sls"])
@@ -1287,6 +1408,30 @@ def test_a_small_sample_robustness_row_carries_its_own_ps_verdict(tmp_path, wool
         same(rerun[run_id], f.expected[run_id])
         roe = next(c for c in rerun[run_id]["result"]["coefs"] if c["term"] == "roe")
         assert roe["conclusion"]["significant"] is True and roe["ownSignificant"] is own
+
+
+def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path, wooldridge_data):
+    f = Fixture(tmp_path)
+    data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "educ"}, small_sample=True)
+    f.run(
+        thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": "HC3"}
+    )
+    rng = np.random.default_rng(3)
+    x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
+    x = np.append(x, 6e4)
+    far = pd.DataFrame({"x": x, "level": np.exp(1e-4 * x + np.append(errors, 0))})
+    log = {"id": "l", "name": "y", "kind": "log", "inputs": ["level"], "params": {"dropNonPositive": False}}
+    data = f.dataset("far.csv", "csv", far.to_csv(index=False).encode())
+    model = {"outcome": "y", "regressors": ["x"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    f.run(f.thread(data, {"column": "x"}, small_sample=True), "x", model, terms=[log])
+    check(f)
+    own, missing = printed(f).split("\nRun ")[1:]
+    (exact,) = [line for line in own.splitlines() if "exactly" in line]
+    assert exact.count("SE (HC3)") == 1 and own.count("    SE (HC3)") == 1
+    (exact,) = [line for line in missing.splitlines() if "exactly" in line]
+    assert "SE (HC1)" in exact and "SE (HC3)" not in exact
+    assert "There is no HC3 SE" in missing.split("x's effect")[1].split("exactly")[0]
 
 
 def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):

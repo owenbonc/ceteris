@@ -3,13 +3,12 @@
 // points the engine names; on a panel, the other estimators, and for a fixed or random effects model its other SEs and
 // those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3). Then, the user's own
 // choice, without each control marked debatable in the Bad controls card.
-import type { Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
+import type { CoefView, Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { builtFrom, datasetColumns, frameOf, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import { debatableControls, groupingColumn } from '../check/answers';
 import { listed } from '../shared/hypothesis';
-import type { ShownCoef } from '../shared/robustness';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
 
@@ -42,14 +41,14 @@ function controlTerms(ref: VariableRef, clean: Dataset['clean'], recipes: Datase
 }
 
 /** What the rows under the locked model are made from; focus: its variable of interest, whose shown coefficient is coef. */
-export function rowInputs(project: Project, thread: Thread, dataset: Dataset, locked: Run, focus: string, coef: ShownCoef | null): Omit<Inputs, 'influential' | 'panel'> {
+export function rowInputs(project: Project, thread: Thread, dataset: Dataset, locked: Run, focus: string, coef: Extract<CoefView, { state: 'shown' }> | null): Omit<Inputs, 'influential' | 'panel'> {
   const { clean, terms: recipes } = frameOf(project, dataset, locked);
   const built = datasetColumns(dataset, clean);
   const { kind } = locked.spec.estimator;
   return {
     main: locked.spec,
     hc3Shown: coef?.hc3 !== undefined,
-    grouping: groupingColumn(thread.cards, kind),
+    grouping: groupingColumn(thread.cards, kind, clean),
     debatable: debatableControls(thread.cards, kind).map((ref) => controlTerms(ref, clean, recipes)),
     focusTerms: builtFrom(focus, recipes, built),
     builtFrom: (term) => builtFrom(term, recipes, built),

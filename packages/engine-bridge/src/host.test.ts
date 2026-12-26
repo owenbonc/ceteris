@@ -120,6 +120,15 @@ describe('the engine in Pyodide', () => {
     expect(report.missing.map(({ column, count }) => [column, count])).toEqual([['educ', 1], ['note', 1], ['ratio', 2]]);
   });
 
+  it('reads a workbook’s whole numbers past 2^31 as they are, where Python’s own int is 32 bits', async () => {
+    const engineClient = client(noRestore);
+    const bytes = new Uint8Array(readFileSync(new URL('../../../engine/tests/fixtures/past-2-31.xlsx', import.meta.url)));
+    const { hash } = await engineClient.request('loadDataset', { name: 'past-2-31.xlsx', format: 'xlsx', firstRow: null, bytes });
+    const { pipelineHash, recipeHash } = await engineClient.request('applyPipeline', { dataset: hash, firstRow: 2, clean: [], terms: [] });
+    const { values } = await engineClient.request('rows', { key: { dataset: hash, pipeline: pipelineHash, recipes: recipeHash }, offset: 0, limit: 3 });
+    expect(values).toEqual([[5_000_000_000], [4_155_550_123], [-3_000_000_000]]);
+  });
+
   it('refuses a CSV with column names but no rows, naming what is empty (5.1)', async () => {
     const engineClient = client(noRestore);
     const headers = new TextEncoder().encode('wage,educ\n');
@@ -982,6 +991,7 @@ describe('the engine in Pyodide', () => {
         p: expect.any(Number) as unknown,
         ci: expect.any(Array) as unknown,
         hc3: expect.any(Object) as unknown,
+        ownSignificant: true,
         conclusion: { significant: true, borderline: false },
       },
       turningPoint: { unavailable: 'There is no turning point, because the coefficient on xsq is 0: the effect of x is the same at every value of x.' },

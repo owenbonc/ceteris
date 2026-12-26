@@ -43,8 +43,8 @@ type SummaryResult = dict[str, Any]
 # can't give an SE (section 8), {unavailable} replaces classicalSe or hc3, and unavailable replaces the model's own se,
 # t, p, ci and ownSignificant; without the model's or a present hc3's there is no conclusion ({significant, borderline},
 # rule 10)
-# binary: [regressor]; gap?: {term, of, at} (5.7); clusterBy and clusters, how many the rows fall in (P2.2): on every
-# result under clustered SEs and no other
+# binary: [regressor or variable the mde's or an average's at holds]; gap?: {term, of, at} (5.7); clusterBy and
+# clusters, how many the rows fall in (P2.2): on every result under clustered SEs and no other
 # mde: {value, unit, se, at?: {variable: mean}, percentTooLarge?} or {unavailable} (5.5)
 # f: {stat, p, df, robust, classical?, hc3?} or {kind, unavailable}, as may be its classical and hc3; panel:
 # on every fe and re result and no other
@@ -56,8 +56,8 @@ type EstimateResult = dict[str, Any]
 # many units identify the test's 0/1 terms, or None when it has none (P2.2)
 type TestResult = dict[str, Any]
 # Every reading: {estimate, se, ci, hc3?: {se, ci}}, with unavailable in place of an se and ci the data can't give. A
-# combination of coefficients has t and p beside each se, and a conclusion as a coefficient does. A quadratic with no
-# turning point has {unavailable} in its place, and no sharePast (5.5)
+# combination of coefficients has t and p beside each se, and ownSignificant and a conclusion as a coefficient does. A
+# quadratic with no turning point has {unavailable} in its place, and no sharePast (5.5)
 type HelperResult = dict[str, Any]
 type DiagnoseResult = dict[str, Any]
 
