@@ -244,6 +244,16 @@ describe('Data', () => {
     for (const cell of cells) expect(cell.getAttribute('title')).toBe(cell.textContent);
   });
 
+  test('a number cut short in the rows grid keeps its power of ten apart from the digits that are cut', async () => {
+    said.row = [7.431573945123e299, -1.5000001e-60, 311];
+    open([]);
+    show(<Data dataset={hash} />);
+    const grid = await screen.findByRole('region', { name: /^Rows of / });
+    await waitFor(() => { expect(within(grid).getAllByText('e+299')).not.toHaveLength(0); });
+    const parts = [...grid.querySelectorAll('tbody tr:first-child td.num')].map((cell) => [...cell.querySelectorAll('.grid-power > *')].map((part) => part.textContent));
+    expect(parts).toEqual([['7.431573945123', 'e+299'], ['-1.5000001', 'e-60'], []]);
+  });
+
   test.each([
     [[12345678.9, 1234567890.12, 524288.12], ['12345678.9', '1234567890.12', '524288.12']],
     [[99999999.5, 0.1234567891, 4194304.1], ['99999999.5', '0.1234567891', '4194304.1']],

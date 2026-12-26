@@ -124,10 +124,13 @@ export function RowsGrid({ frame, columns, total, positions, label }: { frame: F
               {/* The row's place in the original file, counted from 1 as a spreadsheet does. */}
               <td className="tn muted">{position === null ? <Skeleton width={32} /> : formatCount(position + 1)}</td>
               {columns.map((name, c) => {
-                const text = values ? shown(values[c] ?? null) : null;
+                const value = values?.[c] ?? null;
+                const text = values ? shown(value) : null;
+                const power = typeof value === 'number' ? text?.match(/e.*/)?.[0] : undefined;
                 return (
                   <td key={name} className="num nm" title={text ?? undefined}>
-                    {text ?? <Skeleton width="70%" className="grid-sk" />}
+                    {/* Without its power of ten, 7.4315e+299 cut short would read as seven. */}
+                    {text !== null && power ? <span className="grid-power"><span>{text.slice(0, -power.length)}</span><span>{power}</span></span> : (text ?? <Skeleton width="70%" className="grid-sk" />)}
                   </td>
                 );
               })}

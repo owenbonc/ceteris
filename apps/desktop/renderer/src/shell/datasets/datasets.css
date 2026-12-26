@@ -272,6 +272,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.grid-power {
+  display: flex;
+  justify-content: flex-end;
+}
+.grid-power > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .grid-sk {
   display: inline-block;
 }
