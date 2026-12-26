@@ -70,11 +70,16 @@ test('a run the engine gives no answer for costs its own column alone: its reaso
   await user.keyboard('{Escape}{Escape}');
 
   state.refuses = () => false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry the runs that got no answer' }));
+  const asks = vi.spyOn(kit.store.actions, 'runView');
+  const retry = screen.getByRole('button', { name: 'Retry the runs that got no answer' });
+  fireEvent.click(retry);
   expect(columns()).toEqual(['Term', 'Run 1', 'Run 3']);
+  expect(retry.textContent).toBe('Asking…');
+  fireEvent.click(retry);
   await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2', 'Run 3']); });
   expect(screen.queryByText(/No answer came/)).toBeNull();
   expect(document.activeElement).toBe(screen.getByRole('table').closest('section'));
+  expect(asks).toHaveBeenCalledTimes(3);
 });
 
 test('one run left keeps the comparison’s table, its column named, and offers no test of the difference (5.10)', async () => {
@@ -124,6 +129,9 @@ test('with no run answered there is no table to copy or expand, and a comparison
   const step = compare();
   expect(await screen.findByText('Run 1, Run 2 and Run 3: No answer came.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Copy table|Expand/ })).toBeNull();
+  const retry = screen.getByRole('button', { name: 'Retry the runs that got no answer' });
+  fireEvent.click(retry);
+  await waitFor(() => { expect(retry.textContent).toBe('Retry'); });
   step.unmount();
 
   const first = Promise.withResolvers<never>();

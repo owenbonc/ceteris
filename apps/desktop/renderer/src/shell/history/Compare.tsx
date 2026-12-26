@@ -24,6 +24,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   /** Why each run without a view got no answer. */
   const [failed, setFailed] = useState<Map<string, string>>(new Map());
   const [asks, setAsks] = useState(0);
+  const [asking, setAsking] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [testing, setTesting] = useState(false);
   const reasonsId = useId();
@@ -51,6 +52,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       }
       setViews(answered);
       setFailed(unanswered);
+      setAsking(false);
     };
     void ask();
     return () => {
@@ -147,12 +149,15 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
             <Button
               variant="quiet"
               aria-label="Retry the runs that got no answer"
+              aria-disabled={asking}
               onClick={(event) => {
+                if (asking) return;
                 focusPart(event.currentTarget);
+                setAsking(true);
                 setAsks((n) => n + 1);
               }}
             >
-              Retry
+              {asking ? 'Asking…' : 'Retry'}
             </Button>
           </div>
         )}
