@@ -116,6 +116,7 @@
 }
 .ds-perunit th:first-child {
   font-weight: 400;
+  overflow-wrap: anywhere;
 }
 .ds-source .ds-firstrow {
   flex: none;
