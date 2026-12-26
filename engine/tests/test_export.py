@@ -1167,6 +1167,8 @@ def test_an_extra_gap_and_a_percentage_too_large_for_a_number_rerun_as_the_engin
     check(f)
     _, rerun = f.rerun()
     assert rerun[gap]["result"].get("gap") == {"term": "both", "of": "married", "at": "female"}
+    # A difference of differences is no percentage change of the outcome.
+    assert rerun[gap]["effects"] == []
     assert (rerun[gap]["result"]["mde"]["unit"], rerun[rate]["result"]["mde"]["unit"]) == ("level", "level")
     assert rerun[rate]["result"]["mde"]["percentTooLarge"] is True
     assert "gap" not in rerun[rate]["result"] and "percentTooLarge" not in rerun[gap]["result"]["mde"]
@@ -1269,7 +1271,7 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
 
 def readings(folder: Path) -> Fixture:
     """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
-    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent, where it would
+    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent there and alone, where it would
     divide by an average of 0 and where one cluster alone identifies one of the two."""
     rng = np.random.default_rng(3)
     unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
@@ -1292,6 +1294,7 @@ def readings(folder: Path) -> Fixture:
 
     terms = [term("xsq", "power", "x", power=2), term("lx", "log", "x", dropNonPositive=False)]
     terms += [term(f"x_{by}", "interaction", "x", by) for by in ("d", "black", "w", "own")]
+    terms.append(term("lx_d", "interaction", "lx", "d"))
     terms += [term("uv", "interaction", "u", "v"), term("luv", "log", "uv", dropNonPositive=False)]
     f = Fixture(folder)
     data = f.dataset("readings.csv", "csv", frame.to_csv(index=False).encode())
@@ -1302,11 +1305,13 @@ def readings(folder: Path) -> Fixture:
         (x, ["x", "xsq", "d"]),
         (x, ["x", "x_d", "d"]),
         (x, ["x", "x_black", "black"]),
-        (x, ["x", "xsq", "x_w", "w"]),
+        (x, ["x", "xsq", "x_w"]),
         (x, ["x", "x_own", "own"]),
         (lx, ["lx", "d"]),
         (lx, ["lx", "x"]),
         (u, ["u", "luv"]),
+        (x, ["x", "x_w", "w"]),
+        (lx, ["lx", "lx_d", "d"]),
     ]
     region = {"se": "cluster", "clusterBy": "region"}
     kinds = {
@@ -1334,8 +1339,8 @@ def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path
     check(f)
     # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
     effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
-    by_model = [effects[i : i + 10] for i in range(0, 80, 10)]
-    assert [{len(found) for found in model} for model in by_model] == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}]
+    by_model = [effects[i : i + 10] for i in range(0, 100, 10)]
+    assert [{len(found) for found in model} for model in by_model] == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}, {1}, {2}]
     # Fixed effects hold black, so its share is where their one effect is read.
     assert [len(found) for found in by_model[2]] == [2, 2, 2, 1, 1, 1, 2, 2, 2, 2]
     assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])

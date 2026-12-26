@@ -102,18 +102,19 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       const own = clustered ? CLUSTERED : SE_ROWS[spec.se];
       const none = noSe[spec.se];
       const small3 = noHc3[spec.se];
+      const hc3 = payload.smallSample === true && spec.estimator.kind === 'ols';
       const coefs = [...spec.regressors, 'const'].map((term) => {
-        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(payload.smallSample === true && { hc3: small3 ? { unavailable: small3 } : HC3 }) };
+        if (term === 'educ' && none) return { term, estimate: s.estimate, classicalSe: 0.0072, unavailable: none, ...(hc3 && { hc3: small3 ? { unavailable: small3 } : HC3 }) };
         const ownSignificant = term !== 'educ' || (own?.significant ?? true);
         // HC3 leads the conclusion only in a small-sample estimand (rule 10).
-        const significant = payload.smallSample === true || ownSignificant;
+        const significant = hc3 || ownSignificant;
         return {
           ...(term === 'educ'
             ? { term, estimate: s.estimate, se: own?.se ?? 0.0074, classicalSe: 0.0072, t: s.t, p: own?.p ?? s.p, ci: own?.ci ?? s.ci }
             : { term, estimate: 0.0268, se: 0.0052, classicalSe: 0.0051, t: 5.154, p: 0.0001, ci: [0.0166, 0.037] }),
           ownSignificant,
-          ...(!(payload.smallSample === true && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
-          ...(payload.smallSample === true && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : { ...HC3, p: k === 1 ? ALONE : HC3.p } }),
+          ...(!(hc3 && term === 'educ' && small3) && { conclusion: { significant, borderline: significant !== ownSignificant } }),
+          ...(hc3 && { hc3: term === 'educ' && small3 ? { unavailable: small3 } : { ...HC3, p: k === 1 ? ALONE : HC3.p } }),
         };
       });
       const { kind } = spec.estimator;
@@ -756,7 +757,21 @@ describe('Report', () => {
       ['HC2', formatP(0.0633), '< 0.001', 'Holds'],
       ['HC0', formatP(0.0222), '', 'Holds'],
     ]);
-    expect(within(section).getByText('HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.')).toBeTruthy();
+    expect(within(section).getByText('HC3 p judges each line that has one. Every other line is judged by its own p.')).toBeTruthy();
+  });
+
+  test('beside a 2SLS model, which has no HC3, its OLS row alone shows HC3’s p, and the line under the table is true of both (5.8)', async () => {
+    small = true;
+    const threadId = await ready();
+    const estimate = async (estimator: ModelSpec['estimator'], parent?: string) => (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'HC1' }), parent)).run.id;
+    const main = await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['south'] });
+    await store.actions.lock(threadId, main, []);
+    await store.actions.promote(threadId, main, await estimate({ kind: 'ols' }, main));
+    await report(threadId);
+    const section = screen.getByRole('heading', { name: 'Robustness' }).closest('section') as HTMLElement;
+    const at = within(section).getAllByRole('columnheader').findIndex((h) => h.textContent === 'HC3 p');
+    expect(within(section).getAllByRole('row').slice(1).map((r) => r.querySelectorAll('td')[at]?.textContent)).toEqual(['', formatP(HC3.p)]);
+    expect(within(section).getByText('HC3 p judges each line that has one. Every other line is judged by its own p.')).toBeTruthy();
   });
 
   test('a clustered row names its cluster column and is judged by its own p, not HC3’s (5.8)', async () => {
@@ -902,6 +917,17 @@ describe('Report', () => {
       await store.actions.lock(threadId, await under(threadId, { kind: 're', unit: 'south' }), []);
       render(wrap(threadId, <views.Report threadId={threadId} />));
       expect(await screen.findByText('Fixed effects leaves no coefficient to compare.')).toBeTruthy();
+    });
+
+    test('a Hausman test the engine fails to answer says so, not that the model has none', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      await store.actions.lock(threadId, await under(threadId, { kind: 'ols' }), []);
+      await under(threadId, { kind: 're', unit: 'south' });
+      refused = { kind: 'internal', message: 'No answer came.' };
+      render(wrap(threadId, <views.Report threadId={threadId} />));
+      expect(await screen.findByText('Couldn’t give every test on this model: No answer came.')).toBeTruthy();
+      expect(screen.queryByText('Do the fixed and random effects estimates differ? (Hausman)')).toBeNull();
     });
 
     test('a Hausman test Check ran is listed as run and prints once', async () => {

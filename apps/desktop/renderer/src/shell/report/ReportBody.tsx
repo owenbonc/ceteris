@@ -375,7 +375,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               </tbody>
             </Table>
           </div>
-          {withHc3 && <p className="small muted">HC3 p judges the main result and the rows under its SE type. A row under another SE type is judged by its own p.</p>}
+          {withHc3 && <p className="small muted">HC3 p judges each line that has one. Every other line is judged by its own p.</p>}
           {reasons}
         </>
       )}

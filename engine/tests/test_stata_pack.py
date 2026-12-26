@@ -109,7 +109,6 @@ def test_the_pack_checks_what_each_kind_of_run_shows_and_leaves_out(pack):
     assert stages | {"run 3, first stage, instruments, df_r"} <= labels["edge-iv"]
     assert {f"run {run}, hausman command, chi2" for run in (3, 4)} <= labels["edge-panel"]
     assert "run 1, hausman command, not run" in labels["wagepan"]
-    # Each effect the app reads, under the model's SEs and then HC3's.
     effects = [part for part in labels["edge-readings"] if "effect at" in part]
     assert {f"run 1, effect at the averages, {part}" for part in ("estimate", "se", "t", "p")} <= set(effects)
     assert {f"run 11, effect at {at}, p" for at in (0, 1)} | {"run 43, effect at 1, no SE"} <= set(effects)

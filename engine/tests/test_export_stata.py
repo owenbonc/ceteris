@@ -2350,7 +2350,7 @@ def test_every_reading_under_every_estimator_is_in_the_do_file(tmp_path):
     script, stata = check(f)
     runs = {
         name: next(i for i, run in enumerate(f.project["runs"], 1) if name in run["spec"]["regressors"])
-        for name in ("xsq", "x_d", "own", "luv")
+        for name in ("xsq", "x_d", "own", "luv", "x_w", "lx_d")
     }
     first = body(script, runs["xsq"])
     at = first.index("summarize x if e(sample)")
@@ -2361,9 +2361,12 @@ def test_every_reading_under_every_estimator_is_in_the_do_file(tmp_path):
         "local ceteris_weight1 = (2) * ceteris_average1",
         effect,
     ]
-    # The HC3 table repeats it, at the same averages.
     assert first[-1] == effect and first.count(effect) == 2
     assert first.count("summarize x if e(sample)") == 1
+
+    # An average may be of a column that no other line of the run uses.
+    assert "ceteris_known w" in body(script, runs["x_w"])
+    assert "ceteris_effect lx 0.01 lx_d 0.01" in body(script, runs["lx_d"])
 
     def said(run: int) -> list[str]:
         return [e.get("says", "effect") for e in stata.runs[run] if "effect" in e or "says" in e]
