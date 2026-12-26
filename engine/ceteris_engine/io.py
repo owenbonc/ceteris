@@ -5,6 +5,7 @@ import json
 import math
 import re
 import warnings
+from collections.abc import Iterator
 from datetime import date, datetime
 from io import BytesIO, TextIOWrapper
 from pathlib import Path
@@ -506,8 +507,9 @@ def _plain(value: Any) -> Any:
 
 
 def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> dict[str, ColumnRecipe]:
-    """Each target equal row by row to a square, cube, constant multiple or product of inputs, preferred in that
-    order and then in file order: tried on a handful of rows, then on the screened rows, then on every row."""
+    """Each target equal row by row to a square, cube, product or constant multiple of inputs, preferred in that
+    order and then in file order, but for a form of its own multiple, which comes last: tried on a handful of rows,
+    then on the screened rows, then on every row. Columns are built from each other only as multiples."""
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
     rows = _screen(len(values))
     screen, places = values[rows], _decimal_places(values[rows])
@@ -515,8 +517,8 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
     forms = [(power - 2, (j,), f"power{power}") for j in range(len(inputs)) for power in (2, 3)]
-    forms += [(2, (j,), "rescale") for j in range(len(inputs))]
-    forms += [(3, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
+    forms += [(2, (a, b), "product") for a in range(width) for b in range(a + 1, width)]
+    forms += [(3, (j,), "rescale") for j in range(len(inputs))]
     candidates: list[list[tuple[int, tuple[int, ...], str]]] = [[] for _ in targets]
     for rank, used, kind in forms:
         fits = _fitting(quick, places, columns, kind, used, evidence=False)
@@ -525,9 +527,11 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
                 candidates[t].append((rank, used, kind))
 
     full = np.full(len(inputs), np.nan)
-    found: dict[str, ColumnRecipe] = {}
-    for target, column, ranked in zip(targets, columns, candidates, strict=True):
-        for _, used, kind in sorted(ranked):
+
+    def fitted(column: int, ranked: list[tuple[int, tuple[int, ...], str]]) -> Iterator[ColumnRecipe]:
+        multiples = {used[0] for _, used, kind in ranked if kind == "rescale"}
+        # A column of two values equals its multiple's square too, and the multiple is what holds for any others.
+        for _, used, kind in sorted(ranked, key=lambda f: (f[2] != "rescale" and not multiples.isdisjoint(f[1]), f)):
             needed = [column, *used]
             full[needed] = _decimal_places(values[:, needed])
             present = np.isfinite(values[:, needed]).all(axis=1)
@@ -536,11 +540,37 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
                 all(np.unique(values[present, i]).size > 1 for i in used)
                 and _fitting(values, full, [column], kind, used, distinct=True).size
             ):
-                found[target] = _recipe(
+                yield _recipe(
                     kind, [inputs[i] for i in used], values[:, column], values[:, used[0]], full[[column, used[0]]]
                 )
-                break
+
+    found: dict[str, ColumnRecipe] = {}
+    # Products last, and from the file's last column back: a product usually follows what it is of.
+    for products in (False, True):
+        for target, column, ranked in reversed(list(zip(targets, columns, candidates, strict=True))):
+            if target in found:
+                continue
+            for recipe in fitted(column, ranked):
+                if recipe["kind"] == "interaction" and not products:
+                    break
+                if not _in_a_loop(target, recipe, found):
+                    found[target] = recipe
+                    break
     return found
+
+
+def _in_a_loop(target: str, recipe: ColumnRecipe, found: dict[str, ColumnRecipe]) -> bool:
+    """Whether recipe builds target from itself through found, by more than multiples of one column."""
+    multiples, reached, left = recipe["kind"] == "rescale", set(), [*recipe["inputs"]]
+    while left:
+        name = left.pop()
+        if name == target:
+            return not multiples
+        if name in found and name not in reached:
+            reached.add(name)
+            left += found[name]["inputs"]
+            multiples = multiples and found[name]["kind"] == "rescale"
+    return False
 
 
 def _fitting(

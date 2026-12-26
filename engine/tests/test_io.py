@@ -873,6 +873,41 @@ def test_two_columns_each_built_from_the_other_both_carry_their_recipe(wage1):
     }
 
 
+def test_a_product_or_a_power_held_in_two_units_reads_as_that_and_the_other_unit_as_its_multiple(wage1):
+    pay, power = wage1.wage * wage1.exper, wage1.exper**2
+    frame = pd.DataFrame({"cents": 100 * pay, "k": power / 1000, "wage": wage1.wage, "exper": wage1.exper})
+    assert recipes(frame.assign(pay=pay, square=power)) == {
+        "cents": ("rescale", ["pay"], {"factor": 100.0}),
+        "k": ("rescale", ["square"], {"factor": 0.001}),
+        "pay": ("interaction", ["wage", "exper"], {}),
+        "square": ("power", ["exper"], {"power": 2}),
+    }
+
+
+@pytest.mark.parametrize("last", ["doubled", "x"])
+def test_a_column_of_two_values_and_its_multiple_read_as_multiples_and_not_as_a_square(last):
+    x = np.tile([0.0, 2.0, 2.0], 20)
+    frame = pd.DataFrame({"x": x, "doubled": 2 * x})
+    assert recipes(frame[["doubled", "x"] if last == "x" else ["x", "doubled"]]) == {
+        "x": ("rescale", ["doubled"], {"factor": 0.5}),
+        "doubled": ("rescale", ["x"], {"factor": 2.0}),
+    }
+
+
+def test_columns_each_the_product_of_the_others_read_as_the_last_one_of_the_rest():
+    """Two groups coded -1 and 1 and their product, a column with its square and its reciprocal, and an amount in two
+    currencies beside the rate and its inverse."""
+    rng = np.random.default_rng(2)
+    a, b = rng.choice([-1.0, 1.0], (2, 60))
+    assert recipes(pd.DataFrame({"b": b, "a": a, "ab": a * b})) == {"ab": ("interaction", ["b", "a"], {})}
+    x, rate = rng.uniform(1, 5, 60), rng.uniform(1, 1.4, 60)
+    assert recipes(pd.DataFrame({"square": x**2, "x": x, "inverse": 1 / x})) == {
+        "square": ("power", ["x"], {"power": 2})
+    }
+    currencies = {"euros": x, "rate": rate, "inverse": 1 / rate, "dollars": x * rate}
+    assert recipes(pd.DataFrame(currencies)) == {"dollars": ("interaction", ["euros", "rate"], {})}
+
+
 def test_a_file_with_no_number_columns_but_dummies_still_loads(wage1):
     frame = pd.DataFrame(
         {"female": wage1.female, "male": 1 - wage1.female, "town": np.where(wage1.smsa, "city", "rural")}

@@ -441,23 +441,26 @@ def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is
         close(mdes[1][key], mdes[0][key])
 
 
-def in_a_loop(name: str) -> tuple[pd.DataFrame, dict[str, dict]]:
-    """A file with x in some other forms, and the recipes the app reads from it (5.1), two of them of each other."""
+def recipes_of(frame: pd.DataFrame) -> dict[str, dict]:
+    """The recipes the app reads from a file with these columns (5.1)."""
+    return {c["name"]: c["recipe"] for c in column_meta(Table(frame, {}, {})) if "recipe" in c}
+
+
+def in_units(name: str) -> tuple[pd.DataFrame, dict[str, dict]]:
+    """A file with x in other units too, and its recipes, two of them of each other."""
     rng = np.random.default_rng(8)
-    x, z, rate = rng.lognormal(1, 0.5, 120), rng.normal(3, 1, 120), rng.uniform(1, 1.4, 120)
+    x, z = rng.lognormal(1, 0.5, 120), rng.normal(3, 1, 120)
     if name == "three units":
-        forms = {"tenths": 10 * x, "fifths": 5 * x}
+        others = {"tenths": 10 * x, "fifths": 5 * x}
     elif name == "its half, 0 or 2":
         x = rng.choice([0.0, 4.0], 120)
-        forms = {"half": x / 2}
-    elif name == "its cube, -8, 0 or 8":
-        x = rng.choice([-2.0, 0.0, 2.0], 120)
-        forms = {"cube": x**3}
+        others = {"half": x / 2}
     else:
-        forms = {"euros": x / rate, "rate": rate, "inverse": 1 / rate}
-    frame = pd.DataFrame({**forms, "x": x, "z": z, "xz": x * z, "y": x + z + rng.normal(size=120)})
-    loaded = {c["name"]: c["recipe"] for c in column_meta(Table(frame, {}, {})) if "recipe" in c}
-    assert any(a in loaded and b in loaded[a]["inputs"] for b in loaded for a in loaded[b]["inputs"])
+        x = rng.choice([-2.0, 0.0, 2.0], 120)
+        others = {"cube": x**3}
+    frame = pd.DataFrame({**others, "x": x, "z": z, "xz": x * z, "y": x + z + rng.normal(size=120)})
+    loaded = recipes_of(frame)
+    assert {loaded[name]["kind"] for name in ("x", *others)} == {"rescale"}
     return frame, loaded
 
 
@@ -471,16 +474,36 @@ def reads_as(frame, spec, focus: str, weights: dict[str, float], at: dict[str, f
     matches(helper(frame, spec, {"kind": "average", "term": focus}, **known)["effect"], expected, weights)
 
 
-@pytest.mark.parametrize("name", ["three units", "its half, 0 or 2", "its cube, -8, 0 or 8", "dollars and euros"])
-def test_columns_a_file_builds_from_each_other_leave_an_effect_as_it_is_without_them(name):
-    frame, loaded = in_a_loop(name)
+@pytest.mark.parametrize("name", ["three units", "its half, 0 or 2", "its cube, -8, 0 or 8"])
+def test_a_column_a_file_holds_in_other_units_leaves_an_effect_as_it_is_without_them(name):
+    frame, loaded = in_units(name)
     x, z = frame.x.mean(), frame.z.mean()
     spec, known = model(["x", "z", "xz"], "y"), {"recipes": [], "columns": loaded}
     reads_as(frame, spec, "x", {"x": 1, "xz": z}, {"z": z}, **known)
     # In three units x is beside the loop, a multiple of a column on it, and is read by that one.
-    means = {"fifths": 5 * x} if name == "three units" else {"x": x}
+    means = {"tenths": 10 * x} if name == "three units" else {"x": x}
     reads_as(frame, spec, "z", {"z": 1, "xz": x}, means, **known)
     assert (interaction_by(spec, "x", **known), interaction_by(spec, "z", **known)) == ("z", "x")
+
+
+def test_an_effect_is_read_at_the_mean_of_the_unit_its_terms_are_built_from_whatever_rows_another_misses():
+    frame, _ = in_units("its half, 0 or 2")
+    frame["half"] = frame["half"].where(frame["z"] > 3)
+    known = {"recipes": [], "columns": recipes_of(frame)}
+    assert known["columns"]["x"]["inputs"] == ["half"]
+    reads_as(frame, model(["z", "xz"], "y"), "z", {"z": 1, "xz": frame.x.mean()}, {"x": frame.x.mean()}, **known)
+
+
+@pytest.mark.parametrize("order", [["rate", "x", "euros"], ["rate", "euros", "x"], ["x", "rate"]])
+def test_an_amount_in_two_currencies_moves_with_the_rate_it_is_made_with(order):
+    """Beside the rate's inverse each amount is a product with the other (5.1)."""
+    rng = np.random.default_rng(8)
+    euros, rate = rng.lognormal(1, 0.5, 120), rng.uniform(1, 1.4, 120)
+    frame = pd.DataFrame({"euros": euros, "rate": rate, "inverse": 1 / rate, "x": euros * rate})
+    frame["y"] = euros + rng.normal(size=120)
+    known = {"recipes": [], "columns": recipes_of(frame)}
+    mean = frame.euros.mean()
+    reads_as(frame, model(order, "y"), "rate", {"rate": 1, "x": mean}, {"euros": mean}, **known)
 
 
 UNITS = {"tenths": 10, "fifths": 5, "x": 1}
@@ -491,7 +514,7 @@ ROUND = {"tenths": ("fifths", 2), "fifths": ("x", 5), "x": ("tenths", 0.1)}
 @pytest.mark.parametrize("focus", UNITS)
 @pytest.mark.parametrize("unit", UNITS)
 def test_a_term_built_from_a_column_in_one_unit_moves_with_it_in_any_other(focus, unit):
-    frame, loaded = in_a_loop("three units")
+    frame, loaded = in_units("three units")
     recipes = [recipe("square", "power", [unit], power=2), log("log", unit), log("own", focus)]
     frame, _ = build_terms(frame, recipes)
     chain = {n: {"kind": "rescale", "inputs": [of], "params": {"factor": f}} for n, (of, f) in ROUND.items()}
@@ -506,22 +529,6 @@ def test_a_term_built_from_a_column_in_one_unit_moves_with_it_in_any_other(focus
         fitted = native(frame, "y", ["own", "square", "z"], "HC1")
         # The log of either moves by the same, and what the square is of is read at the mean of one of the three.
         close(value, float(np.squeeze(fitted.t_test([0, 1, 2 * (UNITS[unit] * frame.x.mean()) ** 2, 0]).sd)))
-
-
-def test_a_term_of_a_columns_other_form_moves_with_it_and_with_its_log():
-    """Euros are x times the inverse of the rate, whether or not x also reads as euros times the rate."""
-    frame, loaded = in_a_loop("dollars and euros")
-    recipes = [recipe("ez", "interaction", ["euros", "z"]), log("lx", "x")]
-    frame, _ = build_terms(frame, recipes)
-    at = {name: frame[name].mean() for name in ("inverse", "z")}
-    known = {"recipes": recipes, "columns": loaded}
-    reads_as(frame, model(["x", "ez", "z"], "y"), "x", {"x": 1, "ez": at["inverse"] * at["z"]}, at, **known)
-    weights = {"lx": 1, "ez": frame.x.mean() * at["inverse"] * at["z"]}
-    # With x logged and y not, the readings are per 1 percent of x.
-    result = estimate(frame, model(["lx", "ez", "z"], "y"), focus="lx", small_sample=False, **known)["mde"]
-    fitted = native(frame, "y", ["lx", "ez", "z"], "HC1")
-    close(result["se"], float(np.squeeze(fitted.t_test([weights.get(n, 0) for n in fitted.model.exog_names]).sd)))
-    assert result["at"] == pytest.approx(at | {"x": frame.x.mean()})
 
 
 def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script):

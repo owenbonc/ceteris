@@ -331,20 +331,16 @@ class Held(NamedTuple):
     powers: dict[str, int]  # under 0 where the effect divides by the mean, as a log's does
 
 
-_OPENED = {"power", "interaction", "rescale"}
-
-
 def opened(
-    name: str, built: dict[str, ColumnRecipe | TermRecipe], ends: Collection[str]
+    name: str, built: dict[str, ColumnRecipe | TermRecipe], ends: Collection[str], inside: tuple[str, ...] = ()
 ) -> tuple[list[float], dict[str, int]]:
-    """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to ends, which hold loop_ends,
-    and other variables."""
+    """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to ends and other variables."""
     recipe = built.get(name)
-    if name in ends or recipe is None or recipe["kind"] not in _OPENED:
+    if name in ends or recipe is None or recipe["kind"] not in {"power", "interaction", "rescale"}:
         return [], {name: 1}
-    if name in recipe["inputs"]:
+    if name in inside:
         raise EngineError("bad-request", f"The recipe of {name} is built from {name} itself.")
-    parts = [opened(source, built, ends) for source in recipe["inputs"]]
+    parts = [opened(source, built, ends, (*inside, name)) for source in recipe["inputs"]]
     if recipe["kind"] == "power":
         factors, powers = parts[0]
         p = recipe["params"]["power"]
@@ -360,32 +356,20 @@ def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -
     return columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
 
 
-def _level(focus: str, built: dict[str, ColumnRecipe | TermRecipe]) -> str:
-    """What focus is the log of, or focus itself."""
-    return built[focus]["inputs"][0] if focus in built and built[focus]["kind"] == "log" else focus
-
-
 def loop_ends(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> set[str]:
-    """The variable each loop of recipes is opened down to (5.5), such as the one a file's column in two units makes,
-    each a multiple of the other: focus or its level, else the first regressor on it, else its first name."""
+    """The column each loop of rescales is opened down to: a file with one column in two units gives each as a multiple
+    of the other (5.1). It is the first of them met from focus and the regressors down through what they are built
+    from, since another can miss values on the model's rows."""
     ends: set[str] = set()
-
-    def sources(name: str) -> list[str]:
-        opens = name in built and name not in ends and built[name]["kind"] in _OPENED
-        return built[name]["inputs"] if opens else []
-
-    def on_loop(name: str) -> bool:
-        reached, left = set(), [name]
-        while left:
-            fresh = set(sources(left.pop())) - reached
-            reached |= fresh
-            left += fresh
-        return name in reached
-
-    for name in [focus, _level(focus, built), *regressors, *sorted(built)]:
-        # A recipe that names itself is no loop but a mistake, which opened refuses.
-        if name not in sources(name) and on_loop(name):
+    met = list(dict.fromkeys([focus, *regressors]))
+    for name in met:
+        loop, source = set(), name
+        while source not in loop and source in built and built[source]["kind"] == "rescale":
+            loop.add(source)
+            (source,) = built[source]["inputs"]
+        if loop and source == name and not loop & ends:
             ends.add(name)
+        met += [source for source in built[name]["inputs"] if source not in met] if name in built else []
     return ends
 
 
@@ -402,7 +386,7 @@ def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe 
 
     logged = is_log(focus)
     ends = loop_ends(focus, regressors, built)
-    scale, makings = opened(_level(focus, built), built, ends)
+    scale, makings = opened(built[focus]["inputs"][0] if logged else focus, built, ends)
 
     def holds(powers: dict[str, int]) -> int:
         """How many times over a product holds what focus, or its level, is made of."""
