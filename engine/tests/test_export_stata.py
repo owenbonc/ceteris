@@ -1471,12 +1471,12 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
     tmp_path, encoding, separator, ending, quoting
 ):
     frame = synthetic()[["age", "wage", "region"]]
-    frame["note; or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
+    frame["note or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
     text = frame.to_csv(index=False, sep=separator, quoting=quoting)
     if ending:
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
-    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
+    terms = [dummies(["note or not"], ["d"], first=["ø, å"], second=["b; c"])]
     spec = AGE | {"regressors": ["age", "first", "second"]}
     _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
     assert len(stata.frames["dataset_1"].data.columns) == 5

@@ -293,8 +293,9 @@ class Undecided(ValueError):
 
 def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str, int | None]:
     """What separates a CSV's columns, and the first data row where its rows had to be read to tell (5.1): the only one
-    that splits the names and a row, or every row alike, else the comma. Quotation marks break a tie, and one that
-    doesn't split the names gives way to one that gives them and every row as many values."""
+    that splits the names and a row, or every row alike, else the comma where no other splits the names. Quotation
+    marks break a tie, and one that doesn't split the names gives way to one that gives them and every row as many
+    values."""
     found = [separator for separator in SEPARATORS if separator.encode() in data]
     if found in ([], [","]):
         return ",", first_row
@@ -327,28 +328,36 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         some = max(rows, default=names) > 1
         if (some and (names > 1 or len(set(rows)) == 1)) or max(empty, default=1) > 1:
             could.append(separator)
-        if names > 1 and empty <= {names} and rows:
+        if names > 1 and rows:
             splits.append(separator)
-            if set(rows) == {names}:
+            if set(rows) | empty == {names}:
                 fits.append(separator)
-    # Where only the names hold one, a file of one column looks the same, but commas alone in the names split them.
-    either = could or (splits if splits == [","] or len(splits) > 1 else [*splits, ""])
-    pool = [*either, *(separator for separator in splits if separator not in either)]
-    if len(pool) > 1:
+    if not could:
+        if splits in ([], [","]):
+            return ",", first_row
+        # Only the names hold one, as those of a file of one column may.
+        raise Undecided(*splits, *([""] if len(splits) == 1 else []))
+    if len({*could, *splits}) > 1:
+        # The text without the cells that each quotes, between its own separators or at an end of a row.
+        outside = {
+            mark: titles.sub("", re.sub(rf'{quoted(mark)}(?<=")(?=[{mark}\r\n]|\Z)', '""', text))
+            for mark in {*could, *splits}
+        }
 
-        def outside(separators: str) -> str:
-            cells = rf'{quoted(separators)}(?<=")(?=[{separators}\r\n]|\Z)'
-            return titles.sub("", re.sub(cells, '""', text))
+        def cuts(mark: str, other: str) -> bool:
+            return outside[other].count(mark) < outside[mark].count(mark)
 
-        # One that stands in a quoted cell between others gives way to one that doesn't.
-        whole = outside(SEPARATORS)
-        if uncut := [mark for mark in pool if outside(mark).count(mark) == whole.count(mark)]:
-            either = [mark for mark in either if mark in uncut] or uncut
-        if any(separator in either for separator in fits):
-            either = [separator for separator in either if separator in splits]
-    if len(either) > 1:
-        raise Undecided(*either)
-    return either[0] or ",", first_row
+        def yields(mark: str, other: str) -> bool:
+            return cuts(mark, other) and (other in fits or mark not in outside[other])
+
+        doubts = [mark for mark in splits if mark not in could and any(cuts(other, mark) for other in could)]
+        could = [mark for mark in could if not any(yields(mark, other) for other in could)] or could
+        fits = [mark for mark in fits if mark in could and not any(cuts(mark, other) for other in could)]
+        could = [mark for mark in could if mark in splits or not fits]
+        could += doubts
+    if len(could) > 1:
+        raise Undecided(*could)
+    return could[0], first_row
 
 
 def opened(data: bytes, encoding: str, separator: str, first_row: int | None) -> tuple[Any, Any, list[list[str]]]:
