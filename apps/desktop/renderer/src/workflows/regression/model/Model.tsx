@@ -256,7 +256,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const noRetry = ({ spec, of }: Estimating) => {
     const unit = unitGone(spec);
     if (unit !== null && stillName(unit)) return `It has no Retry, since ${unit} is no longer the panel’s unit.`;
-    return panel && !of?.dataset.panel ? 'It has no Retry, since it was asked for under no panel. Choose an estimator first.' : null;
+    return panel && !of?.dataset.panel ? `It has no Retry, since it was asked for under no panel.${estimator === null ? ' Choose an estimator first.' : ''}` : null;
   };
   const stillNamed = (spec: ModelSpec) =>
     spec.outcome === outcome &&
@@ -280,7 +280,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     }
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
-  // A run asked for under no panel chose no estimator on the one declared since: one chosen now makes another model (P2.2).
+  // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
   const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
   const nowChosen = unchosen && estimator !== null;
   const from = run && changedFrom(run, next);
@@ -488,7 +488,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   const add = (item: TrayItem, at?: number) => {
     const current = latestTerms.current;
-    const instruments = instrumentsNow(latestRow.current, current, dataset)?.instruments ?? [];
+    const instruments = (base === 'ols' && instrumentsNow(latestRow.current, current, dataset)?.instruments) || [];
     const fresh = item.terms.filter((t) => !current.includes(t) && !instruments.includes(t));
     if (fresh.length === 0) return;
     const where = at ?? current.length;
@@ -533,7 +533,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 
   /**
    * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed, or
-   * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
+   * that this estimate itself changes (the SE chip, or an estimator that waited, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
    * lock (5.5), and the new run stays on screen.
    */
   const estimate = async (to: Next, changes = false, started = grows): Promise<boolean> => {
@@ -757,7 +757,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, grows.chosen !== null)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>

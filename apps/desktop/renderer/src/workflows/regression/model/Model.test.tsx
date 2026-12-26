@@ -3163,7 +3163,8 @@ describe('Model on a declared panel (P2.2)', () => {
 
     test.each(onPanel.filter((cell) => chosen(cell) !== nameOf(cell.spec) && !(cell.kind === 'fe' && cell.under && cell.spec.estimator.kind === '2sls')).flatMap((cell) => (['stopped', 'bad-request'] as const).map((failure) => ({ ...cell, failure }))))('$option refused ($failure): $asked', async (cell) => {
       const { EngineError } = await import('@ceteris/engine-bridge');
-      const { threadId } = await made(cell);
+      const { threadId, first } = await made(cell);
+      await store.actions.lock(threadId, first, []);
       await store.actions.setPanel(hash, cell.since);
       const step = show(threadId);
       await tables();
@@ -3177,9 +3178,70 @@ describe('Model on a declared panel (P2.2)', () => {
       await tables();
       expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
       expect(estimateButton()).toBeTruthy();
+      expect(written?.threads[0]?.lockedRunId).toBe(first);
       await estimateNow();
       expect(await onRecord(threadId, cell.since)).toBe(chosen(cell));
+      // The model changed, so the lock goes, as it does when nothing refuses the choice (4.3).
+      expect(written?.threads[0]?.lockedRunId).toBeNull();
     });
+  });
+
+  test('a first Estimate with no answer under no panel is no choice of pooled OLS once a panel is declared (P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    show(threadId);
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.setPanel(hash, { unit: 'nr', time: 'year' }));
+    expect(chip().textContent).toBe('Choose estimator');
+    expect(estimateButton()).toBeNull();
+    expect(note()).toMatch(/asked for under no panel\. Choose an estimator first\.$/);
+    await choose('Pooled OLS');
+    expect(estimateButton()).toBeTruthy();
+  });
+
+  test('an estimate asked for under no panel asks for no estimator where the run on screen has one chosen (P2.2)', async () => {
+    const PANEL_NOW = { unit: 'nr', time: 'year' };
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.setPanel(hash, PANEL_NOW);
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.setPanel(hash, null);
+    show(threadId);
+    await screen.findByRole('table');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('HC3');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    await act(() => store.actions.setPanel(hash, PANEL_NOW));
+    expect(chip().textContent).toBe('Pooled OLS');
+    expect(note()).toMatch(/It has no Retry, since it was asked for under no panel\.$/);
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
+  });
+
+  test('the instrument of a 2SLS run asked for under no panel can be added to the equation once a panel is declared (P2.3)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['union'], estimator: { kind: '2sls', endogenous: 'union', instruments: ['exper'] }, se: 'HC1' }));
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await screen.findAllByRole('table');
+    await add('exper');
+    expect(line()).toEqual(['union', 'exper']);
+  });
+
+  test('a fixed effects run whose unit was renamed keeps its SE type chip (P2.2)', async () => {
+    const threadId = await panel();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'fe', se: { se: 'classical' } });
+    await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
+    show(threadId);
+    await screen.findByRole('table');
+    expect(seChip().getAttribute('aria-disabled')).toBe('false');
   });
 
   test('a fixed effects estimate with no answer has no Retry once its unit is renamed, and says nothing of the panel (5.5, P2.2)', async () => {
