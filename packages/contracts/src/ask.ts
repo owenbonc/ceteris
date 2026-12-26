@@ -41,7 +41,7 @@ export const askCard = z.enum([
 export type AskCard = z.infer<typeof askCard>;
 const omittedCard = askCard.extract(['mlr4-omitted', 'fe4-omitted']);
 const badControlsCard = askCard.extract(['mlr4-bad', 'fe4-bad']);
-const pointsCard = askCard.extract(['mlr2', 'mlr4-measurement', 'mlr4-proxy', 'fe2', 'fe4-measurement', 'fe4-feedback', 'fe4-lagged', 're4-unit', 'iv4']);
+const pointsCard = askCard.extract(['mlr2', 'mlr4-measurement', 'mlr4-proxy', 'fe2', 'fe4-measurement', 'fe4-feedback', 'fe4-lagged', 're4-unit', 'iv2', 'iv4']);
 /** The cards each job that asks from one can be asked from (P3.0). */
 export const ASK_CARDS = { omitted: omittedCard, badControls: badControlsCard, points: pointsCard } as const;
 export type CardOf<Job extends keyof typeof ASK_CARDS> = z.infer<(typeof ASK_CARDS)[Job]>;
