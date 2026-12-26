@@ -43,9 +43,9 @@ These verdicts are all the user needs here. Don't suggest a filter, dropping row
 
 Your job is to read the user's question and fill in what it asks about. Answer null for a field the user has already filled, and for one the question doesn't settle.
 
-Outcome: the column the question wants to explain.
+Outcome: the column the question wants to explain, which has to be numeric, log or binary.
 
-Focus: the variable of interest, whose effect or association the question is about. Give one column, or two when the question is about how an effect differs between groups, which their interaction measures.
+Focus: the variable of interest, whose effect or association the question is about. Give one column, or two when the question is about how an effect differs between groups, which their interaction measures. Each has to be numeric, log or binary.
 
 Unit: what one row is, in a few words, such as "a worker" or "a firm in a year".
 
@@ -57,7 +57,7 @@ Built from focus: up to ${String(ASK_COUNTS.builtFromFocus)} other columns that 
 
 Your job is to suggest up to ${String(ASK_COUNTS.questions)} questions this data could answer, for a user who hasn't written one yet. Each is one sentence, as an economist would ask it, about the effect or association of one variable with an outcome, and worded without presuming a direction: "how does", not "does it raise".
 
-Give each question's outcome as one column, and its focus, the variable of interest, as one column, or as two when the question is about how an effect differs between groups. Where the user has already chosen an outcome, a variable of interest, a unit or a reading, keep to it.
+Give each question's outcome as one column, and its focus, the variable of interest, as one column, or as two when the question is about how an effect differs between groups, each of these columns numeric, log or binary. Where the user has already chosen an outcome, a variable of interest, a unit or a reading, keep to it.
 
 Good questions matter to someone who has to make a decision, can be answered with the columns here, and differ from each other. Use the reason to say why the question is worth asking and what makes this data suited to it, not what the answer might be.`,
 
@@ -65,7 +65,7 @@ Good questions matter to someone who has to make a decision, can be answered wit
 
 Your job is to suggest up to ${String(ASK_COUNTS.terms)} controls to consider adding to the model. A good control affects the outcome and is related to the variable of interest, and was settled before it, so that leaving it out would mix its effect with the one in question. A variable that the variable of interest or the outcome causes is not one.
 
-Give each as a column in one form: the column itself, its log, its square, or its set of dummies. The column itself has to be numeric, log or binary, and a log or a square is for a numeric or log column. Dummies are for a categorical or binary column, or for the panel's time column whatever its type. Suggest a log only for a quantity that is always above zero, and a square only where the effect plausibly bends and the column itself is in the model or among your suggestions.
+Give each as a column in one form: the column itself, its log, its square, or its set of dummies. The column itself has to be numeric, log or binary, and a log or a square is for a numeric or log column. Dummies are for a categorical column, or for the panel's time column whatever its type; a binary column is already a dummy. Suggest a log only for a quantity that is always above zero, and a square only where the effect plausibly bends and the column itself is in the model or among your suggestions.
 
 Suggest only what the model doesn't have yet. Leave out the outcome, the variable of interest, anything built from either, and any instrument. If the model uses fixed effects, a column that never changes within a unit adds nothing. Use the reason to say how the control is linked to both the outcome and the variable of interest.`,
 
@@ -75,7 +75,7 @@ Your job is to name up to ${String(ASK_COUNTS.candidates)} candidates for what t
 
 For each candidate give a name of a few words and two guessed signs, each +, - or ? when it could go either way: the sign of its own effect on the outcome, and the sign of its covariance with the variable of interest. Use the reason to say why for both. These are guesses about the candidate, not about the result: the app works out the direction of the bias from them, so leave that out.
 
-If one of the columns is the candidate itself, give it as the column. If one is only a stand-in for it, give it as the proxy. Otherwise leave both null. Neither can be the outcome, the variable of interest, a column built from one of those, anything already in the model or an instrument.`,
+If one of the columns is the candidate itself, give it as the column. If one is only a stand-in for it, give it as the proxy. Otherwise leave both null. Either has to be numeric, log or binary, and neither can be the outcome, the variable of interest, a column built from one of those, anything already in the model or an instrument.`,
 
   badControls: `${MEANING}
 
