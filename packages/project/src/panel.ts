@@ -1,8 +1,8 @@
 // A dataset declared as a panel (P2.2): its columns as named now, and the model a draft on it makes.
-import type { Dataset, Estimator, LogEntry, ModelSpec, Panel, Project, Run, SeType } from '@ceteris/contracts';
+import type { Dataset, Estimator, LogEntry, ModelSpec, Panel, Project, Run, SeType, TestRequest } from '@ceteris/contracts';
 import { panelAt } from './history';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
-import { columnName, loadedColumn, specNow } from './variables';
+import { columnName, frameOf, loadedColumn, specNow } from './variables';
 
 /** The estimator a draft names: a 2SLS one with its instruments, the others by their kind alone. */
 export type EstimatorChoice = Exclude<Estimator['kind'], '2sls'> | Extract<Estimator, { kind: '2sls' }>;
@@ -160,3 +160,20 @@ export function followsUnit(project: Project, log: LogEntry[], dataset: Dataset,
   const start = startingModel(project, log, dataset, run);
   return unitOf(now) === null && now.se === 'cluster' && start.estimator !== null && !sameValue(start.se, seChoice(now));
 }
+
+/** The Hausman test the report prints under a fixed or random effects model none was run of (P2.2). */
+export function reportsHausman(project: Project, dataset: Dataset, run: Run): Extract<TestRequest, { kind: 'hausman' }> | null {
+  if (unitOf(run.spec) === null || run.tests.some((test) => test.kind === 'hausman')) return null;
+  const time = panelOf(frameOf(project, dataset, run), run.spec)?.time;
+  return { kind: 'hausman', ...(time && { time }) };
+}
+
+/** The project as both scripts are written from it: every run with each test the report prints under it (5.10). */
+export const withPrintedTests = (project: Project): Project => ({
+  ...project,
+  runs: project.runs.map((run) => {
+    const dataset = project.datasets.find((d) => d.meta.hash === project.threads.find((t) => t.id === run.threadId)?.dataset);
+    const hausman = dataset && reportsHausman(project, dataset, run);
+    return hausman ? { ...run, tests: [...run.tests, hausman] } : run;
+  }),
+});

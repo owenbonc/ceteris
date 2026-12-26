@@ -50,6 +50,8 @@ export function Clean({ dataset: hash }: { dataset: string }) {
   };
   // The finding whose rows show on the right while no block is open: null for the first, false for none.
   const [picked, setPicked] = useDraft<string | false | null>(place, 'finding', null);
+  // The finding another screen opened, whose button takes the keyboard once.
+  const [arriving, , arrived] = useDraft<string | null>(place, 'arriving', null);
   const [pending, setPending] = useState<Pending | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
@@ -97,6 +99,8 @@ export function Clean({ dataset: hash }: { dataset: string }) {
             findings={found}
             error={health.error ?? current.error}
             selected={shown && findingKey(shown)}
+            arriving={arriving}
+            onArrived={arrived}
             onSelect={(finding) => {
               setPicked(findingKey(finding));
               edit(null);
@@ -178,6 +182,8 @@ function Health({
   findings: found,
   error,
   selected,
+  arriving,
+  onArrived,
   onSelect,
   onAdd,
 }: {
@@ -185,10 +191,20 @@ function Health({
   findings: Finding[] | null;
   error: Failure | null;
   selected: string | undefined;
+  arriving: string | null;
+  onArrived: () => void;
   onSelect: (finding: Finding) => void;
   onAdd: (block: CleanBlock) => void;
 }) {
   const names = namesIn(dataset);
+  const opened = useRef<HTMLButtonElement>(null);
+  const checked = found !== null;
+  useEffect(() => {
+    if (!checked) return;
+    // Unless the user has moved the keyboard since.
+    if (document.activeElement === document.body) opened.current?.focus();
+    onArrived();
+  }, [arriving, checked]);
   if (error) return <Card className="ds-card cl-health" title="Data health"><p className="pad grid-error">{error.message} <TryAgain failure={error} /></p></Card>;
   if (!found) {
     return (
@@ -239,7 +255,7 @@ function Health({
               {finding.kind === 'constant' ? (
                 <span className="cl-finding-text">{text}</span>
               ) : (
-                <button type="button" className="cl-finding-text cl-open" aria-label={`${plain(what)} · ${note}`} aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
+                <button ref={findingKey(finding) === arriving ? opened : undefined} type="button" className="cl-finding-text cl-open" aria-label={`${plain(what)} · ${note}`} aria-current={findingKey(finding) === selected ? 'true' : undefined} onClick={() => { onSelect(finding); }}>
                   {text}
                 </button>
               )}

@@ -1,5 +1,5 @@
 // Rule 5's withholding, as pure functions from full results to the views the UI receives.
-import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TestRequest, TestView, Visibility } from '@ceteris/contracts';
+import type { CoefView, FitView, HelperRequest, HelperView, Project, Run, RunView, TermRecipe, TestRequest, TestView, Visibility } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, NoSe, TestResult } from '@ceteris/contracts/engine';
 import { sameModel } from '@ceteris/project';
 
@@ -15,7 +15,13 @@ export function visibility(project: Project, run: Run, revealed: Iterable<Run>):
 /** All a column may show before the lock: its standard error, or why the data can't give it. */
 const seOnly = (column: { se: number } | NoSe) => ('unavailable' in column ? { unavailable: column.unavailable } : { se: column.se });
 
-export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>): RunView {
+/** The rows each variable costs, a built set of dummies' once under the columns it was built from: the same rows lack them all (5.2). */
+function rowsLost(lost: EstimateResult['rowsLost'], recipes: TermRecipe[]): RunView['rowsLost'] {
+  const builtOf = new Map(recipes.flatMap((r) => (r.kind === 'dummies' ? r.params.dummies.map((d) => [d.name, r.inputs.join(' or ')] as const) : [])));
+  return Object.fromEntries(Object.entries(lost).map(([name, rows]) => [builtOf.get(name) ?? name, rows]));
+}
+
+export function runView(run: Run, state: Visibility, result: EstimateResult, hidden: Set<string>, recipes: TermRecipe[]): RunView {
   const coefs = result.coefs.map((coef): CoefView => {
     if (state === 'revealed' || !hidden.has(coef.term)) return { state: 'shown', ...coef };
     const errors = { term: coef.term, ...seOnly(coef), classicalSe: coef.classicalSe, ...(coef.hc3 && { hc3: seOnly(coef.hc3) }) };
@@ -30,7 +36,7 @@ export function runView(run: Run, state: Visibility, result: EstimateResult, hid
     estimator: result.estimator,
     n: result.n,
     df: result.df,
-    rowsLost: result.rowsLost,
+    rowsLost: rowsLost(result.rowsLost, recipes),
     binary: result.binary,
     ...(result.gap && { gap: result.gap }),
     seType: result.seType,
