@@ -25,7 +25,7 @@ import {
   type VariableRef,
 } from '@ceteris/contracts';
 import { appMade } from './history';
-import { estimatorName, panelNow, underUnit, unitChanged, unitOf } from './panel';
+import { draftOf, estimatorName, followsUnit, panelNow, seStart, underUnit, unitChanged, unitOf } from './panel';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, frameOf, heldFor, refOf, sameRef, specNow, termNames, variableName } from './variables';
 
@@ -35,7 +35,6 @@ export {
   DraftRefusedError,
   estimatorName,
   draftOf,
-  followsUnit,
   groupedBy,
   hausmanOf,
   panelNow,
@@ -231,7 +230,7 @@ export function namesOnly(dataset: Dataset, clean: CleanBlock[]): boolean {
   return sameValue(rowWork(dataset, dataset.clean), rowWork(dataset, clean));
 }
 
-export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow });
+export const readAs = ({ hash, reading }: DatasetMeta) => ({ dataset: hash, firstRow: reading.firstRow, csv: reading.csv });
 
 /** The report's line of each Rename block that is on, old name to new, or null with none (5.2). */
 export function renameLine(clean: CleanBlock[]): string | null {
@@ -840,14 +839,17 @@ function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown>
  * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
  * term, an instrument, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in
  * order, each column named as loaded, what makes a recipe the run's outcome or terms are built from, a loaded column's
- * too, against the run's own, or a unit column other than the one declared now (P2.2). A Rename of another column, a
- * disabled block, a block's id or a recipe's note changes nothing the run reads.
+ * too, against the run's own, or a unit, its own or its SEs', other than the one declared now (P2.2). A Rename of another
+ * column, a disabled block, a block's id or a recipe's note changes nothing the run reads.
  */
 export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const now = specNow(project, dataset, run);
-  if (unitOf(now) === null || !unitChanged(project, dataset, run)) return snapshotsSince(project, dataset, run, spec);
   // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
-  return { equation: snapshotsSince(project, dataset, run, underUnit(spec, now)).equation, data: true };
+  const follows = (same: ModelSpec) => ({ equation: snapshotsSince(project, dataset, run, same).equation, data: true });
+  if (unitChanged(project, dataset, run)) return follows(underUnit(spec, now));
+  // A pooled model follows it in its SEs alone.
+  if (followsUnit(project, dataset, run)) return follows(sameValue(draftOf(spec).se, seStart(dataset)) ? { ...spec, ...draftOf(now).se } : spec);
+  return snapshotsSince(project, dataset, run, spec);
 }
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */

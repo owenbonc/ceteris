@@ -1065,6 +1065,15 @@ describe('another project opening', () => {
     await expect(stale).rejects.toThrow('The project was closed before this finished');
   });
 
+  it('forgets what the engine built for the project before, whose frames’ keys don’t say how a file was split (5.1)', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A')]);
+    await bridge.estimate(project, 'A');
+    bridge.open(project, []);
+    await bridge.estimate(project, 'A');
+    expect(engine.calls).toEqual(['estimate', 'builtFromFocus', 'forgetFrames', 'estimate', 'builtFromFocus']);
+  });
+
   it('drops a test that started before it, without recording it', async () => {
     const { bridge, engine, records } = setup();
     const project = makeProject([makeRun('A')]);

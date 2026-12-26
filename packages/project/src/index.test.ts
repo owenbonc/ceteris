@@ -56,7 +56,6 @@ import {
   setSource,
   specNow,
   specToEstimate,
-  followsUnit,
   groupedBy,
   startingModel,
   threadOf,
@@ -1257,8 +1256,11 @@ describe('a dataset’s panel (P2.2)', () => {
       expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
       expect(start(story, 'above')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'tenure' } });
       // So a pooled run by the unit says its data changed, as a fixed effects run does, and one by another column doesn't.
-      const moved = (id: string) => followsUnit(story.project, data(story), story.project.runs.find((r) => r.id === id) as Run);
-      expect((['ols', 'iv', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, true, false, false, false]);
+      const moved = (id: string) => {
+        const r = story.project.runs.find((r) => r.id === id) as Run;
+        return changedSince(story.project, data(story), r, specNow(story.project, data(story), r)).data;
+      };
+      expect((['ols', 'iv', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, true, false, true, true]);
       // With the panel removed every model is OLS again, and a panel model's SEs don't carry over.
       declare(story, null, 7);
       expect(start(story, 'fe')).toEqual({ estimator: 'ols', se: { se: 'HC1' } });

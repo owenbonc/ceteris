@@ -52,6 +52,7 @@ vi.mock('../../state', () => ({
 const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
 const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
+const { RowsGrid } = await import('./RowsGrid');
 const { showRepeats } = await import('./RowsAre');
 const { Clean } = await import('./Clean');
 const { Summary } = await import('./Summary');
@@ -78,7 +79,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
     case 'rows': {
       const values = [said.row ?? [3.1, 1.131, 11], [3.24, 1.175, 12], [3, 1.099, 11]];
       const positions = (payload.positions as number[] | undefined) ?? [0, 1, 2];
-      return { total: positions.length, positions, values: positions.map((p) => values[p]) };
+      return { total: positions.length, positions, values: positions.map((p) => values[p] ?? values[0]) };
     }
     case 'suggestPanel':
       return payload.firstRow === 2 ? said.pair : null;
@@ -309,6 +310,26 @@ describe('Data', () => {
     await user.click(field);
     await user.tab();
     expect(store.actions.describeColumn).not.toHaveBeenCalled();
+  });
+
+  test('the grid has room for its last row’s number, which a few rows from a long file still show, and for a whole number of any length', async () => {
+    said.row = ['123456789012345678901234', 1.131, 11];
+    render(<RowsGrid frame={{ dataset: hash, pipeline: 'p', recipes: 'r' }} columns={WAGE} total={1} positions={[99_999]} label="Rows" />);
+    await screen.findByText('100,000');
+    const [row, wage, lwage] = [...document.querySelectorAll('col')].map((col) => parseFloat(col.style.width));
+    expect(row).toBeGreaterThanOrEqual(20 + '100,000'.length * 9);
+    expect(wage).toBeGreaterThanOrEqual(20 + 24 * 9);
+    expect(lwage).toBeNaN();
+  });
+
+  test('lines pasted into a column’s description are saved as one paragraph', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('textbox', { name: 'Description of lwage' }));
+    await user.paste('log of the wage,\r\n  1976 dollars');
+    await user.tab();
+    expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'lwage', 'log of the wage, 1976 dollars');
   });
 
   test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
@@ -1323,7 +1344,7 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(finding.getAttribute('aria-current')).toBe('true');
     expect(finding.closest('li')?.querySelectorAll('button')).toHaveLength(1);
     // Rows from as far down as row 3,739 leave the row numbers room for that one.
-    expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('72px');
+    expect(document.querySelector<HTMLElement>('.grid col')?.style.width).toBe('77px');
     await opened();
     expect(document.activeElement).toBe(document.body);
     // It leaves the keyboard where the user puts it while a pipeline not seen before is still being checked.

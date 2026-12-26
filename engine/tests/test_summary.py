@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import wooldridge
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, protocol, summary, terms
 
@@ -215,7 +216,7 @@ def test_summarize_answers_through_the_protocol_on_a_sample():
         return json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload})))["result"]
 
     dataset = ask("loadSample", {"name": "gpa1"})["meta"]["hash"]
-    held = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": [], "terms": []})
+    held = ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": []})
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
     result = ask(
         "summarize",

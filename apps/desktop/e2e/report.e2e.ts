@@ -213,6 +213,27 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
       win.destroy();
     }
   }, { html, drawing, widths, longest: formatExact(-1.2345678901234567e-123) });
+/** The words an exported report runs together: the end of one element and the start of the next on one line, no space between, a symbol's subscript aside. */
+const touching = (html: string) =>
+  ceteris.evaluate(async ({ BrowserWindow }, html) => {
+    const win = new BrowserWindow({ show: false, useContentSize: true, width: 1000, height: 900, webPreferences: { partition: 'exported-report' } });
+    try {
+      await win.loadFile(html);
+      return (await win.webContents.executeJavaScript(`(() => {
+        const found = [];
+        const walk = document.createTreeWalker(document.querySelector('.display'), NodeFilter.SHOW_TEXT);
+        const box = (node, at) => { const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + 1); return range.getBoundingClientRect(); };
+        for (let last = walk.nextNode(), node = walk.nextNode(); node; last = node, node = walk.nextNode()) {
+          if (last.parentElement.closest('sub, sup') || node.parentElement.closest('sub, sup')) continue;
+          const [end, start] = [box(last, last.length - 1), box(node, 0)];
+          if (/[\\p{L}\\p{N}]$/u.test(last.data) && /^[\\p{L}\\p{N}]/u.test(node.data) && start.top < end.bottom && end.top < start.bottom && Math.abs(start.left - end.right) < 2) found.push(last.data + '|' + node.data);
+        }
+        return found;
+      })()`)) as string[];
+    } finally {
+      win.destroy();
+    }
+  }, html);
 /** Wider than the page, A4's column with its margins at 800, where tables lie as they print, and narrower. */
 const WIDTHS = [1000, 800, 700, 600, 400];
 
@@ -375,6 +396,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   expect(exported).toMatch(/^<!DOCTYPE html>/);
   expect(exported).toContain('Full precision');
   for (const drawing of ['display', 'full'] as const) expect.soft(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
+  expect.soft(await touching(html)).toEqual([]);
 
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });

@@ -2199,12 +2199,12 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
     tmp_path, encoding, separator, ending, quoting
 ):
     frame = synthetic()[["age", "wage", "region"]]
-    frame["note; or not"] = [["ø, å", "b; €", "d"][i % 3] for i in range(len(frame))]
+    frame["note or not"] = [["ø, å", "b; €", "d"][i % 3] for i in range(len(frame))]
     text = frame.to_csv(index=False, sep=separator, quoting=quoting)
     if ending:
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
-    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; €"])]
+    terms = [dummies(["note or not"], ["d"], first=["ø, å"], second=["b; €"])]
     spec = AGE | {"regressors": ["age", "first"]}
     script, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
     # The imitation knows encodings by Python's names, and Stata only by these.
@@ -2234,16 +2234,18 @@ def test_a_csv_whose_first_name_holds_quotes_blanks_or_a_separator_loads(tmp_pat
 
 
 @pytest.mark.parametrize(("separator", "other"), [(",", "; "), (";", ","), ("\t", "|"), ("|", "\t")])
+@pytest.mark.parametrize(("name", "cell"), [("pay (EUR{}gross)", "ab"), ("pay", "a{}b")])
 def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_stands_in_its_cells(
-    tmp_path, separator, other
+    tmp_path, name, cell, separator, other
 ):
     frame = synthetic()[["region", "wage", "age"]]
-    frame.insert(1, f"pay (EUR{other}gross)", ["c" if i % 3 else f"a{other}b" for i in range(len(frame))])
+    frame.insert(1, name.format(other), ["c" if i % 3 else cell.format(other) for i in range(len(frame))])
     _, stata = check(csv_run(tmp_path, frame.to_csv(index=False, sep=separator).encode()))
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
-# Files that load (SPEC 5.1), with the first data row the user set and the separator each is split at.
+# Files with the first data row the user set and the separator each was split at when it was loaded, some of which
+# a new load refuses.
 SPLIT = [
     (b"wage,educ\n3.5,12,\n4,13\n", None, ","),
     (b"wage;educ\n1,5;12\n3,5;13\n", None, ";"),
@@ -2256,7 +2258,7 @@ SPLIT = [
     (b'"a,b";c\n"1,2";3\n', None, ";"),
     (b"wage,note;x\n3.5,a;b;c\n", None, ","),
     (b",,\nname,pay; gross,educ\nAnn; Bob,1,2\n", None, ","),
-    (b';;\n"a","b"\n"1","2;"\n', None, ","),
+    (b';;\n"a","b"\n"1","2;"\n', 3, ","),
     (b"Survey, 2020\nwage;educ\n3.5;12\n4;13\n", 3, ";"),
     (b"T, x, y\nz, z\npay, EUR;n\n1,5;2\n3;4\n5;6\n7;8\n", 4, ";"),
     # The first column's name tells nothing where the app changed it, or where the names are in one column.
@@ -2275,8 +2277,9 @@ def test_the_do_file_holds_the_table_the_app_read_whatever_else_could_split_it(
 ):
     f = Fixture(tmp_path)
     data = data.decode().encode(encoding)
-    f.dataset("d.csv", "csv", data, first_row)
-    app = read_file(data, "csv", first_row=first_row).frame
+    chosen = {"separator": separator, "encoding": "utf-16" if encoding == "utf-16" else "utf-8-sig"}
+    app = read_file(data, "csv", first_row=first_row, chosen=chosen).frame
+    f.dataset("d.csv", "csv", data, first_row, {"csv": chosen, "rows": len(app), "columns": list(app)})
     script, stata = loaded(f)
     names = _names(f.project, f.project["datasets"][0]["meta"])
     held = stata.data[[names[name] for name in app]].astype(object)

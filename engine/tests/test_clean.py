@@ -5,6 +5,7 @@ import re
 import numpy as np
 import pandas as pd
 import pytest
+from conftest import COMMAS
 
 from ceteris_engine import EngineError, clean, protocol
 from ceteris_engine.io import read_file
@@ -30,7 +31,7 @@ def load(text: str = SURVEY) -> str:
 
 
 def built(dataset: str, blocks: list[dict]) -> dict:
-    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "clean": blocks, "terms": []})
+    return ask("applyPipeline", {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": blocks, "terms": []})
 
 
 def key(dataset: str, result: dict) -> dict:
@@ -180,7 +181,10 @@ def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_blo
         "healthCheck",
         {
             "panel": None,
-            "key": key(wage2, ask("applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [], "terms": recipes})),
+            "key": key(
+                wage2,
+                ask("applyPipeline", {"dataset": wage2, "firstRow": 2, "csv": COMMAS, "clean": [], "terms": recipes}),
+            ),
         },
     )
     assert [(f["column"], f["count"]) for f in report["missing"]] == [("brthord", 83), ("meduc", 78), ("feduc", 194)]
@@ -188,7 +192,7 @@ def test_the_health_check_leaves_out_built_terms_so_each_finding_runs_as_its_blo
     for finding in report["missing"]:
         fix = block("dropMissing", {"columns": [finding["column"]]})
         assert "pipelineHash" in ask(
-            "applyPipeline", {"dataset": wage2, "firstRow": 2, "clean": [fix], "terms": recipes}
+            "applyPipeline", {"dataset": wage2, "firstRow": 2, "csv": COMMAS, "clean": [fix], "terms": recipes}
         )
 
 

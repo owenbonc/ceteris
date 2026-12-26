@@ -98,8 +98,9 @@ class Fixture:
         self.expected: dict[str, dict] = {}
         self.focus: dict[str, str] = {}
 
-    def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None) -> str:
-        return self.keep(name, data, ask("loadDataset", {"name": name, "format": fmt, "firstRow": first_row}, data))
+    def dataset(self, name: str, fmt: str, data: bytes, first_row: int | None = None, saved: dict | None = None) -> str:
+        payload = {"name": name, "format": fmt, "firstRow": first_row, "saved": saved}
+        return self.keep(name, data, ask("loadDataset", payload, data))
 
     def sample(self, name: str) -> str:
         loaded = ask("loadSample", {"name": name})
@@ -129,6 +130,7 @@ class Fixture:
             {
                 "dataset": dataset["dataset"],
                 "firstRow": meta["reading"]["firstRow"],
+                "csv": meta["reading"]["csv"],
                 "clean": list(clean),
                 "terms": list(terms),
             },
