@@ -4,19 +4,21 @@
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, Thread } from '@ceteris/contracts';
 import { builtFrom, columnName, columnRecipes, datasetColumns, lastLock, readAs, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { actions, engine, plainMessage, useSession, useSettings, useShownRun } from '../../../state';
+import { flushSync } from 'react-dom';
+import { actions, engine, plainMessage, useReadyRun, useSession, useSettings, useShownRun } from '../../../state';
 import { Button, cx, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, EmptyState, Skeleton, StepBody } from '../../../ui/card';
 import { Margin, Teach } from '../../../ui/explain';
 import { clock, formatCount } from '../../../ui/format';
 import { attempt } from '../../../ui/failure';
+import { focusPart } from '../../../ui/focus';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { DataChanged, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
+import { CardNote, DataChanged, RunName, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision } from '../shared';
 import { asksWhySwitch, CARDS, cardStatus, cardWithoutNumbers, DIAGNOSTICS, firstLook, GROUPS, labelIfLocked, openCards, ORDER, REASONING, reasonedLine, verdictsOf, type CardId, type Diagnosed, type Failed, type ReasoningId, type Tests } from './cards';
 import { controlRows, pairReason, type ControlRow } from './controls';
 import { LockDialog, type OpenCard } from './LockDialog';
@@ -57,7 +59,7 @@ export function Check({ threadId }: { threadId: string }) {
     );
   return (
     <CheckStep
-      key={`${run.id}:${String(thread.smallSample)}`}
+      key={run.id}
       project={session.project}
       log={session.log}
       thread={thread}
@@ -173,6 +175,9 @@ function CheckStep({
 
   useEffect(() => {
     let live = true;
+    setView(null);
+    setViewFailed(null);
+    setAnswers({});
     const key = { dataset: dataset.meta.hash, pipeline: run.pipelineHash, recipes: run.recipeHash };
     // The view first, so the bridge holds the run before the tests ask for it.
     void actions
@@ -212,8 +217,9 @@ function CheckStep({
     return () => {
       live = false;
     };
-    // A run's spec and snapshots never change; the step remounts for another run or the small-sample rule.
-  }, []);
+    // A run's spec and snapshots never change, and the step remounts for another run. The small-sample rule changes the
+    // readings, so none from before it stays, but an open card or lock dialog does (5.6).
+  }, [thread.smallSample]);
 
   const verdicts = verdictsOf(tests);
   const ses = view && sesOf(view);
@@ -315,13 +321,22 @@ function CheckStep({
   const lastLook = log.findLast((entry): entry is Extract<LogEntry, { type: 'look' }> => entry.type === 'look' && entry.threadId === thread.id);
   const first = firstLook(log, thread.id);
 
+  const ready = useReadyRun(thread.id);
+  const showReady = (next: Run) => {
+    flushSync(() => {
+      actions.showRun(thread.id, next.id);
+    });
+    // Another run mounts the step afresh, so focus goes to its list, not to the top of the window.
+    const list = document.querySelector<HTMLElement>('.check-list');
+    if (list) focusPart(list);
+  };
+
   const lock = async (reason?: string): Promise<boolean> => {
     if (inFlight.current) return false;
     inFlight.current = true;
     setBusy(true);
     try {
       await actions.lock(thread.id, run.id, stillOpen, reason);
-      actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'result' });
       return true;
     } catch (error) {
       actions.fail(error);
@@ -341,12 +356,33 @@ function CheckStep({
       <div className="check-row">
         <StepBody>
           <Card
-            title="Assumptions"
+            name="Assumptions"
+            title={
+              <>
+                Assumptions <RunName project={project} run={run} />
+              </>
+            }
             className="check-list"
             onExpand={() => {
               setExpanded('list');
             }}
           >
+            {ready && (
+              <CardNote
+                actions={
+                  <Button
+                    variant="quiet"
+                    onClick={() => {
+                      showReady(ready);
+                    }}
+                  >
+                    Show {runLabel(ready.id)}
+                  </Button>
+                }
+              >
+                {runLabel(ready.id)} is ready. Showing {runLabel(run.id)}.
+              </CardNote>
+            )}
             <DataChanged project={project} dataset={dataset} run={run} />
             <div className="check-legend">
               <StatusLegend />
@@ -594,9 +630,9 @@ function CheckStep({
             ))}
           </ul>
         )}
-        {expanded === 'mde' && precision && (
+        {expanded === 'mde' && (
           <div className="pad check-mde-full">
-            <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="full" />
+            {precision ? <MdeRows precision={precision} names={mdeNames(run.spec, focus, recipes, loaded, binary, view.gap)} digits="full" /> : (viewFailed?.message ?? <Skeleton width={420} />)}
           </div>
         )}
         {expanded === 'card' && open && (
@@ -620,6 +656,7 @@ function CheckStep({
       <LockDialog
         open={locking}
         onOpenChange={setLocking}
+        run={<RunName project={project} run={run} />}
         cards={openList}
         focus={focus}
         firstLook={first}

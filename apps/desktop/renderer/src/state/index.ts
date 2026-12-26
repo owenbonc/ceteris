@@ -90,6 +90,8 @@ type State = {
   failure: { message: string; attempt: string | undefined } | null;
   /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
   shown: Record<string, string>;
+  /** The run an estimate gave while Model wasn't open, by thread id, until Model opens or the user puts a run on screen (5.6). */
+  ready: Record<string, string | undefined>;
   /** What each estimand's last estimate is doing, by thread id, until it gives its model; forgotten when the project closes. */
   estimates: Record<string, Estimating | undefined>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
@@ -123,6 +125,7 @@ let state: State = {
   engineWaiting: false,
   failure: null,
   shown: {},
+  ready: {},
   estimates: {},
   loading: null,
 };
@@ -135,6 +138,7 @@ const subscribe = (listener: () => void) => {
 function set(next: Partial<State>) {
   state = { ...state, ...next };
   state.route = opened(state.route, state.session);
+  readyOnModel(state);
   saidOnModel(state);
   for (const listener of listeners) listener();
 }
@@ -146,6 +150,14 @@ function opened(route: Route, session: Session | null): Route {
   return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
 }
 const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' && route.step === 'model' ? route.threadId : null);
+/** An estimate asked for on Model takes the screen there and nowhere else, so nothing the user reads or locks on Check changes under them (rule 5). */
+function readyOnModel(next: State): void {
+  const on = modelOnScreen(next);
+  const runId = on && next.ready[on];
+  if (!runId) return;
+  next.shown = { ...next.shown, [on]: runId };
+  next.ready = { ...next.ready, [on]: undefined };
+}
 function asksOn({ session }: State, threadId: string): Asked | null {
   const thread = session?.project.threads.find((t) => t.id === threadId);
   return session && thread?.dataset ? { estimand: thread.estimand, dataset: domain.datasetOf(session.project, thread.dataset) } : null;
@@ -198,12 +210,22 @@ function shownOf({ session, shown }: State, threadId: string): Run | null {
 export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
 export const useEstimating = (threadId: string) => useStore((s) => s.estimates[threadId] ?? null);
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
+/** The run estimated since, which Check offers beside the one it shows. */
+export const useReadyRun = (threadId: string) =>
+  useStore((s) => (s.ready[threadId] === shownOf(s, threadId)?.id ? null : (s.session?.project.runs.find((r) => r.id === s.ready[threadId]) ?? null)));
 
 /** The lock in force, which another on the same run made later is not. */
 export const lockOf = (thread: Thread): Lock | null => domain.lastLock(thread, thread.lockedRunId) ?? null;
 
-function show(threadId: string, runId: string): void {
+function pin(threadId: string, runId: string): void {
   set({ shown: { ...state.shown, [threadId]: runId } });
+}
+/** The user's own choice of run, which no estimate that answered before it takes back. */
+function show(threadId: string, runId: string): void {
+  set({ shown: { ...state.shown, [threadId]: runId }, ready: { ...state.ready, [threadId]: undefined } });
+}
+function answered(threadId: string, runId: string): void {
+  set({ ready: { ...state.ready, [threadId]: runId } });
 }
 
 /** An error in the user's words: Electron wraps an error from main in its own, and the user needs only main's. */
@@ -710,7 +732,7 @@ async function close(): Promise<void> {
     await api().invoke('project:close', { projectId: project.id, file, place });
     closed = { session: closing, projectId: project.id };
     sessions++;
-    set({ session: null, shown: {}, estimates: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, shown: {}, ready: {}, estimates: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();
@@ -1219,7 +1241,7 @@ export const actions = {
       const land = async (change: domain.Change): Promise<Project> => {
         // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
         const before = shownOf(state, threadId);
-        if (before) show(threadId, before.id);
+        if (before) pin(threadId, before.id);
         const unlocks = lock && domain.sameValue(lockOf(domain.threadOf(change.project, threadId)), lock);
         const { project, entries } = unlocks ? domain.unlock(change.project, { threadId, now: now() }) : { project: change.project, entries: [] };
         await saveShown({ project, entries: [...change.entries, ...entries] });
@@ -1239,8 +1261,9 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
+        stillOpen(opened);
         if (lock) await queuedHere(() => land({ project: current().project, entries: [] }), { opened });
-        show(threadId, existing.id);
+        answered(threadId, existing.id);
         return { run: existing, view, warnings, reopened: true };
       }
 
@@ -1267,15 +1290,14 @@ export const actions = {
             if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
           }
           if (failed.length > 0) {
-            // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
-            show(threadId, run.id);
+            answered(threadId, run.id);
             const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
             // Its own attempt: a change to the equation leaves it true.
             attempts.set(unfitted, `refits ${threadId}`);
             throw unfitted;
           }
         }
-        show(threadId, run.id);
+        answered(threadId, run.id);
         return { run, view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
       }, { opened });
     })),
@@ -1355,14 +1377,16 @@ export const actions = {
   setCard: (threadId: string, card: CardState): Promise<void> => edit((project) => domain.setCard(project, { threadId, card })),
 
   /**
-   * Lock and see result. openCards: the cards still open, which the lock dialog listed (5.6); reason: the answer to Why
-   * switch (4.3).
+   * Lock and see result, which opens Result if the user is on Check with that run then (5.6). openCards:
+   * the cards still open, which the lock dialog listed; reason: the answer to Why switch (4.3).
    */
   lock: (threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> =>
     trying(`lock ${threadId}`, async () => {
       const at = now();
+      pin(threadId, runId);
       const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
-      show(threadId, runId);
+      const { route } = state;
+      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && shownOf(state, threadId)?.id === runId) actions.navigate({ ...route, step: 'result' });
       return view;
     }),
 
@@ -1373,7 +1397,7 @@ export const actions = {
   /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
   async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
-    if (lockedRunId) show(threadId, lockedRunId);
+    if (lockedRunId) pin(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

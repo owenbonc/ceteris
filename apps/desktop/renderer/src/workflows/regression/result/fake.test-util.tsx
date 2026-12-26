@@ -84,6 +84,10 @@ export const state = {
   looking: Promise.resolve() as Promise<unknown>,
   /** Throws to fail a look's append to the log, as a full disk would. */
   logs: (): void => undefined,
+  /** Holds each model's fit until it settles, as a long one would. */
+  fitting: (_spec: ModelSpec): Promise<unknown> => Promise.resolve(),
+  /** Every file saved. */
+  saved: [] as { name: string; content: string }[],
   /** Holds each interpretation helper's answer until it settles, as a busy engine would; a rejection is the engine's. */
   helping: (_helper: HelperRequest): Promise<unknown> => Promise.resolve(),
   /** The engine's answer to a helper, in place of the fake's own. */
@@ -239,6 +243,8 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         pairs: [],
       };
     }
+    case 'exportPython':
+      return { script: '# analysis\n' };
     default:
       throw new Error(`not implemented: ${type}`);
   }
@@ -277,6 +283,10 @@ function fakeMain() {
         }
         state.log.push(...entries);
       }
+      if (channel === 'file:save') {
+        state.saved.push(channels['file:save'].input.parse(input));
+        return '/saved';
+      }
       return channels[channel].output.parse(answer(channel));
     },
     on: () => () => undefined,
@@ -295,7 +305,9 @@ export async function fakeBridge(original: () => Promise<typeof import('@ceteris
           // A failed request rejects, as the worker's does.
           request: (type: string, payload: Record<string, unknown>) => new Promise((resolve) => {
               if (type === 'runTest' && state.noTest) throw new bridge.EngineError({ kind: 'no-test', message: state.noTest });
-              resolve(type === 'helper' ? state.helping(payload.helper as HelperRequest).then(() => engine(type, payload)) : engine(type, payload));
+              if (type === 'helper') resolve(state.helping(payload.helper as HelperRequest).then(() => engine(type, payload)));
+              else if (type === 'estimate') resolve(state.fitting(payload.spec as ModelSpec).then(() => engine(type, payload)));
+              else resolve(engine(type, payload));
             }),
           cancel: () => undefined,
         } as never,
@@ -327,6 +339,8 @@ export async function setUp(): Promise<Kit> {
     influential: [7, 9],
     looking: Promise.resolve(),
     logs: () => undefined,
+    fitting: () => Promise.resolve(),
+    saved: [],
     helping: () => Promise.resolve(),
     helps: () => undefined,
     gap: undefined,
