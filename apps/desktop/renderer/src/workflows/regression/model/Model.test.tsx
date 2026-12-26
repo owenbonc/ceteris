@@ -1267,6 +1267,40 @@ describe('Model', () => {
     await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
   });
 
+  test('Retry of an Estimate beside the locked model leaves it locked, as that Estimate would have (5.5)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    const user = userEvent.setup();
+    held = { type: 'estimate', until: failing(await lost()) };
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    held = null;
+    await user.click(retry);
+    await onScreen('Run 2:');
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+  });
+
+  test('Retry of an SE type leaves a model locked since it was picked locked (5.5)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    held = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('HC0');
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    held = null;
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await userEvent.setup().click(retry);
+    await onScreen('Run 2:');
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+  });
+
   test('an SE type picked after starting from another run is the next estimate’s too (5.5)', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'classical' });
@@ -1504,6 +1538,37 @@ describe('Model', () => {
     await settle();
     expect(document.querySelector('.res-card table')).not.toBeNull();
     expect(document.querySelector('.res-card')?.textContent).not.toContain('No answer came');
+  });
+
+  test('the results on screen are the shown run’s alone: another’s are never under its name, nor a failure to read it (section 8)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    const { runView } = store.actions;
+    const reads: { id: string; gate: PromiseWithResolvers<undefined> }[] = [];
+    vi.spyOn(store.actions, 'runView').mockImplementation((id) => {
+      const gate = Promise.withResolvers<undefined>();
+      reads.push({ id, gate });
+      return gate.promise.then(() => runView(id));
+    });
+    const error = await lost();
+    const card = () => document.querySelector('.res-card') as HTMLElement;
+    const start = (run: string | undefined) => act(async () => { store.actions.showRun(threadId, run ?? ''); await Promise.resolve(); });
+    show(threadId);
+    expect(reads.map((r) => r.id)).toEqual([second?.id]);
+    await start(one?.id);
+    act(() => { reads[1]?.gate.resolve(undefined); });
+    await settle();
+    expect(card().querySelector('table')?.textContent).toContain('exper');
+    // Run 2's read, asked for before Run 1 was shown, fails late.
+    act(() => { reads[0]?.gate.reject(error); });
+    await settle();
+    expect(card().querySelector('table')?.textContent).toContain('exper');
+    // Run 2 again: until it is read, nothing of Run 1's stands under its name; then it fails with Run 1's view held.
+    await start(second?.id);
+    expect(card().querySelector('table')).toBeNull();
+    act(() => { reads[2]?.gate.reject(error); });
+    await settle();
+    expect(within(card()).getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 
   test('a look logged for the model on screen shows its result there (rule 5)', async () => {

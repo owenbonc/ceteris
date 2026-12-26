@@ -1119,10 +1119,72 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(store.shownRun(threadId)?.id).toBe(run.id);
   });
 
+  /** Run 1 (HC3) and Run 3 beside the locked Run 2 (HC1), in a project just opened again, so no run was put on screen. */
+  async function reopenedOnRun2() {
+    const threadId = await ready();
+    const { run: one } = await store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' });
+    const { run: two } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.estimate(threadId, spec(['educ', 'exper']));
+    await store.actions.lock(threadId, two.id, []);
+    await crash();
+    return { threadId, one: one.id, two: two.id };
+  }
+
+  it('a run reopened in the lock’s place shows after the locked one, never a third between them (5.5)', async () => {
+    const { threadId, one, two } = await reopenedOnRun2();
+    const release = main.hold('project:write', () => true);
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    await vi.waitFor(() => { expect(lockOf(threadId)).toBeNull(); });
+    expect(store.shownRun(threadId)?.id).toBe(two);
+    release();
+    await estimating;
+    expect(store.shownRun(threadId)?.id).toBe(one);
+  });
+
+  it('a run reopened in the lock’s place shows though only its save fails, which is said (5.11)', async () => {
+    const { threadId, one } = await reopenedOnRun2();
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true })).resolves.toMatchObject({ reopened: true });
+    expect([lockOf(threadId), store.shownRun(threadId)?.id]).toEqual([null, one]);
+    expect(store.useFailure()).toContain('the disk is full');
+  });
+
+  it('a run reopened in the lock’s place unlocks after a change still being saved, and neither undoes the other', async () => {
+    const { threadId } = await reopenedOnRun2();
+    const added = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'estimandCreated');
+    const release = main.hold('project:appendLog', added);
+    const adding = store.actions.newEstimand(question, file);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(added)).toBe(true); });
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC3' }, { changes: true });
+    await new Promise((settle) => setTimeout(settle, 20));
+    release();
+    await Promise.all([adding, estimating]);
+    expect(session().project.threads).toHaveLength(2);
+    expect(lockOf(threadId)).toBeNull();
+  });
+
+  it('an app-made row the user estimates themselves isn’t shown when the log refuses it (rule 2)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, spec(['educ']));
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...spec(['educ']), se: 'HC0' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    await store.actions.unlock(threadId);
+    const claims = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'run');
+    const from = main.sent('project:appendLog').filter(claims).length;
+    const refuse = main.hold('project:appendLog', claims);
+    const estimating = store.actions.estimate(threadId, { ...spec(['educ']), se: 'HC0' }).then(() => 'shown', plain);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').filter(claims).length).toBeGreaterThan(from); });
+    refuse(new Error('the disk is full'));
+    expect(await estimating).toContain('the disk is full');
+    expect(store.shownRun(threadId)?.id).toBe(run.id);
+  });
+  const plain = (error: unknown) => (error as Error).message;
+
   /** A deterministic stream of numbers in [0, 1), so a failing sequence replays. */
   const random = (seed: number) => () => ((seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648) / 2_147_483_648);
 
-  it('is one model after any order of estimates, refits, stops, faults, crashes, locks and unlocks, and no other’s result is readable (rule 5)', async () => {
+  it('part only as 5.5 says over seeded orders of estimates, refits, Stops, faults, crashes, locks, unlocks and starts from another run, and only what was looked at is readable (rule 5)', async () => {
     type Known = { id: string; terms: string; se: string; data: number };
     const ends = { fault: 0, died: 0, moved: 0 };
     for (let seed = 1; seed <= 60; seed++) {
@@ -1140,8 +1202,6 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
       let locked: Known | null = null;
       let shown: Known | null = null;
       let data = 0;
-      // Estimating another equation on the same data shows it beside the lock (5.5); nothing else may part the two.
-      let beside = false;
       const said: string[] = [];
 
       for (let step = 0; step < 14; step++) {
@@ -1180,27 +1240,27 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
               ends.moved += 1;
             }
             shown = now;
-            beside = locked !== null && locked.id !== now.id;
           }
           if (refits > 0 && !small) ends.fault += 1;
           if (end === 'died') {
             if (settled === null) ends.died += 1;
             await crash();
             shown = locked ?? known.at(-1) ?? null;
-            beside = false;
           }
         } else if (kind < 0.7 && shown) {
           said.push('lock');
           await store.actions.lock(threadId, shown.id, []);
           locked = shown;
           looked.add(shown.id);
-          beside = false;
         } else if (kind < 0.78 && locked) {
           said.push('unlock');
           await store.actions.unlock(threadId);
           shown = locked;
           locked = null;
-          beside = false;
+        } else if (kind < 0.82 && known.length > 0) {
+          shown = choose(known);
+          said.push('start from another run');
+          store.actions.showRun(threadId, shown.id);
         } else if (kind < 0.95) {
           data = 1 - data;
           said.push(`data ${String(data)}`);
@@ -1209,14 +1269,12 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
           said.push('crash');
           await crash();
           shown = locked ?? known.at(-1) ?? null;
-          beside = false;
         }
 
         const at = `seed ${String(seed)}: ${said.join(', ')}`;
         const lock = lockOf(threadId);
         const screen = store.shownRun(threadId)?.id ?? null;
         expect([lock, screen], at).toEqual([locked?.id ?? null, shown?.id ?? null]);
-        if (lock !== null && !beside) expect(lock, at).toBe(screen);
         expect(locks(session().log, threadId).lockedRunId, at).toBe(lock);
         // Not after every step: a view fits again what a refit left, so a fault's state is also met by the next step.
         if (next() < 0.5) {

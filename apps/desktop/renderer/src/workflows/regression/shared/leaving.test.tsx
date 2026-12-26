@@ -25,6 +25,10 @@ const result: Step = async (threadId) => {
   const { Result } = await import('../result/Result');
   return <Result threadId={threadId} />;
 };
+const check: Step = async (threadId) => {
+  const { Check } = await import('../check/Check');
+  return <Check threadId={threadId} />;
+};
 const robustness: Step = async (threadId) => {
   const { Robustness } = await import('../robustness/Robustness');
   return <Robustness threadId={threadId} />;
@@ -43,6 +47,8 @@ const LOADS: [string, Step, 'runView' | 'hidden' | 'runTest'][] = [
   ['Model’s hidden terms', model, 'hidden'],
   ['Model’s tests', model, 'runTest'],
   ['Result’s result', result, 'runView'],
+  ['Result’s hidden terms', result, 'hidden'],
+  ['Check’s hidden terms', check, 'hidden'],
   ['Robustness’s rows', robustness, 'runView'],
   ['Compare’s runs', compare, 'runView'],
   ['Report’s runs', report, 'runView'],

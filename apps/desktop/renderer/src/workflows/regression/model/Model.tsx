@@ -6,7 +6,7 @@ import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } 
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
 import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { actions, askedFor, useEstimating, useSession, useShownRun } from '../../../state';
+import { actions, askedFor, lockOf, useEstimating, useSession, useShownRun } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -278,8 +278,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: a locked model is unlocked by
-   * another equation too (the SE chip, 4.3), not only by changed data (5.5).
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: it changes the locked model
+   * (4.3), which another equation then unlocks too, not only changed data (5.5).
    */
   const estimate = async (regressors: string[], choice: SeChoice, changes = false, started = startedSe): Promise<boolean> => {
     if (busy) return false;
@@ -417,7 +417,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             terms={terms}
             focus={focus}
             onRemove={remove}
-            onRetry={stillNamed(asked.spec) ? () => void estimate(asked.spec.regressors, choiceOf(asked.spec), true, askedSe) : undefined}
+            onRetry={stillNamed(asked.spec) ? () => void estimate(asked.spec.regressors, choiceOf(asked.spec), asked.replaces !== null && sameValue(asked.replaces, lockOf(thread)), askedSe) : undefined}
           />
         )}
       </div>

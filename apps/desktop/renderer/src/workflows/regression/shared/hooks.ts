@@ -8,7 +8,7 @@ import { isRestrictionTest } from './hypothesis';
 import type { TestItem } from './tests';
 
 type Read = { of: string; view: RunView | null; failed: string | null };
-/** What a view of the run is good for: until its look is logged, which shows more. */
+/** Keys a view to the run and its look, which shows more. */
 const readOf = (run: Run) => `${run.id} ${run.lookedAt ?? ''}`;
 
 /**
