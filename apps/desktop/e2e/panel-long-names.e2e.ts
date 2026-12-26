@@ -48,6 +48,8 @@ async function add(name: string) {
   await page.keyboard.press('Enter');
 }
 async function choose(label: string | RegExp, option: string) {
+  // The list before may still be fading out, with the same names in it.
+  await expect(page.getByRole('option').filter({ visible: true })).toHaveCount(0);
   await page.getByRole('combobox', { name: label }).click();
   await page.getByRole('option', { name: option, exact: true }).filter({ visible: true }).click();
 }
