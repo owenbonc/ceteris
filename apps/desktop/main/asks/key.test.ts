@@ -1,5 +1,5 @@
 import type { SafeStorage } from 'electron';
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -47,12 +47,18 @@ test('forgetting removes the file, and forgetting again changes nothing', async 
   await store.forget();
   await store.forget();
   expect(await store.read()).toBeNull();
+  expect(await store.missing()).toBe(true);
   expect(await readdir(dir)).toEqual([]);
 });
 
-test('a file the keychain can’t open reads as no key', async () => {
-  await writeFile(file, 'written by another keychain');
-  expect(await keychainStore(file, keychain()).read()).toBeNull();
+test.each([
+  ['the keychain can’t open', () => writeFile(file, 'written by another keychain')],
+  ['the disk won’t give up', () => mkdir(file)],
+])('a file %s reads as no key, and isn’t missing', async (_, leave) => {
+  await leave();
+  const store = keychainStore(file, keychain());
+  expect(await store.read()).toBeNull();
+  expect(await store.missing()).toBe(false);
 });
 
 test.each([

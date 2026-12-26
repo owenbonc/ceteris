@@ -1,13 +1,17 @@
 // Where the Anthropic API key is kept (rule 9): encrypted with the system keychain in a file only main reads, or in memory
 // for the tests. Nothing here writes the key as plain text, and no error or message names it.
 import type { SafeStorage } from 'electron';
-import { readFile, rm } from 'node:fs/promises';
+import { access, readFile, rm } from 'node:fs/promises';
 import { isMissing, serial, writeAtomic } from '../projects/files';
 
-/** available: whether the system offers keychain encryption, without which nothing is saved; read: null when no key is saved. */
+/**
+ * available: whether the system offers keychain encryption, without which nothing is saved; read: null when there is no
+ * key to use; missing: whether none is saved, which one that can't be read just now still is.
+ */
 export type KeyStore = {
   available: () => boolean;
   read: () => Promise<string | null>;
+  missing: () => Promise<boolean>;
   save: (key: string) => Promise<void>;
   forget: () => Promise<void>;
 };
@@ -20,20 +24,14 @@ export function keychainStore(file: string, safeStorage: SafeStorage): KeyStore 
     available: () => safeStorage.isEncryptionAvailable() && (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
     read: () =>
       serial(file, async () => {
-        let encrypted: Buffer;
         try {
-          encrypted = await readFile(file);
-        } catch (error) {
-          if (isMissing(error)) return null;
-          throw error;
-        }
-        try {
-          return safeStorage.decryptString(encrypted);
+          return safeStorage.decryptString(await readFile(file));
         } catch {
-          // The keychain no longer opens it (a new keychain, a copied folder): the user pastes the key again.
+          // None saved, or one the disk or the keychain won't give (a new keychain, a copied folder): the user can paste it again.
           return null;
         }
       }),
+    missing: () => serial(file, () => access(file).then(() => false, isMissing)),
     save: (key) => serial(file, () => writeAtomic(file, safeStorage.encryptString(key))),
     forget: () => serial(file, () => rm(file, { force: true })),
   };
@@ -46,6 +44,7 @@ export function memoryStore(): KeyStore {
   return {
     available: () => true,
     read: () => Promise.resolve(saved),
+    missing: () => Promise.resolve(saved === null),
     save: (key) => {
       saved = key;
       return Promise.resolve();

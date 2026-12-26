@@ -261,7 +261,7 @@ test('certificates are checked even when the environment turns that off', async 
 test('the asks are traced nowhere, whatever OpenTelemetry the app is given', async () => {
   const getTracer = vi.fn();
   // Where @opentelemetry/api looks for the tracer provider an app registered.
-  vi.stubGlobal(Symbol.for('opentelemetry.js.api.1') as unknown as string, { version: '1.10.0', trace: { getTracer } });
+  vi.stubGlobal(Symbol.for('opentelemetry.js.api.1'), { version: '1.10.0', trace: { getTracer } });
   const { fetch } = network('estimand');
   expect(await anthropicProvider(fetch).answer(ask('estimand'))).toMatchObject({ how: 'answered' });
   expect(getTracer).not.toHaveBeenCalled();

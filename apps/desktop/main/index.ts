@@ -172,6 +172,8 @@ void app.whenReady().then(async () => {
   const userData = app.getPath('userData');
   const settings = settingsFile(userData);
   const projects = projectFiles({ userData, window: () => window, version: app.getVersion() });
+  // Over the projects' own handlers of the same names: these end the asks first.
+  const asks = askHandlers({ userData, settings, projects, recordings: hooks.recordings });
   serve({
     'app:info': () => ({
       version: app.getVersion(),
@@ -200,8 +202,8 @@ void app.whenReady().then(async () => {
     'file:save': (input) => saveFile(window, input),
     'clipboard:table': ({ html, text }) => clipboard.write([new ClipboardItem({ 'text/html': html, 'text/plain': text })]),
     ...projects.handlers,
-    ...askHandlers({ userData, settings, projects, recordings: hooks.recordings }),
-    'app:openRequested': ({ request, versions }) => projects.handlers['project:open']({ path: requests.take(request), groupId: null, versions }),
+    ...asks,
+    'app:openRequested': ({ request, versions }) => asks['project:open']({ path: requests.take(request), groupId: null, versions }),
     'app:openDropped': ({ request }) => {
       requests.drop(request);
     },

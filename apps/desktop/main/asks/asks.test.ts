@@ -1,10 +1,10 @@
 // The asks' handlers as serve calls them, over fake storage and a fake provider: what is sent, when, and what is kept.
-import { DEFAULT_SETTINGS, type Ask, type AskLine, type ChannelInput, type Project, type Settings } from '@ceteris/contracts';
+import { DEFAULT_SETTINGS, type Ask, type AskLine, type ChannelInput, type ChannelOutput, type Project, type Settings } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { call } from '../ipc';
 import { ENDINGS, folderWith, KEY, requests } from './asks.test-util';
-import { askHandlers, type AskContext } from './index';
+import { askHandlers, type AskContext, type AskHandlers } from './index';
 import { memoryStore } from './key';
 import type { AnswerInput, Ending } from './provider';
 import { recordedProvider } from './recorded';
@@ -23,7 +23,7 @@ const input = (id: string, change: Partial<ChannelInput<'ask:send'>> = {}): Chan
   ...change,
 });
 
-/** One open project, p1, and what happened to it in order; answers: what the provider says, an ask it has none for never answered. */
+/** A project open, p1 at first, and what happened to it in order; answers: what the provider says, an ask it has none for never answered. */
 function app({ settings = {}, asks = [], key = KEY }: { settings?: Partial<Settings>; asks?: Ask[]; key?: string | null } = {}) {
   const events: string[] = [];
   const lines: AskLine[] = [];
@@ -35,7 +35,7 @@ function app({ settings = {}, asks = [], key = KEY }: { settings?: Partial<Setti
     return found;
   };
   const project: Project = createProject({ id: 'p1', name: 'Wages', track: 'data-first', now: NOON.toISOString() });
-  const state = { open: true, ai: true, settings: { ...DEFAULT_SETTINGS, autofill: true, ...settings } };
+  const state = { open: 'p1' as string | null, ai: true, settings: { ...DEFAULT_SETTINGS, autofill: true, ...settings } };
   const store = memoryStore();
   if (key !== null) void store.save(key);
   const provider = {
@@ -46,8 +46,8 @@ function app({ settings = {}, asks = [], key = KEY }: { settings?: Partial<Setti
       return answer(calls.length).promise;
     }),
   };
-  const opened = () => {
-    if (!state.open) throw new Error('That project isn’t open.');
+  const opened = (id: string) => {
+    if (state.open !== id) throw new Error('That project isn’t open.');
   };
   const stored = () =>
     lines.reduce<Ask[]>((all, line) => {
@@ -68,27 +68,41 @@ function app({ settings = {}, asks = [], key = KEY }: { settings?: Partial<Setti
     projects: {
       project: async (id: string) => {
         await Promise.resolve();
-        if (id !== 'p1') throw new Error('That project isn’t open.');
-        opened();
+        opened(id);
         return { ...project, ai: state.ai };
       },
       asks: {
-        append: async (_id: string, added: AskLine[]) => {
+        append: async (id: string, added: AskLine[]) => {
           await Promise.resolve();
-          opened();
+          opened(id);
           lines.push(...added);
           events.push(...added.map((line) => (line.type === 'sent' ? `sent ${line.id}` : `ended ${line.id} ${line.ended.how}`)));
         },
-        read: async () => {
+        read: async (id: string) => {
           await Promise.resolve();
-          opened();
+          opened(id);
           return stored();
         },
       },
       handlers: {
-        'project:close': () => {
-          state.open = false;
+        'project:close': (): Promise<void> | void => {
+          state.open = null;
           events.push('closed');
+        },
+        'project:create': ({ project: created }: { project: Project }) => {
+          state.open = created.id;
+          events.push('created');
+        },
+        // What they answer is the renderer's: these tests look only at what becomes of the asks.
+        'project:open': () => {
+          state.open = 'p2';
+          events.push('opened');
+          return {} as ChannelOutput<'project:open'>;
+        },
+        'project:restore': ({ projectId }: { projectId: string }) => {
+          state.open = projectId;
+          events.push('restored');
+          return {} as ChannelOutput<'project:restore'>;
         },
         'project:save': () => {
           events.push('saved');
@@ -105,6 +119,8 @@ function app({ settings = {}, asks = [], key = KEY }: { settings?: Partial<Setti
 }
 /** Lets everything that can go on without the provider or the clock do so. */
 const settle = () => vi.advanceTimersByTimeAsync(0);
+/** What a promise gives once all of that is done, so what should have ended fails an assertion instead of hanging the test. */
+const soon = <T>(promise: Promise<T>): Promise<T | 'waiting'> => Promise.race([promise, settle().then(() => 'waiting' as const)]);
 const close = { projectId: 'p1', file: null, place: null };
 
 beforeEach(() => {
@@ -157,14 +173,14 @@ describe('sending an ask', () => {
     ['no key is saved', { key: null }, 'noKey'],
   ] as const)('goes nowhere when %s', async (_, options, why) => {
     const { send, events } = app(options);
-    expect(await send(input('a1'))).toEqual({ how: 'notSent', why });
+    expect(await soon(send(input('a1')))).toEqual({ how: 'notSent', why });
     expect(events).toEqual([]);
   });
 
   test('goes nowhere when the project’s own switch is off, or the project isn’t the open one', async () => {
     const { send, events, state } = app();
     state.ai = false;
-    expect(await send(input('a1'))).toEqual({ how: 'notSent', why: 'off' });
+    expect(await soon(send(input('a1')))).toEqual({ how: 'notSent', why: 'off' });
     state.ai = true;
     await expect(send(input('a2', { projectId: 'p2' }))).rejects.toThrow('isn’t open');
     expect(events).toEqual([]);
@@ -174,7 +190,7 @@ describe('sending an ask', () => {
     const { send, answer, provider } = app();
     answer(1).resolve(answered);
     await send(input('a1'));
-    await expect(send(input('a1'))).rejects.toThrow('already gone');
+    await expect(soon(send(input('a1')))).rejects.toThrow('already gone');
     expect(provider.answer).toHaveBeenCalledOnce();
   });
 });
@@ -208,9 +224,8 @@ describe('one ask under way for a project', () => {
     await vi.advanceTimersByTimeAsync(limit - 1);
     expect(events).toEqual(['sent a1', 'called']);
     await vi.advanceTimersByTimeAsync(1);
-    expect(await first).toMatchObject({ how: 'failed', reason: 'timeout' });
+    expect(await soon(first)).toMatchObject({ how: 'failed', reason: 'timeout' });
     expect(calls[0]?.signal.aborted).toBe(true);
-    await settle();
     expect(events).toEqual(['sent a1', 'called', 'ended a1 failed', 'sent a2', 'called']);
   });
 });
@@ -248,11 +263,11 @@ describe('ending the asks', () => {
 
   test('Stop ends the one it names: under way, waiting, or already ended', async () => {
     const { handlers, outcomes, events, calls, answer } = await twoAsks();
-    await call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a2' });
-    expect(await outcomes[1]).toEqual({ how: 'notSent', why: 'stopped' });
+    await soon(call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a2' }));
+    expect(await soon(outcomes[1])).toEqual({ how: 'notSent', why: 'stopped' });
     expect(calls[0]?.signal.aborted).toBe(false);
-    await call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a1' });
-    expect(await outcomes[0]).toMatchObject({ how: 'stopped' });
+    await soon(call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a1' }));
+    expect(await soon(outcomes[0])).toMatchObject({ how: 'stopped' });
     expect(calls[0]?.signal.aborted).toBe(true);
     await call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a1' });
     // An answer that arrives after all is no one's.
@@ -261,13 +276,107 @@ describe('ending the asks', () => {
     expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
   });
 
+  test('Stop while the project is read sends and records nothing', async () => {
+    const { handlers, context, send, events } = app();
+    const { read } = context.projects.asks;
+    const reading = Promise.withResolvers<undefined>();
+    context.projects.asks.read = async (id) => {
+      await reading.promise;
+      return read(id);
+    };
+    const outcome = send(input('a1'));
+    await settle();
+    const stopping = call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a1' });
+    reading.resolve(undefined);
+    expect(await soon(outcome)).toEqual({ how: 'notSent', why: 'stopped' });
+    expect(events).toEqual([]);
+    await stopping;
+  });
+
+  test('Stop while its line is being written sends nothing, and the line gets its ending', async () => {
+    const { handlers, context, send, events } = app();
+    const { append } = context.projects.asks;
+    const writing = Promise.withResolvers<undefined>();
+    context.projects.asks.append = async (id, added) => {
+      await writing.promise;
+      await append(id, added);
+    };
+    const outcome = send(input('a1'));
+    await settle();
+    const stopping = call(handlers, 'ask:stop', { projectId: 'p1', askId: 'a1' });
+    writing.resolve(undefined);
+    expect(await soon(outcome)).toMatchObject({ how: 'stopped' });
+    expect(events).toEqual(['sent a1', 'ended a1 stopped']);
+    await stopping;
+  });
+
   test('closing the project ends them, each ending on disk before the project is unset', async () => {
     const { handlers, outcomes, events, send } = await twoAsks();
     const closing = call(handlers, 'project:close', close);
-    expect(await send(input('a3'))).toEqual({ how: 'notSent', why: 'stopped' });
+    const late = send(input('a3'));
+    await settle();
+    expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped', 'closed']);
+    expect(await late).toEqual({ how: 'notSent', why: 'stopped' });
     await closing;
     expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
-    expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped', 'closed']);
+  });
+
+  test.each([
+    ['created', 'p2', (handlers: AskHandlers, project: Project) => handlers['project:create']({ project: { ...project, id: 'p2' }, groupId: null })],
+    ['opened', 'p2', (handlers: AskHandlers) => handlers['project:open']({ path: '/p2.ctrs', groupId: null } as ChannelInput<'project:open'>)],
+    ['restored', 'p2', (handlers: AskHandlers) => handlers['project:restore']({ projectId: 'p2' })],
+  ] as const)('another project %s without a close, as after a reload, ends them first, and then takes its own', async (how, projectId, change) => {
+    const { handlers, outcomes, events, project, send } = await twoAsks();
+    const changing = Promise.resolve(change(handlers, project));
+    const late = send(input('a3'));
+    await settle();
+    expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped', how]);
+    await changing;
+    expect(await Promise.all([...outcomes, late])).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
+    void send(input('b1', { projectId }));
+    await settle();
+    expect(events.slice(4)).toEqual(['sent b1', 'called']);
+  });
+
+  // Save As and close remove the working copy, and the lines of a project no longer open are refused.
+  test.each([
+    ['close', 'closed', (handlers: AskHandlers) => call(handlers, 'project:close', close)],
+    ['Save As', 'saved', (handlers: AskHandlers) => handlers['project:save']({ projectId: 'p1', as: true } as ChannelInput<'project:save'>)],
+    ['a project restored', 'restored', (handlers: AskHandlers) => handlers['project:restore']({ projectId: 'p2' })],
+  ] as const)('%s waits for the ending to be written, however late: of an ask it stops, and of one just answered', async (_, how, change) => {
+    for (const ending of ['stopped', 'answered'] as const) {
+      const { handlers, context, send, events, lines, answer } = app();
+      const { append } = context.projects.asks;
+      const writing = Promise.withResolvers<undefined>();
+      context.projects.asks.append = async (id, added) => {
+        if (added[0]?.type === 'ended') await writing.promise;
+        await append(id, added);
+      };
+      const outcome = send(input('a1'));
+      await settle();
+      if (ending === 'answered') answer(1).resolve(answered);
+      await settle();
+      const changing = Promise.resolve(change(handlers));
+      await settle();
+      expect(events).toEqual(['sent a1', 'called']);
+      writing.resolve(undefined);
+      await settle();
+      expect(events).toEqual(['sent a1', 'called', `ended a1 ${ending}`, how]);
+      expect(lines[1]).toMatchObject({ type: 'ended', id: 'a1', ended: ending === 'answered' ? answered : { how: 'stopped' } });
+      await Promise.all([outcome, changing]);
+    }
+  });
+
+  test('a second close that is over doesn’t let an ask into the first', async () => {
+    const { handlers, context, send, events } = app();
+    const slow = Promise.withResolvers<undefined>();
+    context.projects.handlers['project:close'] = vi.fn(() => Promise.resolve()).mockReturnValueOnce(slow.promise);
+    const first = call(handlers, 'project:close', close);
+    await call(handlers, 'project:close', close);
+    expect(await soon(send(input('a1')))).toEqual({ how: 'notSent', why: 'stopped' });
+    expect(events).toEqual([]);
+    slow.resolve(undefined);
+    await first;
   });
 
   test('a project whose close failed can ask again', async () => {
@@ -284,7 +393,8 @@ describe('ending the asks', () => {
     const { handlers, events } = await twoAsks();
     const save = { projectId: 'p1', analysis: { python: '', stata: '' }, versions: { python: '', libraries: {} } };
     await handlers['project:save']({ ...save, as: false } as unknown as ChannelInput<'project:save'>);
-    await handlers['project:save']({ ...save, as: true } as unknown as ChannelInput<'project:save'>);
+    void handlers['project:save']({ ...save, as: true } as unknown as ChannelInput<'project:save'>);
+    await settle();
     expect(events).toEqual(['sent a1', 'called', 'saved', 'ended a1 stopped', 'saved']);
   });
 
@@ -293,8 +403,8 @@ describe('ending the asks', () => {
     await call(handlers, 'project:write', { project });
     expect(events).toEqual(['sent a1', 'called']);
     await call(handlers, 'project:write', { project: { ...project, ai: false } });
-    expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
     expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
+    expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
   });
 
   test('AI autofill going off in settings ends them, and saving the settings with it on doesn’t', async () => {
@@ -302,15 +412,28 @@ describe('ending the asks', () => {
     await call(handlers, 'settings:set', { ...state.settings, sidebarWidth: 300 });
     expect(events).toEqual(['sent a1', 'called']);
     await call(handlers, 'settings:set', { ...state.settings, autofill: false });
+    expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
     expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
+  });
+
+  test.each([
+    ['AI autofill going off', 'the settings can’t be written', (handlers: AskHandlers) => call(handlers, 'settings:set', { ...DEFAULT_SETTINGS, autofill: false })],
+    ['Forget key', 'the settings can’t be written', (handlers: AskHandlers) => call(handlers, 'key:forget', undefined)],
+    ['Forget key', 'the key can’t be removed', (handlers: AskHandlers) => call(handlers, 'key:forget', undefined)],
+  ])('%s ends them even when %s', async (_, why, turnOff) => {
+    const { handlers, context, store, events } = await twoAsks();
+    const refuse = () => Promise.reject(new Error(why));
+    if (why.includes('key')) store.forget = refuse;
+    else context.settings.set = refuse;
+    await expect(soon(turnOff(handlers))).rejects.toThrow(why);
     expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
   });
 
   test('Forget key ends them, removes the key and turns AI autofill off', async () => {
     const { handlers, outcomes, events, state } = await twoAsks();
     await call(handlers, 'key:forget', undefined);
-    expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
     expect(events).toEqual(['sent a1', 'called', 'ended a1 stopped']);
+    expect(await Promise.all(outcomes)).toMatchObject([{ how: 'stopped' }, { how: 'notSent', why: 'stopped' }]);
     expect(state.settings).toEqual({ ...DEFAULT_SETTINGS, autofill: false });
     expect(await call(handlers, 'key:status', undefined)).toEqual({ lastFour: null });
   });
@@ -321,12 +444,40 @@ describe('AI autofill needs a key', () => {
     const { handlers, send, state, provider } = app({ settings: { sidebarWidth: 300 } });
     const stale = await call(handlers, 'settings:get', undefined);
     expect(stale.autofill).toBe(true);
-    // Saved at the same moment, too: whichever goes first, it ends off.
-    await Promise.all([call(handlers, 'settings:set', stale), call(handlers, 'key:forget', undefined), call(handlers, 'settings:set', stale)]);
+    await call(handlers, 'key:forget', undefined);
+    await call(handlers, 'settings:set', stale);
     expect(state.settings).toEqual({ ...stale, autofill: false });
     expect(await call(handlers, 'settings:get', undefined)).toEqual({ ...stale, autofill: false });
     expect(await send(input('a1'))).toEqual({ how: 'notSent', why: 'noKey' });
     expect(provider.answer).not.toHaveBeenCalled();
+  });
+
+  test('Forget key waits for a save of the settings that already found the key, so it ends off', async () => {
+    const { handlers, store, state } = app();
+    const { missing } = store;
+    const looking = Promise.withResolvers<undefined>();
+    store.missing = async () => {
+      const found = await missing();
+      await looking.promise;
+      return found;
+    };
+    const both = [call(handlers, 'settings:set', { ...state.settings, sidebarWidth: 300 }), call(handlers, 'key:forget', undefined)];
+    await settle();
+    looking.resolve(undefined);
+    await Promise.all(both);
+    expect(state.settings).toEqual({ ...DEFAULT_SETTINGS, sidebarWidth: 300, autofill: false });
+  });
+
+  test('a key that is there but can’t be read sends nothing, and leaves AI autofill on for when it can', async () => {
+    const { handlers, store, state, send } = app();
+    const { read } = store;
+    store.read = () => Promise.resolve(null);
+    expect(await call(handlers, 'key:status', undefined)).toEqual({ lastFour: null });
+    expect(await soon(send(input('a1')))).toEqual({ how: 'notSent', why: 'noKey' });
+    await call(handlers, 'settings:set', { ...(await call(handlers, 'settings:get', undefined)), sidebarWidth: 300 });
+    store.read = read;
+    expect(state.settings).toMatchObject({ autofill: true, sidebarWidth: 300 });
+    expect((await call(handlers, 'settings:get', undefined)).autofill).toBe(true);
   });
 
   test('stored as on with no key, it reads as off, and with one it is as stored', async () => {
@@ -356,6 +507,18 @@ describe('the key', () => {
     expect(await store.read()).toBe(KEY);
   });
 
+  test('forgotten while it was being checked, it isn’t saved, and one checked after is', async () => {
+    const { handlers, store, provider } = app();
+    const checking = Promise.withResolvers<'accepted'>();
+    provider.check.mockReturnValueOnce(checking.promise);
+    const saving = call(handlers, 'key:save', { key: NEW });
+    await call(handlers, 'key:forget', undefined);
+    checking.resolve('accepted');
+    await expect(saving).rejects.toThrow('isn’t saved');
+    expect(await store.read()).toBeNull();
+    expect(await call(handlers, 'key:save', { key: NEW })).toMatchObject({ result: 'saved' });
+  });
+
   test('with no keychain it is refused before it is sent anywhere', async () => {
     const { handlers, store, provider } = app({ key: null });
     store.available = () => false;
@@ -382,12 +545,16 @@ describe('the key', () => {
   });
 
   test('once Anthropic refuses it no ask goes until a key is saved', async () => {
-    const { handlers, send, answer, provider } = app();
+    const { handlers, send, answer, provider, state } = app();
     answer(1).resolve({ how: 'failed', reason: 'key' });
     answer(2).resolve(answered);
     expect(await send(input('a1'))).toMatchObject({ how: 'failed', reason: 'key' });
     expect(await send(input('a2'))).toEqual({ how: 'notSent', why: 'noKey' });
+    // Nor with none, once that one is forgotten.
+    await call(handlers, 'key:forget', undefined);
+    expect(await send(input('a2'))).toEqual({ how: 'notSent', why: 'noKey' });
     expect(provider.answer).toHaveBeenCalledOnce();
+    state.settings = { ...state.settings, autofill: true };
     await call(handlers, 'key:save', { key: KEY });
     expect(await send(input('a3'))).toMatchObject({ how: 'answered' });
   });

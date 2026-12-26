@@ -15,7 +15,7 @@ import { sender } from './sender';
 
 export type AskChannel = Extract<keyof Handlers, `ask:${string}` | `key:${string}`>;
 /** The project's own handlers that end its asks: serve takes these in place of the ones they wrap. */
-type EndingChannel = 'project:close' | 'project:save' | 'project:write';
+type EndingChannel = `project:${'create' | 'open' | 'restore' | 'close' | 'save' | 'write'}`;
 export type AskHandlers = Pick<Handlers, AskChannel | EndingChannel | 'settings:get' | 'settings:set'>;
 
 /**
@@ -44,10 +44,16 @@ const parts = ({ userData, recordings }: AskContext): AskParts => ({
 export function askHandlers(context: AskContext, { store, provider, instructions } = parts(context)): AskHandlers {
   const { userData, settings, projects } = context;
   const asks = sender({ store, provider, settings, projects, instructions });
-  /** AI autofill is on only while a key is saved, whatever a stale copy of the settings says. */
-  const withKey = async (value: Settings): Promise<Settings> => ({ ...value, autofill: value.autofill && (await store.read()) !== null });
+  /**
+   * AI autofill is on only while a key is saved, whatever a stale copy of the settings says. A key that can't be read just
+   * now is still saved: off would reach the renderer, and its next save of the settings would keep it off.
+   */
+  const withKey = async (value: Settings): Promise<Settings> => ({ ...value, autofill: value.autofill && !(await store.missing()) });
   // A save of the settings and a change of the key never overlap, or autofill could be stored as on just after Forget key.
   const inTurn = <T>(job: () => Promise<T>) => serial(`${userData}:key`, job);
+  let forgotten = 0;
+  /** Asks still under way here had no close first, as after a reload: ended now, while their project is the one that may record it. */
+  const opening = <T>(open: () => Promise<T>) => asks.endingFor(null, open);
   return {
     'settings:get': async () => withKey(await settings.get()),
     async 'settings:set'(value) {
@@ -60,18 +66,26 @@ export function askHandlers(context: AskContext, { store, provider, instructions
     async 'key:save'({ key }) {
       if (!store.available()) return { result: 'noKeychain' };
       if (!KEY.test(key)) return { result: 'notRecognised' };
+      const before = forgotten;
       const checked = await provider.check(key);
       if (checked !== 'accepted') return { result: checked };
-      await inTurn(() => store.save(key));
+      await inTurn(async () => {
+        if (forgotten !== before) throw new Error('Forget key was pressed while this key was being checked, so it isn’t saved.');
+        await store.save(key);
+      });
       asks.keyAccepted();
       return { result: 'saved', lastFour: lastFour(key) };
     },
     async 'key:forget'() {
-      await inTurn(async () => {
-        await store.forget();
-        await settings.set({ ...(await settings.get()), autofill: false });
-      });
-      await asks.stopAll();
+      forgotten += 1;
+      try {
+        await inTurn(async () => {
+          await store.forget();
+          await settings.set({ ...(await settings.get()), autofill: false });
+        });
+      } finally {
+        await asks.stopAll();
+      }
     },
     async 'key:status'() {
       const key = await store.read();
@@ -80,11 +94,14 @@ export function askHandlers(context: AskContext, { store, provider, instructions
     'ask:send': (input) => asks.send(input),
     'ask:stop': (input) => asks.stop(input),
     'ask:list': ({ projectId }) => projects.asks.read(projectId),
-    'project:close': (input) => asks.whileClosing(input.projectId, async () => projects.handlers['project:close'](input)),
+    'project:create': (input) => opening(async () => projects.handlers['project:create'](input)),
+    'project:open': (input) => opening(async () => projects.handlers['project:open'](input)),
+    'project:restore': (input) => opening(async () => projects.handlers['project:restore'](input)),
+    'project:close': (input) => asks.endingFor(input.projectId, async () => projects.handlers['project:close'](input)),
     // Save As can open the project under a new id, where an ask under way could no longer write how it ended.
     'project:save': (input) => {
       const save = async () => projects.handlers['project:save'](input);
-      return input.as ? asks.whileClosing(input.projectId, save) : save();
+      return input.as ? asks.endingFor(input.projectId, save) : save();
     },
     async 'project:write'(input) {
       try {

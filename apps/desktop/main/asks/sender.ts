@@ -27,9 +27,9 @@ const now = () => new Date().toISOString();
 const day = (at: string) => new Date(at).toDateString();
 
 export function sender({ store, provider, settings, projects, instructions }: SenderContext) {
-  // Each project's asks, the one under way first.
   const lines = new Map<string, Turn[]>();
-  const closing = new Set<string>();
+  // The changes of the open project under way, each with the project whose asks it ends; null: every project's.
+  const changes = new Set<{ ends: string | null }>();
   // The key Anthropic last refused: no ask goes with it again (P3.10's table).
   let refusedKey: string | null = null;
 
@@ -52,7 +52,7 @@ export function sender({ store, provider, settings, projects, instructions }: Se
     line[0]?.begin.resolve();
   }
 
-  /** Stops the asks of one project, or of every one, and resolves once each has its ending on disk. */
+  /** Stops the asks that which picks, and resolves once each is out of the line, its ending on disk unless that couldn't be written. */
   async function stop(which: (projectId: string, askId: string) => boolean): Promise<void> {
     const stopped = [...lines].flatMap(([projectId, line]) => line.filter(({ askId }) => which(projectId, askId)));
     for (const turn of stopped) {
@@ -87,7 +87,7 @@ export function sender({ store, provider, settings, projects, instructions }: Se
   return {
     async send(input: SendInput): Promise<AskOutcome> {
       const { projectId } = input;
-      if (closing.has(projectId)) return notSent('stopped');
+      if ([...changes].some(({ ends }) => ends === null || ends === projectId)) return notSent('stopped');
       const turn = join(projectId, input);
       try {
         await turn.begin.promise;
@@ -99,14 +99,15 @@ export function sender({ store, provider, settings, projects, instructions }: Se
     stop: ({ projectId, askId }: ChannelInput<'ask:stop'>) => stop((project, id) => project === projectId && id === askId),
     stopAll: () => stop(() => true),
     stopProject,
-    /** Ends the project's asks, with their endings on disk, before close runs, and takes no new one until it has. */
-    async whileClosing<T>(projectId: string, close: () => Promise<T>): Promise<T> {
-      closing.add(projectId);
+    /** Ends one project's asks, or with null every one's, their endings on disk before change runs, and takes no new one until it has. */
+    async endingFor<T>(ends: string | null, change: () => Promise<T>): Promise<T> {
+      const under = { ends };
+      changes.add(under);
       try {
-        await stopProject(projectId);
-        return await close();
+        await stop((projectId) => ends === null || projectId === ends);
+        return await change();
       } finally {
-        closing.delete(projectId);
+        changes.delete(under);
       }
     },
     /** A key was just accepted, perhaps the one refused before. */
