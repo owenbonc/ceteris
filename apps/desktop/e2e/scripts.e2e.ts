@@ -131,7 +131,7 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
   return { project: now, log: entries };
 }
 
-type Size = { estimate: number; se: number; t: number; p: number; ci: number[]; at?: Record<string, number>; exact?: unknown };
+type Size = { estimate: number; se: number; t: number; p: number; ci: number[]; at?: Record<string, number>; exact?: { estimate: number; se: number; ci: number[] } };
 type Rerun = { result: { mde: { value: number }; coefs: (Size & { term: string })[] }; effects: Size[]; tests: { test: string }[] };
 type Printed = { run: string; cells: string[]; percents?: string[]; tests: string[] };
 
@@ -164,6 +164,9 @@ const numbersIn = (cell: string) =>
     Number(`${minus ? '-' : ''}${digits.replaceAll(',', '')}e${power.replace('⁻', '-').replace(/[⁰¹²³⁴-⁹]/g, (c) => String(SUPERSCRIPT.indexOf(c)))}`),
   );
 const numbersOf = (value: unknown): number[] => (typeof value === 'number' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(numbersOf) : []);
+/** Whether a holds b's numbers, each in its place. */
+const alike = (a: number[][], b: number[][], within: number) =>
+  a.length === b.length && b.every((row, i) => a[i]?.length === row.length && row.every((x, j) => Math.abs(x - (a[i]?.[j] ?? NaN)) <= within * Math.abs(x)));
 
 test('every number and test the report prints under each kind of Phase 2 model is in both scripts (P2-12)', async () => {
   test.setTimeout(420_000);
@@ -203,9 +206,9 @@ test('every number and test the report prints under each kind of Phase 2 model i
   const ids = project.runs.map((run) => run.id);
   for (const id of ids) expect(printed.filter(({ run }) => run === id).length, `${id} in the report`).toBeGreaterThanOrEqual(2);
   const lacks: string[] = [];
-  for (const { run, cells, percents = [], tests } of printed) {
+  for (const { run, cells, tests } of printed) {
     const given = numbersOf(rerun[run]);
-    for (const cell of [...cells, ...percents]) for (const x of numbersIn(cell)) if (!given.some((y) => Math.abs(x - y) <= 1e-8 * Math.abs(x))) lacks.push(`analysis.py, ${run}: ${cell}`);
+    for (const cell of cells) for (const x of numbersIn(cell)) if (!given.some((y) => Math.abs(x - y) <= 1e-8 * Math.abs(x))) lacks.push(`analysis.py, ${run}: ${cell}`);
     for (const [kind, { asked, stata }] of Object.entries(PRINTED)) {
       const count = tests.filter((question) => asked.test(question)).length;
       if ((rerun[run]?.tests.filter((t) => t.test === kind).length ?? 0) < count) lacks.push(`analysis.py, ${run}: ${kind}`);
@@ -220,14 +223,16 @@ test('every number and test the report prints under each kind of Phase 2 model i
     // Without an effect of its own, the reading's size is the coefficient.
     const read = model.effects.length > 0 ? model.effects : model.result.coefs.filter(({ term }) => term === focus);
     expect(read, id).toHaveLength(1);
-    const given = numbersOf(sizes[i]);
-    const wanted = [model.result.mde.value, ...read.flatMap(({ estimate, se, t, p, ci, exact }) => numbersOf([estimate, se, t, p, ci, exact]))];
-    for (const x of wanted) if (!given.some((y) => Math.abs(x - y) <= 1e-6 * Math.abs(x))) lacks.push(`analysis.do, ${id}: ${String(x)}`);
+    const wanted = read.flatMap(({ estimate, se, t, p, ci, exact }) => [[estimate, se, t, p, ...ci], ...(exact ? [[exact.estimate, exact.se, ...exact.ci]] : [])]);
+    if (!alike(sizes[i] ?? [], [...wanted, [model.result.mde.value]], 1e-6)) lacks.push(`analysis.do, ${id}: ${JSON.stringify(sizes[i])}`);
   });
   expect(lacks).toEqual([]);
   // Every model of MROZ has a percentage, whose outcome the app reads as a log, and exper's effect is read at its mean.
   expect(ids.filter((id) => rerun[id]?.effects.some(({ exact }) => exact))).toEqual(['m1', 'm2', 'm3', 'm4']);
-  expect(printed.filter(({ percents = [] }) => percents.length > 0).map(({ run }) => run)).toEqual(['m1']);
+  const percents = printed.flatMap(({ run, percents: cells = [] }) => (cells.length > 0 ? [{ run, numbers: cells.flatMap(numbersIn) }] : []));
+  expect(percents.map(({ run }) => run)).toEqual(['m1']);
+  const exact = rerun.m1?.effects[0]?.exact;
+  expect(alike(percents.map(({ numbers }) => numbers), exact ? [[exact.estimate, exact.se, ...exact.ci]] : [], 1e-8)).toBe(true);
   for (const id of ['x1', 'x2']) expect(rerun[id]?.effects.map(({ at = {} }) => Object.keys(at)), id).toEqual([['exper']]);
   // The Hausman tests of the four fixed and random effects models whose Check never opened are there because the report asks for them itself.
   expect(printed.flatMap(({ run, tests }) => (tests.some((question) => PRINTED.hausman.asked.test(question)) ? [run] : [])).sort()).toEqual(['p1', 'p4', 'p5', 'p6', 'p7']);
