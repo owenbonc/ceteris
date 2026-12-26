@@ -156,7 +156,20 @@
     font-size: var(--text-sm);
   }
 }
+.rob-table .res-few {
+  gap: var(--space-1);
+  white-space: nowrap;
+}
 @container (max-width: 780px) {
+  /* Wide enough for "only 25" beside its icon, so it wraps once and the table still fits. */
+  .rob-table .res-few {
+    display: block;
+    min-width: 68px;
+    white-space: normal;
+  }
+  .rob-table .res-few > .icon {
+    vertical-align: text-bottom;
+  }
   .rob-table.tbl :is(td, th):not(:first-child) {
     padding-inline: var(--space-1);
   }

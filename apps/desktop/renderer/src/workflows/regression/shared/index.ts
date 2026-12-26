@@ -3,7 +3,7 @@
 export { CardNote } from './CardNote';
 export { EstimatorChip, estimatorLabel, type PanelChoice } from './EstimatorChip';
 export { DataChanged } from './DataChanged';
-export { CoefTable, Num, ResultsTable, formats, fewClusters, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps, type RowGroups } from './ResultsTable';
+export { CoefTable, FewClusters, FewClustersCell, FewClustersNote, Num, ResultsTable, formats, fewClusters, pText, rowsLostLine, seReason, testsUnderWideTable, type Precision, type CoefTableProps, type ResultsTableProps, type RowGroups } from './ResultsTable';
 export { SeChip, seChoiceLabel, type ClusterColumns, type SeChoice } from './SeChip';
 export { Division, FirstStage, FirstStageCard, ReducedForm, ReducedFormCard, Weak, stageTitle } from './Stages';
 export { Formula, TestBuilder, TestList, type TestBuilderProps, type TestItem, type TestListProps } from './tests';
