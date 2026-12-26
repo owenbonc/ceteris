@@ -174,7 +174,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
   const stillNamed = (spec: ModelSpec) =>
-    spec.outcome === outcome && spec.regressors.includes(focus) && spec.regressors.every((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms));
+    spec.outcome === outcome &&
+    spec.regressors.includes(focus) &&
+    [...spec.regressors, ...(spec.se === 'cluster' ? [spec.clusterBy] : [])].every((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms));
   const estimated = runs.length > 0 && run !== null;
   const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, ...choice });
   const since = run && changedSince(project, dataset, run, specOf(terms, se));

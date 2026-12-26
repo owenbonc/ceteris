@@ -1584,6 +1584,18 @@ describe('Model', () => {
     expect(await screen.findByText(FAILS.message)).toBeTruthy();
   });
 
+  test('an estimate with no answer has no Retry once the column it is clustered by was renamed (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    held = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('Cluster by', 'tenure');
+    await screen.findByRole('button', { name: 'Retry' });
+    await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toContain('No answer came');
+  });
+
   test('a clustered SE type started from keeps its column through a Rename (5.5)', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], se: 'cluster', clusterBy: 'tenure' });
