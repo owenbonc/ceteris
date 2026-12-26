@@ -120,10 +120,10 @@ it.each([
 it('the queue never passes Ctrl-C on to a running command, which the terminal already sent it to', async () => {
   const { lock } = scratch();
   // The first sleep lets the queue finish starting the command.
-  const run = start(lock, 'sleep 0.5; echo ready; sleep 1; echo ended');
+  const run = start(lock, 'sleep 0.5; echo ready; exec sleep 1');
   await poll(run.out).toBe('ready\n');
   run.child.kill('SIGINT');
-  expect(await run.exited).toEqual({ code: 0, signal: null, out: 'ready\nended\n' });
+  expect(await run.exited).toEqual({ code: 0, signal: null, out: 'ready\n' });
 }, 20_000);
 
 it('a hangup ignored where the queue was started, as under nohup, stays ignored by its command', async () => {
