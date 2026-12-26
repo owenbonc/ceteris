@@ -217,7 +217,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
         df: n - coefs.length,
         rowsLost: {},
         coefs,
-        binary: spec.regressors.filter((r) => state.zeroOne.includes(r)),
+        binary: state.zeroOne.filter((name) => spec.regressors.includes(name) || name in state.averages),
         ...(state.gap && { gap: state.gap }),
         r2: 0.6543,
         ...(kind === 'ols' && { adjR2: 0.6432 }),

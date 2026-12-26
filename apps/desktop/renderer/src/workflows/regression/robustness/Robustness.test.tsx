@@ -75,6 +75,13 @@ async function filled(threadId: string, rows: number) {
   return view;
 }
 
+const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
+const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
+const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
+  estimate, se: 0.0111, t: 2, p, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: own, conclusion: { significant: concluded, borderline: own !== concluded },
+});
+const quadratic = (at: number, marginal: object) => ({ kind: 'quadratic', form: 'level', at, marginal, turningPoint: { unavailable: 'none' } });
+
 describe('Robustness', () => {
   test('criterion 7: with no locked run there is no table; a run from History becomes a row only through actions.promote, which logs its look once', async () => {
     const threadId = await ready(kit);
@@ -221,12 +228,6 @@ describe('Robustness', () => {
     await kit.store.actions.lock(threadId, run.id, []);
     return threadId;
   }
-  const educsq: TermRecipe = { id: 's', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 2 } };
-  const byFemale: TermRecipe = { id: 'f', name: 'educ_female', kind: 'interaction', inputs: ['educ', 'female'], params: {} };
-  const effect = (estimate: number, p: number, own = p < 0.05, concluded = own) => ({
-    estimate, se: 0.0111, t: 2, p, ci: [estimate - 0.02, estimate + 0.02], ownSignificant: own, conclusion: { significant: concluded, borderline: own !== concluded },
-  });
-  const quadratic = (at: number, marginal: object) => ({ kind: 'quadratic', form: 'level', at, marginal, turningPoint: { unavailable: 'none' } });
   const addEarlier = async () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole('button', { name: 'Add row' }));
@@ -1053,11 +1054,12 @@ describe('Robustness', () => {
 });
 
 describe('on a declared panel (P2.2, P2-10)', () => {
-  /** wage1 declared a panel of nr over year, and the main equation locked under the estimator. */
-  async function lockedOn(kind: 'ols' | 'fe' | 're', se: 'classical' | 'cluster' = 'cluster') {
+  /** wage1 declared a panel of nr over year, and the main equation locked under the estimator, with these terms and regressors too. */
+  async function lockedOn(kind: 'ols' | 'fe' | 're', se: 'classical' | 'cluster' = 'cluster', terms: TermRecipe[] = [], beside: string[] = []) {
     const threadId = await ready(kit);
+    if (terms.length > 0) await kit.store.actions.changeTerms(hash, () => terms);
     await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
-    const spec = { ...MAIN, estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
+    const spec = { ...MAIN, regressors: [...MAIN.regressors, ...beside], estimator: kind === 'ols' ? { kind } : { kind, unit: 'nr' }, ...(se === 'cluster' ? { se, clusterBy: 'nr' } : { se }) } as ModelSpec;
     const main = (await kit.store.actions.estimate(threadId, draftOf(spec))).run.id;
     await kit.store.actions.lock(threadId, main, []);
     return { threadId, main };
@@ -1085,6 +1087,36 @@ describe('on a declared panel (P2.2, P2-10)', () => {
     view.unmount();
     await filled(threadId, 3);
     expect(state.log.length).toBe(logged);
+  });
+
+  test('beside a square each estimator’s row is judged by its own effect at the mean, never by its coefficient or the main result’s effect (P2.2)', async () => {
+    state.unheld = { neverChange: [], collinear: [] };
+    // Pooled OLS keeps the significance, fixed effects lose it and 0.432, their coefficient, would have kept it.
+    state.helps = (request, spec) => (request.kind === 'quadratic' ? quadratic(12.56, spec.estimator.kind === 'fe' ? effect(0.0312, 0.2912) : effect(0.0912, 0.0011)) : undefined);
+    const { threadId } = await lockedOn('re', 'cluster', [educsq], ['educsq']);
+    await filled(threadId, 3);
+    expect([cell(/^Estimator: fixed effects/, 'Estimate'), cell(/^Estimator: fixed effects/, 'p')]).toEqual(['0.031', '0.291']);
+    expect(rowText(/^Estimator: fixed effects/)).toContain('Doesn’t hold');
+    expect(rowText(/^Estimator: pooled OLS/)).not.toContain('Doesn’t hold');
+    expect(screen.getByText('Holds in 2 of 3 alternatives:')).toBeTruthy();
+  });
+
+  test('fixed effects without the 0/1 variable of an interaction are read at its share, against the main result at 0 and at 1 (P2.2)', async () => {
+    state.unheld = { neverChange: ['female'], collinear: [] };
+    state.averages = { female: 0.479 };
+    state.helps = (request) =>
+      request.kind === 'interaction' ? { kind: 'interaction', form: 'level', effects: [{ at: 0, ...effect(0.0912, 0.0011) }, { at: 1, ...effect(0.0512, 0.0812) }] }
+        : request.kind === 'average' ? { kind: 'average', form: 'level', at: state.averages, effect: effect(0.0712, 0.0021) }
+        : undefined;
+    const { threadId } = await lockedOn('re', 'cluster', [byFemale], ['female', 'educ_female']);
+    await filled(threadId, 6);
+    expect(rowNames()).toEqual([
+      'Main result (locked)at female = 0', 'at female = 1', 'SE: classicalat female = 0', 'at female = 1',
+      'Estimator: fixed effects; Without femaleat the share of female (0.479)', 'Estimator: pooled OLSat female = 0', 'at female = 1',
+    ]);
+    expect(rowText(/^Estimator: fixed effects/)).toContain('Doesn’t hold');
+    expect(within(table()).getByRole('row', { name: /^Estimator: fixed effects/ }).querySelectorAll('.rob-ref')).toHaveLength(2);
+    expect(screen.getByText('Holds in 2 of 3 alternatives:')).toBeTruthy();
   });
 
   test('a row that can’t exist is named under the table with why, and never tried', async () => {
