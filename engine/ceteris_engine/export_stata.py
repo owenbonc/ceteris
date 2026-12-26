@@ -61,7 +61,7 @@ _INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 _INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
 # The start of any text pandas may read as a date with the year first, and the two forms that each sort as dates do.
 # Stata's date() takes no year before 100.
-_LIKE_A_DATE = r"^ *[0-9]{4}( *$|[-/. ]|[0-9]{4}([T ]|$))"
+_LIKE_A_DATE = rf"^{_BLANK}*[0-9]{{4}}({_BLANK}*$|[-/. ]|[0-9]{{4}}([T ]|{_BLANK}*$))"
 _MONTH = "^(?!00)[0-9]{4}-[0-9]{2}$"
 _DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 
@@ -218,6 +218,28 @@ program ceteris_dates
             quietly count if `varlist' != "" & missing(date(`varlist' + "`first'", "YMD"))
             if r(N) == 0 {
                 scalar ceteris_form = cond(`days' == 1, 1, 2)
+            }
+        }
+    }
+end
+
+* Ceteris groups the rows of a text column that holds only dates by date. One date is one text only when all are written
+* one way, and none with a time zone.
+program ceteris_grouped
+    syntax varlist
+    foreach column of local varlist {
+        capture confirm string variable `column'
+        if _rc == 0 {
+            quietly count if `column' != "" & !ustrregexm(`column', "$like_a_date")
+            if r(N) == 0 {
+                generate ceteris_shape = ustrregexra(`column', "[0-9]", "0")
+                egen long ceteris_written = group(ceteris_shape)
+                quietly count if (ceteris_written > 1 | ustrregexm(`column', "[0-9][T ].*[+-]")) & `column' != ""
+                if r(N) > 0 {
+                    display as error "`column' may hold one date written in two ways, so the do-file stops here."
+                    exit 459
+                }
+                drop ceteris_shape ceteris_written
             }
         }
     }
@@ -1531,6 +1553,9 @@ def _run(run: dict[str, Any], names: dict[str, str], small_sample: bool, maybe_t
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
     lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
+    times = [test.get("time") for test in run["tests"]]
+    if grouped := [names[x] for x in dict.fromkeys([unit, group, *times]) if x]:
+        lines.append(f"ceteris_grouped {' '.join(grouped)}")
     above = panel and clustered and group != unit
     if maybe_text:
         lines.append(f"ceteris_doubles {' '.join(names[name] for name in maybe_text)}")

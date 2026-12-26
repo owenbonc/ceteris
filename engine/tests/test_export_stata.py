@@ -55,7 +55,7 @@ STATA_17 = {
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis"]
+PROGRAMS += ["clustered", "basis", "grouped"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -1984,6 +1984,7 @@ def test_a_long_whole_number_is_marked_missing_in_a_column_of_doubles(tmp_path):
 # Each a text that pandas reads as a date with the year first, and some that it doesn't.
 DATE_FORMS = ["2020", "2020-01", "2020/01/05", "20200105", "2020-01-05T10:00", "2020-01-05 10:00:00", " 2020-01-05"]
 DATE_FORMS += ["2020-1-5", "20200105T10", "20200105 10:00", "2020-01-05T10:00:00+02:00", "2020 01 05", "2020.01.05"]
+DATE_FORMS += ["\t2020-01-05", "\n20200105", "2020-01-05 10+01"]
 
 
 @pytest.mark.parametrize("form", [*DATE_FORMS, "12345", "202001", "5678A", "north", "05/01/2020", "Jan 2020"])
@@ -2096,6 +2097,41 @@ def test_dummies_of_dates_as_text_mark_the_dates_however_they_are_written_or_the
     frame["day"] = [f"2021-{1 + i % 4:02}-01T10:00" for i in range(len(frame))]
     terms = [dummies(["day"], ["2021-01-01T10:00"], feb=["2021-02-01T10:00"])]
     stops(one_run(tmp_path / "times", frame, spec, terms=terms), UNSURE)
+
+
+@pytest.mark.parametrize("role", ["unit", "clusterBy", "time"])
+def test_dates_as_text_that_rows_are_grouped_by_stop_the_do_file_unless_all_are_written_one_way(tmp_path, role):
+    """A unit, a cluster and the periods of a Hausman test."""
+    frame = pd.DataFrame({"nr": np.arange(240) // 6, "year": np.arange(240) % 6, "group": np.arange(240) // 12})
+    frame["wage"], frame["age"] = np.random.default_rng(3).normal(size=(2, 240))
+    column = {"unit": "nr", "clusterBy": "group", "time": "year"}[role]
+    day = (pd.Timestamp("2020-01-01") + pd.to_timedelta(frame[column], "D")).dt.strftime("%Y-%m-%d")
+    spec = AGE | {
+        "regressors": ["age"],
+        "estimator": {"kind": "re", "unit": "nr"},
+        "se": "cluster",
+        "clusterBy": "group",
+    }
+    tests = [{"kind": "hausman", "time": "year"}]
+    one_way = {"days": day, "slashes": day.str.replace("-", "/"), "times": day + "T10:00"}
+    # Codes that aren't dates, and may be of any length.
+    one_way["codes"] = "20-" + frame[column].astype(str)
+    # Every other row's midnight, a day as a slash writes it, and one moment in two zones.
+    odd = np.arange(240) % 2 == 1
+    two_ways = {"midnight": day + np.where(odd, " 00:00", ""), "slash": day.where(odd, one_way["slashes"])}
+    zones = {
+        "T": ("T10:00+00:00", "T12:00+02:00"),
+        "west": ("T10:00-02:00", "T09:00-03:00"),
+        "hour": (" 10+01", " 09+00"),
+    }
+    two_ways |= {name: day + np.where(odd, *texts) for name, texts in zones.items()}
+    two_ways["tab"] = np.where(odd, "\t", "") + day
+    # A row with none is no second way.
+    one_way["blank"] = day.where(np.arange(240) % 7 > 0)
+    for name, texts in one_way.items():
+        check(one_run(tmp_path / name, frame.assign(**{column: texts}), spec, tests=tests))
+    for name, texts in two_ways.items():
+        stops(one_run(tmp_path / name, frame.assign(**{column: texts}), spec, tests=tests), UNSURE)
 
 
 def test_a_date_no_calendar_has_makes_its_column_text_as_in_the_app(tmp_path):
@@ -2234,8 +2270,9 @@ def test_wagepan_gives_the_engines_fixed_and_random_effects_and_both_hausman_tes
     panel_runs(f, data, [{"outcome": "lwage", "regressors": EXAMPLE_144, "estimator": {"kind": "ols"}, "se": "HC1"}])
     script, stata = check(f)
     model = f"lwage {' '.join(EXAMPLE_144)}"
-    assert body(script, 3)[:12] == [
+    assert body(script, 3)[:13] == [
         "ceteris_known lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87 nr",
+        "ceteris_grouped nr year",
         "ceteris_doubles lwage educ black hisp exper expersq married union d81 d82 d83 d84 d85 d86 d87",
         "egen long ceteris_unit = group(nr)",
         "quietly xtset ceteris_unit",

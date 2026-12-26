@@ -52,7 +52,7 @@ from .io import (
     unify,
     why_text,
 )
-from .panel_data import periods_of
+from .panel_data import by_date
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
@@ -157,7 +157,7 @@ _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
 _READING = [read_csv, separator_of, opened, rows_above, filled, names_row, named, why_text, padded, read_excel]
-_READING += [excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of, periods_of]
+_READING += [excel_cell, numbers_in, as_number, unify, as_text, iso_dates, dates_of, by_date]
 _READING += [comparable, held, meant, without, numbers_if_all, read_number]
 # Pyodide loads python-calamine only for an Excel file, so the engine can't report it; tests/test_pins.py checks it.
 CALAMINE = "0.6.2"
@@ -281,6 +281,11 @@ def dummy(frame, columns, values):
 $rule
 
 
+def codes(frame, name, rows):
+    """The groups of a unit or cluster column on these rows of frame, whose every row tells whether it holds dates."""
+    return pd.factorize(by_date(frame[name]).loc[rows.index])[0]
+
+
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
     """OLS on the rows that have every variable of the model, leaving out the rows in exclude (positions in the
     original file), with the classical fit beside it and the HC3 fit when the conclusion follows HC3."""
@@ -289,7 +294,7 @@ def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=F
     rows = kept.dropna()
     y = rows[outcome].astype(float)
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
+    groups = codes(frame, cluster, rows) if cluster else None
     classical = settled(ols(y.to_numpy(), x.to_numpy(), "classical", None), y.to_numpy())
     return SimpleNamespace(
         estimator="ols",
@@ -317,7 +322,7 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
     rows = kept.dropna()
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     on = x.drop(columns=endogenous).join(rows[instruments].astype(float))
-    groups = pd.factorize(rows[cluster])[0] if cluster else None
+    groups = codes(frame, cluster, rows) if cluster else None
 
     def run(y, x, classical, **more):
         model = classical._replace(se=se, groups=groups)
@@ -363,7 +368,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
     names = list(dict.fromkeys([outcome, *regressors, unit, *([cluster] if cluster else [])]))
     kept = frame.loc[~frame.index.isin(exclude), names]
     rows = kept.dropna()
-    units = pd.factorize(rows[unit])[0]
+    units = codes(frame, unit, rows)
     y, slopes = rows[outcome].astype(float), rows[regressors].astype(float)
     within = within_ols(y, slopes, units)
     run = SimpleNamespace(
@@ -375,7 +380,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
         unit=unit,
         units=units,
         cluster=cluster,
-        groups=pd.factorize(rows[cluster])[0] if cluster else units,
+        groups=codes(frame, cluster, rows) if cluster else units,
         exclude=exclude,
         lost={name: int(kept[name].isna().sum()) for name in names},
         hc3=None,
@@ -818,16 +823,16 @@ def hausman(run, time=None):
     same for every unit in a period of time, and any regressor whose averages the model already holds."""
     regressors = [name for name in run.x.columns if name != "const"]
 
-    def classical(estimator, names, frame):
-        return panel_fit(frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, run.exclude)
+    def classical(estimator, names, exclude):
+        return panel_fit(run.frame, estimator, run.unit, run.y.name, names, "classical", run.cluster, exclude)
 
-    random = classical("re", regressors, run.frame)
+    random = classical("re", regressors, run.exclude)
     x, units = random.x, random.units
     held, involved = independent(regressors, lambda terms: collinear_within(x[terms], units))
     # A coefficient is fixed effects' own when it doesn't depend on which regressor was left out.
     own = [name for name in held if name not in involved]
     if time is not None:
-        periods = periods_of(run.frame[time]).loc[x.index]
+        periods = by_date(run.frame[time]).loc[x.index]
         shared = periods.notna() & periods.duplicated(keep=False)
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
@@ -860,7 +865,7 @@ def hausman(run, time=None):
         return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
     # On random effects' rows: some may miss a regressor fixed effects leaves out.
-    fixed = classical("fe", held, run.frame.loc[x.index])
+    fixed = classical("fe", held, run.frame.index.difference(x.index))
     # Of the powers of two the data were taken by, only those the two fits don't share count.
     powers = fixed.classical.unit - fixed.classical.powers[fixed.x.columns.get_indexer(compared)]
     (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
