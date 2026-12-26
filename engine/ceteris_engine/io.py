@@ -822,30 +822,31 @@ def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndar
         single = here.astype(np.float32)
     step, finest = _step(here), float(np.spacing(np.abs(single).max()))
     distinct = np.unique(here).size
-    wide = distinct >= _CODES
+    wide, blurred = distinct >= _CODES, False
     if steps_only:
         # Up to single precision's own step, at the number's size or 16 times the spread, a coarser one may be hidden.
         away = np.abs(here - middle)
         own = _SINGLE * max(np.abs(here).max(), 8 * (away.max() + away.mean()))
-        grid = step if step > own else max(step, _blurred_step(here))
+        hidden, by_size = (0.0, False) if step > own else _blurred_step(here)
+        grid, blurred = max(step, hidden), by_size and hidden > step
         half = grid / 2 if wide or grid * _STEPS <= span else 0.0
     elif step and ((steps and step * _STEPS <= span and abs(step - 1) > 1e-9) or (step == finest and wide)):
         half = max(half, step / 2)
     worked = 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean())
     # Stored in single precision: within what nine printed digits leave, and no two values made one. Numbers in steps as
-    # wide as single's own lost no more to it.
+    # wide as single's own lost no more to it, but those whose steps show only through its blur did.
     stored = step < finest and (np.abs(here - single) <= 2.0**-27 * np.abs(here)).all()
-    if stored and np.unique(single).size == distinct:
+    if blurred or (stored and np.unique(single).size == distinct):
         worked = np.maximum(worked, _SINGLE * size)
     return half + worked + _DOUBLE * size
 
 
-def _blurred_step(here: np.ndarray) -> float:
+def _blurred_step(here: np.ndarray) -> tuple[float, bool]:
     """_step of values that were then stored in single precision, and may since have been put in other units or at
-    another level; 0 when it doesn't show in _CODES of them."""
+    another level, 0 when it doesn't show in _CODES of them; and whether the blur is a share of each value's size."""
     values = np.unique(here)
     if values.size < _CODES:
-        return 0.0
+        return 0.0, False
     away = np.abs(values - np.median(here))
     # One rounding to single, as stored, or a second, as rescaled, is a share of the number. A level added since hides
     # that number, and one up to about 16 times the spread is allowed for.
@@ -857,7 +858,7 @@ def _blurred_step(here: np.ndarray) -> float:
     order = apart.argsort()
     steps = [_divided(values, error, starts, apart, order) for error in errors]
     # The least error that shows the step, since one too small shows a finer one.
-    return next(step for step in steps if 2 * step >= max(steps))
+    return next((step, i < 2) for i, step in enumerate(steps) if 2 * step >= max(steps))
 
 
 def _divided(

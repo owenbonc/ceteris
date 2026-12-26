@@ -1027,6 +1027,43 @@ def test_a_code_for_a_missing_value_that_two_columns_share_builds_neither_from_t
     assert built(frame, ["pay"]) == ["copy"]
 
 
+@pytest.mark.parametrize(("least", "most"), [(1950, 2000), (4100, 4200), (9000, 9200)])
+def test_cents_in_single_precision_far_from_zero_beside_their_spread_are_built_from_the_unrounded_focus(least, most):
+    for seed in range(5):
+        price = rng([64, seed]).uniform(least, most, 5000)
+        cents = price.round(2).astype(np.float32).astype(float)
+        for unit in (1, 0.45359237):
+            assert built(pd.DataFrame({"x": price, "cents": cents * unit}), ["x"]) == ["cents"], (seed, unit)
+
+
+def test_a_rounded_multiple_on_ten_rows_is_built_from_the_focus_whatever_else_is_loaded():
+    x = np.array([0, 130, 270, 410, 560, 700, 810, 930, 1050, 1200])
+    frame = pd.DataFrame({"x": x, "tens": 10 * x})
+    assert built(frame, ["x"]) == built(frame.assign(other=np.arange(10) ** 2), ["x"]) == ["tens"]
+
+
+@pytest.mark.parametrize("kind", ["int64", "Int32", "Float64", "float32"])
+def test_a_product_whose_other_column_holds_its_code_for_a_missing_value_is_built_from_the_focus(kind):
+    educ, tenure, missing = rng(65).integers(6, 20, ROWS), rng(66).integers(1, 9, ROWS), np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"educ": educ, "tenure": tenure, "both": educ * tenure}).astype(kind)
+    frame.loc[missing, ["tenure", "both"]] = 99999
+    assert built(frame, ["educ"]) == ["both"]
+
+
+def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column_is_called():
+    pay = rng(67).normal(10, 2, ROWS).round(2)
+    missing = np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"pay": np.where(missing, 99.9, pay), "self": np.where(missing, 99.9, (0.79 * pay).round(2))})
+    assert built(frame.astype({"self": np.float32}), ["pay"]) == ["self"]
+
+
+def test_a_form_that_holds_a_code_where_the_focus_holds_its_own_multiple_of_it_is_built_from_it():
+    """Thousands worked out before anyone read 99999 as missing, beside a third column that has the code too."""
+    pay = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(68).integers(200, 900, ROWS))
+    other = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(69).integers(200, 900, ROWS))
+    assert built(pd.DataFrame({"pay": pay, "other": other, "k": pay / 1000}), ["pay"]) == ["k"]
+
+
 def test_the_focus_unrounded_is_built_from_a_focus_of_three_tenths():
     for level in (0, 9):
         x = rng(57).uniform(0, 0.25, ROWS) + level
