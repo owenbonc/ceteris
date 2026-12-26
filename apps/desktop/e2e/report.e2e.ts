@@ -184,6 +184,32 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
+/** What an exported report cuts or runs past its place at Full precision, with the longest number a value can print in every cell of numbers. */
+const cutAtFullPrecision = (html: string) =>
+  ceteris.evaluate(async ({ BrowserWindow }, { html, longest }) => {
+    // A partition of its own: the app's session loads nothing but the app.
+    const win = new BrowserWindow({ show: false, useContentSize: true, webPreferences: { partition: 'exported-report' } });
+    try {
+      await win.loadFile(html);
+      const cut: string[] = [];
+      // Wider than the page's column, and A4 less its margins.
+      for (const width of [1000, 718]) {
+        win.setContentSize(width, 900);
+        cut.push(...(await win.webContents.executeJavaScript(`(async () => {
+          document.getElementById('full').checked = true;
+          for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
+          while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
+          const page = document.documentElement;
+          const cells = [...document.querySelectorAll('.full .stacked td')].filter((cell) => cell.scrollWidth > cell.clientWidth);
+          return [...(page.scrollWidth > page.clientWidth ? ['the page'] : []), ...cells.map((cell) => cell.dataset.label)].map((what) => what + ' at ${String(width)}');
+        })()`)) as string[]);
+      }
+      return cut;
+    } finally {
+      win.destroy();
+    }
+  }, { html, longest: formatExact(-1.2345678901234567e-123) });
+
 test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
   const file = path.join(dir, 'small.ctrs');
   await seed(file, true);
@@ -305,6 +331,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const exported = await readFile(html, 'utf8');
   expect(exported).toMatch(/^<!DOCTYPE html>/);
   expect(exported).toContain('Full precision');
+  expect(await cutAtFullPrecision(html)).toEqual([]);
 
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
