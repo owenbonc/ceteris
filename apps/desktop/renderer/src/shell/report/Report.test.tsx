@@ -50,6 +50,8 @@ let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
 let packaged: { projectId: string; report: string; analysis: { python: string; stata: string } }[] = [];
 let tested: unknown[] = [];
+// The tests of every run each script was asked for with.
+let exported: unknown[] = [];
 // While set, the engine answers runTest only once it resolves, so a test can act while one is in flight.
 let held: Promise<undefined> | null = null;
 // While set, the engine refuses every test with it.
@@ -165,8 +167,10 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       if (helps) return helps(payload.helper as HelperRequest, payload.spec as ModelSpec);
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
       return { script: '# analysis\n' };
     case 'exportStata':
+      exported.push((payload.project as Project).runs.map((r) => r.tests));
       return { script: '* analysis\n' };
     default:
       throw new Error(`not implemented: ${type}`);
@@ -246,6 +250,7 @@ beforeEach(async () => {
   copied = [];
   packaged = [];
   tested = [];
+  exported = [];
   held = null;
   refused = null;
   unreadable = null;
@@ -998,6 +1003,19 @@ describe('Report', () => {
       await screen.findByText('Reported model');
       expect(cellsOf(listed())[1]?.[4]).toContain('Hausman');
       expect(screen.getAllByText('Do the fixed and random effects estimates differ? (Hausman)')).toHaveLength(1);
+    });
+
+    test('both scripts are asked for the Hausman tests the report runs itself, however they are written, and the project keeps none (5.10)', async () => {
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'south', time: 'female' });
+      await under(threadId, { kind: 'ols' });
+      const re = await under(threadId, { kind: 're', unit: 'south' });
+      await store.actions.runTest(re, { kind: 'joint', terms: ['educ'] });
+      await store.actions.lock(threadId, re, []);
+      const before = project();
+      for (const kind of ['python', 'stata', 'package'] as const) await exportAs(kind, session(), threadId);
+      expect(exported).toEqual(Array(4).fill([[], [{ kind: 'joint', terms: ['educ'] }, { kind: 'hausman', time: 'female' }]]));
+      expect(project()).toEqual(before);
     });
 
     test.each(['bad-request', 'not-a-time'] as const)('a panel the engine can’t read (%s) prints why in place of its units, and the rest of the report', async (kind) => {
