@@ -988,7 +988,7 @@ def test_a_log_is_built_from_a_focus_in_steps_wider_than_its_least_value():
 def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
     d = rng(41).integers(0, 2, ROWS)
     with np.errstate(divide="ignore"):
-        frame = pd.DataFrame({"x": rng(42).normal(size=ROWS), "ld": np.log(d), "z": rng(43).normal(size=ROWS)})
+        frame = pd.DataFrame({"x": rng(42).normal(size=ROWS), "d": d, "ld": np.log(d)})
     assert built(frame, ["x"]) == []
 
 

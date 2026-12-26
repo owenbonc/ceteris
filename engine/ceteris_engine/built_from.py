@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from .contracts import BuiltFromFocusResult
-from .io import _DOUBLE, _errors, _matches, _power, _rescale, _screen
+from .io import _errors, _matches, _power, _rescale, _screen
 from .regression.wald import scaled
 
 type _Rows = np.ndarray | slice
@@ -66,7 +66,7 @@ def _log(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     # log moves most, by -log(1 - e/x), when x was rounded up by e, and without limit when x may have been 0.
     with np.errstate(divide="ignore", invalid="ignore"):
         logs = np.log(np.where(x > 0, x, np.nan))
-        return logs, np.where(x > error, -np.log1p(-error / x) + _DOUBLE * np.abs(logs), np.inf)
+        return logs, np.where(x > error, -np.log1p(-error / x), np.inf)
 
 
 def _square(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -106,9 +106,9 @@ def _one_value(codes: np.ndarray) -> bool:
 
 
 def _whole(values: np.ndarray) -> bool:
-    """Whether they are whole numbers but for rounding, not all 0. Past 2**53 every double is one, whatever it was."""
+    """Whether they are whole numbers but for rounding, not all 0."""
     whole = np.round(values)
-    return bool(whole.any() and (np.abs(values - whole) <= 1e-9).all() and np.abs(values).max() < 2**53)
+    return bool(whole.any() and (np.abs(values - whole) <= 1e-9).all())
 
 
 def _scaled(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarray) -> bool:
@@ -255,8 +255,6 @@ class _Columns:
         alone (as when h is 1 wherever it isn't 0)."""
         others = np.array([self.index[z] for z in self.varying if z in self.index and z != c], dtype=int)
         support, two_valued = self._support(c), np.array([name in self.flags for name in self.index])
-        if not support.size:
-            return False
         for rows in (support[::_QUICK], support, _ALL):
             (y, y_error), (x, x_error) = self._column(c, rows), self._column(h, rows)
             z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
@@ -281,7 +279,7 @@ class _Columns:
     def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
         """Per column of f, whether it is c in other units on these rows."""
         scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
-        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
+        return _matches(f, f_error, scaled_c, spread, evidence=False) & multiple
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
