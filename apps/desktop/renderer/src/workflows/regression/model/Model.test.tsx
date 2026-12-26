@@ -1661,12 +1661,14 @@ describe('Model', () => {
     const card = () => document.querySelector('.res-card') as HTMLElement;
     await settle();
     expect(card().textContent).toContain('No answer came.');
+    expect(screen.queryByRole('button', { name: /classical SEs/ })).toBeNull();
     expect(screen.queryByLabelText('Loading results')).toBeNull();
     expect(over()).toBe('');
     await userEvent.setup().click(within(card()).getByRole('button', { name: 'Retry' }));
     expect(screen.getByLabelText('Loading results')).toBeTruthy();
     again.resolve(undefined);
     await within(card()).findByRole('table');
+    expect(within(card()).getByRole('button', { name: 'Show classical SEs for comparison' })).toBeTruthy();
     expect(card().textContent).not.toContain('No answer came.');
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -2215,6 +2217,16 @@ describe('Model', () => {
     expect(said()).toBe('');
   });
 
+  test('estimating the estimand’s only run again says it was reopened, though there is no History to say so (5.10)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    expect(said()).toBe('Estimated Run 1.');
+    await pickSe('HC1');
+    await waitFor(() => { expect(said()).toBe('Reopened Run 1: the same model, so nothing was run again.'); });
+    expect(written?.runs).toHaveLength(1);
+  });
+
   test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {
     show(await ready());
     await add('exper');
@@ -2337,7 +2349,7 @@ describe('Model', () => {
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
     expect(screen.queryByText(/Rows left out/)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
-    expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    expect(await screen.findByText('SE type changed since Run 1 (HC0). Showing Run 1.')).toBeTruthy();
     await estimate();
     await waitFor(() => {
       expect(seChip().textContent).toMatch(/HC0/);
@@ -2350,6 +2362,26 @@ describe('Model', () => {
     expect(store.shownRun(threadId)?.id).toBe(a);
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
     expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+  });
+
+  test('a start from a run that differs only in its SE type says the SE type changed, the data too when it has (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    for (const se of [{ se: 'classical' }, { se: 'cluster', clusterBy: 'female' }] as const) {
+      const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, ...se }, true);
+      await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(screen.getByText('SE type changed since Run 1 (classical). Showing Run 1.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('SE type changed since Run 1 (clustered by female). Showing Run 1.');
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f', enabled: true, kind: 'filter', params: { column: 'wage', op: '<', value: 20 } }]));
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('SE type and data changed since Run 1 (clustered by female). Showing Run 1.');
+    await add('tenure');
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('Equation and data changed since Run 1 (+ tenure). Showing Run 1.');
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {
@@ -2854,6 +2886,34 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
   });
 
+  test('a refused Retry puts focus on the line that says why, and leaves it where the user has moved to (5.5)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    const user = userEvent.setup();
+    const retried = async () => {
+      heldRequest = { type: 'estimate', until: failing(await lost()) };
+      await user.click(screen.getByRole('button', { name: 'Estimate' }));
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      unheld = { neverChange: ['educ'], collinear: [] };
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await user.click(retry);
+      heldRequest = null;
+      return () => { gate.resolve(undefined); };
+    };
+    (await retried())();
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
+    const answer = await retried();
+    const search = screen.getByRole('searchbox');
+    await user.click(search);
+    answer();
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    await settle();
+    expect(document.activeElement).toBe(search);
+  });
+
   test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
     const step = show(await panel());
     await choose('Fixed effects');
@@ -3304,6 +3364,23 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(seChip().getAttribute('aria-description')).toBeNull();
     await pickSe('Classical');
     await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'classical', null, 'union,exper']); });
+  });
+
+  test('a start from a row that differs only in its SE type changes nothing of a run asked for under no panel, since the next model takes none of its SEs (P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+    await choose('Pooled OLS');
+    await waitFor(() => { expect(runs()?.at(-1)).toEqual(['ols', 'cluster', 'nr', 'union']); });
   });
 
   test('starting from a standard row keeps its SEs and the pooled OLS its locked model chose on the panel', async () => {

@@ -139,6 +139,25 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   expect(row(/^R-squared \(within\)/)[2]).toBe('none for 2SLS');
 });
 
+test('OLS beside pooled OLS has an Estimator row, and runs all pooled have none (5.10, P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  const regressors = ['educ', 'exper'];
+  const ran = async (terms: string[]) => (await actions.estimate(threadId, draftOf({ ...MAIN, regressors: terms }))).run.id;
+  const under = await ran(regressors);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const pooled = [await ran(['educ']), await ran([...regressors, 'tenure'])];
+  const { Compare } = await import('./Compare');
+  const compare = (runIds: string[]) => show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={runIds} onClose={() => undefined} />);
+  const shown = compare([under, ...pooled]);
+  await waitFor(() => { expect(columns()).toHaveLength(4); });
+  expect([...screen.getByRole('row', { name: /^Estimator/ }).querySelectorAll('td')].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS', 'Pooled OLS']);
+  shown.unmount();
+  compare(pooled);
+  await waitFor(() => { expect(columns()).toHaveLength(3); });
+  expect(screen.queryByRole('row', { name: /^Estimator/ })).toBeNull();
+});
+
 test('2SLS runs each name their instruments and what they stand in for, and have no R-squared row to leave empty (5.10, P2.3)', async () => {
   const threadId = await ready(kit);
   const twoStage = (endogenous: string, instruments: string[]) => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous, instruments } }));

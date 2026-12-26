@@ -516,7 +516,7 @@ function Compared({ runs, focus, groups, pooled = [], instruments = [], titles, 
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
+            {(runs.some((run) => run.estimator !== 'ols') || new Set(pooled).size > 1) && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
             {instruments.some(Boolean) && summaryRow('Instruments', (_, i) => <span className="res-names">{instruments[i]}</span>)}
             {runs.some((run) => !run.panel && run.estimator !== '2sls') && summaryRow('R-squared', (run) => r2(run, !run.panel, run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&

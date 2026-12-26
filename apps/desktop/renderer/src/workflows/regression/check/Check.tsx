@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, hausmanOf, lastLock, panelNow, readAs, refOf, sameRef, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, hausmanOf, lastLock, panelNow, readAs, refOf, sameRef, startingModel, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actions, engine, failureKind, plainMessage, useReadyRun, useSession, useSettings, useShownRun } from '../../../state';
@@ -422,23 +422,28 @@ function CheckStep({
     };
   });
 
+  const toModel = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
+  const model = placeKey(true, screenKey(toModel));
+  const [grows] = useDraft<Grows | null>(model, 'grows', null);
+  // A run asked for under no panel takes instruments on one declared since once Pooled OLS is chosen for it (P2.2).
+  const unchosen = startingModel(project, dataset, run).estimator === null;
+  const instrumentsOff = unchosen && grows?.chosen !== 'ols';
+
   const fixInModel = () => {
-    actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
+    actions.navigate(toModel);
   };
 
   const useInstrument = () => {
-    const route = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
-    const model = placeKey(true, screenKey(route));
     const held = draftLeft(model, 'instruments') as InstrumentDraft | 'none' | undefined;
     const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
     // Instruments already chosen for it, but not estimated yet, stay.
     if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
     leaveDraft(model, 'toInstruments', true);
     // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
-    leaveDraft(model, 'grows', { from: run.id, chosen: null } satisfies Grows);
+    leaveDraft(model, 'grows', { ...(unchosen && grows), from: run.id, chosen: unchosen ? 'ols' : null } satisfies Grows);
     // A run that became ready since stays off the screen, or its equation would meet this one's SEs.
     actions.showRun(thread.id, run.id);
-    actions.navigate(route);
+    actions.navigate(toModel);
   };
 
   const stillOpen: AnyCardId[] = panelContext ? openPanelCards(panelContext) : ivContext ? openIvCards(ivContext) : openCards(context);
@@ -737,6 +742,7 @@ function CheckStep({
                 iv={iv}
                 fixInModel={fixInModel}
                 useInstrument={thread.estimand.reading === 'causal' ? useInstrument : undefined}
+                instrumentsOff={instrumentsOff}
               />
             </div>
             {explanations === 'detailed' && (
@@ -800,6 +806,7 @@ function CheckStep({
               iv={iv}
               fixInModel={fixInModel}
               useInstrument={thread.estimand.reading === 'causal' ? useInstrument : undefined}
+              instrumentsOff={instrumentsOff}
             />
           </div>
         )}
@@ -877,6 +884,7 @@ function CardBody({
   iv,
   fixInModel,
   useInstrument,
+  instrumentsOff,
 }: {
   card: AnyCardId;
   tab: Tab;
@@ -897,6 +905,8 @@ function CardBody({
   fixInModel: () => void;
   /** Absent when the estimand's reading is an association. */
   useInstrument?: () => void;
+  /** Model takes no instruments until Pooled OLS is chosen there (P2.2). */
+  instrumentsOff: boolean;
 }) {
   const saved = savedCard(thread.id, thread.cards, reasoningOf(card, tab) ?? tab);
   const { focus, outcome } = evidence;
@@ -942,7 +952,7 @@ function CardBody({
       return (
         <div role="tabpanel" id="check-tabpanel" aria-labelledby={`tab-${tab}`} className="stack check-tabpanel" key={tab}>
           <Unmatched saved={saved} />
-          {(tab === 'mlr4-omitted' || tab === 'fe4-omitted') && <Omitted saved={saved} focus={focus} outcome={outcome} over={panel?.unit} onInstrument={tab === 'mlr4-omitted' ? useInstrument : undefined} />}
+          {(tab === 'mlr4-omitted' || tab === 'fe4-omitted') && <Omitted saved={saved} focus={focus} outcome={outcome} over={panel?.unit} onInstrument={tab === 'mlr4-omitted' ? useInstrument : undefined} instrumentsOff={instrumentsOff} />}
           {(tab === 'mlr4-measurement' || tab === 'fe4-measurement') && <Measurement saved={saved} estimand={thread.estimand} focus={focus} outcome={outcome} />}
           {tab === 'mlr4-proxy' && <Proxy saved={saved} focus={focus} outcome={outcome} columns={columns} />}
           {(tab === 'mlr4-bad' || tab === 'fe4-bad') && <BadControls saved={saved} focus={focus} outcome={outcome} controls={controls} />}

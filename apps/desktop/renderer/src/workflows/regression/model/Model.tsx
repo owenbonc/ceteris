@@ -20,6 +20,7 @@ import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
 import { Compare } from '../../../shell/history/Compare';
 import { History } from '../../../shell/history/History';
+import { reopenedWords } from '../../../shell/history/runs';
 import { focusIn } from '../result/locked';
 import {
   ASKS,
@@ -42,6 +43,7 @@ import {
   levelOf,
   listed,
   namesOf,
+  seChoiceLabel,
   seName,
   termsOf,
   testsUnderWideTable,
@@ -273,12 +275,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const next: Next = { regressors: terms, estimator, se };
   /**
    * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
-   * the run on screen, the draft is still OLS or 2SLS by its own row, with that run's SEs while the panel's start is all that differs (P2.2).
+   * the run on screen, the draft is still OLS or 2SLS by its own row, under r's SEs, since the next model starts from the panel's (P2.2).
    */
   const changedFrom = (r: Run, to: Next) => {
-    const earlier = to.estimator === null && parent ? specNow(project, dataset, parent) : null;
-    const draft = { outcome, ...to };
-    const made = specToEstimate(dataset, earlier ? { ...draft, estimator: pooledWith(to.regressors, row), se: sameValue(to.se, seStart(dataset)) ? draftOf(earlier).se : to.se } : draft, 0);
+    const asRun = to.estimator === null && { estimator: pooledWith(to.regressors, row), se: draftOf(specNow(project, dataset, r)).se };
+    const made = specToEstimate(dataset, { outcome, ...to, ...asRun }, 0);
     if ('spec' in made) return changedSince(project, dataset, r, made.spec);
     return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
   };
@@ -555,8 +556,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setCompared(null);
       if (first) setEntering(true);
       toResults.current = true;
-      // History says a reopened run itself.
-      announce([...(result.reopened ? [] : [`Estimated Run ${String(result.number)}.`]), ...result.warnings].join(' '));
+      // History, which an only run doesn't have, says a reopened run itself.
+      const landed = !result.reopened ? [`Estimated Run ${String(result.number)}.`] : runs.length < 2 ? [reopenedWords(result.number)] : [];
+      announce([...landed, ...result.warnings].join(' '));
       return true;
     } catch (error) {
       top.current = null;
@@ -565,8 +567,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       const why = stayed ? await refusedBy(error, to) : null;
       setExplaining(false);
       setRefused(why);
-      // Only from the control that asked: the user may be typing elsewhere by now.
-      toRefusal.current = why !== null && [document.body, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
+      // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
+      toRefusal.current = why !== null && [document.body, card.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
         const asChosen = { ...started, chosen: withoutInstruments(to.estimator), replaces: changes ? lockOf(thread) : null };
@@ -917,7 +919,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         </>
       }
       actions={
-        runNow.se !== 'classical' && (
+        shown && runNow.se !== 'classical' && (
           <IconButton
             icon="cols"
             label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}
@@ -1281,8 +1283,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 }
 
-/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown. nowChosen: its estimator is a choice the run didn't make. */
-function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator'; how: string } {
+/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type named only where nothing else does. nowChosen: its estimator is a choice the run didn't make. */
+function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
   const kind = kindOf(estimator);
   const then = before.estimator;
   const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
@@ -1300,6 +1302,7 @@ function describeChange({ regressors, estimator }: Next, before: ModelSpec, onPa
     gained.length > 0 && `+ ${instruments(gained)}`,
     lost.length > 0 && `without ${instruments(lost)}`,
   ].filter(Boolean);
+  if (kind && parts.length === 0 && !sameValue(se, draftOf(before).se)) return { what: 'SE type', how: seChoiceLabel(se) };
   return other && parts.length === 1 ? { what: 'Estimator', how: other } : { what: 'Equation', how: parts.join('; ') };
 }
 
