@@ -419,6 +419,27 @@ def test_a_copy_among_cents_that_a_dta_file_stored_in_single_precision_is_refuse
                     assert (found is None) if reason is None else reason in (found or ""), (seed, unit, found)
 
 
+def test_a_copy_beside_one_value_far_from_the_rest_is_refused_and_an_unrelated_variable_isnt():
+    for seed in range(8):
+        rng = np.random.default_rng([41, seed])
+        own = pd.DataFrame(rng.normal(size=(30, 4)), columns=["y", "x", "w", "z"])
+        for far, level in ((999999999, 0), (99, 1e8), (1e4, -1e10)):
+            x = own.x.where(own.index > 0, far) + level
+            assert ENDOGENOUS in (verdict(own.assign(x=x, z=x)) or ""), (seed, far)
+            assert verdict(own.assign(x=x)) is None, (seed, far)
+            assert verdict(own.assign(y=x, x=own.y)) is None, (seed, far)
+
+
+def test_a_copy_among_cents_in_single_precision_that_lie_away_from_0_is_refused():
+    for seed in range(40):
+        rng = np.random.default_rng([42, seed])
+        x = rng.normal(6000, 250, 150)
+        frame = pd.DataFrame({"y": rng.normal(size=150), "x": x.round(2), "w": 0.0, "z": (0.79 * x).round(2)})
+        frame = frame.astype(np.float32).assign(w=rng.normal(size=150))
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
+
+
 def test_a_rounded_product_of_the_endogenous_regressor_and_a_dummy_is_refused_in_any_units():
     rng = np.random.default_rng(40)
     x, w = rng.uniform(1, 9, 40) * rng.choice([-1, 1], 40), np.arange(40) % 2 * 1.0

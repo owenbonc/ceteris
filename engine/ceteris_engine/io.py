@@ -761,8 +761,10 @@ def _divided(values: np.ndarray, error: np.ndarray) -> float:
         return 0.0
     parts = np.arange(1, int(gaps[i] / finest[i]) + 1)
     low, high = (gaps[i] - blur[i]) / parts, (gaps[i] + blur[i]) / parts
-    start = error.argmin()
-    apart, blurs = np.append(gaps, np.abs(values - values[start])), np.append(blur, error + error[start])
+    # From the middle value too, so that no length is missing between the gaps and the whole span.
+    starts = error.argmin(), values.size // 2
+    apart = np.concatenate([gaps, *(np.abs(values - values[start]) for start in starts)])
+    blurs = np.concatenate([blur, *(error + error[start] for start in starts)])
     order = apart.argsort()
     lengths = np.geomspace(gaps[i], apart[order[-1]], _FEW)
     of_every_length = np.searchsorted(apart[order], lengths).clip(max=order.size - 1)
@@ -778,9 +780,10 @@ def _divided(values: np.ndarray, error: np.ndarray) -> float:
             return 0.0
     step, off = (low[0] + high[0]) / 2, (high[0] - low[0]) / 2
     times = np.round(apart / step)
-    # Those the errors leave within a quarter step must be told apart as surely, or any step would fit them.
+    # Those the errors leave within a quarter step must be told apart as surely, or any step would fit them, and a gap
+    # of no steps shows none.
     told = 4 * blurs < step
-    if told[: gaps.size].sum() < _CODES - 1 or (4 * times * off >= step)[told].any():
+    if (told & (times > 0))[: gaps.size].sum() < _CODES - 1 or (4 * times * off >= step)[told].any():
         return 0.0
     return float(step) if (np.abs(apart - times * step) <= blurs + times * off).all() else 0.0
 
