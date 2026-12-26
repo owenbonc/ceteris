@@ -288,9 +288,9 @@ class Undecided(ValueError):
 
 
 def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str, int | None]:
-    """What separates a CSV's columns, and the first data row where its rows had to be read to tell: the one that gives
-    the names and every row as many values, else the only one that splits the names and a row, or every row alike, else
-    the comma (5.1)."""
+    """What separates a CSV's columns, and the first data row where its rows had to be read to tell (5.1): the one that
+    gives the names and every row as many values, unless another does so for half the rows. Where none fits, the only
+    one that splits the names and a row, or every row alike, else the comma. Quotation marks break a tie."""
     found = [separator for separator in SEPARATORS if separator.encode() in data]
     if found in ([], [","]):
         return ",", first_row
@@ -311,17 +311,19 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
         if not names:
             raise pd.errors.EmptyDataError
         empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
+        # A line of tabs alone is blank.
+        empty = set() if separator == "\t" else empty
         # Without its quoted cells, each line is a row and each separator splits it, as the reader does.
         kept = titles.sub("", re.sub(quoted(separator), '""', text))
         rows, lines = [], TextIOWrapper(BytesIO(kept.encode()), "utf-8")
         next(lines, None)
         for line in filter(str.strip, lines):
             cells = line.count(separator) + 1
-            rows.append(cells - (cells == names + 1 > 2 and line.rstrip("\n").endswith(separator)))
+            rows.append(cells - (cells == names + 1 and line.rstrip("\n").endswith(separator)))
         some = max(rows, default=names) > 1
         if (some and (names > 1 or len(set(rows)) == 1)) or max(empty, default=1) > 1:
             could.append(separator)
-        if names > 1 and empty <= {names} and rows.count(names) * 2 >= len(rows):
+        if names > 1 and empty <= {names} and 0 < len(rows) <= rows.count(names) * 2:
             rivals.append(separator)
             if rows.count(names) == len(rows):
                 fits.append(separator)

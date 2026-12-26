@@ -12,6 +12,7 @@ import pandas as pd
 from ceteris_engine import EngineError
 from ceteris_engine.contracts import FileFormat, Table
 from ceteris_engine.io import (
+    _CALLED,
     _EMPTY,
     _LABELS,
     _LIKE_A_NUMBER,
@@ -20,6 +21,7 @@ from ceteris_engine.io import (
     MISSING_TEXT,
     PLAIN,
     TOO_LONG,
+    Undecided,
     _read_dta,
     filled,
     named,
@@ -60,6 +62,14 @@ def read_file(data: bytes, fmt: FileFormat, name: str = "This file", first_row: 
             f"{empty}'s rows hold more values than its first line has names, so nothing shows which column has no "
             "name. Give every column a name, or delete the lines above the names if the file starts with a title, and "
             "load it again."
+        )
+        raise EngineError("unreadable-file", message) from error
+    except Undecided as error:
+        *others, last = (f"at its {_CALLED[mark]}" for mark in error.args)
+        message = (
+            f"{name} could be split {', '.join(others)} or {last}, and nothing shows which one separates its columns. "
+            "Put quotation marks around each name and value that holds one of them, or save the file as an Excel "
+            "workbook, and load it again."
         )
         raise EngineError("unreadable-file", message) from error
     except Exception as error:  # any parser failure on the user's bytes means the file can't be read
