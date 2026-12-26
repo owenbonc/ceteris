@@ -385,17 +385,22 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (fresh.length === 0) return null;
     return { fresh, endogenous: now.endogenous, row: { ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] } };
   };
-  /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
-  const judge = async (item: TrayItem): Promise<RefusedInstrument | null> => {
+  /** The model with the item among its instruments, on the data as they stand; null when there is none to judge. */
+  const modelWith = (item: TrayItem) => {
     const to = rowWith(item);
     const made = to && specToEstimate(dataset, { outcome, ...nextWith(to.row) }, 0);
-    if (!made || !('spec' in made)) return null;
-    const { spec } = made;
+    return made && 'spec' in made ? { spec: made.spec, fresh: to.fresh, clean: dataset.clean, terms: dataset.terms } : null;
+  };
+  /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
+  const judge = async (item: TrayItem): Promise<RefusedInstrument | null> => {
+    const asked = modelWith(item);
+    if (!asked) return null;
+    const { spec, fresh } = asked;
     const columns = datasetColumns(dataset, dataset.clean).map(({ name, inputs }) => ({ name, inputs: [...inputs] }));
     const recorded = findRunNow(project, dataset, thread.id, spec)?.lookedAt === undefined ? columns : null;
     try {
       const { key } = await currentFrame(dataset);
-      for (const instrument of to.fresh) await engine.request('judgeInstrument', { key, spec, instrument, recipes: columnRecipes(dataset.meta.columns, dataset.clean), recorded });
+      for (const instrument of fresh) await engine.request('judgeInstrument', { key, spec, instrument, recipes: columnRecipes(dataset.meta.columns, dataset.clean), recorded });
     } catch (error) {
       if (!(error instanceof EngineError)) return null;
       const { failure } = error;
@@ -419,8 +424,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     announce(`Added ${item.name} to the instruments for ${to.endogenous}.`);
   };
   // As last drawn, since the model can change while the engine judges.
-  const latest = useRef({ judge, land });
-  latest.current = { judge, land };
+  const latest = useRef({ modelWith, judge, land });
+  latest.current = { modelWith, judge, land };
   const addInstruments = (item: TrayItem) => {
     const to = rowWith(item);
     if (!to || judging.some((i) => i.key === item.key)) return;
@@ -428,8 +433,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setJudging((items) => [...items, { key: item.key, name: item.name, endogenous: to.endogenous }]);
     announce(`Checking ${item.name}.`);
     judged.current = judged.current.then(async () => {
-      const why = await latest.current.judge(item);
-      if (!here.current) return;
+      let about, why;
+      do {
+        about = latest.current.modelWith(item);
+        why = await latest.current.judge(item);
+        if (!here.current) return;
+        // An answer about a model that has changed since is dropped, and the item judged beside the model as it stands.
+      } while (!sameValue(about, latest.current.modelWith(item)));
       setJudging((items) => items.filter((i) => i.key !== item.key));
       latest.current.land(item, to.endogenous, drop, why);
     });

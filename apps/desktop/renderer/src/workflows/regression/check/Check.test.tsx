@@ -114,7 +114,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
         const F = (stat: number) => ({ stat, p: 0.00001, df: [instruments.length, 423], classical: { statistic: 55.4, df: [instruments.length, 1423], p: 0.00001 } });
         return {
           estimator: kind,
-          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: 545 }),
           n,
           df: n - coefs.length,
           rowsLost: {},
@@ -134,7 +134,7 @@ async function engine(type: string, payload: Record<string, unknown>): Promise<u
       }
       return {
         estimator: kind,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters: 545 }),
         ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit, belowMost: 0, singletons: 0, absorbed: 545, unitShare: 0.5 } }),
         n,
         df: n - coefs.length,

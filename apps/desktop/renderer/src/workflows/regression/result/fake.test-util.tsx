@@ -194,7 +194,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           binary: [],
           f: { stat: 65.43, p: 0.00001, df: [coefs.length - 1, n - coefs.length], robust: true },
           seType: spec.se,
-          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+          ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
           mde: { value: 0.0207, se: 0.0074, unit: 'level' },
           firstStage: {
             coefs: stage(0.2681),
@@ -224,7 +224,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
           robust: true,
         },
         seType: spec.se,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
     }

@@ -124,7 +124,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       }
       return {
         estimator: kind,
-        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy }),
+        ...(spec.se === 'cluster' && { clusterBy: spec.clusterBy, clusters }),
         ...(kind !== 'ols' && { panel: { units: 545, rowsPerUnit: [8, 8, 8], belowMost: 0, singletons: 0 } }),
         n: small ? 200 : 526 - k,
         df: clustered ? 59 : 520,
