@@ -1468,6 +1468,24 @@ def test_a_million_steps_a_billion_from_zero_are_found_and_numbers_without_steps
         assert io._step(draws.normal(size=1000) + 1e9) == 0
 
 
+@pytest.mark.parametrize("rows", [30, 200, 5000])
+def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any_level(rows):
+    for seed in range(20):
+        draws = np.random.default_rng([21, seed]).lognormal(0, 1, rows)
+        for top in (3, 100, 2000):
+            stored = (top / 4 * draws).round(2).astype(np.float32)
+            assert io._blurred_step(stored.astype(float) * 1e-300) == pytest.approx(1e-302, rel=1e-4), (seed, top)
+            assert io._blurred_step((stored * np.float32(0.4536)).astype(float)) == pytest.approx(0.004536, rel=1e-4)
+        assert io._blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7) == pytest.approx(0.01, rel=1e-4)
+
+
+def test_numbers_without_steps_show_none_past_what_single_precision_loses():
+    for seed in range(50):
+        draws = np.random.default_rng([22, seed]).normal(size=30)
+        assert io._blurred_step(draws) < 1e-5
+        assert io._blurred_step(draws.astype(np.float32).astype(float)) < 1e-5
+
+
 def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
     """And written with the nine digits that tell two of them apart, of which the largest lose more than the least."""
     x, z = 128 + np.random.default_rng(17).normal(0, 3, 200), 64 + np.random.default_rng(18).normal(0, 1.5, 200)

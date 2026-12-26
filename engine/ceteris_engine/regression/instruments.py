@@ -136,7 +136,7 @@ def refuse_bad_instruments(
     rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
     # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
     one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
-    shown_by = relations(frame.drop(columns=list(one_row)), rounded_counts=True)
+    shown_by = relations(frame.drop(columns=list(one_row)), steps_only=True)
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]
