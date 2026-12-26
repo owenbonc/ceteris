@@ -571,6 +571,8 @@ def test_each_clean_block_and_recipe_is_its_stata_command_in_order(everything):
         "ceteris_known lwage years union union_years age age2 age3",
         "ceteris_doubles years union age",
         "ceteris_sized lwage years union union_years age age2 age3",
+        "quietly regress lwage years union union_years age age2 age3, vce(hc3)",
+        "matrix ceteris_beside = e(V)",
         "regress lwage years union union_years age age2 age3, vce(robust)",
         "ceteris_complete",
     ]
@@ -583,7 +585,9 @@ def test_each_se_type_is_its_stata_option_and_hc3_follows_in_a_small_sample(ever
         fits = [line for line in lines if "regress " in line and "e(sample)" not in line]
         assert f"ceteris_known {model}{' firm' if se == 'cluster' else ''}" in lines
         beside = [f"regress {model}, vce(hc3)"] if se not in {"HC3", "cluster"} else []
-        assert fits == [f"{'quietly ' if se in {'HC0', 'cluster'} else ''}regress {model}{OPTION[se]}", *beside]
+        own = f"{'quietly ' if se in {'HC0', 'cluster'} else ''}regress {model}{OPTION[se]}"
+        # HC3's come first too, since the percentage rests on both.
+        assert fits == [*(f"quietly {line}" for line in beside), own, *beside]
         assert lines.count("ceteris_posted e(df_r)/e(N) e(df_r)") == (se == "HC0")
         tests = [line for line in lines if line.startswith(("test ", "lincom "))]
         assert tests == [
@@ -641,7 +645,8 @@ def test_rows_left_out_are_the_apps_rows_counted_from_one(everything):
     start = lines.index("generate byte ceteris_kept = 1")
     assert lines[start + 1] == "replace ceteris_kept = 0 if inlist(ceteris_row, 4, 11, 51)"
     assert lines[start + 2] == f"ceteris_known lwage {' '.join(MODEL)}"
-    assert lines[start + 5] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
+    assert lines[start + 5] == f"quietly regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(hc3)"
+    assert lines[start + 7] == f"regress lwage {' '.join(MODEL)} if ceteris_kept == 1, vce(robust)"
     assert lines[-1] == "drop ceteris_kept"
     assert set(stata.used[3].ceteris_row) - set(stata.used[8].ceteris_row) == {4, 11, 51} & set(
         stata.used[3].ceteris_row
