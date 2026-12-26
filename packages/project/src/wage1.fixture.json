@@ -1,0 +1,62 @@
+{
+  "meta": {
+    "name": "wage1.csv", "format": "sample", "rows": 526, "hash": "c375b62405e22287f233f2eda01b27bfbbc9d62770968234351eaf1f387902a3",
+    "columns": [
+      {"name": "wage", "kind": "numeric", "description": "average hourly earnings"},
+      {"name": "educ", "kind": "numeric", "description": "years of education"},
+      {"name": "exper", "kind": "numeric", "description": "years potential experience"},
+      {"name": "tenure", "kind": "numeric", "description": "years with current employer"},
+      {"name": "nonwhite", "kind": "binary", "description": "=1 if nonwhite"},
+      {"name": "female", "kind": "binary", "description": "=1 if female"},
+      {"name": "married", "kind": "binary", "description": "=1 if married"},
+      {"name": "numdep", "kind": "numeric", "description": "number of dependents"},
+      {"name": "smsa", "kind": "binary", "description": "=1 if live in SMSA"},
+      {"name": "northcen", "kind": "binary", "description": "=1 if live in north central U.S"},
+      {"name": "south", "kind": "binary", "description": "=1 if live in southern region"},
+      {"name": "west", "kind": "binary", "description": "=1 if live in western region"},
+      {"name": "construc", "kind": "binary", "description": "=1 if work in construc. indus."},
+      {"name": "ndurman", "kind": "binary", "description": "=1 if in nondur. manuf. indus."},
+      {"name": "trcommpu", "kind": "binary", "description": "=1 if in trans, commun, pub ut"},
+      {"name": "trade", "kind": "binary", "description": "=1 if in wholesale or retail"},
+      {"name": "services", "kind": "binary", "description": "=1 if in services indus."},
+      {"name": "profserv", "kind": "binary", "description": "=1 if in prof. serv. indus."},
+      {"name": "profocc", "kind": "binary", "description": "=1 if in profess. occupation"},
+      {"name": "clerocc", "kind": "binary", "description": "=1 if in clerical occupation"},
+      {"name": "servocc", "kind": "binary", "description": "=1 if in service occupation"},
+      {"name": "lwage", "kind": "log", "recipe": {"kind": "log", "inputs": ["wage"], "params": {}}, "description": "log(wage)"},
+      {"name": "expersq", "kind": "numeric", "recipe": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}, "description": "exper^2"},
+      {"name": "tenursq", "kind": "numeric", "recipe": {"kind": "power", "inputs": ["tenure"], "params": {"power": 2}}, "description": "tenure^2"}
+    ]
+  },
+  "summary": {
+    "level": "summaries",
+    "columns": [
+      {"column": "wage", "name": "wage", "missing": "none", "distinct": 241, "mean": 5.9, "sd": 3.69},
+      {"column": "educ", "name": "educ", "missing": "none", "distinct": 18, "mean": 12.6, "sd": 2.77},
+      {"column": "exper", "name": "exper", "missing": "none", "distinct": 51, "mean": 17.0, "sd": 13.6},
+      {"column": "tenure", "name": "tenure", "missing": "none", "distinct": 34, "mean": 5.1, "sd": 7.22},
+      {"column": "nonwhite", "name": "nonwhite", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "female", "name": "female", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "married", "name": "married", "labels": [1, 0], "missing": "none", "distinct": 2},
+      {"column": "numdep", "name": "numdep", "missing": "none", "distinct": 7, "mean": 1.04, "sd": 1.26},
+      {"column": "smsa", "name": "smsa", "labels": [1, 0], "missing": "none", "distinct": 2},
+      {"column": "northcen", "name": "northcen", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "south", "name": "south", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "west", "name": "west", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "construc", "name": "construc", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "ndurman", "name": "ndurman", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "trcommpu", "name": "trcommpu", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "trade", "name": "trade", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "services", "name": "services", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "profserv", "name": "profserv", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "profocc", "name": "profocc", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "clerocc", "name": "clerocc", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "servocc", "name": "servocc", "labels": [0, 1], "missing": "none", "distinct": 2},
+      {"column": "lwage", "name": "lwage", "missing": "none", "distinct": 241, "mean": 1.62, "sd": 0.532},
+      {"column": "expersq", "name": "expersq", "missing": "none", "distinct": 51, "mean": 473.0, "sd": 616.0},
+      {"column": "tenursq", "name": "tenursq", "missing": "none", "distinct": 34, "mean": 78.2, "sd": 199.0}
+    ],
+    "codes": [],
+    "duplicates": null
+  }
+}
