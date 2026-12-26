@@ -622,11 +622,11 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 .states button:hover{border-color:var(--ink-2)}
 .states button[aria-pressed=true]{background:var(--ink);color:#fff;border-color:var(--ink)}
 .stnote{min-height:19px;margin-bottom:12px;max-width:150ch}
-.cmp{display:grid;gap:16px;margin-bottom:16px}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px}
 .opt{display:flex;flex-direction:column;gap:10px;min-width:0}
 .opt-h{display:flex;align-items:center;gap:8px;border:0;background:none;padding:0;text-align:left;font-weight:600;min-height:28px}
-.opt-h .ltr,.pick .ltr{width:24px;height:24px;flex:none;border-radius:7px;border:1px solid var(--ink-2);display:grid;place-items:center;font-size:13px;background:#fff}
-.opt[data-on] .ltr,.pick button[aria-pressed=true] .ltr{background:var(--ink);border-color:var(--ink);color:#fff}
+.opt-h .ltr{width:24px;height:24px;flex:none;border-radius:7px;border:1px solid var(--ink-2);display:grid;place-items:center;font-size:13px;background:#fff}
+.opt[data-on] .ltr{background:var(--ink);border-color:var(--ink);color:#fff}
 .rec{font-size:11px;font-weight:600;border:1px solid var(--ink-2);border-radius:6px;padding:1px 7px;white-space:nowrap;margin-left:auto}
 .crop{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:14px;background:#fff;cursor:pointer}
 .opt[data-on] .crop{border-color:var(--ink-2);box-shadow:0 0 0 1px var(--ink-2)}
@@ -634,22 +634,19 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 .gb{font-size:13px;line-height:1.45;display:grid;grid-template-columns:max-content 1fr;gap:4px 10px;margin:0}
 .gb dt{font-weight:600}.gb dd{margin:0;text-wrap:pretty}
 .recl{border-top:1px solid #DDD7E6;border-bottom:1px solid #DDD7E6;padding:10px 0;margin-bottom:16px;max-width:none;text-wrap:pretty}
-.pick{display:flex;align-items:center;gap:6px;margin-bottom:10px}
-.pick button{display:flex;align-items:center;gap:8px;border:0;background:none;padding:2px 8px 2px 2px;border-radius:8px;font-size:13px}
-.pick button[aria-pressed=true]{font-weight:600}
-.pick .note{margin-left:auto}
 .big{position:relative}
-@media (max-width:1000px){.cmp{grid-template-columns:1fr!important}}
+@media (max-width:1000px){.cmp{grid-template-columns:1fr}}
 
-/* Claude's suggestions: gray text (5.27:1 on white, 4.82:1 on the wash) and the mark, a hollow diamond no status symbol uses */
-.frame{--sg:#6E6A76}
+/* Claude's suggestions: gray text (5.12:1 on white), a dashed edge, Ceteris's "not yet" stroke, and the star, as drawn in fields.html */
+.frame{--sg:#706C78}
 .sg{color:var(--sg)}
 .sg b{font-weight:600}
-.mk{width:22px;height:22px;flex:none;border:0;background:none;padding:0;border-radius:7px;display:inline-grid;place-items:center;color:var(--sg);position:relative;vertical-align:-6px}
-.mk::after{content:"";position:absolute;inset:-5px}
+.mk{width:20px;height:20px;flex:none;border:0;background:none;padding:0;border-radius:6px;display:inline-grid;place-items:center;color:var(--ink-2);position:relative;vertical-align:-5px}
+.mk::after{content:"";position:absolute;inset:-6px}
 .mk:hover,.mk[aria-expanded=true]{background:rgba(79,63,99,.09);color:var(--ink)}
-.mk .i{width:14px;height:14px;stroke-width:2;vertical-align:0}
-.btn .i.dm{width:14px;height:14px;stroke-width:2;color:var(--sg)}
+.mk .i{width:14px;height:14px;stroke-width:2.1;vertical-align:0}
+.btn .i.star{width:14px;height:14px;stroke-width:2.1;color:var(--ink-2)}
+.gp .top2 .i{stroke-width:2.1;color:var(--ink-2)}
 .ad{display:inline-flex;gap:2px;flex:none}
 .ad .ib{width:28px;height:28px;border-radius:8px}
 .ad .ib::after{inset:-4px 0}
@@ -663,12 +660,11 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 @keyframes sp{to{rotate:360deg}}
 .wk{display:inline-flex;align-items:center;gap:9px;flex:none;white-space:nowrap}
 .gp{position:absolute;z-index:6;width:336px;gap:10px;padding:14px 16px;font-size:13px}
-.gp .top2{display:flex;align-items:center;gap:7px;font-weight:600}
-.gp .cf{margin-left:auto;font-weight:400;color:var(--ink-2);font-size:12px}
+.gp .top2{display:flex;align-items:center;gap:6px;font-weight:600;font-size:12px;color:var(--ink-2)}
+
 .gp .ft{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding-top:10px}
 .stale{display:flex;align-items:center;gap:8px;font-size:12px}
 .stale .i{color:var(--amber)}
-.old .sg{opacity:1}
 .fail{display:inline-flex;align-items:center;gap:7px;font-size:13px;min-width:0}
 .fail>.i{color:var(--amber);width:16px;height:16px;stroke-width:2;flex:none}
 .pt{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:2px 8px;align-items:start;font-size:13px;line-height:1.45}
@@ -678,11 +674,12 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 .pt p{text-wrap:pretty}
 /* Clean */
 .frame .prow{min-height:54px;flex-basis:54px;padding-top:8px;padding-bottom:8px}
-.fr{align-items:flex-start!important;padding-top:10px!important;padding-bottom:10px!important}
+.fr{align-items:flex-start!important;padding-top:9px!important;padding-bottom:9px!important}
 .fr .tx{gap:3px}
-.vd{display:flex;align-items:center;gap:4px;font-size:12px;margin-left:-4px;line-height:1.4}
+.vd{display:grid;grid-template-columns:20px minmax(0,1fr);gap:1px 4px;align-items:center;margin-left:-3px;line-height:1.4}
+.vd .whyb{grid-column:2}
 /* Model */
-.gc{display:inline-flex;align-items:center;gap:3px;border:1px solid var(--line);border-radius:8px;background:var(--wash);color:var(--sg);padding:1px 3px 1px 4px;font-size:13px;white-space:nowrap}
+.gc{display:inline-flex;align-items:center;gap:3px;border:1px dashed var(--nc);border-radius:8px;background:#fff;color:var(--sg);padding:1px 3px 1px 4px;font-size:13px;white-space:nowrap}
 .gc .go{border:0;background:none;padding:2px 3px;color:inherit;border-radius:5px}
 .gc .go:hover{color:var(--ink)}
 .gc .mk{width:20px;height:20px}
@@ -690,12 +687,6 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 .gc .xx .i{width:12px;height:12px;stroke-width:2.2}
 .gc .xx:hover{background:rgba(79,63,99,.09);color:var(--ink)}
 .gc.ref{border-color:var(--amber)}
-.gsec{border-top:1px solid #F1EEF5;padding-top:10px;margin-top:2px}
-.g2{display:grid;grid-template-columns:1fr 1fr;gap:4px 32px}
-.gr2{display:grid;grid-template-columns:22px 132px minmax(0,1fr) auto;gap:8px;align-items:center;min-height:44px;font-size:13px}
-.gr2 .why{font-size:12px;line-height:1.4;text-wrap:pretty}
-.ctl{width:560px;gap:0;padding:0;overflow:hidden}
-.ctl .gr2{padding:5px 10px 5px 14px;border-top:1px solid #F1EEF5}
 /* the panel */
 .frame .pk-c{gap:14px;padding-top:16px;padding-bottom:16px;container-type:normal}
 .frame .duo{grid-template-columns:1fr 1fr}
@@ -704,35 +695,22 @@ thead tr.voi td{border-bottom:1px solid var(--line)}
 .cr:first-child{border-top:0}
 .cr.on{background:var(--wash);border-radius:10px;padding-top:6px;padding-bottom:8px;border-top-color:transparent}
 .cr.on+.cr{border-top-color:transparent}
-.cr .more{grid-column:2/-1;font-size:12px;line-height:1.45;display:flex;flex-direction:column;gap:6px}
 .cr .dir{display:inline-flex;align-items:center;gap:4px}
 .cr .dir .i{width:14px;height:14px;stroke-width:2}
-.smx{table-layout:fixed}
-.smx td{vertical-align:top;height:92px;text-align:left;border:1px solid var(--line);padding:8px 10px!important;white-space:normal}
-.smx th{border:0;text-align:center;padding:6px 8px}
-.smx .bh{font-size:12px;font-weight:600;display:block;margin-bottom:5px}
-.smx .gc{margin:0 4px 4px 0}
 .lad{display:flex;align-items:center;gap:10px;font-size:13px;flex-wrap:wrap}
 .sel{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:4px 10px;font-weight:500;font-size:13px;background:#fff;min-width:88px;justify-content:space-between}
 .sel.e{font-weight:400;color:var(--ink-2)}
 table.bad td{vertical-align:middle;padding-top:5px;padding-bottom:5px}
-table.bad tr.nb td{border-bottom:0;padding-bottom:2px}
-table.bad tr.pr td{padding-top:0;padding-bottom:10px;white-space:normal;text-align:left}
-.q-pts{display:flex;flex-direction:column;gap:7px;margin-top:3px}
 .pcol{width:252px;flex:none;border-left:1px solid var(--line);padding:16px 18px;display:flex;flex-direction:column;gap:14px;overflow:auto}
-.cnt2{display:inline-flex;align-items:center;gap:4px;border:0;background:none;padding:1px 5px;border-radius:6px;color:var(--sg);font-size:12px;font-weight:400}
-.cnt2:hover{background:rgba(79,63,99,.07)}
-.cnt2 .i{width:13px;height:13px;stroke-width:2}
 .frame .inp{min-height:34px}
 .inp .ph{color:var(--ink-2)}
 /* the review */
 .frame .crow{grid-template-columns:22px minmax(150px,280px) 1fr 18px;padding-top:12px;padding-bottom:12px}
 .crow .nmx{display:flex;flex-direction:column}
 .crow .nmx span{font-size:12px;color:var(--ink-2)}
-.cn{padding:11px 12px 12px 14px;border-bottom:1px solid #F1EEF5}
+.cn{padding:10px 12px 10px 14px;border-bottom:1px solid #F1EEF5}
+.cn .lk{margin-top:3px}
 .cn:last-child{border-bottom:0}
-.cn .why{font-size:12px;line-height:1.45;margin:2px 0 4px}
-.cn .tx1{font-weight:500}
 .mde{display:grid;grid-template-columns:max-content max-content;gap:0 14px;font-size:12px;margin:0}
 .mde dt{color:var(--ink-2)}.mde dd{margin:0;font-weight:600}
 .noteln{display:flex;align-items:center;gap:8px;padding:9px 18px;border-bottom:1px solid #F1EEF5;font-size:13px}
@@ -743,28 +721,48 @@ table.bad tr.pr td{padding-top:0;padding-bottom:10px;white-space:normal;text-ali
 
 .sess[aria-expanded=true] .tw{transform:rotate(90deg)}
 .sign tr:last-child th{border-bottom:0}
-.frame table.smx{border-collapse:collapse}
-.frame table.smx td{border:1px solid var(--line)}
 .frame .duo.mid{grid-template-columns:1.15fr 1fr}
 .frame .formula.lg{font-size:13px}
-.cmp.wide{gap:24px}
-.cmp.wide .opt{display:grid;grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto 1fr;gap:10px 20px}
-.cmp.wide .crop{grid-column:1;grid-row:1/3}
-.cmp.wide .opt-h{grid-column:2;grid-row:1;align-self:start}
-.cmp.wide .gb{grid-column:2;grid-row:2}
-.cmp.wide .gb{align-content:start}
 .frame .tray{position:relative}
 .frame .tray .tsw{position:absolute;right:18px;top:12px}
 .pk-c>svg{align-self:center}
 .pcol .pt{grid-template-columns:22px minmax(0,1fr)}
 .pcol .pt .ad{grid-column:2;margin:0 0 0 -7px}
+
+.pks svg{display:block;margin:0 auto}
+.two[hidden]{display:none}
+.frame .tray .tsw{white-space:nowrap;align-items:center}
+/* the keyboard's place in a list: DESIGN.md's focus ring, drawn */
+.foc{outline:2px solid var(--action);outline-offset:-2px;border-radius:10px}
+.gc.foc{outline-offset:1px;border-radius:8px}
+.pcol .mn{max-width:none}.pcol .mn:last-child{margin-bottom:0}
+.pcol .below{border-top:1px solid var(--line);padding-top:16px}
+
+/* a suggestion and its reason: the suggestion in semibold at the list's own size; the reason under it, smaller, labelled Reason, as in fields.html */
+.whyb{display:grid;grid-template-columns:42px minmax(0,1fr);gap:4px;font-size:12px;line-height:1.45;margin-top:2px;text-wrap:pretty}
+.whyb .wl{font-size:11px;font-weight:600;line-height:17.4px;color:var(--ink-2)}
+.f-est .tray .tsecs{flex:none}
+.whyb{color:var(--ink-2)}
+.vd .whyb{margin-right:-124px}/* the reason starts below the finding's button, so it may run under it */
+.cand:has(.foc) .cr{grid-template-columns:22px 168px 1fr 76px auto}
+.ad .kbd{align-self:center;margin-left:6px;white-space:nowrap}
+.cand .ad{justify-self:end}
+.pt.foc:not(.cn){outline-offset:4px;border-radius:7px}
+.gp .lk{white-space:nowrap}.gp.wide{width:424px}
+/* the reason as group B draws it: a washed block of its own, labelled with what it is a reason for */
+.rsn{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--wash);margin:0 -16px;padding:9px 16px 11px;font-size:12px;color:var(--ink-2);display:flex;flex-direction:column;gap:3px}
+.rsn .rl{display:flex;justify-content:space-between;gap:12px;font-size:11px;font-weight:600}.rsn .rl span+span{font-weight:400;flex:none}
+.gp .ft{border-top:0;padding-top:0}
+.pcol .whyb{grid-template-columns:1fr;gap:0}
+.pks .stale .i{margin:0;flex:none}
+.pcol .stale{flex-wrap:wrap}.pcol .stale>span{flex:1 1 170px}.pcol .stale .btn{margin-left:23px}
 </style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs id="icons"></defs><defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#4F3F63"/></marker></defs></svg>
 <header class="chrome">
   <div class="chrome-row"><span class="tag">Wireframes</span><h1>Phase 3: Claude's lists on Clean, Model and Check</h1></div>
-  <p class="note">Seven screens, each with its options side by side in the state you pick, then one option at desktop size. Accept, dismiss, keep, Ask again and the buttons in the large frame move to the state they lead to. The hollow diamond is the mark, “Claude's guess”; gray text waits for the user.</p>
+  <p class="note">Seven screens, each as picked, in every state. Accept, dismiss, keep, Suggest again and the buttons in a frame move to the state they lead to. The star is the mark, “Claude's guess”; gray text and a dashed edge wait for the user. In every list Tab moves on and leaves a suggestion waiting, Enter accepts or keeps it, Delete dismisses it.</p>
   <nav class="idx" id="idx" aria-label="Screen index"></nav>
 </header>
 <main id="all"></main>
@@ -791,7 +789,8 @@ code:'M8 8l-4 4 4 4M16 8l4 4-4 4',rowsx:'M4 6h16M4 12h9M4 18h9M16 14l5 5M21 14l-
 lines:'M6 8h12M6 12h7M6 16h10',eqn:'M6 9h12M6 15h12',flag:'M6 21V4h11l-2.5 4 2.5 4H6',tbl:'M5 5h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zM4 10h16M10 5v14',
 scatter:'M4 4v16h16M9 14h.01M12 10h.01M16 12h.01M17 7h.01',expand:'M14 5h5v5M19 5l-6 6M10 19H5v-5M5 19l6-6',file:'M7 3h7l5 5v11a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5',
 dots:'M6 12h.01M12 12h.01M18 12h.01',dotsv:'M12 6h.01M12 12h.01M12 18h.01',compass:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z'};
-IC.dm='M12 3.5l8.5 8.5-8.5 8.5L3.5 12z';
+IC.star='M12 3c1 5.4 3.6 8 9 9-5.4 1-8 3.6-9 9-1-5.4-3.6-8-9-9 5.4-1 8-3.6 9-9z';
+IC.dn='M12 5v14M6 13l6 6 6-6';
 document.getElementById('icons').innerHTML=Object.entries(IC).map(([k,d])=>`<symbol id="${k}" viewBox="0 0 24 24"><path d="${d}"${k=='dashc'?' stroke-dasharray="3 3"':''}${k=='grip'||k=='dots'||k=='dotsv'?' stroke-width="2.6"':''}/></symbol>`).join('');
 const ic=(n,c='')=>`<svg class="i ${c}" aria-hidden="true"><use href="#${n}"/></svg>`;
 const ib=(i,t,a='',c='')=>`<button class="ib ${c}" title="${t}" aria-label="${t}" ${a}>${ic(i,c=='s'?'sm':'')}</button>`;
@@ -803,13 +802,16 @@ const sy=k=>`<span class="sy ${k}" role="img" aria-label="${SY[k][1]}" title="${
 const VOI='<span class="voi">educ</span>';
 
 // ---------- Claude's parts, the same everywhere ----------
-const mk=(open,s)=>`<button class="mk" title="Claude's guess" aria-label="Claude's guess: open its reason" aria-expanded="${!!open}" ${st(s)}>${ic('dm')}</button>`;
-const ad=(a,d,sa,sd)=>`<span class="ad">${ib('check',`Accept: ${a} (Enter)`,st(sa))}${ib('x',`Dismiss (Delete)`,st(sd))}</span>`;
-const kd=(kept,sk,sd)=>`<span class="ad"><button class="ib" aria-pressed="${!!kept}" title="${kept?'Kept. Press to let it go':'Keep: pins it here. It answers nothing'}" aria-label="${kept?'Kept':'Keep'}" ${st(sk)}>${ic('pin')}</button>${ib('x','Dismiss (Delete)',st(sd))}</span>`;
-const pop=(o)=>`<div class="pop gp" role="dialog" aria-label="Claude's guess" style="${o.at}"><div class="top2">${ic('dm','dm sm')}Claude's guess<span class="cf">${o.conf} confidence</span></div><p>${o.why}</p><div class="ft"><button class="lk">What was sent</button><span class="sp"></span><button class="btn sm" ${st(o.sd)}>Dismiss</button>${o.ok?`<button class="btn sm" ${st(o.sa)}>${o.ok}</button>`:''}</div></div>`;
-const askB=(t,s,tip,c='sm')=>`<button class="btn ${c}" title="${tip}" ${st(s)}>${ic('dm','dm')}${t}</button>`;
+const mk=(open,s)=>`<button class="mk" title="Claude's guess" aria-label="Claude's guess: reason and confidence" aria-haspopup="dialog" aria-expanded="${!!open}" ${st(s)}>${ic('star')}</button>`;
+const key=k=>`<span class="kbd">${k}</span>`;
+const ad=(a,sa,sd,keys)=>`<span class="ad">${keys?key('Enter'):''}${ib('check',`Accept: ${a} (Enter)`,st(sa))}${keys?key('Del'):''}${ib('x','Dismiss (Delete)',st(sd))}</span>`;
+const kd=(kept,sk,sd,keys)=>`<span class="ad">${keys?key('Enter'):''}<button class="ib" aria-pressed="${!!kept}" title="${kept?'Kept. Press to let it go':'Keep: pins it here. It answers nothing (Enter)'}" aria-label="${kept?'Kept':'Keep'}" ${st(sk)}>${ic('pin')}</button>${keys?key('Del'):''}${ib('x','Dismiss (Delete)',st(sd))}</span>`;
+const why=t=>`<p class="whyb"><span class="wl">Reason</span><span>${t}</span></p>`;
+const pop=o=>`<div class="pop gp${o.keys?' wide':''}" role="dialog" aria-label="Claude's guess" style="${o.at}"><div class="top2">${ic('star','sm')}Claude's guess</div><p class="what sg">${o.what}</p><div class="rsn"><div class="rl"><span>Reason for ${o.of||o.what}</span><span>${o.conf} confidence</span></div><p>${o.why}</p></div>${o.then?`<p class="small muted">${o.then}</p>`:''}<div class="ft"><button class="lk">What was sent</button><span class="sp"></span><button class="btn sm" ${st(o.sd)}>Dismiss${o.keys?' '+key('Del'):''}</button><button class="btn sm" ${st(o.sa)}>${o.ok}${o.keys?' '+key('Enter'):''}</button></div></div>`;
+const callB=(t,s,tip,c='sm')=>`<button class="btn ${c}" title="${tip}" ${st(s)}>${ic('star','star')}${t}</button>`;
+const againL=(s,t='Suggest again')=>`<button class="lk" ${st(s)}>${t}</button>`;
 const working=(t,s)=>`<span class="wk" role="status"><span class="spin" aria-hidden="true"></span><span>${t}</span><button class="btn sm" ${st(s)}>Cancel</button></span>`;
-const stale=(why,s)=>`<span class="stale" role="status">${ic('history','sm')}<span>${why}</span><button class="btn sm" ${st(s)}>Ask again</button></span>`;
+const stale=(why,s,t='Suggest again')=>`<span class="stale" role="status">${ic('history','sm')}<span>${why}</span><button class="btn sm" ${st(s)}>${t}</button></span>`;
 
 // ---------- the app's frame ----------
 const nav=(t,cur)=>`<button class="nav${cur?' cur':''}"${cur?' aria-current="step"':''}>${t}</button>`;
@@ -823,43 +825,37 @@ const side=(k,steps,cur)=>`<aside class="side" aria-label="Sidebar"><div class="
 <div class="sessrow"><button class="nav gh" aria-expanded="false">${ic('folder')}<span class="nm">Labour economics</span>${ic('chev','sm tw')}<span class="end">2</span></button></div>
 <h2 style="padding-top:20px">Projects</h2>${k=='clean'?openData:''}${prow('House prices and lot size','HPRICE1')}${prow('CEO pay and firm sales','CEOSAL1')}</div>
 <button class="nav">${ic('gear')}Settings</button></aside>`;
-const frame=({k,steps,cur,crumb,ttl,body,bar,over='',est,dark})=>`<div class="frame${est?' f-est':''}">${side(k,steps,cur)}<main class="main"><header class="top"><span class="crumb nm">${crumb}</span><h2>${ttl}</h2><div class="r"><button class="coin" title="Explanations: Concise. Press to switch to Detailed" aria-label="Explanations: Concise. Press to switch to Detailed"><span class="faces"><span class="face">${ic('lines')}</span></span></button></div></header><div class="work"><div class="body">${body}</div></div>${bar?`<footer class="abar">${bar}</footer>`:''}</main>${over}</div>`;
+const frame=({k,steps,cur,crumb,ttl,body,bar,over='',est,small,det})=>`<div class="frame${est?' f-est':''}${det?' f-detailed':''}"${small?' style="width:1280px;height:800px"':''}>${side(k,steps,cur)}<main class="main"><header class="top"><span class="crumb nm">${crumb}</span><h2>${ttl}</h2><div class="r"><button class="coin" title="Explanations: Concise. Press to switch to Detailed" aria-label="Explanations: Concise. Press to switch to Detailed"><span class="faces"><span class="face">${ic('lines')}</span></span></button></div></header><div class="work"><div class="body">${body}</div></div>${bar?`<footer class="abar">${bar}</footer>`:''}</main>${over}</div>`;
 const CR='How does education affect hourly wage? · Specify';
 
 // ============ 1. Clean ============
 const F={
- inc:{i:'flag',t:'income: −99 on 212 rows',s:'likely a missing code',b:'Mark as missing',v:'Not recorded',blk:['Mark as missing','income: −99 becomes missing'],why:"Income can't be negative in this survey, and −99 is a common code for “no answer”.",cf:'High'},
- edu:{i:'flag',t:'education: “None” on 148 rows',s:'likely a missing code',b:'Mark as missing',v:'A real value: no schooling',why:'The other categories are levels of schooling, so “None” reads as no schooling, not as a blank.',cf:'Medium'},
- dup:{i:'flag',t:'14 duplicate rows',s:'exact repeats',b:'Drop duplicates',v:'The same record twice',v2:'Different records that match',blk:['Drop duplicates','14 exact repeats'],why:'A row is one person, and the data has an identifier: rows that repeat it exactly were most likely entered twice.',why2:"No column tells people apart, and age, hours and income are rounded, so two people can match by chance.",cf:'High'},
+ inc:{i:'flag',t:'income: −99 on 212 rows',s:'likely a missing code',b:'Mark as missing',v:'Not recorded',blk:['Mark as missing','income: −99 becomes missing'],why:"Income can't be negative, and −99 is a common “no answer” code.",cf:'High'},
+ edu:{i:'flag',t:'education: “None” on 148 rows',s:'likely a missing code',b:'Mark as missing',v:'A real value',why:'The other categories are levels of schooling, so “None” is one of them.',cf:'Medium'},
+ dup:{i:'flag',t:'14 duplicate rows',s:'exact repeats',b:'Drop duplicates',v:'The same record twice',v2:'Different records that match',blk:['Drop duplicates','14 exact repeats'],why:'The rows repeat the identifier too, so most likely entered twice.',why2:"No column tells people apart, so two of them can match by chance.",cf:'High'},
  hrs:{i:'flag',t:'hours: 61 missing values',s:'of 2,480 rows',b:'Drop missing'},
  cty:{i:'info',t:'country never varies',s:"“FR” on every row · can't enter a model"}};
 const ROWS=[[17,'−99',35,'Primary'],[23,'−99',42,'Secondary'],[48,'−99','','None'],[61,'−99',45,'Tertiary'],[90,'−99',41,'Secondary'],[104,'−99',37,'Secondary'],[131,'−99',44,'Primary'],[158,'−99',40,'Tertiary'],[177,'−99',36,'Secondary'],[203,'−99',43,'None'],[219,'−99',39,'Secondary'],[246,'−99','','Primary'],[262,'−99',42,'Tertiary'],[288,'−99',38,'Secondary'],[301,'−99',45,'Secondary'],[327,'−99',41,'Primary'],[345,'−99',37,'Tertiary'],[372,'−99',44,'Secondary'],[398,'−99',40,'Secondary'],[415,'−99',36,'Primary']];
-function clean(o,s){
- const off=s=='off'||s=='waiting', all=s=='all', dec=s=='decided', other=s=='other', old=s=='stale';
- const done={inc:all||dec,dup:all}, gone={dup:dec}, sugg=k=>!off&&!done[k]&&!gone[k]&&!!F[k].v&&!(k=='edu'&&all&&false);
+function clean(s){
+ const off=s=='off'||s=='waiting', all=s=='all', dec=s=='decided', other=s=='other', old=s=='stale', keys=s=='keys';
+ const done={inc:all||dec,dup:all}, sugg=k=>!off&&!done[k]&&!(k=='dup'&&dec)&&!!F[k].v;
  const ready=k=>sugg(k)&&F[k].blk&&!(k=='dup'&&other), n=['inc','dup'].filter(ready).length;
- const verdict=k=>{const f=F[k],v=k=='dup'&&other?f.v2:f.v;return `<span class="vd">${mk(s=='mark'&&k=='inc',s=='mark'?'suggested':k=='inc'?'mark':'')}<span class="sg">${v}</span></span>`};
- const markPop=s=>`position:absolute;${s}`;
- const fr=(k,i)=>{const f=F[k],d=done[k];
-  const btn=d||!f.b?'':(o=='B'&&ready(k)?`<span class="row nw" style="gap:2px"><button class="btn sm sgb" title="Accept Claude's guess: ${f.blk[0]} (Enter)" ${st(k=='inc'?'decided':'all')}>${ic('check','sm')}${f.b}</button><span class="ad">${ib('x','Dismiss (Delete)',st('decided'))}</span></span>`:`<button class="btn sm" title="Adds the block to the pipeline" ${st(k=='inc'?'decided':'')}>${ic('plus','sm')}${f.b}</button>`);
-  const v=(o!='C'&&sugg(k))||(o=='C'&&sugg(k)&&!ready(k)&&0);
-  return `<div class="arow fr${i?'':' cur'}" style="min-height:${v?60:46}px"><span class="sy" style="color:var(--${d?'ok':k=='cty'?'ink-2':'ink'});margin-top:-1px">${ic(d?'check':f.i)}</span><span class="tx"><span><b>${f.t}</b> <span class="small muted">· ${d?`by ${f.blk[0]}`:f.s}</span></span>${v?verdict(k):''}</span>${k=='cty'?info("Why a constant column can't enter a model"):btn}</div>`};
+ const verdict=k=>`<span class="vd">${mk(s=='mark'&&k=='inc',s=='mark'?'suggested':k=='inc'?'mark':'')}<b class="sg">${k=='dup'&&other?F[k].v2:F[k].v}</b>${why(k=='dup'&&other?F[k].why2:F[k].why)}</span>`;
+ const fr=(k,i)=>{const f=F[k],d=done[k],v=sugg(k);
+  return `<div class="arow fr${i?'':' cur'}" style="min-height:46px"><span class="sy" style="color:var(--${d?'ok':k=='cty'?'ink-2':'ink'});margin-top:-1px">${ic(d?'check':f.i)}</span><span class="tx"><span><b>${f.t}</b> <span class="small muted">· ${d?`by ${f.blk[0]}`:f.s}</span></span>${v?verdict(k):''}</span>${k=='cty'?info("Why a constant column can't enter a model"):d?'':`<button class="btn sm" title="Adds the block to the pipeline" ${st(k=='inc'?'decided':'')}>${ic('plus','sm')}${f.b}</button>`}</div>`};
  const accAll=n>1?`<button class="btn sm" title="Adds ${n} blocks to the pipeline" ${st('all')}>${ic('check','sm')}Accept all ${n}</button>`:'';
- const again=!off&&!old&&(n||dec||other)?'<button class="lk" style="margin-right:8px">Ask again</button>':'';
- const oldL=old?`<div class="noteln">${stale('Out of date: income was renamed since Claude answered.','suggested')}</div>`:'';
+ const again=!off&&!old&&!all?`<span style="margin-right:8px">${againL('')}</span>`:'';
  const kept=(v,p)=>`<span class="kept"><span class="kbar" aria-hidden="true"><div class="bar" style="width:${p}%"></div></span><span class="tn">${v}</span></span>`;
- const gray=k=>`<div class="arow prow gray"><span class="sy">${mk(false)}</span><span class="tx sg"><b>${F[k].blk[0]}</b><span class="small">${F[k].blk[1]} · not applied</span></span>${ad(F[k].blk[0],'',k=='inc'?'decided':'all','decided')}</div>`;
+ const gray=k=>`<div class="arow prow gray${keys&&k=='inc'?' foc':''}"><span class="sy">${mk(false)}</span><span class="tx sg"><b>${F[k].blk[0]}</b><span class="small">${F[k].blk[1]} · not applied</span></span>${ad(F[k].blk[0],k=='inc'?'decided':'all','decided',keys&&k=='inc')}</div>`;
  const real=k=>`<div class="arow prow"><span class="sy">${ic(k=='inc'?'ban':'copy')}</span><span class="tx"><b>${F[k].blk[0]}</b><span class="small muted">${F[k].blk[1]}</span></span>${kept(k=='inc'?'2,480':'2,466',k=='inc'?100:99.4)}<button class="sw" role="switch" aria-checked="true" aria-label="Block on"></button></div>`;
- const pipe=`<div class="card fill" style="flex:1 0 auto"><div class="hd">Pipeline<span class="sub">applied top to bottom · rows kept after each</span>${o=='A'?`<span class="end">${accAll}</span>`:''}</div><div class="list" id-pipe style="flex:1;display:flex;flex-direction:column">
+ const pipe=`<div class="card fill" style="flex:1 0 auto"><div class="hd">Pipeline<span class="sub">applied top to bottom · rows kept after each</span><span class="end">${accAll}</span></div><div class="list" style="flex:1;display:flex;flex-direction:column">
   <div class="arow prow"><span class="sy">${ic('tbl')}</span><span class="tx"><b>Original data</b><span class="small muted">survey.csv, never changed</span></span>${kept('2,480',100)}<span class="pend"></span></div>
-  ${['inc','dup'].map(k=>done[k]?real(k):o=='A'&&ready(k)?gray(k):'').join('')}
+  ${['inc','dup'].map(k=>done[k]?real(k):ready(k)?gray(k):'').join('')}
   <div class="arow prow"><button class="ib line" style="border-style:dashed" title="Add a block" aria-label="Add a block">${ic('plus')}</button></div>
   <div class="arow prow"><span class="sy">${ic('check')}</span><span class="tx"><b>Rows used</b><span class="small muted">${all?14:0} lost in Clean</span></span>${kept(`<b>${all?'2,466':'2,480'}</b>`,all?99.4:100)}<span class="pend"></span></div></div></div>`;
- const ccard=o=='C'&&!off?`<div class="card" style="flex:none"><div class="hd">Claude suggests<span class="end">${again}${accAll}</span></div>${oldL}<div class="list">${['inc','edu','dup'].filter(sugg).map(k=>{const v=k=='dup'&&other?F.dup.v2:F[k].v,r=ready(k);return `<div class="arow" style="padding:9px 14px 9px 16px;min-height:52px"><span class="sy">${mk(s=='mark'&&k=='inc',k=='inc'?(s=='mark'?'suggested':'mark'):'')}</span><span class="tx sg"><b>${r?F[k].blk[0]+': '+(k=='inc'?'income, −99':'14 rows'):F[k].t.replace(/ on .*/,'')}</b><span class="small">${v}</span></span>${r?ad(F[k].blk[0],'',k=='inc'?'decided':'all','decided'):`<span class="ad">${ib('x','Dismiss (Delete)')}</span>`}</div>`}).join('')}</div></div>`:'';
- const pos={A:'left:52px;top:112px',B:'left:52px;top:112px',C:'left:52px;top:'+(48+46*5+16+48+42)+'px'}[o];
  const body=`<section class="screen fit"><div class="cols st" style="flex:1 1 0px;min-height:0"><div class="grow" style="flex:0 0 46%;position:relative">
- <div class="card" style="flex:none" aria-label="Data health check"><div class="hd">Data health<span class="sub">5 findings · checked on this device</span><span class="end">${o!='C'?again:''}${o=='B'?accAll:''}</span></div>${o!='C'?oldL:''}<div class="list">${['inc','edu','dup','hrs','cty'].map(fr).join('')}</div></div>${ccard}${pipe}
- ${s=='mark'?pop({at:pos,conf:F.inc.cf,why:F.inc.why+' Accepting adds a Mark as missing block for income.',ok:'Accept',sa:'decided',sd:'decided'}):''}</div>
+ <div class="card" style="flex:none" aria-label="Data health check"><div class="hd">Data health<span class="sub">5 findings · checked on this device</span><span class="end">${again}</span></div>${old?`<div class="noteln">${stale('Out of date: income was renamed since Claude answered.','suggested')}</div>`:''}<div class="list">${['inc','edu','dup','hrs','cty'].map(fr).join('')}</div></div>${pipe}
+ ${s=='mark'?pop({at:'left:52px;top:114px',conf:F.inc.cf,what:'Not recorded',then:'Accepting adds a Mark as missing block for income.',why:F.inc.why,ok:'Accept',sa:'decided',sd:'decided'}):''}</div>
  <div class="card fill"><div class="hd">income = −99<span class="sub nm">212 rows · next lowest 4,100</span></div><div class="scroll"><table><tr><th>Row</th><th>income</th><th>hours</th><th class="l">education</th><th>country</th></tr>${ROWS.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td><td class="l">${r[3]}</td><td>FR</td></tr>`).join('')}</table></div></div></div></section>`;
  return frame({k:'clean',crumb:'Datasets · survey.csv',ttl:'Clean',body,bar:`<div class="ctx"></div><button class="btn">Back</button><button class="btn pri">Next: Summary${ic('arrowr')}</button>`});
 }
@@ -878,43 +874,35 @@ const BIN=['smsa','northcen','west','construc','ndurman','trcommpu','trade','ser
 function results(){const R=[['exper','0.041','0.005','8.16','< 0.001','0.031','0.051'],['expersq','−0.00071','0.00011','−6.50','< 0.001','−0.00093','−0.00050'],['constant','0.128','0.107','1.19','0.233','−0.082','0.338']];
  return `<div class="cols" style="flex:1 1 0;min-height:0;align-items:stretch"><div class="card fill"><div class="hd">Results <span class="sub">Run 1: educ, exper, expersq</span><span class="end"><button class="btn sm">${ic('sigma','sm')}Test</button>${ib('copy','Copy table')}${ib('expand','Expand: full precision')}</span></div><div class="sec small tn" style="padding-top:8px;padding-bottom:8px">0 rows lost to missing values · <button class="chip">SE: HC1 ${ic('chevd','sm')}</button> default ${info('Why this SE type')}</div><div class="scroll"><table><tr><th class="l">Term</th><th>Estimate</th><th>SE (HC1)</th><th>t</th><th>p</th><th colspan="2">[95% conf. interval]</th></tr>${R.map(r=>`<tr>${r.map((c,i)=>`<td${i?'':' class="l"'}>${c}</td>`).join('')}</tr>`).join('')}</table></div><div class="foot"><span>n = 526</span><span>df = 522</span></div></div>
  <aside class="card" style="width:390px;flex:none;align-self:flex-start"><div class="hd">Specification tests<span class="end">${ib('plus','New test')}</span></div><div class="arow small">Do these terms matter together?</div><div class="arow small">Is this term needed?</div></aside></div>`}
-const FAILS={declined:['Claude declined this one.',''],unreadable:["Claude's answer couldn't be read. Try again.",'again'],busy:['Anthropic is busy. Try again in a moment.','again'],offline:['No connection. Nothing was sent.','again'],key:['Anthropic no longer accepts this key.','settings'],model:["This key can't use Claude Opus 5.6. Pick another model in Settings.",'settings'],billing:['Anthropic refused the request: billing.','']};
-const failBtn=(k,s)=>{const a=FAILS[k][1];return a=='again'?'':a=='settings'?`<button class="btn sm">Open Settings</button>`:''};
+const FAILS={declined:['Claude declined this one.',''],unreadable:["Claude's answer couldn't be read. Try again.",'again'],busy:['Anthropic is busy. Try again in a moment.','again'],offline:['No connection. Nothing was sent.','again'],key:['Anthropic no longer accepts this key.','settings'],model:["This key can't use Claude Opus 5.6. Pick another model in Settings.",'settings'],billing:['Anthropic refused the request: billing.',''],limit:["December's $5.00 limit is reached, so nothing was sent.",'limit']};
+const failBtn=k=>{const t={settings:'Open Settings',limit:'Raise the limit'}[FAILS[k][1]];return t?`<button class="btn sm">${t}</button>`:''};
 const failL=k=>`<span class="fail" role="alert">${ic('alert')}<span>${FAILS[k][0]}${k=='key'?' <span class="muted">AI autofill is paused until a key is saved.</span>':''}</span></span>`;
-function model(o,s,fail){
- const sg=['suggested','mark','accepted','refused','stale','estimated'].includes(s), est=s=='estimated', acc=s=='accepted';
+function model(s,fail){
+ const sg=['suggested','mark','keys','accepted','refused','stale','estimated'].includes(s), est=s=='estimated', acc=s=='accepted', open=s=='mark'||s=='keys';
  const list=T.filter((t,i)=>!(acc&&i==0));
- const TIP='Asks Claude for controls to consider. It is sent the question, names and descriptions, never a number from the data';
- const btn=s=='off'||fail=='key'?'':s=='working'?working('Asking Claude','rest'):s=='rest'||!sg?askB(fail&&FAILS[fail][1]=='again'?'Try again':'Suggest controls','working',TIP):o=='C'?`<button class="btn sm" aria-expanded="${s!='closed'}">${ic('dm','dm')}Suggested controls <span class="tn muted">${list.length}</span>${ic('chevd','sm')}</button>`:'';
- const terms=['exper','expersq'].concat(acc?['tenure']:[]);
- const eq=`<div class="eqline"><div class="eqwrap"><div class="eq" role="list" aria-label="Equation"><span class="tk"><span class="term fix">lwage</span><span class="op">=</span></span><span class="tk"><span class="term voi fix"><span>educ</span></span></span>${terms.map(t=>`<span class="tk"><span class="op">+</span><button class="term">${t}</button></span>`).join('')}</div></div></div>`;
+ const TIP='Calls Claude for controls to consider. The call carries the question, names and descriptions, never a number from the data';
+ const btn=s=='off'||fail=='key'?'':s=='working'?working('Finding controls','rest'):!sg?callB(fail&&FAILS[fail][1]=='again'?'Try again':'Suggest controls','working',TIP):s=='stale'?'':againL('working');
+ const eq=`<div class="eqline"><div class="eqwrap"><div class="eq" role="list" aria-label="Equation"><span class="tk"><span class="term fix">lwage</span><span class="op">=</span></span><span class="tk"><span class="term voi fix"><span>educ</span></span></span>${['exper','expersq'].concat(acc?['tenure']:[]).map(t=>`<span class="tk"><span class="op">+</span><button class="term">${t}</button></span>`).join('')}</div></div></div>`;
  const sec=(n,c,h)=>`<button class="tsec" aria-expanded="true">${ic('chev','sm tw')}${n} <span class="tn" style="font-weight:400">${c}</span></button><div class="tchips">${h}</div>`;
- const num=['wage','numdep'].concat(acc?[]:['tenure']).sort((a,b)=>a=='wage'?-1:b=='wage'?1:a=='tenure'?-1:1);
- const headA=`<span class="tsec" style="cursor:default;padding-left:23px">Claude suggests</span>`;
- const refl=s=='refused'?`<div class="noteln" role="alert" style="border:0;padding:6px 0 0 ${o=='C'?'14px':'0'}"><span class="fail">${ic('alert')}<span>163 rows have tenure of zero or less: no log. The equation hasn't changed.</span></span><button class="lk">Open in the builder</button></div>`:'';
- const chip=(t,i)=>`<span class="gc${s=='refused'&&t[0]=='log of tenure'?' ref':''}">${mk(s=='mark'&&i==0,i==0?(s=='mark'?'suggested':'mark'):'')}<button class="go" title="Add ${t[0]} to the equation (Enter)" ${st(t[0]=='tenure'?'accepted':t[0]=='log of tenure'?'refused':'')}>${t[1]}</button><button class="xx" title="Dismiss (Delete)" aria-label="Dismiss ${t[0]}">${ic('x')}</button></span>`;
- const row=(t,i)=>`<div class="gr2">${mk(s=='mark'&&i==0,i==0?(s=='mark'?'suggested':'mark'):'')}<b class="sg" style="${s=='refused'&&t[0]=='log of tenure'?'color:var(--ink)':''}">${t[1]}</b>${s=='refused'&&o=='C'&&t[0]=='log of tenure'?`<span class="why" role="alert">163 rows have tenure of zero or less: no log. <button class="lk">Open in the builder</button></span>`:`<span class="sg why">${t[2]}</span>`}${ad('add '+t[0],'',t[0]=='tenure'?'accepted':t[0]=='log of tenure'?'refused':'','')}</div>`;
- const oldL=s=='stale'?`<div style="grid-column:1/-1">${stale('Out of date: the equation has changed since Claude answered.','working')}</div>`:'';
- const againB=s!='stale'?`<button class="lk" ${st('working')}>Ask again</button>`:'';
- const extra=!sg?'':o=='A'?`${headA}<div><div class="tchips">${list.map(chip).join('')}</div>${refl}${s=='stale'?`<div style="padding-top:8px">${stale('Out of date: the equation has changed since Claude answered.','working')}</div>`:''}</div>`:
-  o=='B'?`<div style="grid-column:1/-1" class="gsec"><div class="row nw" style="min-height:26px"><span class="tsec" style="cursor:default">Claude suggests</span>${againB}${s=='stale'?stale('Out of date: the equation has changed since Claude answered.','working'):''}</div>${refl}<div class="g2">${list.map(row).join('')}</div></div>`:'';
- const failTop=fail&&o=='B'?`<div class="noteln">${failL(fail)}<span class="acts">${failBtn(fail)}${ib('x','Dismiss','','s')}</span></div>`:'';
- const right=`<span class="tsw" style="${fail&&o=='A'?'max-width:720px;white-space:nowrap':''}">${fail&&o=='A'?failL(fail)+failBtn(fail):''}${sg&&o=='A'?againB:''}${btn}${ib('search','Search variables (/)','','line')}</span>`;
- const panel=o=='C'&&sg&&s!='closed'?`<div class="pop ctl" role="dialog" aria-label="Suggested controls" style="position:absolute;z-index:6;right:18px;top:${est?104:158}px"><div class="hd" style="min-height:42px">Claude suggests<span class="end">${againB}${ib('x','Close (Escape). The suggestions stay behind the button','','s')}</span></div>${s=='stale'?`<div class="noteln">${stale('Out of date: the equation has changed since Claude answered.','working')}</div>`:''}${list.map(row).join('')}</div>`:'';
- const pp=s=='mark'?pop({at:{A:'left:140px;bottom:114px',B:'left:24px;bottom:268px',C:'right:640px;top:168px'}[o],conf:T[0][3],why:T[0][2],ok:'Add to equation',sa:'accepted',sd:'suggested'}):'';
- const tray=`<div class="tray" role="group" aria-label="Variables not in the equation"><div class="row nw" style="align-items:flex-start"><div class="tsecs" style="flex:1${est&&o!='B'?'':';max-height:none'}"><div class="tgrid">${sec('Numeric',num.length,num.map(grip).join(''))}${sec('Binary',16,['female','married','nonwhite','south'].concat(BIN.slice(0,est?12:12)).map(grip).join(''))}${sec('Built',0,ib('plus','Build a new variable','','s line'))}${extra}</div></div>${right}</div></div>`;
- const card=`<div class="card eqcard" style="position:relative${est?';flex:none':''}">${failTop}${eq}${tray}${est?'':`<div class="eqact"><span class="sp"></span><button class="btn pri">${ic('play')}Estimate</button></div>`}${panel}${pp}</div>`;
+ const num=acc?['wage','numdep']:['wage','tenure','numdep'];
+ const refused=t=>s=='refused'&&t[0]=='log of tenure';
+ const chip=(t,i)=>`<span class="gc${refused(t)?' ref':''}${s=='keys'&&!i?' foc':''}">${mk(open&&!i,i?'':open?'suggested':'mark')}<button class="go" title="Add ${t[0]} to the equation (Enter)" ${st(t[0]=='tenure'?'accepted':t[0]=='log of tenure'?'refused':'')}>${t[1]}</button><button class="xx" title="Dismiss (Delete)" aria-label="Dismiss ${t[0]}">${ic('x')}</button></span>`;
+ const refl=s=='refused'?`<div class="noteln" role="alert" style="border:0;padding:6px 0 0"><span class="fail">${ic('alert')}<span>163 rows have tenure of zero or less: no log. The equation hasn't changed.</span></span><button class="lk">Open in the builder</button></div>`:'';
+ const extra=sg?`<span class="tsec" style="cursor:default;padding-left:23px">Claude suggests</span><div><div class="tchips">${list.map(chip).join('')}</div>${refl}${s=='stale'?`<div style="padding-top:8px">${stale('Out of date: the equation has changed since Claude answered.','working')}</div>`:''}</div>`:'';
+ const right=`<span class="tsw">${fail?failL(fail)+failBtn(fail)+(fail=='key'?ib('x','Dismiss this line','','s'):''):''}${btn}${ib('search','Search variables (/)','','line')}</span>`;
+ const tray=`<div class="tray" role="group" aria-label="Variables not in the equation"><div class="tsecs" style="max-height:none"><div class="tgrid">${sec('Numeric',num.length,num.map(grip).join(''))}${sec('Binary',16,['female','married','nonwhite','south'].concat(BIN).map(grip).join(''))}${sec('Built',0,ib('plus','Build a new variable','','s line'))}${extra}</div></div>${right}</div>`;
+ const card=`<div class="card eqcard" style="position:relative${est?';flex:none':''}">${eq}${tray}${est?'':`<div class="eqact"><span class="sp"></span><button class="btn pri">${ic('play')}Estimate</button></div>`}${open?pop({at:'left:140px;top:calc(100% - 66px)',conf:T[0][3],what:'tenure',why:T[0][2],ok:'Add to equation',sa:'accepted',sd:'suggested',keys:s=='keys'}):''}</div>`;
  return frame({steps:est?['Model','Check']:['Model'],cur:'Model',crumb:CR,ttl:'Model',est,body:`<section class="screen fit" style="${est?'':'justify-content:center'}">${card}${est?results():''}</section>`,bar:est?`<div class="ctx"></div><button class="btn pri">Next: Check${ic('arrowr')}</button>`:''});
 }
 
 // ============ Check: the list, the panel ============
 const CARDS=[['Specification',[['bad','MLR.1 Linear in parameters','functional form (RESET)','RESET p < 0.001','m1'],['ok','MLR.3 No perfect collinearity','','No exact combination · highest VIF 17.19','m3']]],['Sample',[['na','MLR.2 Random sampling','','0 rows lost','m2']]],['Exogeneity',[['na','MLR.4 Zero conditional mean','','0 of 4 reasoned','m4']]],['Inference',[['ok','MLR.5 Homoskedasticity','','Breusch-Pagan p = 0.105','m5'],['ok','MLR.6 Normality','','Not needed: robust SEs, 526 rows','m6']]],['Influence',[['','Influential points','','31 flagged','inf']]]];
-const checkList=(extra=()=>'',top='')=>`<div class="card" style="flex:1 1 0;display:flex;flex-direction:column;min-height:0"><div class="sec row nw" style="padding:9px 12px 9px 18px"><div class="legend" style="flex:1">${Object.keys(SY).map(k=>`<span>${sy(k)}${SY[k][1]}</span>`).join('')}</div>${ib('expand','Expand: full precision')}</div><div class="list" style="overflow:auto;min-height:0">${top}${CARDS.map(([g,r])=>`<div class="grp">${g}</div>${r.map(c=>`<button class="arow crow">${c[0]?sy(c[0]):`<span class="sy">${ic('pin')}</span>`}<span class="nmx"><b>${c[1]}</b>${c[2]?`<span>${c[2]}</span>`:''}</span><span class="small muted">${c[3]}</span>${ic('chev','sm')}</button>${extra(c[4])}`).join('')}`).join('')}</div></div>`;
+const checkList=()=>`<div class="card" style="flex:1 1 0;display:flex;flex-direction:column;min-height:0"><div class="sec row nw" style="padding:9px 12px 9px 18px"><div class="legend" style="flex:1">${Object.keys(SY).map(k=>`<span>${sy(k)}${SY[k][1]}</span>`).join('')}</div>${ib('expand','Expand: full precision')}</div><div class="list" style="overflow:auto;min-height:0">${CARDS.map(([g,r])=>`<div class="grp">${g}</div>${r.map(c=>`<button class="arow crow">${c[0]?sy(c[0]):`<span class="sy">${ic('pin')}</span>`}<span class="nmx"><b>${c[1]}</b>${c[2]?`<span>${c[2]}</span>`:''}</span><span class="small muted">${c[3]}</span>${ic('chev','sm')}</button>`).join('')}`).join('')}</div></div>`;
 const mde=`<dl class="mde tn"><dt>Smallest detectable effect</dt><dd>2.10% of wage per unit of educ</dd><dt>SE of educ (HC1)</dt><dd>0.007</dd></dl>`;
 const checkBar=(mid,locked)=>locked?`<div class="ctx"><button class="btn apart">${ic('unlock')}Unlock</button><span class="small muted">${ic('lock','sm')} Locked 14:31</span></div>${mid}<button class="btn">Fix in Model</button><button class="btn pri">Next: Result${ic('arrowr')}</button>`:`<div class="ctx">${mde}</div>${mid}<button class="btn">Fix in Model</button>${info('Why the result is hidden until the lock')}<button class="btn pri">${ic('lock')}Lock and see result</button>`;
-const RV=(s='rest')=>askB('Review my design',s,'Asks Claude what a referee would question. It is sent the design and your reasoning, never a result','');
+const RV=(s,t='Review my design')=>callB(t,s,'Calls Claude for what a referee would question. The call carries the design and your reasoning, never a result','');
 const peek=(status,title,sub,tabs,tab,body,foot,aside='')=>`<div class="scrim peek-s on"><aside class="peek" role="dialog" aria-modal="true" aria-label="${title}"><header class="pk-h">${sy(status)}<h3 class="nm">${title}</h3>${sub?`<span class="small muted">${sub}</span>`:''}${info('How statuses are decided')}<span class="sp"></span>${ib('chevu','Previous card (up arrow)')}${ib('chevd','Next card (down arrow)')}${ib('x','Close (Escape)')}</header>${tabs?`<div class="pk-t"><div class="tabs-b" role="tablist">${['Omitted variables','Measurement error','Proxy variables','Bad controls'].map(t=>`<button role="tab" aria-selected="${t==tab}">${t}</button>`).join('')}</div></div>`:''}<div class="pk-b"><div class="pk-c">${body}</div>${aside}</div><footer class="pk-f"><span class="small" style="flex:1;min-width:0"><b>If it fails</b> · ${foot[0]}</span><button class="btn"${foot[1]?' aria-pressed="true"':''}>${ic('pen')}${foot[1]?'Reasoned through':'Mark as reasoned through'}</button><button class="btn pri">Done</button></footer></aside></div>`;
-const inCheck=over=>frame({steps:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit">${checkList()}</section>`,bar:checkBar(''),over});
+const inCheck=(over,det)=>frame({steps:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit">${checkList()}</section>`,bar:checkBar(''),over,det});
 const F4="the estimate on educ is biased, and more data doesn't fix it";
 const tap=(l,opts,on,g='')=>`<div class="field">${lab(l)}<div class="tap" role="radiogroup" aria-label="${l}">${opts.map(([i,t])=>`<button role="radio" aria-checked="${t==on}">${i?ic(i):''}${t}</button>`).join('')}</div>${g}</div>`;
 const note=t=>`<div class="field"><label>Note for the report</label><div class="inp">${t||''}</div></div>`;
@@ -932,195 +920,151 @@ const O=[['ability','+','+','Able people tend to stay in school longer and to ea
 ['good working conditions','−','+','Educated workers may take part of their pay as easier or safer work.','Low',null]];
 const dirOf=c=>c[1]==c[2]?'up':'down', dw=c=>dirOf(c)=='up'?'upward bias':'downward bias';
 const words=c=>`${c[1]=='+'?'raises':'lowers'} lwage · moves ${c[2]=='+'?'with':'against'} educ`;
-const has=c=>c[5]?(c[5][0]=='col'?`<b>${c[5][1]}</b> is in your data`:`<b>${c[5][1]}</b> in your data could stand in for it`):'';
-function omitted(o,s){
- const sg=['suggested','accepted','column','proxy','stale'].includes(s), acc={accepted:0,column:1,proxy:2}[s], cur=acc===undefined?null:O[acc];
- const mine=cur?[cur[0]]:[];
- const TIP='Asks Claude for variables the model leaves out. It is sent the question, names and descriptions, never a number from the data';
- const ask=s=='off'||s=='own'&&0?'':s=='working'?working('Asking Claude','rest'):sg?(s=='stale'?'':`<button class="lk" ${st('working')}>Ask again</button>`):askB('Suggest candidates','working',TIP);
- const top=`<div class="row" style="gap:6px">${lab('Candidates')}${mine.map(m=>`<button class="chip on">${m}</button>`).join('')}${o=='B'&&sg?O.map((c,i)=>i===acc?'':`<span class="gc"${(cur?0:i==0)?' style="border-color:var(--ink-2)"':''}>${mk()}<button class="go">${c[0]}</button></span>`).join(''):''}${ib('plus','Name a variable left out of the model','','s line')}<span class="sp"></span>${ask}</div>${s=='stale'?stale('Out of date: controls were added since Claude answered.','working'):''}`;
- const row=(c,i)=>{if(i===acc)return'';const on=!cur&&i==0;return `<div class="cr${on?' on':''}">${mk()}<b class="sg nm" title="${c[0]}">${c[0]}</b><span class="sg small">${words(c)}${c[5]?(c[5][0]=='col'?` · <b>${c[5][1]}</b> is in your data`:` · <b>${c[5][1]}</b> could stand in`):''}</span><span class="sg dir">${ic(dirOf(c)=='up'?'up':'dn')}${dirOf(c)=='up'?'upward':'downward'}</span>${ad(c[0],'',['accepted','column','proxy'][i]||'','')}</div>`};
- const lst=o=='A'&&sg?`<div class="cand" role="list" aria-label="Claude suggests">${O.map(row).join('')}</div>`:'';
- const pv=cur||(sg?O[0]:null), g=!cur&&!!pv, show=pv&&(o!='C'||cur);
- const signs=(c,g)=>`<div class="pks" style="gap:12px;align-self:center">${tap(`${c[0][0].toUpperCase()+c[0].slice(1)}'s effect on lwage`,[['plus','Raises it'],['minus','Lowers it'],['help','Unsure']],g?'':c[1]=='+'?'Raises it':'Lowers it')}${tap(`${c[0][0].toUpperCase()+c[0].slice(1)} and educ move`,[['plus','Together'],['minus','Opposite'],['help','Unsure']],g?'':c[2]=='+'?'Together':'Opposite')}</div>`;
- const guess=c=>`<div class="pks" style="gap:9px;align-self:center"><div class="pt">${mk()}<div class="sg"><p><b>${c[0][0].toUpperCase()+c[0].slice(1)}</b> ${words(c)}: likely <b>${dw(c)}</b>.</p><p class="small" style="margin-top:4px">${c[3]}</p></div></div>${o=='B'?`<div class="row" style="padding-left:30px"><button class="btn sm" ${st('accepted')}>${ic('check','sm')}Accept</button><button class="btn sm">Dismiss</button></div>`:''}</div>`;
- const n=pv?pv[0]:'the omitted variable';
- const pic=show?`<div class="duo">${ovb(pv[0]+(g?'':' (omitted)'),pv[1],pv[2],g)}${g?guess(pv):signs(pv)}</div>`:'';
- const cell=(e,m)=>{const on=cur&&cur[1]==e&&cur[2]==m,L=O.filter((c,i)=>i!==acc&&c[1]==e&&c[2]==m);return `<td${on?' class="on"':''}>${`<span class="bh">${e==m?'upward':'downward'} bias</span>`}${o=='C'&&sg?L.map(c=>`<span class="gc" title="${c[3]}">${mk()}<button class="go" title="Accept ${c[0]} (Enter)" ${st(['accepted','column','proxy'][O.indexOf(c)]||'')}>${c[0]}</button><button class="xx" title="Dismiss (Delete)" aria-label="Dismiss ${c[0]}">${ic('x')}</button></span>`).join(''):''}</td>`};
- const sm=o=='C'&&sg;
- const sign=sm?`<table class="smx"><colgroup><col style="width:84px"><col><col></colgroup><tr><th></th><th>moves with educ</th><th>moves against educ</th></tr><tr><th>raises lwage</th>${cell('+','+')}${cell('+','−')}</tr><tr><th>lowers lwage</th>${cell('−','+')}${cell('−','−')}</tr></table>`:
- `<div class="duo mid"><div class="formula lg"><span>bias on educ =</span><span>effect of ${pv&&show?pv[0]:'the omitted variable'} × <span class="frac"><span>Cov(educ, ${pv&&show?pv[0]:'the variable'})</span><span>Var(educ)</span></span></span></div><table class="sign small"><tr><th></th><th>moves with educ</th><th>moves against educ</th></tr><tr><th>raises lwage</th><td${cur&&cur[1]=='+'&&cur[2]=='+'?' class="on"':''}>upward bias</td><td>downward bias</td></tr><tr><th>lowers lwage</th><td>downward bias</td><td${cur&&cur[1]=='−'&&cur[2]=='−'?' class="on"':''}>upward bias</td></tr></table></div>`;
- const lad=!cur?'':cur[5]?(cur[5][0]=='col'?`<div class="lad"><span><b>south</b> is in your data, so it needn't be left out.</span><button class="btn sm">${ic('plus','sm')}Add to model</button></div>`:`<div class="lad"><span><b>smsa</b> in your data could stand in for it.</span><button class="btn sm">${ic('plus','sm')}Add as a proxy</button></div>`):`<p class="small muted">Nothing in your data measures it. A design could deal with it: <button class="lk">a proxy</button>, <button class="lk">fixed effects on panel data</button> or <button class="lk">an instrument</button>.</p>`;
- const empty=!mine.length&&!sg?`<p class="small muted">Name a variable that affects lwage and moves with educ but isn't in the model, such as ability in a wage equation.</p>`:'';
- const body=`${top}${empty}${o=='B'?'':lst}${pic}${lad&&o!='x'?lad:''}<section class="pks">${lab('Bias on educ')}${sign}</section><p class="warn">${ic('alert','sm')}<span>With other regressors: approximate; the sign can flip.</span></p><section class="pks pk-v">${cur?`<p class="read"><b>Likely ${dw(cur)}:</b> the estimate on educ is too ${dirOf(cur)=='up'?'high':'low'}.</p>`:''}${note('')}</section>`;
+const cap=t=>t[0].toUpperCase()+t.slice(1);
+const biasRow=(n,on='')=>`<div class="duo mid"><div class="formula lg"><span>bias on educ =</span><span>effect of ${n||'the omitted variable'} × <span class="frac"><span>Cov(educ, ${n||'the variable'})</span><span>Var(educ)</span></span></span></div><table class="sign small"><tr><th></th><th>moves with educ</th><th>moves against educ</th></tr>${['+','−'].map(e=>`<tr><th>${e=='+'?'raises':'lowers'} lwage</th>${['+','−'].map(m=>`<td${on==e+m?' class="on"':''}>${e==m?'upward':'downward'} bias</td>`).join('')}</tr>`).join('')}</table></div>`;
+const NAMEIT=`<p class="small muted">Name a variable that affects lwage and moves with educ but isn't in the model, such as ability in a wage equation.</p>`;
+function omitted(s,fail){
+ const sg=['suggested','mark','keys','accepted','column','proxy','stale'].includes(s), acc={accepted:0,column:1,proxy:2}[s], cur=O[acc], keys=s=='keys';
+ const TIP='Calls Claude for variables the model leaves out. The call carries the question, names and descriptions, never a number from the data';
+ const call=fail?failL(fail)+callB('Try again','working',TIP):s=='off'||s=='stale'?'':s=='working'?working('Finding candidates','rest'):sg?againL('working'):callB('Suggest candidates','working',TIP);
+ const top=`<div class="row nw" style="gap:6px;min-height:30px">${lab('Candidates')}${cur?`<button class="chip on">${cur[0]}</button>`:''}${ib('plus','Name a variable left out of the model','','s line')}<span class="sp"></span>${call}</div>${s=='stale'?stale('Out of date: controls were added since Claude answered.','working'):''}`;
+ const row=(c,i)=>i===acc?'':`<div class="cr${!cur&&!i?' on':''}${keys&&!i?' foc':''}">${mk(s=='mark'&&!i,i?'':s=='mark'?'suggested':'mark')}<b class="sg nm" title="${c[0]}">${c[0]}</b><span class="sg small">${words(c)}${c[5]?` · <b>${c[5][1]}</b> ${c[5][0]=='col'?'is in your data':'could stand in'}`:''}</span><span class="sg dir">${ic(dirOf(c)=='up'?'up':'dn')}${dirOf(c)=='up'?'upward':'downward'}</span>${ad(c[0],['accepted','column','proxy'][i]||'','',keys&&!i)}</div>`;
+ const list=sg?`<div class="cand" role="list" aria-label="Claude suggests">${O.map(row).join('')}</div>`:'';
+ const pv=cur||(sg?O[0]:null);
+ const signs=c=>`<div class="pks" style="gap:12px;align-self:center">${tap(`${cap(c[0])}'s effect on lwage`,[['plus','Raises it'],['minus','Lowers it'],['help','Unsure']],c[1]=='+'?'Raises it':'Lowers it')}${tap(`${cap(c[0])} and educ move`,[['plus','Together'],['minus','Opposite'],['help','Unsure']],c[2]=='+'?'Together':'Opposite')}</div>`;
+ const guess=c=>`<div class="pks" style="gap:9px;align-self:center"><div class="sg"><p><b>${cap(c[0])}</b> ${words(c)}: likely <b>${dw(c)}</b>.</p>${why(c[3])}</div></div>`;
+ const pic=pv?`<div class="duo">${ovb(pv[0]+(cur?' (omitted)':''),pv[1],pv[2],!cur)}${cur?signs(pv):guess(pv)}</div>`:'';
+ const lad=!cur?'':!cur[5]?`<p class="small muted">Nothing in your data measures it. A design could deal with it: <button class="lk">a proxy</button>, <button class="lk">fixed effects on panel data</button> or <button class="lk">an instrument</button>.</p>`:cur[5][0]=='col'?`<div class="lad"><span><b>south</b> is in your data, so it needn't be left out.</span><button class="btn sm">${ic('plus','sm')}Add to model</button></div>`:`<div class="lad"><span><b>smsa</b> in your data could stand in for it.</span><button class="btn sm">${ic('plus','sm')}Add as a proxy</button></div>`;
+ const body=`${top}${sg?'':NAMEIT}${list}${pic}${lad}<section class="pks">${lab('Bias on educ')}${biasRow(pv&&pv[0],cur&&cur[1]+cur[2])}</section><p class="warn">${ic('alert','sm')}<span>With other regressors: approximate; the sign can flip.</span></p><section class="pks pk-v">${cur?`<p class="read"><b>Likely ${dw(cur)}:</b> the estimate on educ is too ${dirOf(cur)=='up'?'high':'low'}.</p>`:''}${note('')}</section>${s=='mark'?pop({at:'left:52px;top:182px',conf:O[0][4],what:'ability raises lwage and moves with educ',of:'ability',why:O[0][3],ok:'Accept',sa:'accepted',sd:'suggested'}):''}`;
  return inCheck(peek('na','MLR.4 Zero conditional mean','',1,'Omitted variables',body,[F4]));
 }
 
 // ============ 4. Bad controls ============
-const B=[['exper, expersq','Looks fine','Experience is mostly age less schooling. Holding it fixed compares people at the same point in working life.','ok'],['tenure, tenursq','May be a channel','Schooling can change how long people stay with one employer, and staying raises pay. Holding tenure fixed leaves that part out.','ch'],['marrmale, marrfem, singfem','May be caused by the outcome','Pay can affect whether people marry, so these groups may partly follow from lwage.','ca']];
-function badc(o,s){
- const sg=['suggested','kept','stale'].includes(s), kept=s=='kept';
+const B=[['exper, expersq','Looks fine','Experience is mostly age less schooling. Holding it fixed compares people at the same point in working life.'],['tenure, tenursq','May be a channel','Schooling can change how long people stay with one employer, and staying raises pay. Holding tenure fixed leaves that part out.'],['marrmale, marrfem, singfem','May be caused by the outcome','Pay can affect whether people marry, so these groups may partly follow from lwage.']];
+function badc(s){
+ const sg=['suggested','mark','keys','kept','stale'].includes(s), kept=s=='kept';
  const ans=kept?[['No','No'],['Maybe','No'],['No','Unsure']]:[['No','No'],['',''],['','']];
- const live=i=>sg&&!(kept&&i==0);
  const sel=(v,l)=>`<button class="sel${v?'':' e'}" aria-label="${l}">${v||'Choose'}${ic('chevd','sm')}</button>`;
- const pnt=(i,extra='')=>`<div class="pt${kept?' kept':''}">${mk()}<p class="sg tx1"><b>${B[i][1]}.</b> ${B[i][2]}</p>${kd(kept,kept?'suggested':'kept','')}</div>`;
- const TIP='Asks Claude which controls may be a channel or caused by the outcome. It is sent the question, names and descriptions';
- const ask=s=='off'?'':s=='working'?working('Asking Claude','rest'):sg?(s=='stale'?stale('Out of date: controls have changed since Claude answered.','working'):`<button class="lk" ${st('working')}>Ask again</button>`):askB('Check my controls','working',TIP);
- const mid=`<svg width="340" height="150" viewBox="0 0 340 150" role="img" aria-label="Path diagram: educ points to ${kept?'tenure':'a channel'}, which points to lwage">${node(170,22,120,kept?'tenure':'occupation','fill="#fff" stroke="#2F56B0" stroke-width="2"')}${node(50,124,92,'educ')}${node(290,124,92,'lwage')}${arr('M66 106L142 42')}${arr('M198 42L274 106')}${arr('M98 124L241 124','stroke-dasharray="5 4"')}<text x="170" y="116" text-anchor="middle" font-size="11">the rest of the effect</text><text x="170" y="54" text-anchor="middle" font-size="11">a channel</text></svg>`;
- const tb=`<table class="bad"><tr><th>Control</th><th class="l">A channel?</th><th class="l">Caused by lwage?</th>${o=='B'&&sg?`<th class="l">Claude's guess</th>`:''}</tr>${B.map((b,i)=>`<tr${o=='A'&&live(i)?' class="nb"':''}><td>${o=='B'&&sg?`<span class="nm" style="display:block;max-width:180px" title="${b[0]}">${b[0]}</span>`:b[0]}</td><td class="l">${sel(ans[i][0],`Is ${b[0]} a channel of educ?`)}</td><td class="l">${sel(ans[i][1],`Is ${b[0]} caused by lwage?`)}</td>${o=='B'&&sg?`<td class="l">${live(i)?`<span class="row nw" style="gap:3px">${mk(!kept&&i==1)}<span class="sg small" style="white-space:normal;max-width:112px;line-height:1.3">${b[1]}</span>${kd(kept,kept?'suggested':'kept','')}</span>`:''}</td>`:''}</tr>${o=='A'&&live(i)?`<tr class="pr"><td colspan="3">${pnt(i)}</td></tr>`:''}`).join('')}</table>`;
- const below=o=='C'&&sg?`<section class="pks" style="gap:10px"><div class="row nw">${lab('Claude suggests')}</div>${[1,2,0].filter(live).map(i=>`<div class="pt${kept?' kept':''}">${mk()}<p class="sg tx1"><b>${B[i][0]}: ${B[i][1].toLowerCase()}.</b> ${B[i][2]}</p>${kd(kept,kept?'suggested':'kept','')}</div>`).join('')}</section>`:'';
- const bp=o=='B'&&s=='suggested'?pop({at:'right:24px;top:446px',conf:'Medium',why:B[1][2],ok:'Keep',sa:'kept',sd:''}):'';
- const body=`${mid}<div class="row nw" style="min-height:30px">${lab('For each control')}<span class="sp"></span>${ask}</div>${tb}${below}${kept?`<div class="row"><button class="btn">${ic('pin')}Mark tenure, tenursq as debatable</button></div>`:''}<section class="pks pk-v">${kept?`<p class="read"><b>One control to think about:</b> tenure, tenursq.</p>`:''}${note(kept?'Tenure could be a channel. Reported with and without it.':'')}</section>${bp}`;
+ const TIP='Calls Claude for which controls may be a channel or caused by the outcome. The call carries the question, names and descriptions';
+ const call=s=='rest'?callB('Check my controls','working',TIP):s=='working'?working('Checking your controls','rest'):'';
+ const mid=`<svg width="340" height="150" viewBox="0 0 340 150" role="img" aria-label="Path diagram: educ points to ${kept?'tenure':'occupation'}, which points to lwage">${node(170,22,120,kept?'tenure':'occupation','fill="#fff" stroke="#2F56B0" stroke-width="2"')}${node(50,124,92,'educ')}${node(290,124,92,'lwage')}${arr('M66 106L142 42')}${arr('M198 42L274 106')}${arr('M98 124L241 124','stroke-dasharray="5 4"')}<text x="170" y="116" text-anchor="middle" font-size="11">the rest of the effect</text><text x="170" y="54" text-anchor="middle" font-size="11">a channel</text></svg>`;
+ const tb=`<table class="bad"><tr><th>Control</th><th class="l">A channel?</th><th class="l">Caused by lwage?</th></tr>${B.map((b,i)=>`<tr><td>${b[0]}</td><td class="l">${sel(ans[i][0],`Is ${b[0]} a channel of educ?`)}</td><td class="l">${sel(ans[i][1],`Is ${b[0]} caused by lwage?`)}</td></tr>`).join('')}</table>`;
+ const pts=sg?`<section class="pks" style="gap:8px" aria-label="Claude suggests"><div class="row nw" style="min-height:26px">${lab('Claude suggests')}<span class="sp"></span>${s=='stale'?'':againL('working','Check again')}</div>${s=='stale'?`<div style="padding-bottom:4px">${stale('Out of date: controls have changed since Claude answered.','working','Check again')}</div>`:''}${(kept?[1,2]:[1,2,0]).map((i,n)=>`<div class="pt${kept?' kept':''}${s=='keys'&&!n?' foc':''}">${mk(s=='mark'&&!n,n?'':s=='mark'?'suggested':'mark')}<div class="sg"><p class="tx1"><b>${B[i][0]}: ${B[i][1].toLowerCase()}</b></p>${why(B[i][2])}</div>${kd(kept,kept?'suggested':'kept','',s=='keys'&&!n)}</div>`).join('')}</section>`:'';
+ const body=`${mid}<div class="row nw" style="min-height:30px">${lab('For each control')}<span class="sp"></span>${call}</div>${tb}${pts}${kept?`<div class="row"><button class="btn">${ic('pin')}Mark tenure, tenursq as debatable</button></div>`:''}<section class="pks pk-v">${kept?`<p class="read"><b>One control to think about:</b> tenure, tenursq.</p>`:''}${note(kept?'Tenure could be a channel. Reported with and without it.':'')}</section>${s=='mark'?pop({at:'left:52px;top:560px',conf:'Medium',what:'tenure, tenursq: may be a channel',of:'tenure, tenursq',then:'Keeping it answers neither question.',why:B[1][2],ok:'Keep',sa:'kept',sd:''}):''}`;
  return inCheck(peek('na','MLR.4 Zero conditional mean','',1,'Bad controls',body,[F4]));
 }
 
 // ============ 5. Points on a reasoning card ============
 const REC=[['','Administrative'],['','Self-reported'],['','Rounded'],['','Estimated']], YN=[['','No'],['','Yes'],['help','Unsure']];
-const P={me:{qs:[['How was educ recorded?',REC,'Self-reported',['People give the diploma they started, not always the years they finished, so errors bunch around 12 and 16.','Someone with the most schooling can only be recorded too low, and someone with none too high. That is not classical error.']],['How was lwage recorded?',REC,'Self-reported',['Hourly wage may be worked out from pay and hours, so a wrong count of hours moves it the other way.','If better-paid people understate their pay more, the error in lwage moves with educ and biases the estimate.']]]},
- sel:{qs:[['Was the sample cut on anything?',[['','Not cut'],['','On a regressor'],['','On the outcome'],['help','Unsure']],'Not cut',['Only people in work have a wage. Who works depends partly on the pay on offer, so this may be a cut on the outcome.']],['Could rows be missing for a reason?',YN,'No',['People with high or irregular pay are more likely to refuse the question.']],['Do observations come in groups?','sel','',['A household survey can hold two earners from one home, who share an area and a background.']]]},
- iv:{qs:[['Does motheduc affect lwage only through educ?',[['','Yes'],['','No'],['help','Unsure']],'',['Educated mothers may pass on contacts and habits that raise pay at any level of schooling.']],['Is motheduc unrelated to what the model leaves out, such as ability?',[['','Yes'],['','No'],['help','Unsure']],'',['Ability runs in families, so motheduc may move with the ability the model leaves out.']]]}};
-function points(o,s){
- const card=s.startsWith('sel')?'sel':s.startsWith('iv')?'iv':'me', sg=!['rest','working','off'].includes(s), kept=s=='kept', old=s=='stale', opened=s!='closed';
- const TIP="Asks Claude for points to consider on this card. It is sent the card's questions, never your answers";
- const ask=s=='off'?'':s=='working'?working('Asking Claude','rest'):old?stale('Out of date: the question has changed since Claude answered.','working'):sg?`<button class="lk" ${st('working')}>Ask again</button>`:askB('Points to consider','working',TIP);
- const bar=ask?`<div class="row nw" style="justify-content:flex-end;min-height:30px;margin-bottom:-8px">${ask}</div>`:'';
- const pts=(q,i)=>q[3].filter((_,j)=>!(kept&&(i+j)%2)).map(t=>`<div class="pt${kept?' kept':''}">${mk()}<p class="sg tx1">${t}</p>${kd(kept,kept?'suggested':'kept','')}</div>`).join('');
- const nP=q=>kept?1:q[3].length;
- const ql=(q,i)=>{const g=!sg?'':o=='A'?`<div class="q-pts">${pts(q,i)}</div>`:o=='C'?(i==0||kept?`<div class="q-pts">${pts(q,i)}</div>`:''):'';const chip=o=='C'&&sg?`<button class="cnt2" aria-expanded="${i==0||kept}">${ic('dm')}${nP(q)} ${nP(q)==1?'point':'points'}${ic('chevd')}</button>`:'';
-  const L=`<span class="row nw" style="gap:8px;min-height:20px">${lab(q[0])}${chip}</span>`, on=kept?q[2]:'';
+const P={me:{qs:[['How was educ recorded?',REC,'Self-reported',[['Errors may bunch around 12 and 16 years.','People give the diploma they started, not always the years they finished.'],['The error may not be classical.','Someone with the most schooling can only be recorded too low, and someone with none too high.']]],['How was lwage recorded?',REC,'Self-reported',[['Hours counted wrong may be in the wage.','Hourly wage may be worked out from pay and hours.'],['The error in lwage may move with educ.','Better-paid people may understate their pay more, and they have more schooling.']]]]},
+ sel:{qs:[['Was the sample cut on anything?',[['','Not cut'],['','On a regressor'],['','On the outcome'],['help','Unsure']],'Not cut',[['This may be a cut on the outcome.','Only people in work have a wage, and who works depends partly on the pay on offer.']]],['Could rows be missing for a reason?',YN,'No',[['High earners may be missing.','People with high or irregular pay are more likely to refuse the question.']]],['Do observations come in groups?','sel','',[['Workers may come in households.','The survey can hold two earners from one home, who share an area and a background.']]]]},
+ iv:{qs:[['Does motheduc affect lwage only through educ?',[['','Yes'],['','No'],['help','Unsure']],'',[['motheduc may reach lwage another way.','Educated mothers may pass on contacts and habits that raise pay at any level of schooling.']]],['Is motheduc unrelated to what the model leaves out, such as ability?',[['','Yes'],['','No'],['help','Unsure']],'',[['motheduc may move with ability.','Ability runs in families, and the model leaves it out.']]]]}};
+const NOTES=[['The picture','Noise in x spreads the points sideways, so the line through them is flatter than the true one.'],['The formula in words','The estimate keeps only the share of the variation in recorded educ that is real.'],['With other regressors','The ratio uses what is left of true educ after removing what they explain, so the shrinkage is worse, and the other coefficients are biased too.'],['Error in lwage','Mostly costs precision, unless the error moves with a regressor.'],['Not a proof',"Noise alone doesn't prove the estimate is too small. If the error isn't random, the bias can go either way."]];
+function points(s,o='A'){
+ const card=s=='sel'||s=='iv'?s:'me', sg=!['rest','working','off','notes'].includes(s), kept=s=='kept', det=s=='detailed'||s=='notes';
+ const TIP="Calls Claude for points to consider on this card. The call carries the card's questions, never your answers";
+ const call=['rest','notes'].includes(s)?callB('Points to consider','working',TIP):s=='working'?working('Finding points','rest'):'';
+ const bar=call?`<div class="row nw" style="justify-content:flex-end;min-height:30px;margin-bottom:-8px">${call}</div>`:'';
+ const ql=q=>{const on=kept?q[2]:'';
   const ctl=q[1]=='sel'?`<div class="row"><button class="chip">No grouping column ${ic('chevd','sm')}</button></div>`:`<div class="tap" role="radiogroup" aria-label="${q[0]}">${q[1].map(([k,t])=>`<button role="radio" aria-checked="${t==on}">${k?ic(k):''}${t}</button>`).join('')}</div>`;
-  return `<div class="field">${L}${ctl}${card=='iv'?`<div class="inp"><span class="ph">Why?</span></div>`:''}${g}</div>`};
+  return `<div class="field">${lab(q[0])}${ctl}${card=='iv'?`<div class="inp"><span class="ph">Why?</span></div>`:''}</div>`};
  const dots=[[34,96],[52,104],[60,82],[78,90],[92,100],[104,70],[118,84],[131,62],[146,78],[158,88],[171,58],[186,72],[199,46],[212,66],[226,54],[240,74],[252,40],[268,52],[284,34],[300,48]];
  const pic={me:`<svg width="340" height="140" viewBox="0 0 340 140" role="img" aria-label="Illustration: noise in educ flattens the fitted line"><path d="M22 6V120H332" stroke="#857C93" fill="none"/>${dots.map(d=>`<circle cx="${d[0]}" cy="${d[1]}" r="2.2" fill="#5B6BD0"/>`).join('')}<path d="M28 116L300 20" stroke="#4F3F63" stroke-width="1.5" stroke-dasharray="6 4"/><path d="M28 98L300 46" stroke="#2F56B0" stroke-width="2.5" stroke-linecap="round"/><text x="296" y="14" text-anchor="end" font-size="11" class="halo">true relationship</text><text x="332" y="84" text-anchor="end" font-size="11" font-weight="600" class="halo">what you estimate</text><text x="177" y="135" text-anchor="middle" font-size="11">educ as recorded</text></svg>`,
  sel:`<svg width="560" height="140" viewBox="0 0 560 140" role="img" aria-label="Illustration: a cut on x keeps the slope, a cut on y flattens it">${[0,290].map(x=>`<g transform="translate(${x})"><path d="M22 6V112H260" stroke="#857C93" fill="none"/>${dots.slice(0,18).map(d=>{const a=d[0]*.84,inn=x?d[1]>62:d[0]>120;return `<circle cx="${a}" cy="${d[1]}" r="2.2" ${inn?'fill="#5B6BD0"':'fill="none" stroke="#857C93"'}/>`}).join('')}${x?'<path d="M22 62H250" stroke="#A52C48" stroke-width="1.5"/><path d="M24 100L250 74" stroke="#2F56B0" stroke-width="2.5"/>':'<path d="M100 8V112" stroke="#A52C48" stroke-width="1.5"/><path d="M100 76L250 26" stroke="#2F56B0" stroke-width="2.5"/>'}<path d="M24 101L250 26" stroke="#4F3F63" stroke-width="1.5" stroke-dasharray="6 4"/><text x="140" y="132" text-anchor="middle" font-size="11" font-weight="600">${x?'Cut on y: slope too flat':'Cut on x: same slope'}</text></g>`).join('')}</svg>`,
  iv:`<svg width="440" height="160" viewBox="0 0 440 160" role="img" aria-label="Path diagram: motheduc points to educ, educ to lwage. The arrows from motheduc to lwage and from ability to motheduc must not exist">${node(60,112,100,'motheduc')}${node(220,112,92,'educ')}${node(380,112,92,'lwage')}${node(220,22,140,'ability, left out','fill="#E7D6FF"')}${arr('M112 112L170 112')}${arr('M268 112L330 112')}${arr('M206 40L218 92')}${arr('M268 40L356 92')}${arr('M150 34L80 92','stroke-dasharray="5 4"')}<path d="M64 130C130 156 310 156 376 130" stroke="#4F3F63" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#ah)"/><path d="M108 58l12 12M120 58l-12 12M214 142l12 12M226 142l-12 12" transform="translate(0,-4)" stroke="#A52C48" stroke-width="2"/></svg>`}[card];
- const qs=P[card].qs, qh=card=='me'?`<div class="duo">${qs.map(ql).join('')}</div>`:qs.map(ql).join('');
- const col=o=='B'&&sg?`<aside class="pcol" aria-label="Claude suggests"><div class="row nw"><span class="lab">Points to consider</span></div>${qs.map((q,i)=>`<div class="pks" style="gap:8px"><b class="small">${q[0]}</b>${pts(q,i)}</div>`).join('')}</aside>`:'';
- const mid={me:`<section class="pks">${lab('Classical error in educ')}<div class="frow"><span class="lab">Simple regression</span><p class="formula"><span>estimate ≈</span><span>true effect × <span class="frac"><span>Var(true educ)</span><span>Var(true educ) + Var(error)</span></span></span></p></div></section><p class="warn">${ic('alert','sm')}<span>Noise alone doesn't prove it's too small: outside the classical case the bias can go either way.</span></p>`,sel:'',iv:''}[card];
+ const qs=P[card].qs, side=sg||det, qh=card=='me'&&!side?`<div class="duo">${qs.map(ql).join('')}</div>`:qs.map(ql).join('');
+ const pt=(t,i,j)=>{const f=!i&&!j;return `<div class="pt${kept?' kept':''}${s=='keys'&&f?' foc':''}">${mk(s=='mark'&&f,!f?'':s=='mark'?'me':'mark')}<div class="sg"><p class="tx1"><b>${t[0]}</b></p>${why(t[1])}</div>${kd(kept,kept?'me':'kept','',s=='keys'&&f)}</div>`};
+ const n=kept?2:qs.reduce((a,q)=>a+q[3].length,0);
+ const again=s=='stale'?'':againL('working');
+ const plist=`${s=='stale'?stale('Out of date: the question has changed since Claude answered.','working'):''}${qs.map((q,i)=>`<div class="pks" style="gap:8px"><b class="small">${q[0]}</b>${q[3].filter((_,j)=>!(kept&&(i+j)%2)).map((t,j)=>pt(t,i,j)).join('')}</div>`).join('')}`;
+ const phd=`<div class="row nw">${lab('Claude suggests')}<span class="sp"></span>${again}</div>`;
+ const notes=`<div><div class="mh">${ic('book','sm')}In detail</div>${NOTES.map(([h,t])=>`<p class="mn"><b>${h}</b>${t}</p>`).join('')}</div>`;
+ const tabs=`<div class="tabs-b" role="tablist" aria-label="Beside the card"><button role="tab" aria-selected="true">Points ${n}</button><button role="tab" aria-selected="false">In detail</button></div>`;
+ const col=side?`<aside class="pcol" aria-label="${sg?'Claude suggests':'In detail'}">${s=='notes'?notes:s=='detailed'?(o=='A'?`${phd}${plist}<div class="below">${notes}</div>`:`${tabs}${phd}${plist}`):phd+plist}</aside>`:'';
+ const mid=card=='me'?`<section class="pks">${lab('Classical error in educ')}<div class="${side?'pks':'frow'}"${side?' style="gap:4px"':''}><span class="lab">Simple regression</span><p class="formula"><span>estimate ≈</span><span>true effect × <span class="frac"><span>Var(true educ)</span><span>Var(true educ) + Var(error)</span></span></span></p></div></section><p class="warn">${ic('alert','sm')}<span>Noise alone doesn't prove it's too small: outside the classical case the bias can go either way.</span></p>`:'';
  const lead=card=='iv'?`<p class="read"><b>One instrument: nothing in the data can test it.</b> It rests on your reasoning. ${info('What an instrument must do')}</p>`:'';
  const ver=card=='iv'?'':`<section class="pks pk-v">${kept?`<p class="read"><b>Possibly pulled toward zero:</b> classical error in a self-reported educ shrinks its estimate.</p>`:''}${note(kept?'Schooling and wages are self-reported. Expect some attenuation.':'')}</section>`;
  const T5={me:['MLR.4 Zero conditional mean','',1,'Measurement error',[F4]],sel:['MLR.2 Random sampling','',0,'',['cut on the outcome: biased. Cut on a regressor in the model: fine']],iv:['2SLS.4 Exogenous instruments','exclusion',0,'',["2SLS is biased, and more data doesn't fix it"]]}[card];
- return inCheck(peek('na',T5[0],T5[1],T5[2],T5[3],`${bar}${lead}${pic}${qh}${mid}${ver}`,T5[4],col));
+ return inCheck(peek('na',T5[0],T5[1],T5[2],T5[3],`${bar}${lead}${pic}${qh}${mid}${ver}`,T5[4],col+(s=='mark'?pop({at:'right:24px;top:204px',conf:'Medium',what:P.me.qs[0][3][0][0],of:'this point',then:'Keeping it chooses no answer.',why:P.me.qs[0][3][0][1],ok:'Keep',sa:'kept',sd:''}):'')),det);
 }
 
 // ============ 6. Review my design ============
-const C=[['m4','Tenure may be a channel.','Schooling can change how long people stay with one employer. Holding tenure fixed leaves that part of the effect out.','MLR.4 Bad controls'],
-['est','The reading is causal, but ability is left out.','Nothing in the design, such as an instrument or panel data, deals with it.','Estimand page'],
-['m2','Who is in the sample has no reasoning yet.','The data hold only people with a wage, and that may not be chance.','MLR.2 Random sampling'],
-['m4','Measurement error has no reasoning yet.','Schooling may be self-reported, which would pull the estimate toward zero.','MLR.4 Measurement error'],
-['mod','One effect of educ for men and women.','The groups change the level of pay only. If schooling pays differently for women, the model averages over it.','Model'],
-['mod','The SEs treat every worker as independent.','If the survey drew whole areas or households, rows in one of them move together.','Model'],
-['est','The question asks about hourly wage, the model explains its log.','The answer will be a percentage. The question could say so.','Estimand page'],
-['cln','Wage may mix hourly pay with pay worked out from hours.','If some rows were computed, the two kinds may need different cleaning.','Clean']];
-function review(o,s){
- const locked=s=='locked', sg=['concerns','kept','locked','stale','lock'].includes(s), kept=['kept','locked','lock'].includes(s), KP=[0,1];
- const L=C.map((c,i)=>[c,i]).filter(([c,i])=>!kept||i!=6&&i!=7);
- const cn=([c,i],link=1,cls='cn')=>{const k=kept&&KP.includes(i);return `<div class="${cls} pt${k?' kept':''}">${mk()}<div><p class="sg tx1">${c[1]}</p><p class="why sg">${c[2]}</p>${link?`<button class="lk">${c[3]}${ic('arrowr')}</button>`:''}</div>${kd(k,k?'concerns':'kept','')}</div>`};
- const aft=locked?`<div class="noteln small">${ic('eye','sm')}<span>You have seen this model's result. A change now counts as a change after a look.</span></div>`:'';
- const oldL=s=='stale'?`<div class="noteln">${stale('Out of date: the model has changed since.','working')}</div>`:'';
- const head=(x='')=>`Design review<span class="sub">${L.length} concerns${kept?' · 2 kept':''}</span>`;
- const again=s=='stale'?'':`<button class="lk" ${st('working')}>Ask again</button>`;
- const mid=s=='off'?'':s=='working'?working('Reviewing the design','rest'):sg&&o!='A'?'':sg?`<button class="btn">${ic('dm','dm')}Design review <span class="tn muted">${L.length}</span></button>`:RV('working');
- let body,over='';
- if(o=='B'&&sg) body=`<div class="cols st" style="flex:1 1 0;min-height:0">${checkList(()=>'','<span hidden></span>')}<aside class="card fill" style="flex:0 0 420px" aria-label="Design review"><div class="hd">${head()}<span class="end">${again}${ib('x','Hide the review. Review my design brings it back')}</span></div>${oldL}${aft}<div class="scroll">${L.map(x=>cn(x)).join('')}</div></aside></div>`;
- else if(o=='C'&&sg) {const at=k=>L.filter(([c])=>c[0]==k).map(x=>`<div style="padding:2px 18px 10px 50px;border-bottom:1px solid var(--line)">${cn(x,0,'')}</div>`).join('');
-  const G=[['est','Estimand page'],['mod','Model'],['cln','Clean']].map(([k,n])=>{const h=L.filter(([c])=>c[0]==k);return h.length?h.map(x=>`<div style="padding:8px 18px 10px;border-bottom:1px solid var(--line)">${cn(x)}</div>`).join(''):''}).join('');
-  body=checkList(at,`<div class="grp" style="display:flex;align-items:center;gap:12px;padding-bottom:6px">Claude suggests: the design ${again}</div>${oldL}${aft}${G}`)}
- else body=checkList();
- if(o=='A'&&sg&&s!='lock') over=`<div class="scrim peek-s on"><aside class="peek" role="dialog" aria-modal="true" aria-label="Design review"><header class="pk-h">${ic('dm','dm')}<h3>Design review</h3><span class="small muted">${L.length} concerns${kept?' · 2 kept':''}</span><span class="sp"></span>${again}${ib('x','Close (Escape)')}</header>${oldL}${aft}<div class="scroll" style="padding:4px 10px">${L.map(x=>cn(x)).join('')}</div><footer class="pk-f"><span class="small muted" style="flex:1">A concern changes no answer and no status, and never blocks the lock.</span><button class="btn pri">Done</button></footer></aside></div>`;
- if(s=='lock') over=`<div class="scrim on"><div class="dlg" role="dialog" aria-modal="true" aria-label="Lock with 2 assumptions open?"><div class="dmain"><h3>Lock with 2 assumptions open?</h3><ul class="plain" style="gap:10px"><li class="row nw">${sy('na')}<span>MLR.2 Random sampling <span class="muted">· no reasoning yet</span></span></li><li class="row nw">${sy('na')}<span>MLR.4 Zero conditional mean <span class="muted">· no reasoning yet</span></span></li></ul><p class="small">First lock in this estimand: <b>Pre-specified</b> if it is the model you report ${info("How the report's label is worked out")}</p><div class="row dfoot" style="justify-content:flex-end"><button class="btn" ${st('kept')}>Back to the assumptions</button><button class="btn pri" ${st('locked')}>${ic('lock')}Lock anyway</button></div></div></div></div>`;
- return frame({steps:locked?['Model','Check','Result']:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit">${body}</section>`,bar:checkBar(mid,locked),over});
+const C=[['Tenure may be a channel.','Schooling can change how long people stay with one employer. Holding tenure fixed leaves that part of the effect out.','MLR.4 Bad controls'],
+['The reading is causal, but ability is left out.','Nothing in the design, such as an instrument or panel data, deals with it.','Estimand page'],
+['Who is in the sample has no reasoning yet.','The data hold only people with a wage, and that may not be chance.','MLR.2 Random sampling'],
+['Measurement error has no reasoning yet.','Schooling may be self-reported, which would pull the estimate toward zero.','MLR.4 Measurement error'],
+['One effect of educ for men and women.','The groups change the level of pay only. If schooling pays differently for women, the model averages over it.','Model'],
+['The SEs treat every worker as independent.','If the survey drew whole areas or households, rows in one of them move together.','Model'],
+['The question is about hourly wage, but the model explains its log.','The answer will be a percentage. The question could say so.','Estimand page'],
+['Wage may mix hourly pay with pay worked out from hours.','If some rows were computed, the two kinds may need different cleaning.','Clean']];
+function review(s){
+ const locked=s=='locked', small=s=='small', sg=['concerns','mark','keys','kept','locked','stale','lock','small'].includes(s), kept=['kept','locked','lock'].includes(s);
+ const L=kept?C.slice(0,6):C;
+ const cn=(c,i)=>{const k=kept&&i<2,f=s=='keys'&&!i;return `<div class="cn pt${k?' kept':''}${f?' foc':''}">${mk(s=='mark'&&!i,i?'':s=='mark'?'concerns':'mark')}<div><p class="sg tx1"><b>${c[0]}</b></p><div class="sg">${why(c[1])}</div><button class="lk">${c[2]}${ic('arrowr')}</button></div>${kd(k,k?'concerns':'kept','',f)}</div>`};
+ const mid=s=='off'||sg?'':s=='working'?working('Reviewing the design','rest'):RV('working');
+ const card=sg?`<aside class="card fill" style="flex:0 0 ${small?360:420}px;position:relative" aria-label="Design review"><div class="hd">Design review<span class="sub">${L.length} concerns${kept?' · 2 kept':''}</span><span class="end">${s=='stale'?'':againL('working','Review again')}${ib('x','Hide the review. Review my design brings it back')}</span></div>${s=='stale'?`<div class="noteln">${stale('Out of date: the model has changed since.','working','Review again')}</div>`:''}${locked?`<div class="noteln small">${ic('eye','sm')}<span>You have seen this model's result. A change now counts as a change after a look.</span></div>`:''}<div class="scroll">${L.map(cn).join('')}</div>${s=='mark'?pop({at:'right:18px;top:84px',conf:'Medium',what:C[0][0],of:'this concern',then:'Keeping it changes no answer and no status.',why:C[0][1],ok:'Keep',sa:'kept',sd:'kept'}):''}</aside>`:'';
+ const over=s=='lock'?`<div class="scrim on"><div class="dlg" role="dialog" aria-modal="true" aria-label="Lock with 2 assumptions open?"><div class="dmain"><h3>Lock with 2 assumptions open?</h3><ul class="plain" style="gap:10px"><li class="row nw">${sy('na')}<span>MLR.2 Random sampling <span class="muted">· no reasoning yet</span></span></li><li class="row nw">${sy('na')}<span>MLR.4 Zero conditional mean <span class="muted">· no reasoning yet</span></span></li></ul><p class="small">First lock in this estimand: <b>Pre-specified</b> if it is the model you report ${info("How the report's label is worked out")}</p><div class="row dfoot" style="justify-content:flex-end"><button class="btn" ${st('kept')}>Back to the assumptions</button><button class="btn pri" ${st('locked')}>${ic('lock')}Lock anyway</button></div></div></div></div>`:'';
+ return frame({steps:locked?['Model','Check','Result']:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit"><div class="cols st" style="flex:1 1 0;min-height:0">${checkList()}${card}</div></section>`,bar:checkBar(mid,locked),over,small});
 }
 
 // ============ 7. Failures ============
-function fails(o,s){
- if(s=='stopped') return model(o,'rest');
- if(s=='panel'){const k='busy',f=`<div class="row nw" style="min-height:30px">${o=='A'?`${lab('Candidates')}${ib('plus','Name a variable left out of the model','','s line')}<span class="sp"></span>${failL(k)}`:`${lab('Candidates')}${ib('plus','Name a variable left out of the model','','s line')}<span class="sp"></span>`}${askB('Try again','','Asks Claude again')}</div>`;
-  const top=o=='B'?`<div class="noteln" style="margin:-16px -24px 0;padding:9px 24px">${failL(k)}<span class="acts">${ib('x','Dismiss','','s')}</span></div>`:'';
-  return inCheck(peek('na','MLR.4 Zero conditional mean','',1,'Omitted variables',`${top}${f}<p class="small muted">Name a variable that affects lwage and moves with educ but isn't in the model, such as ability in a wage equation.</p><section class="pks">${lab('Bias on educ')}<div class="duo mid"><div class="formula lg"><span>bias on educ =</span><span>effect of the omitted variable × <span class="frac"><span>Cov(educ, the variable)</span><span>Var(educ)</span></span></span></div><table class="sign small"><tr><th></th><th>moves with educ</th><th>moves against educ</th></tr><tr><th>raises lwage</th><td>upward bias</td><td>downward bias</td></tr><tr><th>lowers lwage</th><td>downward bias</td><td>upward bias</td></tr></table></div></section><section class="pks pk-v">${note('')}</section>`,[F4]))}
- if(s=='bar'){const k='offline';return frame({steps:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit">${o=='B'?checkList(()=>'',`<div class="noteln">${failL(k)}<span class="acts">${ib('x','Dismiss','','s')}</span></div>`):checkList()}</section>`,bar:checkBar(`${o=='A'?failL(k):''}${askB('Try again','','Asks Claude again','')}`)})}
- return model(o,'fail',s);
+function fails(s){
+ if(s=='stopped') return model('rest');
+ if(s=='panel') return omitted('fail','busy');
+ if(s=='bar') return frame({steps:['Model','Check'],cur:'Check',crumb:CR,ttl:'Check',body:`<section class="screen fit">${checkList()}</section>`,bar:checkBar(failL('offline')+RV('','Try again'))});
+ return model('fail',s);
 }
-IC.dn='M12 5v14M6 13l6 6 6-6';
-document.getElementById('icons').insertAdjacentHTML('beforeend',`<symbol id="dn" viewBox="0 0 24 24"><path d="${IC.dn}"/></symbol>`);
 
 // ---------- the seven screens ----------
-const PEEK=[757,0,755,945], S=[
-{id:'clean',t:'Clean: verdicts and suggested blocks',spec:'P3.5 · P3.3 · 5.2',f:clean,q:"Where does a block Claude has readied wait: with the pipeline it would join, on the finding it answers, or in a place of its own? The data is a messy survey, since WAGE1 has nothing to find.",
- crop:[285,70,570,800],def:'suggested',
- st:[['waiting','Before the answer','The ask goes by itself, so nothing shows until it answers: no spinner, no placeholder.'],['suggested','Suggested','A verdict on each code and on the duplicates. “Not recorded” and “the same record twice” ready a block each; “a real value” readies none. Missing values and a column that never varies get no verdict. The user\'s own buttons work as before.'],['other','The other verdict','No identifier in the data: the duplicates read “Different records that match”, and no Drop duplicates block is readied. With one block left there is no Accept all: its own Accept does it.'],['mark','The mark opened','The reason, the confidence, What was sent, Dismiss and Accept.'],['decided','One accepted, one dismissed','Mark as missing is an ordinary block and its finding is ticked; the duplicates went back to a plain finding.'],['all','Accept all','Both blocks are in the pipeline and the mark is gone from them. “None” is still a guess, since it readies nothing.'],['stale','Out of date','A column was renamed after the answer. The guesses stay, said to be out of date, with Ask again beside them.'],['off','AI autofill off','Clean exactly as in Phases 1 and 2.']],
- o:{A:['Verdict on the finding, block in the pipeline','Shows the block where it would run and in what order. Every gray block has one home, including those Read values brings, which answer no finding.','The verdict and its Accept sit in two cards, and a gray row in the pipeline must say it isn\'t applied.'],
-  B:['All on the finding','Shortest: read the finding, the verdict and the rows, then press the button already there. The pipeline only ever holds real blocks.','The order of the blocks isn\'t seen before accepting. Blocks from Read values have no finding to sit on, so they need a second design.'],
-  C:['A card of its own','Everything of Claude\'s is in one place, easy to accept or ignore whole. Findings stay the app\'s own words.','Says each finding twice, and the pipeline gives up its height. The user matches a suggestion to its finding by eye.']},
- rec:['A','the verdict belongs to the finding and the block to the pipeline, as P3.5 words it, and it is the only option that also holds the blocks from Read values without a second pattern.']},
-{id:'model',t:'Model: controls to consider',spec:'P3.7 · P3.3 · 5.5',f:model,q:'How much of the reasoning shows before the user adds a control: none until asked, all of it in the tray, or all of it in a list over the step?',
- crop:[285,0,1240,0],cols:1,def:'suggested',
- st:[['rest','The button','It sits at the end of the tray\'s first row, beside search.'],['working','Working','The button gives way to the wait and Cancel. The rest of Model stays usable.'],['suggested','Suggested','Eight controls: a column, a square, a log and a set of dummies among them. None is the outcome, the variable of interest or a term built from it. Press tenure to add it, or log(tenure) to see a refusal.'],['mark','A reason opened','Accept reads “Add to equation”, because that is what it does.'],['accepted','One accepted','tenure left the suggestions and the tray for the equation, by the user\'s own press. The equation has not been estimated.'],['refused','Refused by the builder','Claude saw no numbers, so it can suggest a log the data can\'t give. The builder refuses as it does by hand, and the suggestion stays.'],['stale','Out of date','Controls were added or removed after the answer.'],['estimated','After the first estimate','The tray has less height here: this is where the options differ most.'],['off','AI autofill off','No button.']],
- o:{A:['Chips in the tray','What P3.7 describes. One or two rows of height, added the way every variable is added, and it fits after the estimate too.','A reason takes a press or a hover, so controls can be added on their names alone.'],
-  B:['Rows in the tray, reasons shown','Every reason is read before a control goes in. Nothing covers the equation.','About 200px taller. After the first estimate it takes that height from the results.'],
-  C:['A list from the button','Every reason shows and the tray never grows, before the estimate or after it. Closed, a count says what waits.','Covers part of the step while open, and suggestions behind a button are easy to forget. P3.7 would need new words.']},
- rec:['A','it adds a control the way the tray already does and keeps the results in view; the reason shows on hover and on keyboard focus as well as from the mark, so it is never more than a pause away.']},
-{id:'omitted',t:'The omitted-variable card',spec:'P3.7 · 5.6 · MLR.4',f:omitted,q:'Six candidates each carry two signs and a direction. Compare them as a list, walk through them one at a time on the card\'s own diagram, or sort them by the bias they imply?',
- crop:PEEK,def:'suggested',
- st:[['rest','The button','Beside Candidates, where the user can also name one by hand.'],['working','Working',''],['suggested','Suggested','Up to six candidates with the guessed sign of each one\'s effect on lwage and of how it moves with educ. The direction is the app\'s own, worked out from the two signs.'],['accepted','Accepted: nothing in the data','ability is now the user\'s own candidate, with both signs set and free to change. The card points to what a design could do.'],['column','Accepted: a loaded column','south is in WAGE1, so the row offers Add to model.'],['proxy','Accepted: a proxy','smsa can stand in, so the row offers Add as a proxy, which opens the Proxy variables tab.'],['stale','Out of date',''],['off','AI autofill off','']],
- o:{A:['A list','All six directions in one look, one line each, and the row in focus is drawn below with its reason. Accepting hands over to the card as it is today.','The tallest: with several accepted and several waiting, the card scrolls.'],
-  B:['One at a time, on the diagram','Each guess is drawn on the card\'s own diagram with dashed signs before it is taken, which teaches the reasoning.','One at a time: six presses to see them all, and no way to compare directions.'],
-  C:['Sorted into the sign table','The table the card already has does the sorting: at a glance, five of six point upward. Strongest for the whole picture.','Reasons need a press, long names crowd a cell, and a balance of guesses can read like a count of evidence.']},
- rec:['A','the user compares and picks before reasoning, and the list shows signs, direction and what is in the data together, while the card\'s diagram still draws the one in focus.']},
-{id:'bad',t:'The bad-control card',spec:'P3.7 · 5.6 · MLR.4',f:badc,q:'The user answers two questions for each control. How close should Claude\'s point sit to those answers without looking like one of them?',
- crop:PEEK,def:'suggested',
- st:[['rest','The button',''],['working','Working',''],['suggested','Suggested','One point for each row, as the card counts them: a variable with its powers, a set of dummies. The two answers beside each row are still the user\'s to choose.'],['kept','Two kept, one dismissed','The kept points stay pinned. The user then answered Maybe and Unsure themselves, and only those answers wrote the card\'s verdict.'],['stale','Out of date',''],['off','AI autofill off','']],
- o:{A:['Under each control','The whole reason sits with the control it is about, and the answer above it stays plainly the user\'s.','The table is about twice as tall, so a model with ten controls scrolls.'],
-  B:['A column of its own','The table keeps its height and reads across: control, two answers, Claude\'s guess.','Beside the answers it looks like a third answer. The reason needs a press, and names are cut to make room.'],
-  C:['A list under the table','Answers and guesses never touch, and the doubtful controls come first.','Names repeat, and the user looks up and down to match a point to its row.']},
- rec:['A','the reason is what helps, and it shows in full; its own line in gray under the row keeps it from reading as an answer.']},
-{id:'points',t:'Points on a reasoning card',spec:'P3.7 · P2.3 · 5.6 · rule 7',f:points,q:'Points bear on a question the user has yet to answer. Show them under it, beside it, or only when the user opens them, so the first answer is their own?',
- crop:PEEK,def:'me',
- st:[['rest','The button','Measurement error, before asking.'],['working','Working',''],['me','Measurement error','Four points, each under the question it bears on. No answer is chosen: a point never picks one.'],['kept','Kept, card answered','Two points are pinned. The user chose the answers and wrote the note. The card still reads can\'t be tested until they press Mark as reasoned through.'],['sel','Sample selection','MLR.2, with a point under each question.'],['iv','2SLS.4 instruments','The card\'s two questions for motheduc, each with its Why? line. A point never fills one.'],['stale','Out of date',''],['off','AI autofill off','']],
- o:{A:['Under each question','What P3.7 describes: the point is read where it matters, with nothing to open.','Read before answering, a point can lead the answer. The card grows by about 40px a point.'],
-  B:['A column beside the card','The card keeps its shape and the points read as notes on it.','Detailed\'s notes already use that column, so the two would share it, and the questions get 250px less width.'],
-  C:['Folded under each question','The user can answer first and open the points after, which protects their own reasoning.','A press for each question, right after pressing a button to ask for them.']},
- rec:['A','the user has just asked for them, so hiding them again costs a press for nothing; if the first answer should be free of Claude, C is the one that does it.']},
-{id:'review',t:'Review my design',spec:'P3.7 · 4.3 · rule 7',f:review,q:'Eight concerns point at five different places. Read them over Check, beside Check, or at the rows they are about?',
- crop:[285,57,1227,888],def:'concerns',
- st:[['rest','The button','Beside Fix in Model, once the model has been estimated.'],['working','Working','In the bar, with Cancel. The cards stay usable.'],['concerns','Concerns','Up to eight, each with its reason and a link to where it can be looked at.'],['kept','Two kept, two dismissed','Kept ones are pinned in place. No answer and no status on the list has changed.'],['lock','The lock dialog','Two concerns are kept behind it, and the dialog is word for word what it is without them.'],['locked','After the lock','The review can still be asked and read. One line says what a change now would mean; it says nothing of the result.'],['stale','Out of date',''],['off','AI autofill off','No button.']],
- o:{A:['A side panel','The same panel the cards use, with room for every concern at once.','A concern\'s link opens a card in the same panel, so the review closes to follow it and has to be opened again.'],
-  B:['A card beside the list','The review stays while the user works through it: a link opens its card over the step and closing it comes back to the review. Uses space Check leaves empty.','420px narrower list, and at 1280 wide the rows\' findings start to wrap.'],
-  C:['On the rows','Each concern sits at the assumption it is about, so there is nothing to look up.','Half of them are about the question, Model or Clean and have no row, and Claude\'s words mix into the list of statuses.']},
- rec:['B','a review is a list to work through, so it has to survive following its first link. Below 1280 wide it can become A.']},
-{id:'fails',t:"A button's failures, in place",spec:'P3.10',f:fails,q:'When a button\'s ask ends without an answer, does the reason replace the wait beside the button, or open as a line at the top of the card?',
- crop:[285,0,1240,0],cols:1,def:'declined',cropS:{panel:[757,0,755,420],bar:[285,57,1227,888]},
- st:[['declined','Declined','No Try again: the same ask would most likely be declined again. The button stays.'],['unreadable','Unreadable answer','The button reads Try again.'],['busy','Busy','After the SDK\'s own two retries.'],['offline','No connection',''],['key','Key no longer valid','AI autofill pauses, so the button goes with it. The reason stays until it is dismissed or the user leaves the step; after that nothing of Claude shows until a key is saved.'],['model','Model not available','Names the model that was picked.'],['billing','Billing','Nothing in Ceteris can fix it, so it offers no action.'],['stopped','Cancelled','Nothing is said. The button is back.'],['panel','In a card\'s panel','The same line on the omitted-variable card.'],['bar','On Check\'s bar','The same line for Review my design.']],
- o:{A:['Beside the button','Appears exactly where the user was waiting and pushes nothing down. One rule for the tray, a card and the bar.','A long reason needs about 560px beside the button; in a panel it wraps to two lines.'],
-  B:['A line at the top of the card','The place Ceteris already uses for what a card has to say, with room for any length and its actions.','Away from the button just pressed, and it pushes the equation down as it appears.']},
- rec:['A','the eye is already there, nothing moves, and the button beside it becomes Try again.']}
+const MARK=['mark','The mark opened'], KEYS=['keys','On the keyboard'], OFF='AI autofill off';
+const S=[
+{id:'clean',t:'Clean: verdicts and suggested blocks',spec:'P3.5 · P3.3 · 5.2',f:clean,def:'suggested',
+ q:"Claude's verdict sits on the finding it answers, and the block it readies waits in the pipeline, where it would run. The data is a messy survey, since WAGE1 has nothing to find.",
+ st:[['waiting','Before the answer','The call goes by itself, so nothing shows until it answers: no spinner, no placeholder.'],['suggested','Suggested',"A verdict on each code and on the duplicates, with its reason on the line under it. “Not recorded” and “The same record twice” ready a block each; “A real value” readies none. Missing values and a column that never varies get no verdict. The user's own buttons work as before."],['other','The other verdict','No identifier in the data: the duplicates read “Different records that match”, and no Drop duplicates block is readied. With one block left there is no Accept all: its own Accept does it.'],[...MARK,'The reason, the confidence, What was sent, Dismiss and Accept.'],[...KEYS,'Enter accepts the block in focus and Delete dismisses it. The up and down keys move between gray blocks; Tab moves on and leaves them waiting.'],['decided','One accepted, one dismissed','Mark as missing is an ordinary block and its finding is ticked; the duplicates went back to a plain finding.'],['all','Accept all','Both blocks are in the pipeline and the mark is gone from them. “None” is still a guess, since it readies nothing.'],['stale','Out of date','A column was renamed after the answer. The guesses stay, said to be out of date, with Suggest again beside them.'],['off',OFF,'Clean exactly as in Phases 1 and 2.']]},
+{id:'model',t:'Model: controls to consider',spec:'P3.7 · P3.3 · 5.5',f:model,def:'suggested',
+ q:"Suggested controls are chips in the tray, under the user's own variables, and go into the equation the way every variable does. The dashed edge says a chip doesn't count yet.",
+ st:[['rest','The button',"It sits at the end of the tray's first row, beside search."],['working','Working','The button gives way to the wait and Cancel. The rest of Model stays usable.'],['suggested','Suggested','Eight controls: a column, a square, a log and a set of dummies among them. None is the outcome, the variable of interest or a term built from it. Press tenure to add it, or log(tenure) to see a refusal.'],[...MARK,'A pause of the pointer over a chip opens the same card. Accept reads “Add to equation”, because that is what it does.'],[...KEYS,'Focus on a chip opens its reason, so no control is added on its name alone. Enter adds it, Delete dismisses it, the arrow keys move between chips, and Tab moves on and leaves them waiting.'],['accepted','One accepted',"tenure left the suggestions and the tray for the equation, by the user's own press. The equation has not been estimated."],['refused','Refused by the builder',"Claude saw no numbers, so it can suggest a log the data can't give. The builder refuses as it does by hand, and the suggestion stays."],['stale','Out of date','Controls were added or removed after the answer.'],['estimated','After the first estimate','One more row in the tray; the results keep the rest of the height.'],['off',OFF,'No button.']]},
+{id:'omitted',t:'The omitted-variable card',spec:'P3.7 · 5.6 · MLR.4',f:omitted,def:'suggested',
+ q:"The candidates are a list: the two guessed signs, the direction they imply, and what the data holds. The card's diagram draws the one in focus, dashed until it is accepted.",
+ st:[['rest','The button','Beside Candidates, where the user can also name one by hand.'],['working','Working','The card stays usable, and a candidate can still be named by hand.'],['suggested','Suggested',"Up to six candidates with the guessed sign of each one's effect on lwage and of how it moves with educ. The direction is the app's own, worked out from the two signs. The first is drawn until another has the focus."],[...MARK,'The same card as everywhere, with What was sent.'],[...KEYS,'The row in focus is the one drawn. The up and down keys move between rows here, and between cards once no suggestion has the focus. Escape closes the panel only then; on a row it dismisses the row.'],['accepted','Accepted: nothing in the data',"ability is now the user's own candidate, with both signs set and free to change. The card points to what a design could do."],['column','Accepted: a loaded column','south is in WAGE1, so the row offers Add to model.'],['proxy','Accepted: a proxy','smsa can stand in, so the row offers Add as a proxy, which opens the Proxy variables tab.'],['stale','Out of date','Controls were added to the model after the answer.'],['off',OFF,'No button.']]},
+{id:'bad',t:'The bad-control card',spec:'P3.7 · 5.6 · MLR.4',f:badc,def:'suggested',
+ q:"Claude's points are a list under the table, apart from the two answers, with the doubtful controls first. The answers are the user's alone.",
+ st:[['rest','The button','On the line that heads the table.'],['working','Working','The two answers can be chosen while it works.'],['suggested','Suggested',"One point for each row, as the card counts them: a variable with its powers, a set of dummies. Each opens with the control's name, so it can be matched to its row."],[...MARK,'It names the point, gives its reason and confidence, and says what keeping it does not do.'],[...KEYS,'Enter keeps the point in focus and Delete dismisses it. Neither touches an answer.'],['kept','Two kept, one dismissed',"The kept points stay pinned, in full ink. The user then answered Maybe and Unsure themselves, and only those answers wrote the card's verdict."],['stale','Out of date','The controls changed after the answer.'],['off',OFF,'No button.']]},
+{id:'points',t:'Points on a reasoning card',spec:'P3.7 · P2.3 · 5.6 · rule 7',f:points,def:'me',
+ q:'Points sit in a column beside the card, under the question each bears on. The column appears with the answer and goes when no point is left. Its place is the one Detailed uses for its notes; the last two states settle how they share it.',
+ st:[['rest','The button','Measurement error, before the call. With no column the two questions sit side by side.'],['working','Working','The questions can be answered while it works.'],['me','Measurement error','Four points, each with its reason under it. No answer is chosen: a point never picks one.'],[...MARK,'What was sent opens the call the point came from.'],[...KEYS,'Enter keeps the point in focus, Delete dismisses it, and Tab moves on and leaves it waiting.'],['kept','Kept, card answered',"Two points are pinned. The user chose the answers and wrote the note. The card still reads can't be tested until they press Mark as reasoned through."],['sel','Sample selection','MLR.2, with a point for each question.'],['iv','2SLS.4 instruments',"The card's two questions for motheduc, each with its Why? line. A point never fills one."],['stale','Out of date','The question changed after the answer.'],['off',OFF,'No button.'],['notes','Detailed, before the call','Detailed as it is today: its notes fill the column.'],['detailed','Detailed, with points','Two ways to share the column. The large frame shows the one picked here.']],
+ two:{at:'detailed',crop:[757,0,755,945],o:{A:['Points above the notes',"Nothing is hidden and nothing is new: the notes stay in their column, pushed down, and Detailed still shows every teaching text. As points are dismissed the notes rise again.",'With four points the notes start at the foot of the column, so most of them need a scroll.'],
+  B:['Two tabs in the column','Points and notes each get the full height, and the column seldom scrolls.','One more control, and a call for points hides the notes behind a press, though Detailed is meant to show them.']},
+  rec:["A","section 10 says Detailed adds every teaching text, the column already scrolls inside itself, and it needs no new control."]}},
+{id:'review',t:'Review my design',spec:'P3.7 · 4.3 · rule 7',f:review,def:'concerns',
+ q:"The review is a card beside Check's list. A concern's link opens its card or step, and closing the card comes back to the review.",
+ st:[['rest','The button','Beside Fix in Model, once the model has been estimated.'],['working','Working','In the bar, with Cancel. The cards stay usable.'],['concerns','Concerns','Up to eight, each with its reason and a link to where it can be looked at.'],[...MARK,'The same card as everywhere.'],[...KEYS,'Enter keeps the concern in focus, Delete dismisses it, and Tab moves on.'],['kept','Two kept, two dismissed','Kept ones are pinned in place. No answer and no status on the list has changed.'],['lock','The lock dialog','Two concerns are kept behind it, and the dialog is word for word what it is without them.'],['locked','After the lock','The review can still be called for and read. One line says what a change now would mean; it says nothing of the result.'],['stale','Out of date','The model changed after the answer.'],['small','At 1280 by 800','The review narrows to 360px and both cards scroll inside themselves.'],['off',OFF,'No button.']]},
+{id:'fails',t:"A button's failures, in place",spec:'P3.10',f:fails,def:'declined',
+ q:'When a call ends without an answer, the reason takes the place of the wait, beside the button. Nothing else on the step moves.',
+ st:[['declined','Declined','No Try again: the same call would most likely be declined again. The button stays.'],['unreadable','Unreadable answer','The button reads Try again.'],['busy','Busy',"After the SDK's own two retries."],['offline','No connection','The button reads Try again.'],['key','Key no longer valid','AI autofill pauses, so the button goes with it. The reason stays until it is dismissed or the user leaves the step; after that nothing of Claude shows until a key is saved.'],['model','Model not available','Names the model that was picked.'],['billing','Billing','Nothing in Ceteris can fix it, so it offers no action.'],['limit','Usage limit reached','The monthly limit from Settings. The press sends nothing.'],['stopped','Cancelled','Nothing is said. The button is back.'],['panel',"In a card's panel",'The same line on the omitted-variable card.'],['bar',"On Check's bar",'The same line for Review my design.']]}
 ];
 
 // ---------- the page ----------
-const cur=Object.fromEntries(S.map(s=>[s.id,{st:s.def,o:s.rec[0]}]));
+const cur=Object.fromEntries(S.map(s=>[s.id,{st:s.def,o:'A'}]));
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
-const index=()=>{$('#idx').innerHTML=S.map((s,i)=>`<span class="idx-g"><b><a href="#${s.id}">${i+1}. ${s.t}</a></b>${s.st.map(([k,n])=>`<button data-jump="${s.id}/${k}">${n}</button>`).join('')}</span>`).join('')};
-const shell=s=>`<section class="ws" id="${s.id}"><header><h2>${s.t}</h2><span class="spec">${s.spec}</span></header><p class="dq">${s.q}</p><div class="states" role="group" aria-label="State">${lab('State')}${s.st.map(([k,n])=>`<button data-state="${k}">${n}</button>`).join('')}</div><p class="note stnote"></p>
-<div class="cmp" style="grid-template-columns:${s.cols?'1fr':`repeat(${Object.keys(s.o).length},minmax(0,1fr))`}">${Object.entries(s.o).map(([k,[n,g,b]])=>`<article class="opt" data-opt="${k}"><button class="opt-h" data-pick="${k}"><span class="ltr">${k}</span>${n}${s.rec[0]==k?'<span class="rec">Recommended</span>':''}</button><div class="crop" data-pick="${k}" inert></div><dl class="gb"><dt>Good</dt><dd>${g}</dd><dt>Bad</dt><dd>${b}</dd></dl></article>`).join('')}</div>
-<p class="recl"><b>Recommended: ${s.rec[0]}</b>, because ${s.rec[1]}</p>
-<div class="pick" role="group" aria-label="Option at desktop size">${Object.entries(s.o).map(([k,[n]])=>`<button data-pick="${k}"><span class="ltr">${k}</span>${n}</button>`).join('')}<span class="note">1512 by 945</span></div><div class="big"></div>${s.id=='fails'?allFails():''}</section>`;
-function allFails(){const n={declined:'Claude declined',unreadable:"The answer was cut off, or didn't fit",busy:'Busy, or Anthropic is failing',offline:'No connection',key:'The key is no longer valid',model:"The model isn't available to the key",billing:'Billing or a spending limit'};
- const act={'':['Nothing','As before'],again:['Nothing','Reads Try again'],settings:['Open Settings','As before']};
- return `<div class="allf frame0"><table><tr><th>How it ends</th><th>What it says</th><th>Beside it</th><th>The button</th></tr>${Object.entries(FAILS).map(([k,[t,a]])=>`<tr><td>${n[k]}</td><td><span class="fail">${ic('alert')}<span>${t}</span></span></td><td>${act[a][0]}</td><td>${k=='key'?'Gone: AI autofill is paused until a key is saved':act[a][1]}</td></tr>`).join('')}<tr><td>Stopped by the user</td><td class="muted">Nothing</td><td>Nothing</td><td>As before</td></tr></table></div>`}
-function fit(){for(const s of S){const el=document.getElementById(s.id);if(!el)continue;const c=(s.cropS&&s.cropS[cur[s.id].st])||s.crop;const narrow=c[2]<800;
- const wide=!!s.cols&&!c[3];$('.cmp',el).classList.toggle('wide',wide);$('.cmp',el).style.gridTemplateColumns=wide?'1fr':`repeat(${Object.keys(s.o).length},minmax(0,1fr))`;
- $$('.crop',el).forEach(k=>{const z=k.clientWidth/c[2],f=k.firstElementChild;if(!f)return;f.style.zoom=1;let y=c[1],h=c[3];if(!h){const t=f.getBoundingClientRect().top,m=$('.eqcard',f).getBoundingClientRect(),q=$('.ctl',f);y=m.top-t-12;h=m.height+24;if(q)h=Math.max(h,q.getBoundingClientRect().bottom-m.top+44)}k.style.height=h*z+'px';f.style.zoom=z;f.style.margin=`${-y}px 0 0 ${-c[0]}px`});
- const b=$('.big',el);if(b.firstElementChild)b.firstElementChild.style.zoom=Math.min(1,b.clientWidth/1512)}}
-function draw(id){const s=S.find(x=>x.id==id),el=document.getElementById(id),{st:k,o}=cur[id];
- $$('.states button',el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.state==k));$('.stnote',el).textContent=(s.st.find(x=>x[0]==k)||[])[2]||'';
- $$('.opt',el).forEach(a=>{a.toggleAttribute('data-on',a.dataset.opt==o);$('.crop',a).innerHTML=s.f(a.dataset.opt,k)});
- $$('.pick button',el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.pick==o));$('.big',el).innerHTML=s.f(o,k);fit()}
-function go(h){const [id,k,o]=h.split('/'),s=S.find(x=>x.id==id);if(!s)return;if(k&&s.st.some(x=>x[0]==k))cur[id].st=k;if(o&&s.o[o])cur[id].o=o;draw(id);document.getElementById(id).scrollIntoView()}
-index();$('#all').innerHTML=S.map(shell).join('');S.forEach(s=>draw(s.id));
-const keep=id=>history.replaceState(null,'',`#${id}/${cur[id].st}/${cur[id].o}`);
+const byId=id=>S.find(s=>s.id==id);
+const shell=s=>`<section class="ws" id="${s.id}"><header><h2>${s.t}</h2><span class="spec">${s.spec}</span></header><p class="dq">${s.q}</p><div class="states" role="group" aria-label="State">${lab('State')}${s.st.map(([k,n])=>`<button data-state="${k}">${n}</button>`).join('')}</div><p class="note stnote"></p>${s.two?`<div class="two">${twoWays(s.two)}</div>`:''}<div class="big"></div>${s.id=='fails'?allFails():''}</section>`;
+const twoWays=w=>`<div class="cmp">${Object.entries(w.o).map(([k,[n,g,b]])=>`<article class="opt" data-opt="${k}"><button class="opt-h" data-pick="${k}"><span class="ltr">${k}</span>${n}${w.rec[0]==k?'<span class="rec">Recommended</span>':''}</button><div class="crop" data-pick="${k}" inert></div><dl class="gb"><dt>Good</dt><dd>${g}</dd><dt>Bad</dt><dd>${b}</dd></dl></article>`).join('')}</div><p class="recl"><b>Recommended: ${w.rec[0]}</b>, because ${w.rec[1]}</p>`;
+function allFails(){const n={declined:'Claude declined',unreadable:"The answer was cut off, or didn't fit",busy:'Busy, or Anthropic is failing',offline:'No connection',key:'The key is no longer valid',model:"The model isn't available to the key",billing:"Billing, or Anthropic's own spending limit",limit:'The usage limit set in Settings'};
+ const act={'':['Nothing','As before'],again:['Nothing','Reads Try again'],settings:['Open Settings','As before'],limit:['Raise the limit','As before']};
+ return `<div class="allf"><table><tr><th>How it ends</th><th>What it says</th><th>Beside it</th><th>The button</th></tr>${Object.entries(FAILS).map(([k,[t,a]])=>`<tr><td>${n[k]}</td><td><span class="fail">${ic('alert')}<span>${t}</span></span></td><td>${act[a][0]}</td><td>${k=='key'?'Gone: AI autofill is paused until a key is saved':act[a][1]}</td></tr>`).join('')}<tr><td>Stopped by the user</td><td class="muted">Nothing</td><td>Nothing</td><td>As before</td></tr></table></div>`}
+function fit(){for(const s of S){const el=document.getElementById(s.id),b=$('.big',el);b.firstElementChild.style.zoom=Math.min(1,b.clientWidth/1512);
+ $$('.crop',el).forEach(k=>{const f=k.firstElementChild;if(!f)return;const [x,y,w,h]=s.two.crop,z=k.clientWidth/w;k.style.height=h*z+'px';f.style.zoom=z;f.style.margin=`${-y}px 0 0 ${-x}px`})}}
+function draw(id){const s=byId(id),el=document.getElementById(id),{st:k,o}=cur[id],two=s.two&&s.two.at==k;
+ $$('.states button',el).forEach(b=>b.setAttribute('aria-pressed',b.dataset.state==k));$('.stnote',el).textContent=s.st.find(x=>x[0]==k)[2];
+ if(s.two){$('.two',el).hidden=!two;$$('.opt',el).forEach(a=>{a.toggleAttribute('data-on',a.dataset.opt==o);$('.crop',a).innerHTML=two?s.f(k,a.dataset.opt):''})}
+ $('.big',el).innerHTML=two?s.f(k,o):s.f(k)}
+function go(h){const [id,k,o]=h.split('/'),s=byId(id);if(!s)return;if(s.st.some(x=>x[0]==k))cur[id].st=k;if(s.two&&s.two.o[o])cur[id].o=o;draw(id);fit();document.getElementById(id).scrollIntoView()}
+$('#idx').innerHTML=S.map((s,i)=>`<span class="idx-g"><b><a href="#${s.id}">${i+1}. ${s.t}</a></b>${s.st.map(([k,n])=>`<button data-jump="${s.id}/${k}">${n}</button>`).join('')}</span>`).join('');
+$('#all').innerHTML=S.map(shell).join('');S.forEach(s=>draw(s.id));fit();
 addEventListener('click',e=>{const j=e.target.closest('[data-jump]');if(j){location.hash=j.dataset.jump;return}
- const w=e.target.closest('.ws');if(!w)return;const id=w.id,b=e.target.closest('[data-state],[data-pick],[data-st]');if(!b)return;
- if(b.dataset.state)cur[id].st=b.dataset.state;else if(b.dataset.pick)cur[id].o=b.dataset.pick;else if(S.find(s=>s.id==id).st.some(x=>x[0]==b.dataset.st))cur[id].st=b.dataset.st;else return;draw(id);keep(id)});
+ const w=e.target.closest('.ws'),b=e.target.closest('[data-state],[data-pick],[data-st]');if(!w||!b)return;const id=w.id,k=b.dataset.state||b.dataset.st;
+ if(b.dataset.pick)cur[id].o=b.dataset.pick;else if(byId(id).st.some(x=>x[0]==k))cur[id].st=k;else return;draw(id);fit();history.replaceState(null,'',`#${id}/${cur[id].st}`)});
 addEventListener('hashchange',()=>go(location.hash.slice(1)));addEventListener('resize',fit);
 if(location.hash)go(location.hash.slice(1));
 </script>
