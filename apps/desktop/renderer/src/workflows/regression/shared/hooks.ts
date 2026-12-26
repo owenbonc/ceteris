@@ -1,5 +1,5 @@
 // What Model, Check and Result each read of the run on screen through the store.
-import type { Run, TestRequest } from '@ceteris/contracts';
+import type { Run, RunView, TestRequest } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { sameValue } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
@@ -7,25 +7,53 @@ import { actions, plainMessage } from '../../../state';
 import { isRestrictionTest } from './hypothesis';
 import type { TestItem } from './tests';
 
+/** The run's masked view, read again once its look is logged; failed: why it got no answer, until retry asks again (section 8). */
+export function useRunView(run: Run | null): { view: RunView | null; failed: string | null; retry: () => void } {
+  const [answer, setAnswer] = useState<{ runId: string; view: RunView | null; failed: string | null } | null>(null);
+  const [asks, setAsks] = useState(0);
+  useEffect(() => {
+    if (!run) return;
+    let live = true;
+    const say = (view: RunView | null, failed: string | null) => {
+      if (live) setAnswer({ runId: run.id, view, failed });
+    };
+    actions.runView(run.id).then((view) => { say(view, null); }, (error: unknown) => { say(null, plainMessage(error)); });
+    return () => {
+      live = false;
+    };
+  }, [run?.id, run?.lookedAt, asks]);
+  const own = answer?.runId === run?.id ? answer : null;
+  return {
+    view: own?.view ?? null,
+    failed: own?.failed ?? null,
+    retry: () => {
+      setAnswer(null);
+      setAsks((n) => n + 1);
+    },
+  };
+}
+
 /**
  * The run's hidden set (rule 5) as the bridge masks it, columns the engine finds built from the variable of interest
- * included (5.1); recorded, the set its recipes give, until the engine has answered.
+ * included (5.1); recorded, the set its recipes give, until the engine has answered. Asked for again once the run's
+ * view is there, so a set lost with the view comes back with its Retry; until then the view's place says why.
  */
-export function useHidden(run: Run | null, recorded: Set<string>): Set<string> {
+export function useHidden(run: Run | null, recorded: Set<string>, view: RunView | null): Set<string> {
   const [found, setFound] = useState<{ runId: string; hidden: Set<string> } | null>(null);
   const known = [...recorded].sort().join('\n');
+  const viewed = view !== null;
   useEffect(() => {
     if (!run) return;
     let live = true;
     actions.hidden(run.id).then((hidden) => {
       if (live) setFound({ runId: run.id, hidden });
     }, (error: unknown) => {
-      if (live) actions.fail(error);
+      if (live && viewed) actions.fail(error);
     });
     return () => {
       live = false;
     };
-  }, [run?.id, known]);
+  }, [run?.id, known, viewed]);
   return run && found?.runId === run.id ? found.hidden : recorded;
 }
 

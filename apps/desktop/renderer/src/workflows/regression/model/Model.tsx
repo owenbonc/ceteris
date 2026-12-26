@@ -2,7 +2,7 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, RunView, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
 import { appMade, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, frameOf, lastLock, refOf, runName, sameRef, sameValue, specNow, variableName } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -11,7 +11,6 @@ import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
-import { focusPart } from '../../../ui/focus';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
@@ -28,7 +27,9 @@ import {
   atDummyValues,
   CardNote,
   Helpers,
+  NoAnswer,
   ResultsTable,
+  Retry,
   SeChip,
   TestBuilder,
   TestList,
@@ -42,6 +43,7 @@ import {
   testsUnderWideTable,
   useHidden,
   useRunTests,
+  useRunView,
   type Ask,
   type ClusterColumns,
   type HelperItem,
@@ -139,7 +141,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
-  const [view, setView] = useState<RunView | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const asked = useEstimating(thread.id);
   const busy = asked !== null && asked.error === null;
@@ -167,7 +168,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
   const levelName = (name: string) => (frame ? levelOf(name, frame.terms, columnRecipes(dataset.meta.columns, frame.clean)) : name);
-  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms);
+  const { view: shown, failed: unread, retry: readAgain } = useRunView(run);
+  const runFocusTerms = useHidden(run, frame ? builtFrom(runFocus, frame.terms, datasetColumns(dataset, frame.clean)) : focusTerms, shown);
   const [tests, runTest] = useRunTests(run);
   const logged = new Set([...Object.entries(columnRecipes(dataset.meta.columns, dataset.clean)).flatMap(([name, r]) => (r.kind === 'log' ? [name] : [])), ...dataset.terms.filter((r) => r.kind === 'log').map((r) => r.name)]);
   const items = trayItems(dataset, outcome).filter((item) => !item.terms.every((t) => terms.includes(t)));
@@ -181,7 +183,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const specOf = (regressors: string[], choice: SeChoice): ModelSpec => ({ outcome, regressors, ...choice });
   const since = run && changedSince(project, dataset, run, specOf(terms, se));
   const stale = !since || since.equation || since.data;
-  const shown = view?.runId === run?.id ? view : null;
   const chip = useRef<HTMLButtonElement>(null);
   // Set by an SE change: the new run's card mounts a new chip, and focus, dropped to the page meanwhile, goes back to it.
   const chipBack = useRef(false);
@@ -189,17 +190,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const looked = runs.some((r) => r.lookedAt !== undefined);
   const number = (r: Run) => runs.indexOf(r) + 1;
 
+  // A test is asked on one run, so its builder closes when another comes on screen.
   useEffect(() => {
-    if (!run) return;
-    let live = true;
-    actions.runView(run.id).then((next) => {
-      if (live) setView(next);
-    }, (error: unknown) => {
-      if (live) actions.fail(error);
-    });
-    return () => {
-      live = false;
-    };
+    setBuilder(null);
   }, [run?.id]);
 
   // The run's interpretation helpers, read from its own recipe snapshot; again once its look reveals the withheld ones.
@@ -285,9 +278,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. A locked model whose data changed, or
-   * that this estimate itself changes (the SE chip, 4.3), unlocks once the estimate succeeds, so a failed one keeps the
-   * lock (5.5), and the new run stays on screen.
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: a locked model is unlocked by
+   * another equation too (the SE chip, 4.3), not only by changed data (5.5).
    */
   const estimate = async (regressors: string[], choice: SeChoice, changes = false, started = startedSe): Promise<boolean> => {
     if (busy) return false;
@@ -295,16 +287,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedSe(started);
     try {
-      const spec = specOf(regressors, choice);
-      const result = await actions.estimate(thread.id, spec, run?.id);
-      const moved = locked && changedSince(project, dataset, locked, spec);
-      if (moved && (moved.data || (changes && moved.equation))) {
-        // The estimate stands and shows even when the unlock can't be saved.
-        await actions.unlock(thread.id, lastLock(thread, locked.id)?.at).catch(actions.fail);
-        actions.showRun(thread.id, result.run.id);
-      }
+      const result = await actions.estimate(thread.id, specOf(regressors, choice), { parentId: run?.id, changes });
       setReopened(result.reopened ? result.run.id : null);
-      setView(result.view);
       setWarnings(result.warnings);
       // The run on screen has this SE type now; one the user has started from since stays.
       setStartedSe((now) => (now === started ? null : now));
@@ -540,6 +524,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             />
           }
         />
+      ) : unread !== null ? (
+        <NoAnswer reason={unread} onRetry={readAgain} />
       ) : (
         <div className="res-loading" aria-label="Loading results">
           {[70, 90, 80, 60].map((w) => (
@@ -731,7 +717,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           note={
             locked?.lookedAt && (
               <span className="muted">
-                <Icon name="lock" small /> Locked {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
+                <Icon name="lock" small /> {locked.id === run.id ? 'Locked' : `Run ${String(number(locked))} locked`} {clock(lastLock(thread, locked.id)?.at ?? locked.lookedAt)}
               </span>
             )
           }
@@ -840,22 +826,7 @@ function EstimateNotice({
   const { failure } = error;
   if (!isRefusal(error))
     return (
-      <CardNote
-        tone="warn"
-        actions={
-          onRetry && (
-            <Button
-              variant="quiet"
-              onClick={(event) => {
-                focusPart(event.currentTarget);
-                onRetry();
-              }}
-            >
-              Retry
-            </Button>
-          )
-        }
-      >
+      <CardNote tone="warn" actions={onRetry && <Retry onRetry={onRetry} />}>
         <Sentence text={`${askedFor(spec)}: ${failure.message}`} names={[spec.outcome, ...spec.regressors]} />
       </CardNote>
     );

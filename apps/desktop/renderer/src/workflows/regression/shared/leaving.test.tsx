@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // What Model, Result, Robustness, Compare and Report load, failing by hand: after the user has left, it says nothing on the next step.
-import { act, cleanup, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MAIN, fakeBridge, ready, setUp, show, type Kit } from '../result/fake.test-util';
@@ -67,6 +67,18 @@ async function loading(step: Step, load: (typeof LOADS)[number][2]) {
   return { unmount, said, fail };
 }
 
+test.each([['Model', model], ['Result', result]])('%s says in the results’ place that they got no answer, with Retry (5.5, 5.7)', async (_what, step) => {
+  const { said, fail } = await loading(step, 'runView');
+  await fail();
+  expect(document.body.textContent).toContain('the engine stopped');
+  expect(screen.queryByLabelText(/^Loading/)).toBeNull();
+  expect(said).not.toHaveBeenCalled();
+  vi.restoreAllMocks();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  expect((await screen.findAllByRole('table')).length).toBeGreaterThan(0);
+  expect(screen.queryByText('the engine stopped')).toBeNull();
+});
+
 test.each(LOADS)('%s failing after the user has left raises no notice on the next step', async (_what, step, load) => {
   const { unmount, said, fail } = await loading(step, load);
   unmount();
@@ -75,7 +87,7 @@ test.each(LOADS)('%s failing after the user has left raises no notice on the nex
 });
 
 // Robustness says it in the row instead (5.8), Compare under its table (5.10), and a test in its own place in the list (5.5).
-test.each(LOADS.filter(([, step, load]) => step !== robustness && step !== compare && load !== 'runTest'))('%s failing on the step raises the notice there', async (_what, step, load) => {
+test.each(LOADS.filter(([, step, load]) => step === report || load === 'hidden'))('%s failing on the step raises the notice there', async (_what, step, load) => {
   const { said, fail } = await loading(step, load);
   await fail();
   await waitFor(() => {

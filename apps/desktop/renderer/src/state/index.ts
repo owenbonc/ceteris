@@ -198,6 +198,8 @@ export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, thre
 export const useEstimating = (threadId: string) => useStore((s) => s.estimates[threadId] ?? null);
 export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
 
+const lockOf = (thread: Thread) => domain.lastLock(thread, thread.lockedRunId);
+
 function show(threadId: string, runId: string): void {
   set({ shown: { ...state.shown, [threadId]: runId } });
 }
@@ -1195,15 +1197,26 @@ export const actions = {
   /**
    * Runs, through the bridge: an existing run of this model whose data hasn't changed as 5.5 compares it reopens, with no
    * new run and no new look (5.10), except that one the app made for a standard robustness row becomes the user's, as a new
-   * run would (5.10). Estimating never unlocks: Model unlocks a locked estimand when its equation or data changes. warnings:
-   * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
+   * run would (5.10). A locked model whose data changed, or, with changes, that this estimate changes (4.3, the SE chip),
+   * is unlocked in the one write that keeps the run, so nothing that ends the estimate after it leaves the old lock (5.5).
+   * warnings: the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back.
    */
-  estimate: (threadId: string, spec: ModelSpec, parentId?: string): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
+  estimate: (threadId: string, spec: ModelSpec, { parentId, changes = false }: { parentId?: string; changes?: boolean } = {}): Promise<{ run: Run; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(estimating(threadId), () => kept(threadId, spec, async () => {
       const opened = sessions;
-      const { dataset, estimand } = domain.threadOf(current().project, threadId);
+      const thread = domain.threadOf(current().project, threadId);
+      const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
+      const locked = current().project.runs.find((r) => r.id === thread.lockedRunId);
+      const moved = locked && domain.changedSince(current().project, own, locked, spec);
+      const lock = moved && (moved.data || (changes && moved.equation)) ? lockOf(thread) : undefined;
+      /** The change with the lock this estimate replaces taken off; one made since stays (5.5). */
+      const unlocking = (change: domain.Change): domain.Change => {
+        if (!lock || !domain.sameValue(lockOf(domain.threadOf(change.project, threadId)), lock)) return change;
+        const { project, entries } = domain.unlock(change.project, { threadId, now: now() });
+        return { project, entries: [...change.entries, ...entries] };
+      };
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
@@ -1218,6 +1231,7 @@ export const actions = {
       const existing = domain.findRunNow(current().project, own, threadId, spec);
       if (existing && !domain.appMade(current().log, existing.id)) {
         const view = await theBridge().estimate(current().project, existing.id);
+        if (lock) await queuedHere(() => saveShown(unlocking({ project: current().project, entries: [] })), { opened });
         show(threadId, existing.id);
         return { run: existing, view, warnings, reopened: true };
       }
@@ -1234,8 +1248,12 @@ export const actions = {
         const { run, ...change } = !held
           ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
           : { ...(domain.appMade(current().log, held.id) ? domain.claimRun(latest, { runId: held.id, n, now: now() }) : { project: latest, entries: [] }), run: held };
-        await saveShown(change);
-        const { project } = change;
+        // Pinned: the run shown by default, the locked or the latest one, would change with this write, before the refits are done.
+        const before = shownOf(state, threadId);
+        if (before) show(threadId, before.id);
+        const next = unlocking(change);
+        await saveShown(next);
+        const { project } = next;
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
         // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
         if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
@@ -1349,15 +1367,11 @@ export const actions = {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
-  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. lockedAt: only a lock made then. */
-  async unlock(threadId: string, lockedAt?: string): Promise<void> {
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
+  async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
     if (lockedRunId) show(threadId, lockedRunId);
-    const lockTime = (project: Project) => {
-      const thread = domain.threadOf(project, threadId);
-      return domain.lastLock(thread, thread.lockedRunId)?.at;
-    };
-    await persist((project) => (lockedAt && lockTime(project) !== lockedAt ? { project, entries: [] } : domain.unlock(project, { threadId, now: now() })));
+    await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 
   /**

@@ -1422,8 +1422,108 @@ describe('Model', () => {
     await act(async () => { gate.reject(error); await Promise.resolve(); });
     held = null;
     await settle();
-    expect(screen.getByLabelText('Loading results')).toBeTruthy();
-    expect(over()).toContain('No answer came');
+    expect(document.querySelector('.res-card')?.textContent).toContain('No answer came');
+    expect(document.querySelector('.eq-line .card-note-warn')?.textContent).toContain('No answer came');
+    expect(over()).toBe('');
+  });
+
+  /** Every estimate after the first gets no answer: the refits under the small-sample rule. */
+  const refitsLost = async () => {
+    let calls = 0;
+    const gone = failing(await lost());
+    held = { type: 'estimate', get until() { calls += 1; return calls === 1 ? Promise.resolve() : gone; } };
+  };
+  /** Run 1 of 300 rows, locked and on screen. */
+  const lockedOne = async () => {
+    n = 300;
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimate();
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    return threadId;
+  };
+
+  test('Estimate on changed data unlocks the locked model though a refit under the small-sample rule gets no answer (5.5, rule 10)', async () => {
+    await lockedOne();
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f', kind: 'filter', enabled: true, params: { column: 'exper', op: '>', value: 1 } }]));
+    await refitsLost();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 2:');
+    await settle();
+    held = null;
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test('an SE type picked on a locked model unlocks it though a refit under the small-sample rule gets no answer (4.3, rule 10)', async () => {
+    await lockedOne();
+    n = 200;
+    await refitsLost();
+    await pickSe('HC3');
+    await onScreen('Run 2:');
+    await settle();
+    held = null;
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test('results that get no answer say so in their place, and Retry reads them again and keeps focus in the card (5.5, section 8)', async () => {
+    const threadId = await two();
+    render(<Said />);
+    const error = await lost();
+    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(error);
+    show(threadId);
+    const card = () => document.querySelector('.res-card') as HTMLElement;
+    await settle();
+    expect(card().textContent).toContain('No answer came.');
+    expect(screen.queryByLabelText('Loading results')).toBeNull();
+    expect(over()).toBe('');
+    await userEvent.setup().click(within(card()).getByRole('button', { name: 'Retry' }));
+    await within(card()).findByRole('table');
+    expect(card().textContent).not.toContain('No answer came.');
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  test('a look logged for the model on screen shows its result there (rule 5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    store.actions.showRun(threadId, second?.id ?? '');
+    show(threadId);
+    await onScreen('Run 2:');
+    await screen.findByRole('table');
+    expect(page()).not.toContain('43.21');
+    await act(() => store.actions.promote(threadId, one?.id ?? '', second?.id ?? ''));
+    await waitFor(() => { expect(page()).toContain('43.21'); });
+  });
+
+  test('beside another model on screen, the decision bar names the locked one (5.5)', async () => {
+    const threadId = await two();
+    const [one, second] = written?.runs ?? [];
+    await store.actions.lock(threadId, one?.id ?? '', []);
+    show(threadId);
+    const note = () => document.querySelector('.decision-note')?.textContent;
+    await waitFor(() => { expect(note()).toMatch(/^ ?Locked /); });
+    act(() => { store.actions.showRun(threadId, second?.id ?? ''); });
+    expect(note()).toMatch(/^ ?Run 1 locked /);
+  });
+
+  test('the builder closes with the run it asks on, so its failure and its next test are never another run’s (5.5)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'runTest', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    const builder = () => screen.queryByRole('dialog', { name: 'New test' });
+    await user.click(within(builder() as HTMLElement).getByRole('button', { name: 'tenure' }));
+    await user.click(within(builder() as HTMLElement).getByRole('button', { name: /Run test/ }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await onScreen('Run 1:');
+    await act(async () => { gate.reject(await lost()); });
+    held = null;
+    await settle();
+    expect(builder()?.textContent ?? '').not.toContain('No answer came');
   });
 
   test('an estimate with no answer says so though a variable it names was renamed meanwhile (5.5)', async () => {
