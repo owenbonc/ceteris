@@ -279,9 +279,8 @@ def bare(data: bytes, separator: str) -> bytes:
 
 
 def quoted(separators: str) -> str:
-    """The pattern of a quoted cell between any of the separators, its group the first character that says something."""
-    lead = rf'(?:[\s{separators}]|"")*+([^\s"{separators}])?'
-    return rf'"(?<![^{separators}\r\n]"){lead}[^"]*+(?:""[^"]*+)*+(?:"|\Z)'
+    """The pattern of a quoted cell between any of the separators."""
+    return rf'"(?<![^{separators}\r\n]")[^"]*+(?:""[^"]*+)*+(?:"|\Z)'
 
 
 class Undecided(ValueError):
@@ -295,41 +294,37 @@ def separator_of(data: bytes, encoding: str, first_row: int | None) -> tuple[str
     found = [separator for separator in SEPARATORS if separator.encode() in data]
     if found in ([], [","]):
         return ",", first_row
-    if b'"' in data:
-        # Without what each quoted cell holds, every separator left stands between cells and every line is a row.
-        text = re.sub(quoted(SEPARATORS), r'"\1"', data.decode(encoding))
-        beside = {separator: SEPARATORS.replace(separator, "") for separator in found}
-        found = [s for s in found if not re.search(rf'[{beside[s]}]"[^"]?"|"[^"]?"[{beside[s]}]', text)]
-        data, encoding = text.encode(), "utf-8"
-    lines = TextIOWrapper(BytesIO(data), encoding)
-    says = re.compile(rf'[^\s"{SEPARATORS}]').search
-    above: list[str] = []
-    for line in lines:
-        above.append(line)
-        if len(above) + 1 == first_row or (first_row is None and says(line)):
-            break
-    names = next(filter(says, reversed(above)), None)
-    if names is None:
-        raise pd.errors.EmptyDataError
-    empty = [line for line in above if line.strip() and not says(line)]
-    width = {separator: names.count(separator) + 1 for separator in found}
-    rows: dict[str, set[int]] = {separator: set() for separator in found}
-    for line in filter(str.strip, lines):
-        for separator in found:
-            cells = line.count(separator) + 1
-            spare = cells == width[separator] + 1 and not line.rpartition(separator)[2].strip()
-            rows[separator].add(cells - spare)
+    text = data.decode(encoding)
+    word = re.compile(rf'[^\s"{SEPARATORS}]')
+    if first_row is None:
+        # A row of separators is empty whichever of them is the file's, so the names stand where the first word does.
+        first = word.search(text)
+        if first is None:
+            raise pd.errors.EmptyDataError
+        above = re.sub(quoted(SEPARATORS), "", text[: first.start()])
+        first_row = len(re.findall(r"\r\n?|\n", above)) + 2
+    # Every separator left stands between cells, and every line is a row.
+    text = re.sub(quoted(SEPARATORS), '""', text)
     fit, could = [], []
     for separator in found:
-        widths = rows[separator] | {line.count(separator) + 1 for line in empty}
-        if widths == {width[separator]} != {1}:
+        others = SEPARATORS.replace(separator, "")
+        if any(f'{other}""' in text or f'""{other}' in text for other in others):
+            continue
+        _, _, head = opened(data, encoding, separator, first_row)
+        names = len(names_row(head))
+        empty = {len(row) for row in head if not word.search("".join(row)) and (len(row) > 1 or filled(row))}
+        rows = set()
+        for number, line in enumerate(TextIOWrapper(BytesIO(text.encode()), "utf-8"), 1):
+            if number >= first_row and line.strip():
+                cells = line.count(separator) + 1
+                rows.add(cells - (cells == names + 1 and not line.rpartition(separator)[2].strip()))
+        if rows | empty == {names} != {1}:
             fit.append(separator)
-        alike = len(rows[separator]) == 1 or width[separator] > 1
-        if (alike and max(rows[separator], default=1) > 1) or any(separator in line for line in empty):
+        if (max(rows, default=1) > 1 and (names > 1 or len(rows) == 1)) or max(empty, default=1) > 1:
             could.append(separator)
     if len(fit or could) > 1:
         raise Undecided(*(fit or could))
-    return (fit or could or [","])[0], len(above) + 1
+    return (fit or could or [","])[0], first_row
 
 
 def opened(data: bytes, encoding: str, separator: str, first_row: int | None) -> tuple[Any, Any, list[list[str]]]:
