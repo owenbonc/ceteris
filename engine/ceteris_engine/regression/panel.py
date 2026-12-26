@@ -47,11 +47,11 @@ from .wald import (
     ALONE,
     Ols,
     between_ols,
-    by_term,
     directions,
     fixed_spread,
     mean,
     panel_ols,
+    r_squareds,
     scaled,
     shares_kept,
     unit_averages,
@@ -331,30 +331,6 @@ def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
     return _model(frame, spec).fit
 
 
-def _squared_correlation(a: pd.Series, b: pd.Series, sizes: tuple[float, float]) -> float:
-    """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
-    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
-        return 0.0
-    return float(np.corrcoef(a, b)[0, 1] ** 2)
-
-
-def _r_squareds(s: Sample, fit: Ols) -> dict[str, float]:
-    """Random effects' three as Stata reports them: the squared correlation of the outcome and its prediction from the
-    slopes, of their changes within a unit, of their unit averages (one a unit) and of their values."""
-    slopes = _slopes(pd.DataFrame(by_term(fit, s.exog.to_numpy()), s.exog.index, s.exog.columns))
-    changes = changes_within(_slopes(s.exog), s.units)
-    # A regressor that never changes adds only rounding to the changes within a unit.
-    within, predicted = slopes.loc[:, changes].sum(axis=1), slopes.sum(axis=1)
-    endog = pd.Series(scaled(s.endog.to_numpy())[0], s.endog.index)
-    endog = endog - endog.mean()
-    sizes = slopes.abs().sum(axis=1).max(), endog.abs().max()
-    return {
-        "within": _squared_correlation(within - _averages(within, s.units), endog - _averages(endog, s.units), sizes),
-        "between": _squared_correlation(predicted.groupby(s.units).mean(), endog.groupby(s.units).mean(), sizes),
-        "overall": _squared_correlation(predicted, endog, sizes),
-    }
-
-
 def estimate(
     frame: pd.DataFrame,
     spec: ModelSpec,
@@ -381,7 +357,7 @@ def estimate(
     if kind == "fe":
         r2, own = f.classical.r2, {"absorbed": len(counts)}
     else:
-        three = _r_squareds(s, f.model)
+        three = r_squareds(f.model, s.endog.to_numpy(), s.exog.to_numpy(), s.units)
         r2, own = three["overall"], {"r2": three}
     return {
         "estimator": kind,

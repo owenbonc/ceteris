@@ -112,6 +112,7 @@ from .regression.wald import (
     passes,
     pivots,
     powers_of_fitted,
+    r_squareds,
     raised,
     refined,
     scaled,
@@ -121,6 +122,7 @@ from .regression.wald import (
     shares_kept,
     solved,
     sound,
+    squared_correlation,
     stated,
     too_few_clusters,
     two_product,
@@ -152,8 +154,8 @@ _CONSTANTS |= {"LAST_DIGITS": LAST_DIGITS, "COLLINEAR": COLLINEAR, "WEAK": WEAK}
 _LIBRARIES = {"numpy": numpy, "scipy": scipy, "pandas": pandas, "statsmodels": statsmodels, "patsy": patsy}
 _RULE = [scaled, in_blocks, mean, orthonormal, Ols, refined, ols, missed, over, passes, corrected, settled, cleared]
 _RULE += [within_units, two_sum, two_product, unit_averages, lost_within, between_ols, panel_ols, unit_spread]
-_RULE += [shares_kept, by_term, fixed_spread, second_stage, two_stage, overidentified, weighed, stated, raised]
-_RULE += [directions, scored]
+_RULE += [shares_kept, by_term, fixed_spread, squared_correlation, r_squareds, second_stage, two_stage]
+_RULE += [overidentified, weighed, stated, raised, directions, scored]
 _RULE += [sound, decided_by_one, combined, too_few_clusters, typed, centred, solved, wald_f, clear_powers, whole]
 _RULE += [exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_powers, white_regressors, explained]
 _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
@@ -404,13 +406,6 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
     return run
 
 
-def squared_correlation(a, b, sizes):
-    """0 where either is constant, within the rounding of numbers of these sizes, which each is made from."""
-    if min(np.ptp(x) - 1e-14 * size for x, size in zip((a, b), sizes, strict=True)) <= 0:
-        return 0
-    return float(np.corrcoef(a, b)[0, 1] ** 2)
-
-
 def panel_numbers(run):
     """The units, the R-squared the estimator reports and the units' share of the error variance."""
     counts = np.bincount(run.units)
@@ -423,17 +418,7 @@ def panel_numbers(run):
     }
     if run.estimator == "fe":
         return {"r2": run.classical.r2, "panel": {**numbers, "absorbed": len(counts)}}
-    slopes = run.x.drop(columns="const")
-    parts = pd.DataFrame(by_term(run.model, run.x.to_numpy()), run.x.index, run.x.columns)[slopes.columns]
-    within, fitted = parts[changing(slopes, run.units)].sum(axis=1), parts.sum(axis=1)
-    y = pd.Series(scaled(run.y.to_numpy())[0], run.y.index)
-    y = y - y.mean()
-    sizes = parts.abs().sum(axis=1).max(), y.abs().max()
-    r2 = {
-        "within": squared_correlation(within - averages(within, run.units), y - averages(y, run.units), sizes),
-        "between": squared_correlation(fitted.groupby(run.units).mean(), y.groupby(run.units).mean(), sizes),
-        "overall": squared_correlation(fitted, y, sizes),
-    }
+    r2 = r_squareds(run.model, run.y.to_numpy(), run.x.to_numpy(), run.units)
     return {"r2": r2["overall"], "panel": {**numbers, "r2": r2}}
 
 

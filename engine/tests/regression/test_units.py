@@ -488,3 +488,16 @@ def test_a_column_that_isnt_the_square_or_the_product_is_refused_in_any_units():
             except EngineError as refused:
                 said.append(refused.message.split(",")[0])
         assert said == ["other isn't the square of x", "other isn't x times z"], power
+
+
+@pytest.mark.parametrize("name", ["engine", "script"])
+@pytest.mark.parametrize("level", [0, 1e6, 1e10, 1e13])
+def test_r_squared_is_the_exact_one_at_any_level(script, name, level):
+    for seed, slope in enumerate((1, 0.05)):
+        x, error = np.random.default_rng([36, seed]).normal(size=(2, 60))
+        design = Design("level", slope * x + error + level, (x - 0.7 * level)[:, None], None, None, None, 1.0)
+        design = design._replace(groups=np.arange(60) // 5, restrictions=np.eye(2)[1:], values=np.zeros(1))
+        exact = Exact(design)
+        result, _ = answers(name, script, design, "classical")
+        assert result["r2"] == pytest.approx(float(exact.r2()), rel=1e-12)
+        assert 1 - result["adjR2"] == pytest.approx(float((1 - exact.r2()) * 59 / 58), rel=1e-12)

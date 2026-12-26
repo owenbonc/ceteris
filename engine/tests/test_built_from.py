@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 import ceteris_engine.built_from as check
-from ceteris_engine.built_from import built_from
+from ceteris_engine.built_from import built_from, relations
 
 ROWS = 2000
 # A row the first pass on a few rows doesn't read, so only the check on every row sees it.
@@ -938,6 +938,130 @@ def test_whole_number_controls_ids_counts_and_a_controls_rounded_square_are_not_
     assert built(frame, ["femeduc"]) == []
     assert built(frame, ["exper"]) == ["expersq"]
     assert built(frame, ["wage"]) == ["lwage"]
+
+
+@pytest.mark.parametrize("level", [0, 1e7, 1e10, 1e13])
+def test_a_line_of_the_focus_is_built_from_it_and_other_columns_arent_at_any_level(level):
+    x, z = np.round(512 * rng(36).normal(size=(2, ROWS))) / 512
+    frame = pd.DataFrame({"x": x + level, "line": 3 - 2 * x, "z": z + level, "near": x + z / 16 - level})
+    assert built(frame, ["x"]) == ["line"]
+
+
+@pytest.mark.parametrize("unit", [1e-300, 0.45359237, 1e300])
+def test_a_rounded_form_of_the_focus_is_built_from_it_in_any_units(unit):
+    x = pd.Series(rng(37).uniform(1, 40, ROWS)).round(3)
+    frame = pd.DataFrame(
+        {"x": x, "cents": (2 * x).round(2) * unit, "single": (3 * x).astype(np.float32).astype(float) * unit}
+    )
+    assert built(frame, ["x"]) == ["cents", "single"]
+
+
+def test_numbers_worked_out_or_stored_in_single_precision_are_built_from_the_focus_at_any_level():
+    x = rng(38).normal(0, 50, ROWS)
+    for level in (0, 1e4, 5e6, 9e6, 1.5e7, 2e7):
+        frame = pd.DataFrame({"x": x, "stored": (x + level).astype(np.float32).astype(float)})
+        assert built(frame, ["x"]) == ["stored"], level
+    x, z = rng(39).normal(size=(2, ROWS))
+    frame = pd.DataFrame({"x": x, "z": z, "worked": (x * z + 6).astype(np.float32).astype(float) - 6})
+    # On 60 rows no two of its values are one, as if it were only stored in single precision.
+    assert built(frame, ["x"]) == built(frame[:60], ["x"]) == ["worked"]
+
+
+def test_a_level_that_leaves_a_double_few_digits_hides_no_copy():
+    x = rng(51).normal(size=ROWS)
+    assert built(pd.DataFrame({"x": x, "far": x + 1e15}), ["x"]) == ["far"]
+
+
+def test_a_near_copy_within_what_storage_in_single_precision_loses_is_not_built_from_a_focus_in_double():
+    x, noise = rng(49).normal(size=(2, 60))
+    assert built(pd.DataFrame({"x": x + 1000, "near": x + 3e-5 * noise}), ["x"]) == []
+
+
+def test_a_log_is_built_from_a_focus_in_steps_wider_than_its_least_value():
+    income = 100.0 * rng(40).integers(0, 300, ROWS) + 1
+    frame = pd.DataFrame(
+        {"income": income, "ln": np.log(income), "log10": np.log10(income), "cut": np.log(income).round(3)}
+    )
+    assert built(frame, ["income"]) == ["ln", "log10", "cut"]
+
+
+def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
+    d = rng(41).integers(0, 2, ROWS)
+    with np.errstate(divide="ignore"):
+        frame = pd.DataFrame({"x": rng(42).normal(size=ROWS), "d": d, "ld": np.log(d)})
+    assert built(frame, ["x"]) == []
+
+
+def test_a_rounded_copy_with_few_values_is_built_from_the_focus():
+    x = rng(54).uniform(2.5, 3.3, ROWS)
+    assert built(pd.DataFrame({"x": x, "tenths": x.round(1)}), ["x"]) == ["tenths"]
+
+
+def test_the_focus_unrounded_is_built_from_a_focus_of_three_tenths():
+    for level in (0, 9):
+        x = rng(57).uniform(0, 0.25, ROWS) + level
+        assert built(pd.DataFrame({"tenths": x.round(1), "x": x}), ["tenths"]) == ["x"], level
+
+
+def test_codes_near_a_line_of_the_focus_but_past_their_rounding_are_not_built_from_it():
+    numbers = rng(58)
+    codes = numbers.integers(0, 3, ROWS) / 10
+    frame = pd.DataFrame({"x": codes + numbers.uniform(-0.06, 0.06, ROWS), "codes": codes})
+    assert built(frame, ["x"]) == []
+
+
+@pytest.mark.parametrize("codes", [3, 6])
+def test_codes_in_tenths_are_not_built_from_an_unrelated_focus(codes):
+    """Half a tenth reaches most of the way from one code to the next, so only a line near every row tells."""
+    for seed in range(30):
+        numbers = rng([55, seed])
+        frame = pd.DataFrame({"x": numbers.normal(size=ROWS), "codes": numbers.integers(0, codes, ROWS) / 10})
+        assert built(frame, ["x"]) == []
+
+
+def test_small_numbers_are_not_a_product_that_rounding_hides():
+    numbers = rng(56)
+    frame = pd.DataFrame({"codes": numbers.integers(-1, 2, ROWS) / 10, "small": numbers.normal(size=ROWS) * 1e-6})
+    assert built(frame, ["codes"]) == []
+
+
+def test_a_column_that_is_0_wherever_the_focus_is_present_is_its_product_with_another_that_is():
+    late = np.arange(ROWS) % 3 == 0
+    frame = pd.DataFrame({"x": np.where(late, np.nan, rng(59).normal(size=ROWS)), "late": late * 1.0})
+    frame["later"] = late * (np.arange(ROWS) % 2)
+    assert built(frame, ["x"]) == ["late", "later"]
+
+
+def test_a_dummy_of_the_first_period_is_not_built_from_a_change_that_is_missing_in_it():
+    first = np.arange(ROWS) % 3 == 0
+    change = np.where(first, np.nan, rng(52).normal(size=ROWS))
+    assert (
+        built(pd.DataFrame({"change": change, "first": first * 1, "d": rng(53).integers(0, 2, ROWS)}), ["change"]) == []
+    )
+
+
+def test_a_total_is_not_built_from_what_it_is_a_rate_of_unless_asked_in_any_units():
+    """R&D beside sales, with R&D as a percentage of sales in the file."""
+    sales, rate = np.exp(rng(44).normal(8, 1, ROWS)), rng(45).uniform(1, 9, ROWS)
+    frame = pd.DataFrame({"sales": sales, "rate": rate, "rd": sales * rate / 100})
+    assert built(frame, ["sales"]) == []
+    assert relations(frame)(["sales"], any_units=True)["built"] == ["rd"]
+
+
+def test_another_column_in_other_units_is_not_a_product_with_a_focus_that_is_constant_beside_it():
+    z = np.where(rng(46).random(ROWS) < 0.5, 0, rng(47).uniform(1, 9, ROWS))
+    focus = np.where(z > 0, 5, rng(48).normal(5, 2, ROWS))
+    frame = pd.DataFrame({"focus": focus, "z": z, "tripled": 3 * z})
+    assert relations(frame)(["focus"], any_units=True)["built"] == []
+
+
+@pytest.mark.parametrize("unit", [1e-3, 0.45359237, 1e300])
+def test_the_focus_times_a_dummy_is_built_from_it_in_any_units_and_with_a_dummy_of_any_two_numbers(wage1, unit):
+    frame = wage1[["wage", "educ", "female"]].assign(
+        hers=wage1.wage * wage1.female * unit, sex=1 + wage1.female, graduate=2.5 + (wage1.educ == 16)
+    )
+    assert built(frame, ["wage"]) == ["hers"]
+    assert built(frame, ["educ"]) == ["graduate"]
 
 
 def test_a_cube_of_a_loaded_square_is_found_through_the_square():
