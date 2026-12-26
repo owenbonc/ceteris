@@ -826,6 +826,15 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
   };
 }
 
+/** Whether names, as then calls them, still read the same data now: the same rows and what makes each recipe. A new name changes nothing. */
+export function readsTheSame(then: Dataset, now: Dataset, names: string[]): boolean {
+  const today = names.map((name) => {
+    const ref = refOf(name, then.meta.columns, then.clean, then.terms);
+    return (ref && variableName(ref, now.clean, now.terms)) ?? name;
+  });
+  return sameValue(rowsWork(then), rowsWork(now)) && sameValue(recipesRead(then, names), recipesRead(now, today));
+}
+
 /**
  * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, outcome, terms as a set,
  * rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from

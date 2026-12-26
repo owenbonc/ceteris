@@ -96,8 +96,9 @@ type State = {
   loading: LoadingDataset | null;
 };
 
-/** error: why it gave no model, null while it is under way; changed: the user has changed the equation since it was asked for. */
-export type Estimating = { spec: ModelSpec; error: EngineError | null; changed: boolean };
+/** of: the question and data it was asked on; error: why it gave no model, null while it is under way; changed: the user has changed the equation since. */
+export type Estimating = { spec: ModelSpec; of: Asked | null; error: EngineError | null; changed: boolean };
+type Asked = { estimand: Estimand; dataset: Dataset };
 
 /** bytes: the file's size, null for a bundled sample. */
 export type LoadingDataset = { name: string; format: DatasetMeta['format']; bytes: number | null };
@@ -144,12 +145,22 @@ function opened(route: Route, session: Session | null): Route {
   return !thread || domain.pageComplete(thread) ? route : { ...route, step: 'estimand' };
 }
 const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' && route.step === 'model' ? route.threadId : null);
-/** Model says why an estimate gave no model, so no notice over the step does too; a refusal goes with Model, as the data may be other on return. */
+function asksOn({ session }: State, threadId: string): Asked | null {
+  const thread = session?.project.threads.find((t) => t.id === threadId);
+  return session && thread?.dataset ? { estimand: thread.estimand, dataset: domain.datasetOf(session.project, thread.dataset) } : null;
+}
+const sameAsked = (then: Asked, now: Asked, { outcome, regressors }: ModelSpec) =>
+  domain.sameRef(then.estimand.outcome, now.estimand.outcome) && domain.sameRef(then.estimand.focus, now.estimand.focus) && domain.readsTheSame(then.dataset, now.dataset, [outcome, ...regressors]);
+/** Model says why an estimate gave no model, so no notice over the step does too; a refusal is about its question and data, and goes with either or with Model (5.5). */
 function saidOnModel(next: State): void {
   const on = modelOnScreen(next);
   if (on && next.failure?.attempt === estimating(on) && next.estimates[on]?.error) next.failure = null;
-  const refusals = Object.entries(next.estimates).filter(([threadId, of]) => threadId !== on && isRefusal(of?.error));
-  if (refusals.length > 0) next.estimates = { ...next.estimates, ...Object.fromEntries(refusals.map(([threadId]) => [threadId, undefined])) };
+  const gone = Object.entries(next.estimates).filter(([threadId, asked]) => {
+    if (!asked || !isRefusal(asked.error)) return false;
+    const now = asksOn(next, threadId);
+    return threadId !== on || !asked.of || !now || !sameAsked(asked.of, now, asked.spec);
+  });
+  if (gone.length > 0) next.estimates = { ...next.estimates, ...Object.fromEntries(gone.map(([threadId]) => [threadId, undefined])) };
 }
 const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(subscribe, () => select(state));
 
@@ -207,20 +218,15 @@ const estimating = (threadId: string): string => `estimate ${threadId}`;
 export const askedFor = ({ outcome, regressors, ...se }: ModelSpec): string =>
   `${outcome} on ${regressors.join(', ')} (${se.se === 'cluster' ? `clustered by ${se.clusterBy}` : `${se.se} SEs`})`;
 
-const datasetOf = (threadId: string) => {
-  const project = state.session?.project;
-  return project?.datasets.find((d) => d.meta.hash === project.threads.find((t) => t.id === threadId)?.dataset);
-};
-/** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms and rows asked with, so it is dropped once either has changed (5.5). */
+/** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>): Promise<T> {
   const opened = sessions;
-  const dataset = datasetOf(threadId);
   const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
     set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
   };
   // Another asked for since has taken its place.
   const own = () => (state.estimates[threadId]?.spec === spec ? state.estimates[threadId] : undefined);
-  put({ spec, error: null, changed: false });
+  put({ spec, of: asksOn(state, threadId), error: null, changed: false });
   try {
     const done = await job();
     if (own()) put(undefined);
@@ -232,9 +238,7 @@ async function kept<T>(threadId: string, spec: ModelSpec, job: () => Promise<T>)
     }
     if (opened !== sessions) throw closedFirst();
     const now = own();
-    const clean = datasetOf(threadId)?.clean;
-    const changed = now?.changed || (dataset && clean && !domain.namesOnly(dataset, clean));
-    if (changed && isRefusal(error)) put(undefined);
+    if (now?.changed && isRefusal(error)) put(undefined);
     else if (now) put({ ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
   }
@@ -1244,7 +1248,10 @@ export const actions = {
           if (failed.length > 0) {
             // The model is in the project, so it shows: an earlier one on screen would stay as it was before the rule.
             show(threadId, run.id);
-            throw new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
+            const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
+            // Its own attempt: a change to the equation leaves it true.
+            attempts.set(unfitted, `refits ${threadId}`);
+            throw unfitted;
           }
         }
         show(threadId, run.id);
@@ -1342,12 +1349,15 @@ export const actions = {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
-  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
-  /** only: leaves any other lock on, one made since the unlock was decided. */
-  async unlock(threadId: string, only?: string): Promise<void> {
+  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. lockedAt: only a lock made then. */
+  async unlock(threadId: string, lockedAt?: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
     if (lockedRunId) show(threadId, lockedRunId);
-    await persist((project) => (only && domain.threadOf(project, threadId).lockedRunId !== only ? { project, entries: [] } : domain.unlock(project, { threadId, now: now() })));
+    const lockTime = (project: Project) => {
+      const thread = domain.threadOf(project, threadId);
+      return domain.lastLock(thread, thread.lockedRunId)?.at;
+    };
+    await persist((project) => (lockedAt && lockTime(project) !== lockedAt ? { project, entries: [] } : domain.unlock(project, { threadId, now: now() })));
   },
 
   /**

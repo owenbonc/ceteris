@@ -1324,15 +1324,16 @@ describe('Model', () => {
   });
 
   test('an estimate the log could not take can be asked for again (5.5)', async () => {
-    show(await ready());
+    const threadId = await ready();
+    render(<Said />);
+    show(threadId);
     await add('exper');
-    const fail = vi.spyOn(store.actions, 'fail');
     const main = fakeMain();
     vi.stubGlobal('ceteris', { ...main, invoke: (channel: Channel, input?: unknown) => (channel === 'project:appendLog' ? Promise.reject(new Error('the disk is full')) : main.invoke(channel, input)) });
     await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
     await settle();
     expect(written?.runs).toEqual([]);
-    expect(fail).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('the disk is full') as string }));
+    expect(over()).toContain('the disk is full');
     expect(screen.getByRole('button', { name: 'Estimate' }).getAttribute('aria-disabled')).not.toBe('true');
   });
 
@@ -1594,6 +1595,152 @@ describe('Model', () => {
     await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(document.querySelector('.card-note-warn')?.textContent).toContain('No answer came');
+  });
+
+  const refusal = () => document.querySelector('.card-note-warn')?.textContent ?? '';
+  test.each([{ focus: { column: 'tenure' } }, { outcome: { column: 'wage' } }])('a refusal that comes once the estimand asks another question (%j) is not said under the new one (5.5)', async (question) => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]);
+    const step = show(threadId);
+    await add('exper');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    step.unmount();
+    act(() => { store.actions.navigate({ screen: 'estimand', threadId, step: 'estimand' }); });
+    await act(() => store.actions.editEstimand(threadId, question));
+    const thread = written?.threads[0];
+    if (thread) await act(() => store.actions.setCard(threadId, confirmCard(thread)));
+    show(threadId);
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await settle();
+    expect(refusal()).toBe('');
+  });
+
+  test('a refusal goes when a built term of the equation is deleted (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]);
+    show(threadId);
+    await add('educsq');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(refusal()).toContain(REFUSED.message); });
+    await act(() => store.actions.changeTerms(hash, (terms) => terms.filter((t) => t.id !== 'sq')));
+    expect(line()).toEqual(['educ']);
+    expect(refusal()).toBe('');
+  });
+
+  test('a refusal of a model whose recipe was changed while it was estimated is not said (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]);
+    show(threadId);
+    await add('educsq');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await act(() => store.actions.changeRecipe(hash, 'sq', { id: 'cu', name: 'educsq', kind: 'power', inputs: ['educ'], params: { power: 3 } }));
+    expect(line()).toEqual(['educ']);
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await settle();
+    expect(refusal()).toBe('');
+  });
+
+  test('a refusal that comes once one of its terms was renamed is said (5.5)', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => [{ id: 'f1', enabled: true, kind: 'filter', params: { column: 'female', op: '>', value: 0 } }]);
+    show(threadId);
+    await add('exper');
+    await add('educsq');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await act(() => store.actions.renameColumn(hash, 'exper', 'years'));
+    await act(() => store.actions.changeTerms(hash, (terms) => terms.map((t) => ({ ...t, name: 'educ_sq' }))));
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await settle();
+    expect(refusal()).toContain(REFUSED.message);
+  });
+
+  test('the notice that not every model is fitted again stays when a term is added (5.11)', async () => {
+    const threadId = await two();
+    render(<Said />);
+    show(threadId);
+    await onScreen('Run 2:');
+    await add('female');
+    n = 187;
+    const gone = failing(await lost('cancelled'));
+    let sent = 0;
+    held = { type: 'estimate', get until() { return ++sent === 2 ? gone : Promise.resolve(); } };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await onScreen('Run 3:');
+    await waitFor(() => { expect(over()).toContain('The model is estimated, but not every model'); });
+    held = null;
+    await add('exper');
+    expect(over()).toContain('The model is estimated, but not every model');
+  });
+
+  test('a model unlocked and locked again while an SE type is estimated for it stays locked (4.3, 5.5)', async () => {
+    const threadId = await two();
+    const second = written?.runs[1]?.id ?? '';
+    await store.actions.lock(threadId, second, []);
+    show(threadId);
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<undefined>();
+    held = { type: 'estimate', until: gate.promise };
+    await waitFor(() => { expect(seChip()).toBeTruthy(); });
+    await pickSe('HC0');
+    await act(() => store.actions.unlock(threadId));
+    await act(() => store.actions.lock(threadId, second, []));
+    await act(async () => { gate.resolve(undefined); await Promise.resolve(); });
+    held = null;
+    await waitFor(() => { expect(written?.runs).toHaveLength(3); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(second);
+  });
+
+  test('an estimate with no answer is said over the Model of another estimand (5.5)', async () => {
+    const threadId = await ready();
+    render(<Said />);
+    const step = show(threadId);
+    await add('exper');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await act(() => store.actions.newEstimand('Again?', hash));
+    const again = written?.threads.at(-1)?.id ?? '';
+    await act(() => store.actions.editEstimand(again, { ...written?.threads[0]?.estimand, text: 'Again?' }));
+    const thread = written?.threads.at(-1);
+    if (thread) await act(() => store.actions.setCard(again, confirmCard(thread)));
+    step.unmount();
+    show(again);
+    await act(async () => { gate.reject(await lost()); });
+    held = null;
+    await settle();
+    expect(over()).toBe('lwage on educ, exper (HC1 SEs): No answer came.');
+  });
+
+  test('a Retry that gets no answer either leaves the SE type of a run started from since (5.5)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    await add('female');
+    const gate = Promise.withResolvers<never>();
+    held = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await act(async () => { gate.reject(await lost()); });
+    held = { type: 'estimate', until: failing(await lost()) };
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await settle();
+    held = null;
+    await user.click(await screen.findByRole('button', { name: 'Retry' }));
+    await onScreen('Run 3:');
+    await user.click(await screen.findByRole('button', { name: 'Estimate' }));
+    await settle();
+    expect(written?.runs.map((r) => r.spec.se)).toEqual(['classical', 'HC1', 'HC1']);
   });
 
   test('a clustered SE type started from keeps its column through a Rename (5.5)', async () => {
