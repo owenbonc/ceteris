@@ -50,7 +50,7 @@ export type ResultsTableProps = {
   focus: (string | null)[];
   /** Each run's unit column in its own frame for a fixed or random effects model, null for OLS (P2.2); left out when every run is OLS. */
   units?: (string | null)[];
-  /** What each run's clustered SEs group its rows by, which the warning that they are few names (P2.2). */
+  /** What each run's clustered SEs group its rows by, which the fit and the warning that they are few name (P2.2). */
   groups: RowGroups[];
   /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
   pooled?: boolean[];
@@ -164,7 +164,7 @@ type Pair = [string, string];
  * The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. A
  * fixed or random effects model's sits in two named groups, Sample, and Fit once rule 5 shows it (P2.2).
  */
-function Fit({ run, unit, precision }: { run: RunView; unit: string | null; precision?: Precision }) {
+function Fit({ run, unit, groups, precision }: { run: RunView; unit: string | null; groups: RowGroups; precision?: Precision }) {
   const f = formats(precision);
   const { panel } = run;
   const [fewest, average, most] = panel?.rowsPerUnit ?? [];
@@ -179,7 +179,7 @@ function Fit({ run, unit, precision }: { run: RunView; unit: string | null; prec
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [run.seType === 'cluster' && run.clusterBy !== unit ? 'Clusters − 1 (df for t)' : panel && !(run.estimator === 'fe' && run.seType === 'classical') ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
+    [run.seType === 'cluster' ? (groups === 'units' ? 'Units − 1 (df for t)' : 'Clusters − 1 (df for t)') : run.estimator === 're' ? 'Units − 1 (df for t)' : 'Residual df', formatCount(run.df)],
   ];
   const pairs: Pair[] = [];
   if (run.fit.state !== 'hidden') {
@@ -406,7 +406,7 @@ function OneRun({ run, focus: [focus = null], units: [unit = null] = [], groups:
         <CoefTable run={run} focus={focus} unit={unit} classical={classical} precision={precision} />
       </div>
       <div className="res-foot small">
-        <Fit run={run} unit={unit} precision={precision} />
+        <Fit run={run} unit={unit} groups={groups} precision={precision} />
         {footer}
       </div>
     </div>
@@ -492,7 +492,7 @@ function Compared({ runs, focus, groups, pooled = [], titles, precision }: Resul
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}
-            {runs.some((run) => run.estimator !== 'ols') && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
+            {(runs.some((run) => run.estimator !== 'ols') || new Set(pooled).size > 1) && summaryRow('Estimator', (run, i) => estimatorLabel(run.estimator, pooled[i] ?? false))}
             {runs.some((run) => !run.panel) && summaryRow('R-squared', (run) => !run.panel && r2(run.fit.state === 'hidden' ? undefined : run.fit.r2))}
             {runs.some((run) => run.panel) &&
               summaryRow('R-squared (within)', (run) => run.panel && r2(run.fit.state === 'hidden' ? undefined : (run.fit.panel?.r2?.within ?? run.fit.r2)))}
