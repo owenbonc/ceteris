@@ -1285,16 +1285,19 @@ describe('Model', () => {
     expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
   });
 
-  test('Retry of an SE type leaves a model locked since it was picked locked (5.5)', async () => {
+  test.each([['not locked', false], ['locked', true]])('Retry of an SE type picked on a model %s leaves one locked since locked (5.5)', async (_what, before) => {
     const threadId = await ready();
     show(threadId);
     await add('exper');
     await estimate();
+    const lockOne = () => act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    if (before) await lockOne();
     held = { type: 'estimate', until: failing(await lost()) };
     await pickSe('HC0');
     const retry = await screen.findByRole('button', { name: 'Retry' });
     held = null;
-    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    if (before) await act(() => store.actions.unlock(threadId));
+    await lockOne();
     await userEvent.setup().click(retry);
     await onScreen('Run 2:');
     await settle();
