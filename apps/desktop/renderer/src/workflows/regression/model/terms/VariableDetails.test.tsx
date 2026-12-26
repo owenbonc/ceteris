@@ -262,7 +262,7 @@ describe('the variable details card', () => {
     render(<Tray />);
     await user.click(screen.getByRole('button', { name: 'tenursq' }));
     expect(screen.getByRole('button', { name: 'Change the recipe' })).toBeTruthy();
-    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'educ', regressors: ['sq_educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), tests: [] };
+    const run = { id: 'r', threadId: 't', createdAt: '2026-12-13T10:00:00.000Z', spec: { outcome: 'educ', regressors: ['sq_educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'b'.repeat(64), recipeHash: 'c'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
     store.seed({ ...store.project(), runs: [run] });
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: 'Change the recipe' })).toBeNull();

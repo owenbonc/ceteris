@@ -38,7 +38,7 @@ const note = ({ project, log }: { project: Project; log: LogEntry[] }, threadId 
 
 /** The log's entry for an estimate whose project write failed: the project never holds the run. */
 const lostRun = (project: Project, threadId: string): LogEntry[] => {
-  const run = { id: 'lost', threadId, createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'd'.repeat(64), recipeHash: 'e'.repeat(64), tests: [] };
+  const run = { id: 'lost', threadId, createdAt: at(5), spec: { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: 'd'.repeat(64), recipeHash: 'e'.repeat(64), panel: null, columnRecipes: {}, tests: [] };
   return recordRun(project, { run, clean: [], terms: [], n: 100, now: at(5) }).entries;
 };
 

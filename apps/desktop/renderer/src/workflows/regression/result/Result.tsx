@@ -2,8 +2,8 @@
 // when the model's SEs and HC3 disagree), the expected sign beside the found one, the hypothesis tests about the estimand, then the
 // full table. Only the locked run is shown, and only what its masked view carries (rule 5), with Check's line when the
 // data changed since it.
-import type { Dataset, LogEntry, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, groupedBy, modelLabel, panelNow, unitOf } from '@ceteris/project';
+import type { Dataset, Project, Run, RunView, TestRequest, Thread } from '@ceteris/contracts';
+import { builtFrom, columnRecipes, datasetColumns, estimatorName, frameOf, groupedBy, modelLabel, unitOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -32,7 +32,7 @@ import {
   atDummyValues,
   conclusionOf,
   formats,
-  estimatorLabel,
+  estimatorOf,
   helperRequests,
   isRestrictionTest,
   levelOf,
@@ -74,7 +74,6 @@ export function Result({ threadId }: { threadId: string }) {
     <ResultStep
       key={`${locked.id}:${String(thread.smallSample)}`}
       project={project}
-      log={session.log}
       thread={thread}
       dataset={dataset}
       locked={locked}
@@ -86,7 +85,6 @@ export function Result({ threadId }: { threadId: string }) {
 
 type Props = {
   project: Project;
-  log: LogEntry[];
   thread: Thread;
   dataset: Dataset;
   locked: Run;
@@ -97,21 +95,21 @@ type Props = {
 /** What the engine's helpers answered for the view as it was then; failed: why it gave no size of the variable of interest. */
 type Sizes = { visibility: RunView['visibility']; helpers: HelperItem[]; failed: string | null };
 
-function ResultStep({ project, log, thread, dataset, locked, focus, label }: Props) {
+function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
   const key = usePlaceKey();
   const [view, setView] = useState<RunView | null>(null);
   const [sizes, setSizes] = useState<Sizes | null>(null);
   const [builder, setBuilder] = useState<Ask | null>(null);
   const [expanded, setExpanded] = useState<'reading' | 'tests' | 'table' | null>(null);
   const [classical, setClassical] = useDraft(key, 'classical', false);
-  const { clean, terms: recipes } = frameOf(project, dataset, locked);
+  const { clean, terms: recipes, meta } = frameOf(project, dataset, locked);
   const focusTerms = useHidden(locked, builtFrom(focus, recipes, datasetColumns(dataset, clean)));
   const [tests, testLocked] = useRunTests(locked);
   const outcome = locked.spec.outcome;
   const iv = locked.spec.estimator.kind === '2sls' ? locked.spec.estimator : null;
   const equation = equationLine(locked.spec);
   const equationNames = [outcome, ...locked.spec.regressors, ...(iv?.instruments ?? [])];
-  const loaded = columnRecipes(dataset.meta.columns, clean);
+  const loaded = columnRecipes(meta.columns, clean);
   const levelName = (name: string) => levelOf(name, recipes, loaded);
   // Only a view of the locked run is ever drawn, and it carries only what its look revealed.
   const shown = view?.runId === locked.id ? view : null;
@@ -138,7 +136,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
   useEffect(() => {
     if (!shown) return;
     let live = true;
-    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(dataset.meta.columns, clean), focus, shown.gap), binary);
+    const requests = atDummyValues(helperRequests(locked.spec, recipes, columnRecipes(meta.columns, clean), focus, shown.gap), binary);
     void Promise.allSettled(
       requests.map(async (request) => ({
         request,
@@ -189,7 +187,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         names={[outcome, levelName(outcome), levelName(focus), ...locked.spec.regressors, ...[unitOf(locked.spec) ?? []].flat(), ...helpers.flatMap(({ view: of }) => (of.state === 'shown' && of.kind === 'average' ? Object.keys(of.at) : []))]}
         se={locked.spec.se}
         moved={iv?.endogenous ?? null}
-        groups={groupedBy(project, locked)}
+        groups={groupedBy(locked)}
         small={thread.smallSample && locked.spec.estimator.kind !== 'ols' ? locked.spec.estimator.kind : null}
         expected={direction}
         precision={precision}
@@ -208,7 +206,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
                 <span className="nm" title={isolated(equation, equationNames)}>
                   <Sentence text={equation} names={equationNames} />
                 </span>
-                {(panelNow(dataset) || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorLabel(locked.spec.estimator.kind)}</Chip>}
+                {(dataset.panel || locked.panel || locked.spec.estimator.kind !== 'ols') && <Chip>{estimatorOf(locked)}</Chip>}
                 <Chip>{seOf(locked.spec)}</Chip>
                 {label && (
                   <>
@@ -226,7 +224,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
                 : undefined
             }
           >
-            <DataChanged project={project} log={log} dataset={dataset} run={locked} />
+            <DataChanged project={project} dataset={dataset} run={locked} />
             {!read ? (
               <div className="result-wait" aria-label="Loading the result">
                 <Skeleton width="48%" height={22} />
@@ -265,7 +263,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(project, locked)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
+                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(locked)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
               ) : (
                 <div className="result-wait" aria-label="Loading the table">
                   {[70, 90, 80, 60].map((w) => (
@@ -304,7 +302,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
               >
                 {shownTests.length > 0 ? (
                   <div className="spec-scroll">
-                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(project, locked)} />
+                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} />
                   </div>
                 ) : (
                   coef && (
@@ -425,7 +423,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(project, locked)} precision="full" />
+        <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView
@@ -435,7 +433,7 @@ function ResultStep({ project, log, thread, dataset, locked, focus, label }: Pro
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(project, locked)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(locked)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>
@@ -544,7 +542,7 @@ function Reading({
           <span className="result-flag result-warn">
             <Icon name="alert" small />
             <span>
-              Small sample: a model here has under 250 rows, so read this {estimatorName(small, small)} model’s p value and interval with more care
+              Small sample: a model here has under 250 rows, so read this {estimatorName(small, true)} model’s p value and interval with more care
             </span>
           </span>
         )}

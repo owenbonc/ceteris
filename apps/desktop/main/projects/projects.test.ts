@@ -36,7 +36,7 @@ function story(id = 'p1'): { project: Project; entries: LogEntry[] } {
   const meta = { name: 'wage1.csv', format: 'csv' as const, rows: 3, hash, reading: READING, columns: [] };
   const added = addDataset(project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at(1) });
   const created = newEstimand(added.project, { threadId: 't1', text: 'What is the effect of education on wages?', dataset: hash, now: at(2) });
-  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, tests: [] };
+  const run = { id: 'A', threadId: 't1', createdAt: at(3), spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash, recipeHash, panel: null, columnRecipes: {}, tests: [] };
   const recorded = recordRun(created.project, { run, clean: [], terms: [], n: 3, now: at(3) });
   project = recorded.project;
   return { project, entries: [...added.entries, ...created.entries, ...recorded.entries] };
@@ -509,7 +509,7 @@ describe('the replication package', () => {
     const thread = asked.project.threads[0];
     if (!thread) throw new Error('No estimand.');
     const spec = { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
-    const run = { id: 'A', threadId: 't1', createdAt: at(3), spec, pipelineHash, recipeHash, tests: [] };
+    const run = { id: 'A', threadId: 't1', createdAt: at(3), spec, pipelineHash, recipeHash, panel: null, columnRecipes: {}, tests: [] };
     const withFocus = { ...asked.project, threads: [{ ...thread, estimand: { ...thread.estimand, focus: { column: 'educ' } } }] };
     const { project } = recordRun(withFocus, { run, clean: [], terms: [], n: 526, now: at(3) });
     await invoke('project:create', { project: created, groupId: null, entries: [] });

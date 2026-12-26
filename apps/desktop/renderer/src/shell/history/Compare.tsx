@@ -1,9 +1,9 @@
 // Compare (5.10): up to four runs side by side in one regression table, each showing only what its view carries, so a
 // run not looked at stays masked (rule 5). When one run nests another, Test the difference, a builder floating from the
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
-import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
+import type { Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { groupedBy } from '@ceteris/project';
+import { groupedBy, unitOf } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -86,7 +86,9 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
     <ResultsTable
       runs={shown.map((s) => s.view)}
       focus={shown.map((s) => focusName(project, thread, s.run))}
-      groups={shown.map((s) => groupedBy(project, s.run))}
+      units={shown.map((s) => unitOf(s.run.spec))}
+      groups={shown.map((s) => groupedBy(s.run))}
+      pooled={shown.map((s) => s.run.panel !== null)}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />
@@ -166,7 +168,6 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       </div>
       {testing && (
         <Difference
-          project={project}
           runs={shown.map((s) => s.run)}
           views={views}
           number={number}
@@ -183,7 +184,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
 }
 
 /** The floating builder for Test the difference: it takes focus, Escape or Close leaves it, and focus returns to what opened it. */
-function Difference({ project, runs, views, number, onClose }: { project: Project; runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
+function Difference({ runs, views, number, onClose }: { runs: Run[]; views: Map<string, RunView>; number: (run: Run) => number; onClose: () => void }) {
   const titleId = useId();
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -243,7 +244,7 @@ function Difference({ project, runs, views, number, onClose }: { project: Projec
             needs one sample.
           </span>
         )}
-        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} groups={groupedBy(project, bigger)} />}
+        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} groups={groupedBy(bigger)} />}
         {done?.state === 'withheld' && (
           <span className="muted">
             It tests the variable of interest&rsquo;s terms, so it shows once Run {number(bigger)} is looked at <InfoLink entry="lockrule" />

@@ -900,6 +900,23 @@ describe('Report', () => {
     expect([...section.querySelectorAll('.no-se > p')].map((p) => p.textContent)).toEqual(['Run 2: Without exper: no HC3 SE here']);
   });
 
+  test('5.1: reads each model by the recipes its columns had when it was asked for, whatever they are named since', async () => {
+    const threadId = await ready();
+    await store.actions.setColumnRecipe(hash, 'lwage', { kind: 'log', inputs: ['wage'], params: {} });
+    helps = (helper) => ({ kind: helper.kind, form: 'log-level', effect: { estimate: 4.321, se: 0.1, ci: [4.1, 4.5] }, exact: { estimate: 4.416, se: 0.1, ci: [4.2, 4.6] } });
+    await store.actions.lock(threadId, await run(threadId, ['educ']), []);
+    const printed = async () => {
+      await report(threadId);
+      const text = screen.getByText('Reported model').closest('section')?.parentElement?.textContent;
+      cleanup();
+      return text;
+    };
+    const first = await printed();
+    expect(first).toContain('4.42');
+    await store.actions.setColumnRecipe(hash, 'lwage', null);
+    expect(await printed()).toBe(first);
+  });
+
   describe('the estimator and the panel (P2-11)', () => {
     const under = async (threadId: string, estimator: ModelSpec['estimator'], cluster = 'south') =>
       (await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator, se: 'cluster', clusterBy: cluster }))).run.id;
@@ -933,6 +950,40 @@ describe('Report', () => {
       expect(tested).toEqual([{ kind: 'hausman', time: 'female' }]);
       expect(project()).toEqual(before);
       expect(project().runs.find((r) => r.id === pooled)?.tests).toEqual([]);
+    });
+
+    test('the models’ table names each estimator on a panel, whichever the models were asked for under, and not on a cross-section', async () => {
+      const threadId = await ready();
+      const alone = await run(threadId, ['educ']);
+      const heads = async () => {
+        await report(threadId);
+        const row = cellsOf(listed()).map((cells) => cells[2]);
+        cleanup();
+        return row;
+      };
+      await store.actions.lock(threadId, alone, []);
+      expect(await heads()).toEqual(['SE', 'HC1']);
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      expect(await heads()).toEqual(['Estimator', 'OLS']);
+      await under(threadId, { kind: 'ols' });
+      await store.actions.setPanel(hash, null);
+      expect(await heads()).toEqual(['Estimator', 'OLS', 'Pooled OLS']);
+    });
+
+    test('names a model by the panel it was asked for under, OLS under none and pooled OLS on one, in the report, Compare and why no F test applies', async () => {
+      const threadId = await ready();
+      const alone = await run(threadId, ['educ']);
+      await store.actions.setPanel(hash, { unit: 'south', time: null });
+      const pooled = await under(threadId, { kind: 'ols' });
+      const fixed = await under(threadId, { kind: 'fe', unit: 'south' });
+      await store.actions.lock(threadId, alone, []);
+      await report(threadId);
+      expect(screen.getByText('lwage on educ · OLS · HC1')).toBeTruthy();
+      expect(cellsOf(listed()).map((row) => row[2])).toEqual(['Estimator', 'OLS', 'Pooled OLS', 'Fixed effects']);
+      cleanup();
+      render(wrap(threadId, <views.Compare threadId={threadId} runIds={[alone, pooled, fixed]} onClose={() => undefined} />));
+      const names = (await screen.findByRole('rowheader', { name: 'Estimator' })).closest('tr') as HTMLTableRowElement;
+      expect([...names.cells].slice(1).map((c) => c.textContent)).toEqual(['OLS', 'Pooled OLS', 'Fixed effects']);
     });
 
     test('under 40 units the reported model and every other one warn once each, the test in its own words, on the page and in the file (P2-6)', async () => {

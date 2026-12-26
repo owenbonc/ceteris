@@ -1799,7 +1799,7 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
 
   test('on a declared panel it also has the row clustered by nr, and no fixed or random effects row (P2.3)', async () => {
     await filled(await lockedIv({ unit: 'nr', time: 'year' }), 3);
-    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: OLS']);
+    expect(rowNames()).toEqual(['Main result (locked)', 'SE: classical', 'SE: clustered by nr', 'Estimator: pooled OLS']);
     expect(document.querySelector('.rob-refused')).toBeNull();
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
   });
@@ -1809,13 +1809,14 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     const error = await failure('cancelled');
     state.refuses = (spec) => { if (spec.se === 'classical') throw error; return false; };
     showRobustness(threadId);
-    const left = ['SE: classical', ...(panel ? ['SE: clustered by nr'] : []), 'Estimator: OLS'];
+    const ols = panel ? 'Estimator: pooled OLS' : 'Estimator: OLS';
+    const left = ['SE: classical', ...(panel ? ['SE: clustered by nr'] : []), ols];
     await waitFor(() => { expect(unadded()).toEqual(left.map((label) => `Couldn’t add ${label}: No answer came. Retry`)); });
     expect(screen.queryByRole('alert')).toBeNull();
     state.refuses = () => false;
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Estimator: OLS' }));
+    await userEvent.setup().click(screen.getByRole('button', { name: `Retry ${ols}` }));
     await rowsIn(1);
-    expect(rowNames()).toEqual(['Main result (locked)', 'Estimator: OLS']);
+    expect(rowNames()).toEqual(['Main result (locked)', ols]);
   });
 
   test('its row the engine gives no answer for costs only that row, and Retry asks for it again (5.8)', async () => {

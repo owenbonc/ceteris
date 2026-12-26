@@ -19,7 +19,7 @@ import pandas as pd
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _focus, stored_name
+from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, stored_name
 from .io import BOOLS, EXACT, SIGNS, iso_dates
 from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.panel import POSITIVE
@@ -1198,7 +1198,7 @@ def export_stata(project: Project) -> str:
         except _CannotWrite as reason:
             parts.append(_note(f"This run isn't in the do-file: {reason}"))
             continue
-        effect = _effect(run["spec"], _focus(thread, clean, terms), terms, _column_recipes(meta, clean), data.names)
+        effect = _effect(run["spec"], _focus(thread, clean, terms), terms, _column_recipes(run, clean), data.names)
         maybe_text = _long_numbers(project, meta, run, key)
         parts.append("\n".join(_run(run, data.names, thread["smallSample"], maybe_text, effect)))
     return "\n".join(parts) + "\n"
@@ -1622,12 +1622,7 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
 
 def _heading(number: int, run: dict[str, Any], position: int, thread: dict[str, Any]) -> list[str]:
     spec = run["spec"]
-    title = f"Run {number}: {spec['outcome']} on {', '.join(spec['regressors'])}, "
-    if (estimator := spec["estimator"])["kind"] == "2sls":
-        title += f"2SLS with instruments for {estimator['endogenous']}: {', '.join(estimator['instruments'])}, "
-    elif estimator["kind"] != "ols":
-        title += f"{_PANEL_ESTIMATORS[estimator['kind']]} by {estimator['unit']}, "
-    title += f"{spec['se']} SEs"
+    title = f"Run {number}: {spec['outcome']} on {', '.join(spec['regressors'])}, {_estimator(run)}, {spec['se']} SEs"
     if spec["se"] == "cluster":
         title += f" by {spec['clusterBy']}"
     if run.get("note"):

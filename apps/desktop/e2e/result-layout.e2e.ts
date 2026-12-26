@@ -5,7 +5,7 @@
 // past, so Result, Model's History and the Report carry its date. Seeded with the domain's own functions on a
 // synthetic file, as result.e2e.ts does, and opened as a double-click on its file would.
 import type { CeterisApi, ChannelInput, DatasetMeta, LogEntry, ModelSpec, Project } from '@ceteris/contracts';
-import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf } from '@ceteris/project';
+import { addDataset, confirmCard, createProject, editEstimand, lock, markLooked, newEstimand, reach, recordRun, setCard, threadOf, recipesOf } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -157,6 +157,8 @@ async function seed(): Promise<string> {
       spec,
       pipelineHash: built.pipelineHash,
       recipeHash: built.recipeHash,
+      panel: null,
+      columnRecipes: recipesOf(meta.columns),
       tests: [],
     };
     const recorded = recordRun(project, {

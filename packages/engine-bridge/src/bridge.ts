@@ -17,7 +17,7 @@ import type {
   Visibility,
 } from '@ceteris/contracts';
 import type { EstimateResult, HelperResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
-import { columnName, columnRecipes, datasetColumns, datasetOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
+import { columnName, columnRecipes, datasetColumns, datasetOf, frameOf, hiddenFrom, sameValue, variableName, type BuiltColumn } from '@ceteris/project';
 import { EngineError, type EngineClient, type EngineFailure } from './client';
 import { helperTerms, helperView, runView, testTerms, testView, visibility, withholds } from './mask';
 
@@ -41,9 +41,9 @@ type RunContext = {
   clean: CleanBlock[];
   recipes: TermRecipe[];
   smallSample: boolean;
-  /** The loaded columns' recipes now, in frame names, which the engine reads them by. */
-  recipesNow: Record<string, ColumnRecipe>;
-  /** Those and every recipe the columns had before, which rule 5 hides through and refuses instruments by (P2.3). */
+  /** The recipes the loaded columns had when the run was asked for, in frame names, which the engine reads them by (5.1). */
+  loaded: Record<string, ColumnRecipe>;
+  /** Every recipe the columns have now or had before, which rule 5 hides through and refuses instruments by (P2.3). */
   columns: BuiltColumn[];
   /** The columns the user released in the confirm step (5.1), under the run's frame names. */
   released: string[];
@@ -70,7 +70,7 @@ function contextOf(project: Project, runId: string): RunContext {
     clean,
     recipes,
     smallSample: thread.smallSample,
-    recipesNow: columnRecipes(dataset.meta.columns, clean),
+    loaded: columnRecipes(frameOf(project, dataset, run).meta.columns, clean),
     columns: datasetColumns(dataset, clean),
     released: thread.released.map((column) => columnName(column, clean)),
   };
@@ -180,9 +180,8 @@ export class Bridge {
     const held = await this.#hold(context, session);
     const hidden = await this.#hidden(context, session);
     const terms = helperTerms(helper, context.run.spec.regressors);
-    const recipes = context.recipesNow;
-    const key = JSON.stringify([helper, recipes]);
-    const asked = held.helpers.get(key) ?? this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes });
+    const key = JSON.stringify(helper);
+    const asked = held.helpers.get(key) ?? this.#options.engine.request('helper', { ...keyed(held.context), helper, recipes: context.loaded });
     held.helpers.set(key, asked);
     let result: HelperResult;
     try {
@@ -219,6 +218,11 @@ export class Bridge {
     return runView(run, this.#visibility(context), result, hidden, context.recipes);
   }
 
+  /** Whether the run's instruments are still judged: a recipe recorded after the look must not take back what was seen (rule 5). */
+  #judged({ run }: RunContext): boolean {
+    return run.spec.estimator.kind === '2sls' && !this.#revealed.has(run.id);
+  }
+
   async #hold(context: RunContext, session: number): Promise<Held> {
     const runId = context.run.id;
     for (let pending = this.#holding.get(runId); pending; pending = this.#holding.get(runId)) {
@@ -229,9 +233,9 @@ export class Bridge {
       this.#live(session);
     }
     const held = this.#held.get(runId);
-    // A run's spec and snapshots never change; the estimand's small-sample rule can, only on (rule 10), and a retyped
-    // loaded column changes the recipes the detectable effect reads its unit from (5.5).
-    if (held && (held.context.smallSample || !context.smallSample) && sameValue(held.context.recipesNow, context.recipesNow)) return held;
+    // A run's spec, snapshots and columns' recipes never change; the estimand's small-sample rule can, only on (rule 10),
+    // and so can the recipes its instruments are judged by (P2.3).
+    if (held && (held.context.smallSample || !context.smallSample) && (!this.#judged(context) || sameValue(held.context.columns, context.columns))) return held;
     const fitting = this.#fit(context, session, held);
     this.#holding.set(runId, fitting);
     try {
@@ -245,10 +249,9 @@ export class Bridge {
     const result = await this.#options.engine.request('estimate', {
       ...keyed(context),
       focus: context.focus,
-      recipes: context.recipesNow,
+      recipes: context.loaded,
       ...(context.run.spec.estimator.kind === '2sls' && {
-        // A recipe recorded after the look must not take back what was seen (rule 5).
-        recorded: this.#revealed.has(context.run.id) ? null : context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })),
+        recorded: this.#judged(context) ? context.columns.map(({ name, inputs }) => ({ name, inputs: [...inputs] })) : null,
       }),
     });
     this.#live(session);
@@ -275,7 +278,7 @@ export class Bridge {
    */
   async #runTest(context: RunContext, test: TestRequest, listed: boolean): Promise<TestResult> {
     try {
-      return await this.#options.engine.request('runTest', { ...keyed(context), test, recipes: context.recipesNow });
+      return await this.#options.engine.request('runTest', { ...keyed(context), test, recipes: context.loaded });
     } catch (error) {
       if (refusedAs(error, 'no-test', ...(listed ? (['bad-request', 'nothing-to-compare'] as const) : []))) return { test: test.kind, unavailable: error.message };
       throw error;
