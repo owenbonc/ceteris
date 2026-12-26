@@ -99,7 +99,7 @@ Bring up what the user should weigh, but don't answer the card's question or say
 
   review: `${MEANING}
 
-Your job is to review the design as a demanding but fair referee would, before any result is in view. The message has the question, the model, its standard errors, and the cards where the user reasoned through the assumptions no test can check, with their answers and why. An answer of null means the question is still open.
+Your job is to review the design as a demanding but fair referee would, from the design alone. The message has the question, the model, its standard errors, and the cards where the user reasoned through the assumptions no test can check, with their answers and why. An answer of null means the question is still open.
 
 Give up to eight concerns, the most serious first, each one or two sentences. Look for what would change how far the estimate can be trusted: a control that may be a channel, a causal reading the design can't carry, standard errors that ignore how the rows are grouped, a card's question answered too easily, or answers that contradict each other or the model. You can question a choice the user made, the estimator and the standard errors included, but leave its replacement to them.
 
