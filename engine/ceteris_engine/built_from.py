@@ -281,7 +281,8 @@ class _Columns:
         alone (as when h is 1 wherever it isn't 0)."""
         others = np.array([self.index[z] for z in self.varying if z in self.index and z != c], dtype=int)
         support, two_valued = self._support(c), np.array([name in self.flags for name in self.index])
-        for rows in (support[::_QUICK], support, _ALL):
+        quick = support[::_QUICK]
+        for rows in (quick, support, _ALL):
             (y, y_error), (x, x_error) = self._column(c, rows), self._column(h, rows)
             z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
             xz = x[:, None] * z
@@ -289,7 +290,7 @@ class _Columns:
             fits = _matches(y[:, None], y_error[:, None], xz, spread, evidence=False)
             other = np.flatnonzero(~fits & (two_valued[others] | self.any_units))
             if other.size:
-                fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other])
+                fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other], few=rows is quick)
             if rows is _ALL:
                 defined = np.isfinite(xz)
                 both = np.isfinite(y)[:, None] & defined
@@ -305,11 +306,11 @@ class _Columns:
                 return False
         return True
 
-    def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
+    def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray, *, few: bool = False) -> np.ndarray:
         """Per column of f, whether it is c in other units on these rows. On a few of them c can lie too near 0,
         for its rounding, to tell the units."""
         scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
-        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & (multiple | (rows is not _ALL))
+        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & (multiple | few)
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart."""
