@@ -495,7 +495,7 @@ def test_a_csv_loads_as_text_by_position_and_stops_on_another_shape(everything):
         """scalar ceteris_file = ustrfrom(ceteris_file, "`encoding'", 1)""",
         "}",
         'local found ""',
-        r'foreach separator in "\t" ";" "," {',
+        r'foreach separator in "\t" ";" "|" "," {',
         load.format("rowrange(1:1) "),
         'replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
         'if c(k) > 1 & strtrim(v1[1]) == strtrim("wage") {',
@@ -1467,7 +1467,7 @@ def titled(separator: str = ",", above: str = "Table 1. Wages; by age, 2020") ->
     return (f'"{above}"\n\n' + "\n".join(lines) + "\n").encode()
 
 
-@pytest.mark.parametrize("separator", [",", ";", "\t"])
+@pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
 @pytest.mark.parametrize("blank_lines", [False, True])
 def test_a_csv_with_a_title_or_two_rows_of_names_loads_from_its_first_data_row(
@@ -2123,7 +2123,7 @@ def csv_run(folder, data: bytes, spec: dict = AGE, **steps) -> Fixture:
 
 
 @pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "cp1252"])
-@pytest.mark.parametrize("separator", [",", ";", "\t"])
+@pytest.mark.parametrize("separator", [",", ";", "\t", "|"])
 @pytest.mark.parametrize("ending", [False, True])
 @pytest.mark.parametrize("quoting", [csv.QUOTE_MINIMAL, csv.QUOTE_ALL])
 def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
@@ -2156,6 +2156,16 @@ def test_a_csv_whose_first_column_has_no_name_or_the_one_pandas_gives_it_loads(t
 def test_a_first_name_that_holds_quotes_blanks_or_a_separator_still_shows_which_separator_it_is(tmp_path, first):
     frame = synthetic()[["tenure", "wage", "age"]].rename(columns={"tenure": first})
     check(csv_run(tmp_path, frame.to_csv(index=False).encode()))
+
+
+@pytest.mark.parametrize(("separator", "other"), [(",", "; "), (";", ","), ("\t", "|"), ("|", "\t")])
+def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_stands_in_its_cells(
+    tmp_path, separator, other
+):
+    frame = synthetic()[["region", "wage", "age"]]
+    frame.insert(1, f"pay (EUR{other}gross)", ["c" if i % 3 else f"a{other}b" for i in range(len(frame))])
+    _, stata = check(csv_run(tmp_path, frame.to_csv(index=False, sep=separator).encode()))
+    assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
 def test_a_file_of_one_column_is_split_at_commas_only(tmp_path):

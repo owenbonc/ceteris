@@ -1658,6 +1658,23 @@ describe('Report', () => {
     expect(every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run')?.querySelectorAll('.tl-item')).toHaveLength(1);
   });
 
+  test.each(['stopped', 'internal'] as const)('a test with no answer (%s) leaves the tests after it, the reason after them (5.10, section 8)', async (kind) => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const threadId = await ready();
+    const id = await run(threadId, ['educ', 'exper']);
+    await store.actions.lock(threadId, id, []);
+    const row = await run(threadId, ['educ', 'exper'], id, 'HC0');
+    for (const test of ['reset', 'white', 'breuschPagan', 'jarqueBera'] as const) await store.actions.runTest(row, { kind: test });
+    const real = store.actions.runTest.bind(store.actions);
+    vi.spyOn(store.actions, 'runTest').mockImplementation((of, test) => {
+      const message = { white: 'No answer came.', breuschPagan: 'None came for this either.' }[test.kind as string];
+      return message ? Promise.reject(new EngineError({ kind, message })) : real(of, test);
+    });
+    await report(threadId);
+    const box = every().getByText('Couldn’t give every test on this model: No answer came.').closest('.rep-run');
+    expect(box?.querySelectorAll('.tl-item')).toHaveLength(2);
+  });
+
   test('the combined report asks for its estimands’ runs one at a time (section 8)', async () => {
     const threadId = await ready();
     const asked = project().threads[0]?.estimand;

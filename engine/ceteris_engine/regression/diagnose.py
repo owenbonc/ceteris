@@ -11,6 +11,7 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
+from ..summary import correlations
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
 from .wald import CORRECT, REFIT, Ols, corrected, lm_statistic, ols, over, passes, scaled, white_regressors, with_powers
 
@@ -130,10 +131,9 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     }
 
 
-def closest_pairs(correlation: pd.DataFrame) -> list[dict]:
+def closest_pairs(terms: list[str], correlation: np.ndarray) -> list[dict]:
     """The most correlated pairs of regressors, largest first."""
-    terms = list(correlation.columns)
-    pairs = [(a, b, float(correlation.loc[a, b])) for i, a in enumerate(terms) for b in terms[i + 1 :]]
+    pairs = [(a, b, float(correlation[i, j])) for i, a in enumerate(terms) for j, b in enumerate(terms) if i < j]
     return [
         {"terms": [a, b], "correlation": r} for a, b, r in sorted(pairs, key=lambda pair: -abs(pair[2]))[:CLOSEST_PAIRS]
     ]
@@ -275,7 +275,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     cutoff = 4 / len(cooks)
     _, _, skewness, kurtosis = jarque_bera(fit.residuals)
     terms = [term for term in s.exog.columns if term != "const"]
-    regressors = pd.DataFrame(scaled(fit.x[:, 1:])[0], columns=terms)
     return {
         "rows": rows,
         "fitted": np.ldexp(fit.fitted, fit.unit).tolist(),
@@ -288,6 +287,6 @@ def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
         "skewness": float(skewness),
         "kurtosis": float(kurtosis),
         "vif": vif_table(terms, inflation(fit.x)),
-        "pairs": closest_pairs(regressors.corr()),
+        "pairs": closest_pairs(terms, correlations(fit.x[:, 1:])),
         **({"noStudentized": influence.no_studentized} if influence.no_studentized else {}),
     }

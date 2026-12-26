@@ -62,7 +62,7 @@ let columns = WAGE;
 // What the stand-in engine answers beside its defaults: a health report, how many categories each column has, a grid's
 // first row, some columns' statistics, the columns Clean leaves as numbers, and the panel it suggests and counts.
 const healthy = { missing: [], codes: [], duplicates: { count: 0, rows: [], handled: false }, constant: [], created: [], repeats: { count: 0, rows: [], handled: false } };
-const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as number[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
+const said = { health: null as unknown, categories: 0, text: [] as string[], unanswered: [] as string[], faults: (_type: string, _payload: Record<string, unknown>) => false, rows: 3, held: [] as string[], pair: null as { unit: string; time: string } | null, shape: null as unknown, row: null as (number | string)[] | null, stats: {} as Record<string, object>, cleaned: [] as string[], reading: READING };
 
 function answer(type: string, payload: Record<string, unknown>): unknown {
   const key = { dataset: hash, pipeline: 'b'.repeat(64), recipes: 'c'.repeat(64) };
@@ -94,7 +94,7 @@ function answer(type: string, payload: Record<string, unknown>): unknown {
         columns: asked.map(({ name }) =>
           said.categories > 0
             ? { kind: 'categorical', name, count: 3, missing: 0, frequencies: Array.from({ length: said.categories }, (_, i) => ({ value: `c${String(i)}`, count: 1, share: 1 / said.categories })) }
-            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] }, ...said.stats[name] },
+            : { kind: 'numeric', name, count: 3, missing: 0, mean: 1, sd: 1, min: 0, q1: 0, median: 1, q3: 2, max: 3, whole: false, histogram: { edges: [0, 1, 2], counts: [1, 2], shares: [1 / 3, 2 / 3] }, ...said.stats[name] },
         ),
         correlations: { columns: correlate, matrix: correlate.map((_, i) => correlate.map((_, j) => (i === j ? 1 : 0.4059))) },
         scatter: scatter.map(([x, y]) => ({ x, y, xs: [11, 12], ys: [1.1, 1.2] })),
@@ -253,10 +253,21 @@ describe('Data', () => {
     for (const cell of cells) expect(cell.getAttribute('title')).toBe(cell.textContent);
   });
 
+  test('a number cut short in the rows grid keeps its power of ten apart from the digits that are cut', async () => {
+    said.row = [7.431573945123e299, -1.5000001e-60, 'a long text with an e'];
+    open([]);
+    show(<Data dataset={hash} />);
+    const grid = await screen.findByRole('region', { name: /^Rows of / });
+    await waitFor(() => { expect(within(grid).getAllByText('e+299')).not.toHaveLength(0); });
+    const parts = [...grid.querySelectorAll('tbody tr:first-child td.num')].map((cell) => [...cell.querySelectorAll('.grid-power > *')].map((part) => part.textContent));
+    expect(parts).toEqual([['7.431573945123', 'e+299'], ['-1.5000001', 'e-60'], []]);
+  });
+
   test.each([
     [[12345678.9, 1234567890.12, 524288.12], ['12345678.9', '1234567890.12', '524288.12']],
     [[99999999.5, 0.1234567891, 4194304.1], ['99999999.5', '0.1234567891', '4194304.1']],
     [[3.0999999046325684, 3.0999999, 1.1314021], ['3.1', '3.1', '1.1314021']],
+    [[1.2000001e-300, -1.5000001e-60, 1.7976931348623157e308], ['1.2000001e-300', '-1.5000001e-60', '1.7976931348623157e+308']],
     [[1234567.5, 0.1000000001, 3.0000001], ['1234567.5', '0.1000000001', '3.0000001']],
   ])('the rows grid shows %j as the file holds them, and one stored in single precision as it was written', async (row, texts) => {
     said.row = row;
@@ -1080,6 +1091,58 @@ describe('Summary', () => {
     expect(screen.queryByText(/Raw correlation/)).toBeNull();
   });
 
+  test('a column of whole numbers shows its quantiles without decimals, a column of years without a separator, in the table and its expanded view', async () => {
+    const user = userEvent.setup();
+    const quantiles = { min: 1976, q1: 1977.5, median: 1979, q3: 1981, max: 1983, histogram: { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] } };
+    said.stats = { wage: { ...quantiles, mean: 1980, sd: 2, whole: true }, lwage: { ...quantiles, mean: 1980, sd: 2 }, educ: { mean: 1500, sd: 9, min: 0, q1: 2, median: 2.5, q3: 4000, max: 123456, whole: true } };
+    open([]);
+    show(<Summary dataset={hash} />);
+    const table = within(await screen.findByRole('group', { name: 'Summary statistics' }));
+    const row = (name: string, inside = table) => [...(inside.getByRole('cell', { name }).closest('tr')?.cells ?? [])].slice(3).map((cell) => cell.textContent);
+    await waitFor(() => { expect(row('wage')).toEqual(['1980.000', '2.000', '1976', '1977.500', '1979', '1981', '1983']); });
+    expect(row('lwage')).toEqual(['1,980.000', '2.000', '1,976.000', '1,977.500', '1,979.000', '1,981.000', '1,983.000']);
+    expect(row('educ')).toEqual(['1,500.000', '9.000', '0', '2', '2.500', '4,000', '123,456']);
+    // Only a whole number without decimals keeps their place blank.
+    expect([...(table.getByRole('cell', { name: 'educ' }).closest('tr')?.cells ?? [])].map((cell) => cell.classList.contains('su-whole'))).toEqual([false, false, false, false, false, true, true, false, true, true]);
+    await user.click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
+    const expanded = within(await screen.findByRole('dialog'));
+    expect(row('wage', expanded)).toEqual(['1980.0000', '2.0000000', '1976', '1977.5000', '1979', '1981', '1983']);
+    expect(expanded.getByRole('cell', { name: 'wage' }).closest('tr')?.querySelector('.su-whole')).toBeNull();
+  });
+
+  test('the charts write a column’s values as the table does, the ends of an axis short and beside the plot', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly drawn: (entries: object[]) => void) {}
+      observe() { this.drawn([{ contentRect: { width: 600, height: 300 } }]); }
+      disconnect() { /* nothing is observed after it */ }
+    });
+    try {
+      const user = userEvent.setup();
+      const histogram = { edges: [1976, 1979.5, 1983], counts: [1, 2], shares: [1 / 3, 2 / 3] };
+      said.stats = { wage: { min: 1976, max: 1983, whole: true, histogram }, lwage: { min: 123456789012, max: 123456989012, whole: true, histogram: { ...histogram, edges: [123456789012, 123456889012, 123456989012] } } };
+      open([], [thread('lwage', 'wage')]);
+      const { container } = show(<Summary dataset={hash} />);
+      await screen.findByRole('img', { name: /^Scatter plot of lwage against wage/ });
+      const ticks = [...container.querySelectorAll<HTMLElement>('.su-pair .tick')];
+      expect(ticks.map((tick) => tick.textContent)).toEqual(['1976', '1983', '1.234568 × 10¹¹', '1.234570 × 10¹¹']);
+      expect(parseFloat(ticks[2]?.style.width ?? '')).toBeGreaterThan(90);
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'wage' }));
+      const bars = await screen.findByRole('img', { name: 'Histogram of wage: 2 bins from 1976 to 1983' });
+      expect([...bars.querySelectorAll('.tick')].map((tick) => tick.textContent)).toEqual(expect.arrayContaining(['1976', '1983']));
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'lwage' }));
+      const long = await screen.findByRole('img', { name: /^Histogram of lwage/ });
+      expect([...long.querySelectorAll('.tick')].map((tick) => tick.textContent)).toEqual(expect.arrayContaining(['1.234568 × 10¹¹', '1.234570 × 10¹¹']));
+      await user.click(screen.getByRole('combobox', { name: 'Column to show' }));
+      await user.click(await screen.findByRole('option', { name: 'wage' }));
+      await user.click(screen.getByRole('button', { name: /^Expand Distribution/ }));
+      expect(within(await screen.findByRole('dialog')).getByText('1976 to 1979.5000')).toBeTruthy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test('a pair picked before the estimand named its own gives way to the estimand’s pair', async () => {
     const user = userEvent.setup();
     open([]);
@@ -1281,5 +1344,7 @@ describe('Rows are: the panel line on Data (P2.2)', () => {
     expect(screen.getAllByText(/never changes within/)).toHaveLength(1);
     expect(screen.getByText('never changes within nr').closest('td')?.textContent).toBe('educnever changes within nr');
     expect(store.requests.find((r) => r.type === 'summarize' && 'unit' in r.payload)?.payload.unit).toBe('nr');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
+    expect(within(await screen.findByRole('dialog')).getAllByText(/never changes within/).map((note) => note.textContent)).toEqual(['never changes within nr']);
   });
 });

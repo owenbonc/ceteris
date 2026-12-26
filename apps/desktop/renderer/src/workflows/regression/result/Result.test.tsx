@@ -279,6 +279,33 @@ describe('Result', () => {
     expect(page()).toContain('The data can’t give it.');
   });
 
+  test('5.7: a value typed for the effect is read there, and the last one typed though the one before it is answered first', async () => {
+    const threadId = await ready(kit);
+    await kit.store.actions.changeTerms(hash, () => [{ id: 'p', name: 'educ2', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
+    state.helps = (request) =>
+      request.kind === 'quadratic'
+        ? { kind: 'quadratic', form: 'level', at: request.at ?? 12.56, marginal: { estimate: 0.31, se: 0.01, t: 31, p: 0.001, ci: [0.29, 0.33], ownSignificant: true, conclusion: { significant: true, borderline: false } }, turningPoint: { estimate: 12, se: 1.1, ci: [10.1, 14.5] }, sharePast: 0.4 }
+        : undefined;
+    const { run } = await kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'educ2', 'exper'] }));
+    await kit.store.actions.lock(threadId, run.id, []);
+    showResult(threadId);
+    const field = () => screen.findByRole('textbox', { name: /^Value of educ to read the effect at/ });
+    await userEvent.setup().click(await screen.findByRole('button', { name: /^Readings/ }));
+    const [first, last] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    state.helping = (request) => (request.kind === 'quadratic' && request.at === 20 ? first.promise : last.promise);
+    const user = userEvent.setup();
+    for (const at of ['20', '30']) {
+      await user.clear(await field());
+      await user.type(await field(), `${at}{Enter}`);
+    }
+    await act(async () => { first.resolve(undefined); await Promise.resolve(); });
+    await settle();
+    await act(async () => { last.resolve(undefined); await Promise.resolve(); });
+    await settle();
+    expect(screen.getAllByText(/at educ = 30/)).not.toHaveLength(0);
+    expect(screen.queryByText(/at educ = 20/)).toBeNull();
+  });
+
   test('5.7: an extra gap read at the averages is one in the reading and in the readings table', async () => {
     Object.assign(state, { gap: { term: 'educ', of: 'tenure', at: 'female' }, averages: { exper: 17.02 } });
     const threadId = await ready(kit);
@@ -526,6 +553,22 @@ describe('Result', () => {
       expect(page()).toContain('HC3 decides');
     });
     expect(page()).not.toContain('disagree');
+  });
+
+  test('a test about the variable of interest with no answer has the reason and its own Retry there, the others show, and one of the other terms stays on Model (5.7, section 8)', async () => {
+    const { threadId, runId } = await locked();
+    const { actions } = kit.store;
+    for (const terms of [['educ', 'exper'], ['tenure'], ['educ', 'tenure']]) await actions.runTest(runId, { kind: 'joint', terms });
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const runTest = actions.runTest.bind(actions);
+    const spy = vi.spyOn(actions, 'runTest').mockImplementation((id, test) => (test.kind === 'joint' && !test.terms.includes('exper') ? Promise.reject(new EngineError({ kind: 'stopped', message: 'No answer came.' })) : runTest(id, test)));
+    showResult(threadId);
+    const items = () => [...document.querySelectorAll('.spec-card .tl-item')].map((li) => `${li.querySelector('b')?.textContent ?? ''} ${li.querySelector('table') ? 'answered' : 'no answer'}`);
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry: Do educ and tenure matter together?' })).toBeTruthy(); });
+    expect(items()).toEqual(['Do educ and exper matter together? answered', 'Do educ and tenure matter together? no answer']);
+    spy.mockImplementation(runTest);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry: Do educ and tenure matter together?' }));
+    await waitFor(() => { expect(items()[1]).toBe('Do educ and tenure matter together? answered'); });
   });
 
   test('lists only the locked model’s tests about the variable of interest', async () => {

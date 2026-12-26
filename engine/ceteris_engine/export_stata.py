@@ -1364,7 +1364,7 @@ def _load_csv(meta: dict[str, Any], names: list[str]) -> list[str]:
         lines += [
             "* The separator is the one that gives the first column its name.",
             'local found ""',
-            'foreach separator in "\\t" ";" "," {',
+            'foreach separator in "\\t" ";" "|" "," {',
             f"    import delimited using {_FILE}, rowrange(1:1) {options}",
             "    * Stata may keep a byte-order mark, and then the quotation marks after it.",
             '    replace v1 = subinstr(subinstr(v1, uchar(65279), "", .), char(34), "", .)',
@@ -1395,7 +1395,7 @@ def _below_titles(meta: dict[str, Any], options: str) -> list[str]:
     count, rows = len(meta["columns"]), _number(meta["rows"])
     written = {change["column"]: change["was"] for change in meta["reading"]["renamed"]}
     found = [written.get(column["name"], column["name"]).replace('"', "").strip() for column in meta["columns"]]
-    separators = '","' if count == 1 else '"\\t" ";" ","'
+    separators = '","' if count == 1 else '"\\t" ";" "|" ","'
     return [
         "* The data are the file's last rows, and a column's name is the nearest filled cell above them. The separator",
         "* is the one that gives them all.",
