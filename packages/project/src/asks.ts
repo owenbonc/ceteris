@@ -41,8 +41,9 @@ export type ReviewedQuestion = AskedQuestion & { choices?: Record<string, string
 
 /**
  * What an ask is about: where it is asked, and only what the project doesn't hold. draft: the model being built; runId:
- * the run on screen, read under the names now (specNow); controls: how the bad-control card groups the run's terms, by its
- * own key for each row; name and questions: a card's wording. A review's answers and "Why?" lines come from thread.cards.
+ * the run on screen; controls: how the bad-control card groups the run's terms, under the names it was estimated with, by
+ * the card's own key for each row; name and questions: a card's wording. A review's answers and "Why?" lines come from
+ * thread.cards.
  */
 export type AskSubject =
   | { job: 'columns' | 'findings'; dataset: string }
@@ -53,12 +54,10 @@ export type AskSubject =
   | { job: 'points'; threadId: string; card: CardOf<'points'>; runId: string; name: string; questions: AskedQuestion[] }
   | { job: 'review'; threadId: string; runId: string; cards: { card: AskCard; name: string; questions: ReviewedQuestion[] }[] };
 
-/** The text's first characters, counted as the contract counts them. */
 const cut = (text: string, most: number) => Array.from(text).slice(0, most).join('');
 /** A label or a code as an ask carries it. */
 const cellText = (value: Cell) => cut(String(value), ASK_LIMITS.name);
 
-/** The items without a repeat, the first of each kept. */
 function once<T>(items: T[], by: (item: T) => unknown = (item) => item): T[] {
   const seen = new Set<string>();
   return items.filter((item) => {
@@ -113,6 +112,9 @@ const columnsIn = (frame: Dataset, ref: VariableRef): string[] =>
   'column' in ref ? [ref.column] : (recipeIn(frame, ref)?.inputs.flatMap((input) => columnsIn(frame, refIn(frame, input))) ?? []);
 
 const ivOf = ({ estimator }: Pick<ModelDraft, 'estimator'>) => (typeof estimator === 'object' ? estimator : null);
+
+const valuesOf = (recipe: TermRecipe, ref: VariableRef): Cell[] =>
+  (recipe.kind === 'dummies' && 'term' in ref && recipe.params.dummies.find((d) => d.id === ref.dummy)?.values) || [];
 
 /** What to ask agentSummary for: the job's level and its columns, 500 at most, in the order the ask numbers them. */
 export function summaryRequest(project: Project, subject: AskSubject): AgentSummaryRequest {
@@ -171,7 +173,7 @@ function carrier(frame: Dataset, summary: AgentSummary) {
   const category = (column: string | undefined, value: Cell | undefined): string | null =>
     column !== undefined && value !== undefined && labels.get(column)?.some((label) => String(label) === String(value)) ? cellText(value) : null;
 
-  function builtFrom(recipe: ColumnRecipe | undefined) {
+  function madeFrom(recipe: ColumnRecipe | undefined) {
     const of = recipe?.inputs.flatMap((input) => ids.get(input) ?? []) ?? [];
     if (!recipe || of.length === 0) return {};
     const whole = of.length === recipe.inputs.length && of.length <= ASK_LIMITS.inputs;
@@ -186,10 +188,10 @@ function carrier(frame: Dataset, summary: AgentSummary) {
     const recipe = recipeIn(frame, ref);
     const parts = recipe && partsOf(recipe, ref);
     if (!parts) return null;
-    const values = recipe.kind === 'dummies' ? recipe.params.dummies.find((d) => d.id === ref.dummy)?.values : undefined;
+    const values = valuesOf(recipe, ref);
     return formOf(recipe, parts, recipe.inputs.map((input, i) => {
       const of = refIn(frame, input);
-      return category('column' in of ? of.column : undefined, values?.[i]);
+      return category('column' in of ? of.column : undefined, values[i]);
     }));
   }
   function partsOf(recipe: TermRecipe, ref: VariableRef): AskTerm[] | null {
@@ -218,7 +220,7 @@ function carrier(frame: Dataset, summary: AgentSummary) {
       name: cut(name, ASK_LIMITS.name),
       type: meta.kind,
       ...(meta.description !== undefined && { description: cut(meta.description, ASK_LIMITS.description) }),
-      ...builtFrom(meta.recipe),
+      ...madeFrom(meta.recipe),
       ...(held && { labels: once(held.map(cellText)) }),
     };
   });
@@ -239,22 +241,25 @@ const sentCodes = (summary: AgentSummary) =>
         ({ column, value }) => [column, cellText(value)],
       ).slice(0, ASK_LIMITS.codes);
 
-/** Whether a term is of a category the request doesn't name. */
+// A built term's default name can hold what the request withholds of its recipe: a category, or a rescale's factor.
 const isNameless = (term: AskTerm): boolean =>
-  typeof term !== 'string' && (term.kind === 'dummy' ? term.where.some(({ of, is }) => is === null || isNameless(of)) : term.of.some(isNameless));
+  typeof term !== 'string' && (term.kind === 'rescale' || (term.kind === 'dummy' ? term.where.some(({ of, is }) => is === null || isNameless(of)) : term.of.some(isNameless)));
 
 /**
- * The app's words with each variable they name as the request has it: a column whose name may be data by its place, and a
- * built term whose name may hold such a name, or a category the request doesn't name, by its columns (rule 1).
+ * The app's words with each variable they name as the request has it: a column whose name may be data by its place, one the
+ * request doesn't carry as a column, since only the engine knows which names may be data, and a built term whose name may
+ * hold either, or what the request withholds of its recipe, by its columns (rule 1).
  */
 function worded(frame: Dataset, summary: AgentSummary, { term }: Carrier): (words: string) => string {
-  const now = new Map(summary.columns.map(({ column, name }) => [columnName(column, frame.clean), name]));
-  const names = new Map([...summary.columns.map(({ column, name }): [string, string] => [column, name]), ...now]);
+  const sent = new Map(summary.columns.map(({ column, name }) => [column, name]));
+  const all = frame.meta.columns.map(({ name }) => ({ name, now: columnName(name, frame.clean), word: sent.get(name) ?? 'a column' }));
+  const now = new Map(all.map((column) => [column.now, column.word]));
+  const names = new Map([...all.map(({ name, word }): [string, string] => [name, word]), ...now]);
   for (const built of frame.terms.flatMap(termNames)) {
     const ref = refIn(frame, built);
-    const sent = term(ref);
+    const carried = term(ref);
     const from = [...new Set(columnsIn(frame, ref))].map((column) => columnName(column, frame.clean));
-    const asIs = sent !== null && !isNameless(sent) && from.every((column) => now.get(column) === column);
+    const asIs = carried !== null && !isNameless(carried) && from.every((column) => now.get(column) === column);
     names.set(built, asIs ? built : `a variable built from ${from.map((column) => now.get(column) ?? 'a column').join(' and ')}`);
   }
   const any = [...names.keys()].sort((a, b) => b.length - a.length).map((name) => name.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&'));
@@ -367,8 +372,8 @@ export function buildAsk(project: Project, { subject, summary }: { subject: AskS
           questions: asked(questions).map((question, i) => {
             const { key = '', choices = {} } = questions[i] ?? {};
             const { answer, why } = storedAnswer({ frame, model }, card, answers, key);
-            const text = answer !== null && (Object.hasOwn(choices, answer) ? choices[answer] : inWords(answer));
-            return { ...question, answer: text ? cut(text, ASK_LIMITS.question) : null, ...(why !== null && { why: cut(why, ASK_LIMITS.question) }) };
+            const text = answer !== null && inWords(Object.hasOwn(choices, answer) ? (choices[answer] ?? '') : answer);
+            return { ...question, answer: text ? cut(text, ASK_LIMITS.question) : null, ...(why !== null && { why: cut(inWords(why), ASK_LIMITS.question) }) };
           }),
         };
       });
@@ -393,7 +398,6 @@ const onePerPlace = (read: Read[]) => once(reasoned(read), ({ target }) => targe
 /** A list's suggestions up to its job's count, the first Claude gave, no two alike. */
 const upTo = (most: number, read: Read[]) => once(reasoned(read), ({ target, value }) => [target, value]).slice(0, most);
 
-/** The item an answer's id stands for: sent is what the request numbered, items what it numbered them from. */
 const itemAt = <T>(id: string, sent: { id: string }[], items: T[]): T | undefined => items[sent.findIndex((one) => one.id === id)];
 
 /** The dataset's columns by the ids an ask gave them; undefined for an id it didn't carry. */
@@ -494,15 +498,15 @@ const numberColumn = (id: string, columnOf: ColumnById): string | undefined => {
 
 type Focus = { column: string } | { interaction: [string, string] };
 
-/** The variable of interest an answer names: a number column, or the interaction of two; never the outcome. */
-function focusOf(ids: string[], columnOf: ColumnById, outcome: string | undefined): Focus | null {
+/** The variable of interest an answer names: a number column, or the interaction of two; never the outcome's own columns. */
+function focusOf(ids: string[], columnOf: ColumnById, outcome: string[]): Focus | null {
   const names = [...new Set(ids.map((id) => numberColumn(id, columnOf)))];
   const [a, b] = names;
-  if (a === undefined || names.length !== ids.length || names.length > 2 || names.includes(undefined) || names.includes(outcome)) return null;
+  if (a === undefined || names.length !== ids.length || names.length > 2 || names.some((name) => name === undefined || outcome.includes(name))) return null;
   return b === undefined ? { column: a } : { interaction: [a, b] };
 }
 
-function readEstimand(project: Project, threadId: string, frame: Dataset, answer: AnswerTo<'estimand'>, columnOf: ColumnById): Read[] {
+function readEstimand(project: Project, threadId: string, frame: Dataset, answer: AnswerTo<'estimand'>, columnOf: ColumnById, found: string[]): Read[] {
   const thread = threadOf(project, threadId);
   const { estimand } = thread;
   // The first estimate fixes the outcome, the variable of interest and the reading (5.4).
@@ -513,7 +517,7 @@ function readEstimand(project: Project, threadId: string, frame: Dataset, answer
   const named = answer.outcome && numberColumn(answer.outcome.column, columnOf);
   const own = estimand.focus && columnsIn(frame, estimand.focus);
   if (answer.outcome && named && open && !estimand.outcome && !own?.includes(named)) fields.push({ target: on('outcome'), value: { column: named }, ...because(answer.outcome) });
-  const outcome = estimand.outcome ? ('column' in estimand.outcome ? estimand.outcome.column : undefined) : (named ?? undefined);
+  const outcome = estimand.outcome ? columnsIn(frame, estimand.outcome) : named ? [named] : [];
   const focus = answer.focus && open && !estimand.focus ? focusOf(answer.focus.columns, columnOf, outcome) : null;
   if (answer.focus && focus) fields.push({ target: on('focus'), value: focus, ...because(answer.focus) });
   const unit = words(answer.unit?.unit ?? '', ASK_LIMITS.name);
@@ -527,7 +531,9 @@ function readEstimand(project: Project, threadId: string, frame: Dataset, answer
   const recorded = name === null || interest.length > 1 ? null : builtFrom(name, frame.terms, datasetColumns(frame, frame.clean));
   const others = answer.builtFromFocus.flatMap((said): Read[] => {
     const column = columnOf(said.column)?.name;
-    if (column === undefined || column === outcome || interest.includes(column) || recorded?.has(columnName(column, frame.clean))) return [];
+    if (column === undefined || outcome.includes(column) || interest.includes(column)) return [];
+    const now = columnName(column, frame.clean);
+    if (recorded?.has(now) || found.includes(now)) return [];
     return [{ target: on('builtFromFocus'), value: { column }, ...because(said) }];
   });
   return [...reasoned(fields), ...upTo(ASK_COUNTS.builtFromFocus, others)];
@@ -538,7 +544,7 @@ function readQuestions(project: Project, threadId: string, answer: AnswerTo<'que
   const read = answer.questions.flatMap((said): Read[] => {
     const text = words(said.question, ASK_LIMITS.question);
     const outcome = numberColumn(said.outcome, columnOf);
-    const focus = focusOf(said.focus, columnOf, outcome);
+    const focus = focusOf(said.focus, columnOf, outcome === undefined ? [] : [outcome]);
     return text && outcome !== undefined && focus ? [{ target: { kind: 'question', threadId }, value: { text, outcome: { column: outcome }, focus }, ...because(said) }] : [];
   });
   return upTo(ASK_COUNTS.questions, once(reasoned(read), ({ value }) => fieldOf(value, 'text')));
@@ -546,42 +552,110 @@ function readQuestions(project: Project, threadId: string, answer: AnswerTo<'que
 
 type DesignRequest = Extract<AskRequest, { model: unknown }>;
 
+const columnsOf = (term: AskTerm): string[] => (typeof term === 'string' ? [term] : term.kind === 'dummy' ? term.where.flatMap(({ of }) => columnsOf(of)) : term.of.flatMap(columnsOf));
+
 /**
- * What the design leaves to add. offLimits: whether a loaded column is one no control may be (P3.7): the outcome, the
- * variable of interest, an instrument, or a column built from one; an outcome or instrument that is another column's log,
- * power or rescale stands for that column too. holds: whether the design has the term already, built in Model or loaded.
+ * The term with each of its columns read as `read` says, in the one shape every term that comes to the same has: a rescaled
+ * variable is the variable, and a product's parts and a dummy's conditions have one order.
  */
-function designIn(request: DesignRequest, dataset: Dataset, columnOf: ColumnById) {
-  const { estimand, model } = request;
-  const instruments = model.estimator?.kind === '2sls' ? model.estimator.instruments : [];
+function shaped(term: AskTerm, read: (column: string) => AskTerm): AskTerm {
+  if (typeof term === 'string') return read(term);
+  const inOrder = (a: unknown, b: unknown) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1);
+  switch (term.kind) {
+    case 'rescale':
+      return shaped(term.of[0], read);
+    case 'interaction': {
+      const [a, b] = [shaped(term.of[0], read), shaped(term.of[1], read)];
+      return { kind: term.kind, of: inOrder(a, b) < 0 ? [a, b] : [b, a] };
+    }
+    case 'dummy':
+      return { kind: term.kind, where: term.where.map(({ of, is }) => ({ of: shaped(of, read), is })).sort(inOrder) };
+    case 'dummies':
+      return { kind: term.kind, of: term.of.map((of) => shaped(of, read)).sort(inOrder) };
+    default:
+      return { kind: term.kind, of: [shaped(term.of[0], read)] };
+  }
+}
+
+/** The frame's variable of this name as a term of loaded columns, its categories the data's own; null: it has none. */
+function termNamed(frame: Dataset, name: string): AskTerm | null {
+  const ref = refOf(name, frame.meta.columns, frame.clean, frame.terms);
+  if (!ref) return null;
+  if ('column' in ref) return ref.column;
+  const recipe = recipeIn(frame, ref);
+  const parts = recipe?.inputs.flatMap((input) => termNamed(frame, input) ?? []) ?? [];
+  return recipe && parts.length === recipe.inputs.length ? formOf(recipe, parts, valuesOf(recipe, ref).map(String)) : null;
+}
+
+/** These variables of the frame as terms, and each set of dummies that is whole among them. */
+function termsNamed(frame: Dataset, names: string[]): AskTerm[] {
+  const sets = frame.terms.flatMap((recipe): AskTerm[] => {
+    if (recipe.kind !== 'dummies' || !termNames(recipe).every((dummy) => names.includes(dummy))) return [];
+    return [{ kind: recipe.kind, of: recipe.inputs.flatMap((input) => termNamed(frame, input) ?? []) }];
+  });
+  return [...names.flatMap((name) => termNamed(frame, name) ?? []), ...sets];
+}
+
+/**
+ * What the design leaves to add, by loaded names. offLimits: whether a column is one no control may be (P3.7, P2.3): the
+ * outcome, the variable of interest, an instrument, the endogenous regressor or a column that is built from, or a column
+ * built from one; an outcome or instrument that is another column's log, power or rescale stands for that column too.
+ * found: as readAnswer's. holds: whether the design has the term already, built in Model or loaded.
+ */
+function designIn(project: Project, subject: DesignSubject, request: DesignRequest, columnOf: ColumnById, found: string[]) {
+  const dataset = threadData(project, subject.threadId).frame;
+  const { frame, model } = designOf(project, subject);
+  const iv = ivOf(model);
+  const sentIv = request.model.estimator?.kind === '2sls' ? request.model.estimator : null;
+  // The model holds what the request had to cut; the request, what was renamed since the draft was asked about.
+  const both = (sent: (AskTerm | null | undefined)[], names: string[]) => [
+    ...sent.flatMap((term) => (term ? [shaped(term, (id) => columnOf(id)?.name ?? id)] : [])),
+    ...termsNamed(frame, names).map((term) => shaped(term, (name) => name)),
+  ];
+  const outcome = both([request.estimand.outcome], [model.outcome]);
+  const focus = both([request.estimand.focus], []);
+  const endogenous = both([sentIv?.endogenous], iv ? [iv.endogenous] : []);
+  const instruments = both(sentIv?.instruments ?? [], iv?.instruments ?? []);
+  const terms = both(request.model.terms, model.regressors);
+
+  const metas = new Map(dataset.meta.columns.map((c) => [c.name, c]));
+  const built = datasetColumns(dataset, []);
   const rootOf = (name: string): string => {
-    const recipe = dataset.meta.columns.find((c) => c.name === name)?.recipe;
+    const recipe = metas.get(name)?.recipe;
     return recipe && ['log', 'power', 'rescale'].includes(recipe.kind) ? recipe.inputs[0] : name;
   };
-  const onlyColumn = (term: AskTerm): string | undefined => {
-    if (typeof term === 'string') return columnOf(term)?.name;
-    const [part, ...more] = term.kind === 'dummy' ? term.where.map(({ of }) => of) : term.of;
-    return part === undefined || more.length > 0 ? undefined : onlyColumn(part);
+  const onlyColumn = (term: AskTerm): string[] => {
+    const names = columnsOf(term);
+    return names.length === 1 ? names : [];
   };
-  const isOwn = (term: AskTerm | null) => typeof term === 'string' || term?.kind === 'dummy' || term?.kind === 'dummies';
+  const isOwn = (term: AskTerm) => typeof term === 'string' || term.kind === 'dummy' || term.kind === 'dummies';
+  const sources = new Set(endogenous.flatMap(columnsOf));
+  // A set's loop reaches what joins it on the way.
+  for (const source of sources) for (const { name, inputs } of built) if (name === source) for (const input of inputs) sources.add(input);
   const roots = [
     // A term built from the variable of interest's own column, such as its square, may stand beside it.
-    ...(estimand.focus && isOwn(estimand.focus) ? [onlyColumn(estimand.focus)] : []),
-    ...[estimand.outcome, ...instruments].map((term) => {
-      const name = term === null ? undefined : onlyColumn(term);
-      return name === undefined ? undefined : rootOf(name);
-    }),
+    ...focus.filter(isOwn).flatMap(onlyColumn),
+    ...[...outcome, ...instruments].flatMap(onlyColumn).map(rootOf),
+    ...sources,
+    ...[...metas.keys()].filter((name) => found.includes(columnName(name, dataset.clean))),
   ];
-  const built = datasetColumns(dataset, []);
-  const barred = new Set(roots.flatMap((root) => (root === undefined ? [] : [...builtFrom(root, [], built)])));
+  const barred = new Set(roots.flatMap((root) => [...builtFrom(root, [], built)]));
 
-  // A loaded column that is another's log or square is the same term as the one built in Model.
-  const formIn = (term: AskTerm): AskTerm => {
-    const form = typeof term === 'string' ? request.columns.find((c) => c.id === term)?.builtFrom : undefined;
-    return form?.kind === 'log' || form?.kind === 'square' ? form : term;
+  // A loaded column that is another's log or product is the same term as the one built in Model. inside: the columns
+  // being read, since two can be recorded as built from each other.
+  const readColumn = (name: string, inside: string[] = []): AskTerm => {
+    const recipe = inside.includes(name) ? undefined : metas.get(name)?.recipe;
+    const form = recipe && formOf(recipe, recipe.inputs, recipe.kind === 'dummies' ? recipe.params.values.map(String) : []);
+    return form ? shaped(form, (input) => readColumn(input, [...inside, name])) : name;
   };
-  const held = [estimand.outcome, estimand.focus, ...instruments, ...model.terms].flatMap((term) => (term === null ? [] : [formIn(term)]));
-  return { offLimits: (column: string) => barred.has(column), holds: (term: AskTerm) => held.some((one) => sameValue(one, formIn(term))) };
+  const inFull = (term: AskTerm): AskTerm => {
+    const full = shaped(term, (name) => readColumn(name));
+    const [name = '', ...more] = columnsOf(full);
+    // A binary column is its own dummy.
+    return isOwn(full) && more.length === 0 && metas.get(name)?.kind === 'binary' ? name : full;
+  };
+  const held = [...outcome, ...focus, ...endogenous, ...instruments, ...terms].map(inFull);
+  return { offLimits: (column: string) => barred.has(column), holds: (term: AskTerm) => held.some((one) => sameValue(one, inFull(term))) };
 }
 type Design = ReturnType<typeof designIn>;
 
@@ -606,43 +680,43 @@ function readTerms(threadId: string, { panel }: Dataset, answer: AnswerTo<'terms
     const { form } = said;
     const column = columnOf(said.column);
     if (!column || !takes(column, form, panel?.time ?? undefined) || offLimits(column.name)) return [];
-    const term: AskTerm = form === 'column' ? said.column : form === 'dummies' ? { kind: form, of: [said.column] } : { kind: form, of: [said.column] };
-    return holds(term) ? [] : [{ target: { kind: 'term', threadId }, value: { form, column: column.name }, ...because(said) }];
+    const { name } = column;
+    const term: AskTerm = form === 'column' ? name : form === 'dummies' ? { kind: form, of: [name] } : { kind: form, of: [name] };
+    return holds(term) ? [] : [{ target: { kind: 'term', threadId }, value: { form, column: name }, ...because(said) }];
   });
   return upTo(ASK_COUNTS.terms, read);
 }
 
 function readOmitted(project: Project, { panel }: Dataset, { threadId, card }: Extract<AskSubject, { job: 'omitted' }>, answer: AnswerTo<'omitted'>, columnOf: ColumnById, { offLimits, holds }: Design): Read[] {
   const named = new Set(itemsOf(threadOf(project, threadId).cards.find((c) => c.card === card)?.answers.candidates).map((c) => said(fieldOf(c, 'name'))?.trim().toLowerCase()));
-  /** The column's name while it can still join the equation, as itself or as its dummies, else null; undefined: not one the ask carried. */
-  const addable = (id: string | null): string | null | undefined => {
-    if (id === null) return null;
-    const column = columnOf(id);
-    if (!column) return undefined;
-    const fits = (['column', 'dummies'] as const).some((form) => takes(column, form, panel?.time ?? undefined));
-    return fits && !offLimits(column.name) && !holds(id) && !holds({ kind: 'dummies', of: [id] }) ? column.name : null;
+  const columnFor = (id: string | null): ColumnMeta | null | undefined => (id === null ? null : columnOf(id));
+  const inModel = ({ name }: ColumnMeta) => holds(name) || holds({ kind: 'dummies', of: [name] });
+  /** The column's name while it can still join the equation, as itself or as its dummies. */
+  const addable = (column: ColumnMeta | null): string | null => {
+    const fits = column && (['column', 'dummies'] as const).some((form) => takes(column, form, panel?.time ?? undefined));
+    return fits && !offLimits(column.name) && !inModel(column) ? column.name : null;
   };
   const read = answer.candidates.flatMap((candidate): Read[] => {
     const name = words(candidate.name, ASK_LIMITS.name);
-    const column = addable(candidate.column);
-    const proxy = addable(candidate.proxy);
-    if (!name || named.has(name.toLowerCase()) || column === undefined || proxy === undefined) return [];
+    const column = columnFor(candidate.column);
+    const proxy = columnFor(candidate.proxy);
+    if (!name || named.has(name.toLowerCase()) || column === undefined || proxy === undefined || (column && inModel(column))) return [];
     const { effectOnOutcome, movesWithFocus } = candidate;
-    return [{ target: { kind: 'candidate', threadId, card }, value: { name, effectOnOutcome, movesWithFocus, column, proxy }, ...because(candidate) }];
+    return [{ target: { kind: 'candidate', threadId, card }, value: { name, effectOnOutcome, movesWithFocus, column: addable(column), proxy: addable(proxy) }, ...because(candidate) }];
   });
   return upTo(ASK_COUNTS.candidates, once(reasoned(read), ({ value }) => String(fieldOf(value, 'name')).toLowerCase()));
 }
 
 /** What an answered ask suggests, less what the project no longer has a place for. */
-function readSuggestions(project: Project, { subject, summary, request, answer, newId }: { subject: AskSubject; summary: AgentSummary; request: AskRequest; answer: AskAnswer; newId: () => string }): Read[] {
+function readSuggestions(project: Project, { subject, summary, request, found, answer, newId }: { subject: AskSubject; summary: AgentSummary; request: AskRequest; found: string[]; answer: AskAnswer; newId: () => string }): Read[] {
   const frame = 'dataset' in subject ? datasetOf(project, subject.dataset) : threadData(project, subject.threadId).frame;
   const columnOf = columnsById(frame, request, summary);
   if (subject.job === 'columns' && answer.job === 'columns') return readColumns(frame, answer, columnOf, summary);
   if (subject.job === 'findings' && answer.job === 'findings' && request.job === 'findings') return readFindings(frame, answer, request, summary, newId);
-  if (subject.job === 'estimand' && answer.job === 'estimand') return readEstimand(project, subject.threadId, frame, answer, columnOf);
+  if (subject.job === 'estimand' && answer.job === 'estimand') return readEstimand(project, subject.threadId, frame, answer, columnOf, found);
   if (subject.job === 'questions' && answer.job === 'questions') return readQuestions(project, subject.threadId, answer, columnOf);
-  if (subject.job === 'terms' && answer.job === 'terms' && request.job === 'terms') return readTerms(subject.threadId, frame, answer, columnOf, designIn(request, frame, columnOf));
-  if (subject.job === 'omitted' && answer.job === 'omitted' && request.job === 'omitted') return readOmitted(project, frame, subject, answer, columnOf, designIn(request, frame, columnOf));
+  if (subject.job === 'terms' && answer.job === 'terms' && request.job === 'terms') return readTerms(subject.threadId, frame, answer, columnOf, designIn(project, subject, request, columnOf, found));
+  if (subject.job === 'omitted' && answer.job === 'omitted' && request.job === 'omitted') return readOmitted(project, frame, subject, answer, columnOf, designIn(project, subject, request, columnOf, found));
   if (subject.job === 'badControls' && answer.job === 'badControls' && request.job === 'badControls') {
     const { threadId, card, controls } = subject;
     const read = answer.controls.flatMap((said): Read[] => {
@@ -690,17 +764,23 @@ export const suggestionsAt = (project: Project, place: Partial<SuggestionTarget>
 
 /**
  * An ask that ended, on the project: its log entry and, when it was answered, its suggestions in place of those still
- * waiting from the same job in the same place. request and summary: the ones it went with, which name its ids.
+ * waiting from the same job in the same place. request and summary: the ones it went with, which name its ids. dataset: the
+ * hash of the one it was built on; an answer about data the estimand has left says nothing. found: the columns the data
+ * show are built from the variable of interest (5.4), as hiddenFrom gives them under the dataset's names now; [] for a job
+ * without one.
  */
 export function readAnswer(
   project: Project,
-  { subject, summary, request, askId, end, newId, now }: { subject: AskSubject; summary: AgentSummary; request: AskRequest; askId: string; end: AskEnd; newId: () => string; now: string },
+  { subject, summary, request, dataset, found, askId, end, newId, now }: { subject: AskSubject; summary: AgentSummary; request: AskRequest; dataset: string; found: string[]; askId: string; end: AskEnd; newId: () => string; now: string },
 ): Change {
   const entries: Change['entries'] = [{ type: 'ask', at: now, askId, job: subject.job, how: end.how }];
-  if (end.how !== 'answered') return { project, entries };
+  const stands = 'dataset' in subject ? subject.dataset : threadOf(project, subject.threadId).dataset;
+  if (end.how !== 'answered' || stands !== dataset) return { project, entries };
   const place = 'dataset' in subject ? { dataset: subject.dataset } : { threadId: subject.threadId, ...('card' in subject && { card: subject.card }) };
-  const before = suggestionsAt(project, place).filter((s) => KINDS[subject.job].includes(s.target.kind) && !('kept' in s && s.kept));
-  const read = readSuggestions(project, { subject, summary, request, answer: end.answer, newId });
+  const isKept = (s: Suggestion) => 'kept' in s && s.kept === true;
+  const before = suggestionsAt(project, place).filter((s) => KINDS[subject.job].includes(s.target.kind) && !isKept(s));
+  const kept = project.suggestions.filter(isKept);
+  const read = readSuggestions(project, { subject, summary, request, found, answer: end.answer, newId }).filter((s) => !kept.some((k) => sameValue([k.target, k.value], [s.target, s.value])));
   const added = read.map((s): Suggestion => ({ ...s, id: newId(), askId }));
   return { project: { ...project, suggestions: [...project.suggestions.filter((s) => !before.includes(s)), ...added] }, entries };
 }

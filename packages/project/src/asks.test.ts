@@ -20,10 +20,11 @@ import {
   type Project,
   type SuggestionTarget,
   type TermRecipe,
+  type VariableRef,
 } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { Story, at, hash } from './fixtures.test-util';
-import { buildAsk, confirmCard, dismissSuggestion, readAnswer, recordRun, renameColumn, setCard, suggestionsAt, summaryRequest, type AskSubject } from './index';
+import { buildAsk, confirmCard, dismissSuggestion, readAnswer, recordRun, renameColumn, setCard, suggestionsAt, summaryRequest, threadOf, type AskSubject, type AskedQuestion } from './index';
 import wage1File from './wage1.fixture.json';
 
 // A panel of workers whose every number from the data is one nothing else holds, so a search finds it wherever it goes.
@@ -153,7 +154,7 @@ const HELD = Array.from({ length: 14 }, (_, i) => String(70001 + i));
 /** Every number of the fixtures' data, by where it stands. */
 const DATA = ['98700', '45600', '8819', '80808', '80809', '80810', '60606', '60607', ...Array.from({ length: 12 }, (_, i) => String(7100 + i))];
 
-const CARD_QUESTIONS = [
+const CARD_QUESTIONS: [AskedQuestion, AskedQuestion] = [
   { key: 'cut', question: 'Was the sample cut on anything?' },
   { key: 'missing', question: 'Could rows be missing for a reason?' },
 ];
@@ -181,7 +182,7 @@ const SUBJECTS: { [J in AskJob]: AskSubject & { job: J } } = {
     threadId: 't1',
     runId: 'run1',
     cards: [
-      { card: 'mlr2', name: 'MLR.2 Random sampling', questions: [{ ...CARD_QUESTIONS[0], choices: { x: 'On a regressor' } } as never, { key: 'missing', question: 'Could rows be missing for a reason?' }, { key: 'groups', question: 'Do observations come in groups?' }] },
+      { card: 'mlr2', name: 'MLR.2 Random sampling', questions: [{ ...CARD_QUESTIONS[0], choices: { x: 'On a regressor' } }, { key: 'missing', question: 'Could rows be missing for a reason?' }, { key: 'groups', question: 'Do observations come in groups?' }] },
       { card: 'mlr4-omitted', name: 'Omitted variables', questions: [{ key: 'effect:ability', question: 'Ability’s effect on lwage', choices: { '+': 'Raises it' } }, { key: 'effect:luck', question: 'Luck’s effect on lwage' }] },
       { card: 'mlr4-measurement', name: 'Measurement error', questions: [{ key: 'recorded:educ', question: 'How was educ recorded?' }] },
       { card: 'mlr4-bad', name: 'Bad controls', questions: [{ key: 'channel:exper', question: 'Is exper a channel of educ?' }, { key: 'caused:exper', question: 'Is exper caused by lwage?' }] },
@@ -486,6 +487,72 @@ describe('a card’s own words', () => {
     const request = askJobs.review.request.parse(buildAsk(story.project, { subject, summary }));
     expect(request.cards[0]?.questions[0]).toMatchObject({ question: 'How was column 2 recorded beside column 1, a variable built from column 2 and 113.12?', answer: 'column 4' });
     expect(JSON.stringify(request)).not.toMatch(/3\.1\b|Ines|"11"/);
+    // The app's words for an answer can be a column's name too.
+    const chosen = { ...subject, cards: subject.cards.map((card) => ({ ...card, questions: card.questions.map((q) => ({ ...q, choices: { 'Ines Duarte': 'By Ines Duarte' } })) })) };
+    expect(askJobs.review.request.parse(buildAsk(story.project, { subject: chosen, summary })).cards[0]?.questions[0]?.answer).toBe('By column 4');
+  });
+
+  it('call a column the request doesn’t carry a column, wherever the card names it (rule 1)', () => {
+    // A headerless file's names are its first row's values, and the engine says which only of the 500 columns it was asked of.
+    const names = [...Array.from({ length: 600 }, (_, i) => `${String(i)}.5`), 'Ines Duarte', 'Bo Ek'];
+    const terms_: TermRecipe[] = [{ id: 'r1', name: 'by_name', kind: 'interaction', inputs: ['0.5', 'Ines Duarte'], params: {} }];
+    const clean: Dataset['clean'] = [{ id: 'b1', enabled: true, kind: 'rename', params: { from: 'Bo Ek', to: 'Bo Eklund' } }];
+    const story = new Story()
+      .dataset({ ...workers, meta: { ...workers.meta, columns: names.map((name) => ({ name, kind: 'numeric' })) }, clean, terms: terms_, panel: null })
+      .blank('t1', 2)
+      .set('t1', 2, { text: 'Does it pay?', outcome: { column: '0.5' }, focus: { column: '1.5' } });
+    const model: ModelSpec = { outcome: '0.5', regressors: ['1.5'], estimator: { kind: 'ols' }, se: 'HC1' };
+    story.apply(recordRun(story.project, { run: { id: 'run1', threadId: 't1', createdAt: at(3), spec: model, pipelineHash: hash('b'), recipeHash: hash('c'), tests: [] }, clean, terms: terms_, n: 5000, now: at(3) }));
+    story.project = setCard(story.project, { threadId: 't1', card: { card: 'mlr2', status: 'reasoned', answers: { groups: 'Ines Duarte', groupsWhy: 'Ines Duarte is the village' } } });
+    story.project = setCard(story.project, { threadId: 't1', card: { card: 'mlr4-proxy', status: 'cant-test', answers: { proxy: 'Bo Eklund', only: { by_name: 'yes, with Bo Ek' } } } });
+    const questions = [
+      { key: 'proxy', question: 'Does 599.5 stand in for Ines Duarte?', choices: { 'Bo Eklund': 'Bo Eklund' } },
+      { key: 'only:by_name', question: 'Is by_name one?' },
+    ];
+    const subject: AskSubject = {
+      job: 'review',
+      threadId: 't1',
+      runId: 'run1',
+      cards: [{ card: 'mlr2', name: 'MLR.2 Random sampling', questions: [{ key: 'groups', question: 'Do observations come in groups?' }] }, { card: 'mlr4-proxy', name: 'Proxy variables', questions }],
+    };
+    const summary: AgentSummary = { level: 'meaning', columns: summaryRequest(story.project, subject).columns.map(({ column }) => ({ column, name: `column ${String(names.indexOf(column) + 1)}` })) };
+    const request = askJobs.review.request.parse(buildAsk(story.project, { subject, summary }));
+    expect(request.cards.map((card) => card.questions)).toEqual([
+      [{ id: 'q1', question: 'Do observations come in groups?', answer: 'a column', why: 'a column is the village' }],
+      [
+        { id: 'q1', question: 'Does a column stand in for a column?', answer: 'a column' },
+        { id: 'q2', question: 'Is a variable built from column 1 and a column one?', answer: 'yes, with a column' },
+      ],
+    ]);
+    expect(JSON.stringify(request)).not.toMatch(/Ines|Duarte|Bo Ek|by_name|\d\.5/);
+  });
+
+  it('never name a rescaled variable, whose name holds its factor, nor a term built from one', () => {
+    const rescaled: TermRecipe[] = [
+      { id: 'r8', name: 'educ_x60608', kind: 'rescale', inputs: ['educ'], params: { factor: 60608 } },
+      { id: 'r9', name: 'educ_x60608_female', kind: 'interaction', inputs: ['educ_x60608', 'female'], params: {} },
+    ];
+    const story = locked('ols', { ...workers, terms: [...terms, ...rescaled] });
+    const request = ask(story.project, { ...SUBJECTS.points, questions: [{ key: 'cut', question: 'Was educ_x60608 or educ_x60608_female cut?' }] });
+    expect(request.card.questions[0]?.question).toBe('Was a variable built from educ or a variable built from educ and female cut?');
+    expect(JSON.stringify(request)).not.toContain('60608');
+  });
+
+  it('never name a term of more columns than one may have, which the request can’t say the categories of', () => {
+    const eleven = columns.slice(0, 11).map((c) => c.name) as [string, ...string[]];
+    const cells: TermRecipe = { id: 'r7', name: 'cell', kind: 'dummies', inputs: eleven, params: { base: eleven.map(() => 0), dummies: [{ id: 'd1', name: 'cell_90909', values: eleven.map(() => 90909) }] } };
+    const story = locked('ols', { ...workers, terms: [...terms, cells] });
+    const request = ask(story.project, { ...SUBJECTS.points, questions: [{ key: 'cut', question: 'Is cell_90909 one?' }] });
+    expect(request.card.questions[0]?.question).toMatch(/^Is a variable built from nr and year and .* one\?$/);
+  });
+
+  it('are cut to their lengths in whole characters', () => {
+    const long = (n: number) => '📈'.repeat(n);
+    const next = setCard(project, { threadId: 't1', card: { card: 'mlr2', status: 'reasoned', answers: { cut: long(501), cutWhy: long(501) } } });
+    const questions = [{ key: 'cut', question: long(301) }];
+    expect(ask(next, { ...SUBJECTS.points, name: long(81), questions }).card).toMatchObject({ name: long(80), questions: [{ question: long(300) }] });
+    const [card] = ask(next, { ...SUBJECTS.review, cards: [{ card: 'mlr2', name: long(81), questions }] }).cards;
+    expect(card).toMatchObject({ name: long(80), questions: [{ question: long(300), answer: long(500), why: long(500) }] });
   });
 });
 const SUBJECTS_OLS = { ...SUBJECTS.review, cards: [] };
@@ -500,7 +567,7 @@ const idIn = (request: AskRequest, name: string) => request.columns.find((c) => 
  * Asks the job on the project and reads the answer that `say` words with the request's ids. before: what the user did
  * while Claude answered.
  */
-function answered<J extends AskJob>(project: Project, subject: AskSubject & { job: J }, say: (id: (name: string) => string) => AnswerOf<J>, { before, change, askId = 'ask1' }: { before?: (project: Project) => Project; change?: Partial<Summaries>; askId?: string } = {}) {
+function answered<J extends AskJob>(project: Project, subject: AskSubject & { job: J }, say: (id: (name: string) => string) => AnswerOf<J>, { before, change, askId = 'ask1', found = [] }: { before?: (project: Project) => Project; change?: Partial<Summaries>; askId?: string; found?: string[] } = {}) {
   const summary = summarise(project, subject, change);
   const request = buildAsk(project, { subject, summary });
   const answer = askAnswer.parse({ job: subject.job, ...say((name) => idIn(request, name)) });
@@ -509,6 +576,8 @@ function answered<J extends AskJob>(project: Project, subject: AskSubject & { jo
     subject,
     summary,
     request,
+    dataset: datasetAsked(project, subject),
+    found,
     askId,
     end: { at: at(20), how: 'answered', answer, tokens: { in: 1, out: 1 } },
     newId: () => `${askId}-${String((made += 1))}`,
@@ -518,6 +587,7 @@ function answered<J extends AskJob>(project: Project, subject: AskSubject & { jo
   for (const one of read.project.suggestions) expect(suggestion.safeParse(one).error).toBeUndefined();
   return { ...read, said: read.project.suggestions.map(({ target, value }) => ({ target, value })) };
 }
+const datasetAsked = (project: Project, subject: AskSubject) => ('dataset' in subject ? subject.dataset : (threadOf(project, subject.threadId).dataset ?? ''));
 const onWorkers = { dataset: hash('a') };
 
 describe('an ask that ended', () => {
@@ -543,7 +613,7 @@ describe('an ask that ended', () => {
       { at: at(21), how: 'stopped' },
     ];
     for (const end of ends) {
-      const read = readAnswer(waiting, { subject: SUBJECTS.columns, summary, request, askId: 'ask2', end, newId: () => 'x', now: at(21) });
+      const read = readAnswer(waiting, { subject: SUBJECTS.columns, summary, request, dataset: hash('a'), found: [], askId: 'ask2', end, newId: () => 'x', now: at(21) });
       expect(read).toEqual({ project: waiting, entries: [{ type: 'ask', at: at(21), askId: 'ask2', job: 'columns', how: end.how }] });
     }
   });
@@ -552,7 +622,32 @@ describe('an ask that ended', () => {
     const summary = summarise(project, SUBJECTS.columns);
     const request = buildAsk(project, { subject: SUBJECTS.columns, summary });
     const end: AskEnd = { at: at(20), how: 'answered', answer: { job: 'terms', terms: [] }, tokens: { in: 1, out: 1 } };
-    expect(() => readAnswer(project, { subject: SUBJECTS.columns, summary, request, askId: 'ask1', end, newId: () => 'x', now: at(20) })).toThrow();
+    expect(() => readAnswer(project, { subject: SUBJECTS.columns, summary, request, dataset: hash('a'), found: [], askId: 'ask1', end, newId: () => 'x', now: at(20) })).toThrow();
+    const review = { summary: summarise(project, SUBJECTS.review), request: buildAsk(project, { subject: SUBJECTS.review, summary: summarise(project, SUBJECTS.review) }) };
+    const reviewed: AskEnd = { at: at(20), how: 'answered', answer: { job: 'review', concerns: [] }, tokens: { in: 1, out: 1 } };
+    expect(() => readAnswer(project, { subject: SUBJECTS.points, ...review, dataset: hash('a'), found: [], askId: 'ask1', end: reviewed, newId: () => 'x', now: at(20) })).toThrow();
+  });
+
+  it('suggests nothing once the estimand is on another dataset, whose columns only share their names', () => {
+    const other: Dataset = { ...workers, meta: { ...workers.meta, hash: hash('b') } };
+    const { project: both } = new Story().dataset(workers).dataset(other).blank('t1', 2).set('t1', 2, { text: 'Does schooling raise wages?' });
+    const moved = (now: Project): Project => ({ ...now, threads: now.threads.map((t) => ({ ...t, dataset: hash('b') })) });
+    const say = (id: (name: string) => string): AnswerOf<'estimand'> => ({ outcome: { column: id('wage'), ...why }, focus: null, unit: null, reading: null, builtFromFocus: [] });
+    const first = answered(both, SUBJECTS.estimand, say, { askId: 'a' });
+    expect(first.said).toHaveLength(1);
+    const late = answered(first.project, SUBJECTS.estimand, say, { askId: 'b', before: moved });
+    expect(late.project).toEqual(moved(first.project));
+    expect(late.entries).toEqual([{ type: 'ask', at: at(20), askId: 'b', job: 'estimand', how: 'answered' }]);
+  });
+
+  it('never repeats a point the user kept', () => {
+    const points = (...texts: string[]) => () => ({ points: texts.map((point) => ({ question: 'q1', point, ...why })) });
+    const once_ = answered(project, SUBJECTS.points, points('Kept', 'Waiting'), { askId: 'a' }).project;
+    const pinned: Project = { ...once_, suggestions: once_.suggestions.map((s) => (s.target.kind === 'point' && s.value === 'Kept' ? { ...s, kept: true as const } : s)) };
+    const again = answered(pinned, SUBJECTS.points, points('Kept', 'Waiting', 'New'), { askId: 'b' }).project;
+    expect(again.suggestions.map((s) => [s.askId, s.value])).toEqual([['a', 'Kept'], ['b', 'Waiting'], ['b', 'New']]);
+    // On another card it is another point.
+    expect(answered(pinned, { ...SUBJECTS.points, card: 'iv2' }, points('Kept'), { askId: 'c' }).said).toHaveLength(3);
   });
 
   it('replaces what waits from the same job in the same place, and nothing else', () => {
@@ -654,6 +749,14 @@ describe('an answer about the columns', () => {
         ['wage', 'dummy', ['region'], { categories: ['south', 'north'] }],
       ).flat(),
     ).toEqual([]);
+    // Two labels alike once cut don't say which of them is meant.
+    const [north, south] = ['a', 'b'].map((end) => `${'n'.repeat(80)}${end}`);
+    const summary = summarise(bare, SUBJECTS.columns);
+    summary.columns = summary.columns.map((c) => (c.column === 'region' ? { ...c, labels: [north ?? '', south ?? ''] } : c));
+    const request = buildAsk(bare, { subject: SUBJECTS.columns, summary });
+    const answer: AskAnswer = { job: 'columns', descriptions: [], types: [], builtFrom: [built(idIn(request, 'wage'), 'dummy', [idIn(request, 'region')], { categories: ['n'.repeat(80)] })] };
+    const end: AskEnd = { at: at(20), how: 'answered', answer, tokens: { in: 1, out: 1 } };
+    expect(readAnswer(bare, { subject: SUBJECTS.columns, summary, request, dataset: hash('a'), found: [], askId: 'ask1', end, newId: () => 'x', now: at(20) }).project.suggestions).toEqual([]);
     // A column whose recipe the user has named keeps it.
     expect(answered(project, SUBJECTS.columns, (id) => ({ descriptions: [], types: [], builtFrom: [built(id('lwage'), 'other', [id('educ')])] })).said).toEqual([]);
   });
@@ -688,6 +791,17 @@ describe('an answer about the findings', () => {
     const { said } = answered(story.project, SUBJECTS.findings, () => ({ codes: [code('f1', 'notRecorded')], duplicates: null }), { change: { codes: [{ column: 'occ', value, share: 5 }] } });
     expect(said.map((s) => s.target)).toContainEqual({ kind: 'block', ...onWorkers, finding: `code:occ:${value}` });
     expect(said[1]?.value).toMatchObject(markMissing('job', value));
+  });
+
+  it('knows a finding as handled only by a block that runs, under the column’s name where it stands', () => {
+    const block = { id: 'b2', enabled: true, kind: 'markMissing' as const, params: { columns: ['exper'], values: [-99] } };
+    const rename = { id: 'b1', enabled: true, kind: 'rename' as const, params: { from: 'exper', to: 'experience' } };
+    const under = (...clean: Dataset['clean']) =>
+      answered(project, SUBJECTS.findings, () => ({ codes: [code('f1', 'realValue')], duplicates: null }), { before: (now) => ({ ...now, datasets: now.datasets.map((d) => ({ ...d, clean })) }) }).said;
+    expect(under({ ...block, enabled: false })).toHaveLength(1);
+    expect(under(block, rename)).toEqual([]);
+    expect(under(rename, { ...block, params: { ...block.params, columns: ['experience'] } })).toEqual([]);
+    expect(under(rename, block)).toHaveLength(1);
   });
 
   it('says nothing of a finding the user’s pipeline already handles', () => {
@@ -747,6 +861,20 @@ describe('an answer about the estimand', () => {
     expect(outcome('wage')).toEqual([['outcome', { column: 'wage' }]]);
   });
 
+  it('names no variable of interest the user’s own outcome is built from, nor such a column as built from it', () => {
+    const outcome = new Story(blank.project).set('t1', 5, { outcome: { term: 'r6' } }).project;
+    const said = (...focus: string[]) => fields(answered(outcome, SUBJECTS.estimand, (id) => ({ outcome: null, focus: { columns: focus.map(id), ...why }, unit: null, reading: null, builtFromFocus: [{ column: id('exper'), ...why }] })).said);
+    expect(said('exper')).toEqual([]);
+    expect(said('educ', 'exper')).toEqual([]);
+    expect(said('educ')).toEqual([['focus', { column: 'educ' }]]);
+  });
+
+  it('names no column the data already show is built from it', () => {
+    const chosen = new Story(blank.project).set('t1', 5, { focus: { column: 'educ' } }).project;
+    const say = (id: (name: string) => string): AnswerOf<'estimand'> => ({ outcome: null, focus: null, unit: null, reading: null, builtFromFocus: [{ column: id('nr'), ...why }, { column: id('exper'), ...why }] });
+    expect(fields(answered(chosen, SUBJECTS.estimand, say, { found: ['nr'] }).said)).toEqual([['builtFromFocus', { column: 'exper' }]]);
+  });
+
   it('names no column already recorded as built from it, nor any once the user pressed No others', () => {
     const recorded = (project: Project): Project => ({ ...project, datasets: project.datasets.map((d) => ({ ...d, recipeHistory: [{ column: 'nr', recipe: { kind: 'other', inputs: ['educ'], params: {} } }] })) });
     const chosen = new Story(blank.project).set('t1', 5, { focus: { column: 'educ' } }).project;
@@ -760,6 +888,9 @@ describe('an answer about the estimand', () => {
   it('suggests nothing the first estimate fixed', () => {
     const story = new Story(blank.project).set('t1', 5, { outcome: { column: 'lwage' }, focus: { column: 'educ' } }).run('t1', 'run1', ['educ'], 6);
     expect(fields(answered(story.project, SUBJECTS.estimand, (id) => ({ ...full(id), builtFromFocus: [] })).said)).toEqual([['unit', 'p'.repeat(80)]]);
+    // Even one an older project left empty.
+    const empty = new Story(blank.project).run('t1', 'run1', ['educ'], 6);
+    expect(fields(answered(empty.project, SUBJECTS.estimand, (id) => ({ ...full(id), builtFromFocus: [] })).said)).toEqual([['unit', 'p'.repeat(80)]]);
   });
 
   it('as questions holds five, each with an outcome and a variable of interest the ask carried', () => {
@@ -788,6 +919,8 @@ describe('an answer about the estimand', () => {
     expect(said[0]).toEqual({ target: { kind: 'question', threadId: 't1' }, value: { text: 'By sex?', outcome: { column: 'wage' }, focus: { interaction: ['educ', 'female'] } } });
     expect(said.map((s) => (s.value as { text: string }).text)).toEqual(['By sex?', 'Question 1?', 'Question 2?', 'Question 3?', 'Question 4?']);
     expect(ask_(empty.project, (project) => new Story(project).set('t1', 5, { text: 'My own?' }).project)).toEqual([]);
+    // An estimand can be estimated with no question (5.4); the first estimate fixes what a question would set.
+    expect(ask_(empty.project, (project) => new Story(project).run('t1', 'run1', ['educ'], 6).project)).toEqual([]);
   });
 });
 
@@ -852,6 +985,96 @@ describe('an answer about the model', () => {
   });
 });
 
+describe('an answer judged against the whole model', () => {
+  const plain = (...names: string[]) => names.map((name): ColumnMeta => ({ name, kind: 'numeric' }));
+  const loaded = (name: string, recipe: ColumnMeta['recipe'], kind: 'numeric' | 'binary' = 'numeric') => ({ name, kind, recipe }) as ColumnMeta;
+  const base = [...plain('lwage', 'educ', 'exper', 'tenure', 'z', 'iq'), { name: 'female', kind: 'binary' } as ColumnMeta, { name: 'region', kind: 'categorical' } as ColumnMeta];
+  const on = (more: ColumnMeta[], terms_: TermRecipe[] = [], estimand: Parameters<Story['set']>[2] = {}) =>
+    new Story().dataset({ ...workers, meta: { ...workers.meta, columns: [...base, ...more] }, terms: terms_, panel: null }).estimand('t1', 2).set('t1', 2, estimand).project;
+  type Draft = (typeof SUBJECTS.terms & { job: 'terms'; draft: unknown })['draft'];
+  type Form = Extract<AskAnswer, { job: 'terms' }>['terms'][number]['form'];
+  const iv = (endogenous: string, ...instruments: [string, ...string[]]): Draft['estimator'] => ({ kind: '2sls', endogenous, instruments });
+  const suggest = (project: Project, regressors: string[], estimator: Draft['estimator'], suggested: [Form, string][], more: Parameters<typeof answered>[3] = {}) =>
+    answered(project, { ...SUBJECTS.terms, draft: { outcome: 'lwage', regressors, estimator, se: { se: 'HC1' } } }, (id) => ({ terms: suggested.map(([form, name]) => ({ form, column: id(name), ...why })) }), more).said.map(({ value }) => {
+      const { form, column } = value as { form: Form; column: string };
+      return `${form} ${column}`;
+    });
+  const omitted = (project: Project, column: string, more: Parameters<typeof answered>[3] = {}) =>
+    answered(project, SUBJECTS.omitted, (id) => ({ candidates: [{ name: 'Talent', effectOnOutcome: '+' as const, movesWithFocus: '+' as const, column: id(column), proxy: null, ...why }] }), more).said.map(({ value }) => (value as { column: string | null }).column);
+
+  it('bars what the data show is built from the variable of interest, and what is built from that', () => {
+    const project = on([...plain('college'), loaded('college2', { kind: 'power', inputs: ['college'], params: { power: 2 } })]);
+    const all: [Form, string][] = [['column', 'college'], ['log', 'college'], ['column', 'college2'], ['column', 'iq']];
+    expect(suggest(project, ['educ'], 'ols', all)).toEqual(['column college', 'log college', 'column college2', 'column iq']);
+    expect(suggest(project, ['educ'], 'ols', all, { found: ['college'] })).toEqual(['column iq']);
+    const renamed = (now: Project) => renameColumn(now, { dataset: hash('a'), column: 'college', to: 'degree', blockId: 'b1', pipelineHash: hash('d'), now: at(9) }).project;
+    expect(suggest(project, ['educ'], 'ols', all, { found: ['degree'], before: renamed })).toEqual(['column iq']);
+    const run = new Story(project).run('t1', 'run1', ['educ'], 3).project;
+    expect(omitted(run, 'college')).toEqual(['college']);
+    expect(omitted(run, 'college', { found: ['college'] })).toEqual([null]);
+  });
+
+  it('bars the endogenous regressor, what it is built from and what is built from either, whatever the variable of interest', () => {
+    const more = [loaded('educ2', { kind: 'power', inputs: ['educ'], params: { power: 2 } }), loaded('leduc', { kind: 'log', inputs: ['educ'], params: {} }), ...plain('months'), loaded('years', { kind: 'rescale', inputs: ['months'], params: { factor: 12 } })];
+    const focus = { focus: { column: 'exper' } };
+    const all: [Form, string][] = [['square', 'educ'], ['log', 'educ'], ['column', 'educ2'], ['column', 'leduc'], ['column', 'iq']];
+    expect(suggest(on(more, [], focus), ['educ', 'exper'], iv('educ', 'z'), all)).toEqual(['column iq']);
+    expect(suggest(on(more, [], focus), ['leduc', 'exper'], iv('leduc', 'z'), [['column', 'educ'], ...all])).toEqual(['column iq']);
+    // Without instruments they are ordinary controls.
+    expect(suggest(on(more, [], focus), ['educ', 'exper'], 'ols', all)).toEqual(['square educ', 'log educ', 'column educ2', 'column leduc', 'column iq']);
+    const product: TermRecipe = { id: 'r1', name: 'educ_years', kind: 'interaction', inputs: ['educ', 'years'], params: {} };
+    expect(suggest(on(more, [product], focus), ['educ_years', 'exper'], iv('educ_years', 'z'), [['column', 'educ'], ['column', 'years'], ['square', 'months'], ['column', 'iq']])).toEqual(['column iq']);
+  });
+
+  it('knows the instruments and terms past what an ask carries', () => {
+    const many = (letter: string, count: number) => Array.from({ length: count }, (_, i) => `${letter}${String(i)}`);
+    const [zs, ws] = [many('z', 60), many('w', 210)];
+    const project = on(plain(...zs, ...ws));
+    expect(suggest(project, ['educ'], iv('educ', ...(zs as [string, ...string[]])), [['column', 'z49'], ['column', 'z55'], ['log', 'z55']])).toEqual([]);
+    expect(suggest(project, ['educ', ...ws], 'ols', [['column', 'w5'], ['column', 'w205'], ['column', 'iq']])).toEqual(['column iq']);
+  });
+
+  it('knows a term under every form it comes in, built or loaded', () => {
+    const built: TermRecipe[] = [
+      { id: 'r1', name: 'educ_x12', kind: 'rescale', inputs: ['educ'], params: { factor: 12 } },
+      { id: 'r2', name: 'ef', kind: 'interaction', inputs: ['educ', 'female'], params: {} },
+      { id: 'r3', name: 'tenure_cu', kind: 'power', inputs: ['tenure'], params: { power: 3 } },
+      { id: 'r4', name: 'regions', kind: 'dummies', inputs: ['region'], params: { base: ['north'], dummies: [{ id: 'd1', name: 'south', values: ['south'] }, { id: 'd2', name: 'west', values: ['west'] }] } },
+      { id: 'r5', name: 'log_exper_x12', kind: 'log', inputs: ['exper_x12'], params: { dropNonPositive: false } },
+      { id: 'r7', name: 'women', kind: 'dummies', inputs: ['female'], params: { base: [0], dummies: [{ id: 'd1', name: 'woman', values: [1] }] } },
+      { id: 'r6', name: 'exper_x12', kind: 'rescale', inputs: ['exper'], params: { factor: 12 } },
+    ];
+    const more = [
+      loaded('fe', { kind: 'interaction', inputs: ['female', 'educ'], params: {} }),
+      loaded('tenure3', { kind: 'power', inputs: ['tenure'], params: { power: 3 } }),
+      loaded('in_south', { kind: 'dummies', inputs: ['region'], params: { values: ['south'] } }, 'binary'),
+      loaded('in_west', { kind: 'dummies', inputs: ['region'], params: { values: ['west'] } }, 'binary'),
+      loaded('iq100', { kind: 'rescale', inputs: ['iq'], params: { factor: 100 } }),
+    ];
+    const beside = (focus: string, ref: VariableRef, regressors: string[], ...suggested: [Form, string][]) => suggest(on(more, built, { focus: ref }), [focus, ...regressors], 'ols', suggested);
+    expect(beside('educ_x12', { term: 'r1' }, [], ['column', 'educ'], ['column', 'iq'])).toEqual(['column iq']);
+    expect(beside('ef', { term: 'r2' }, ['educ', 'female'], ['column', 'fe'], ['column', 'iq'])).toEqual(['column iq']);
+    const controls = (...regressors: string[]) => (...suggested: [Form, string][]) => beside('educ', { column: 'educ' }, regressors, ...suggested);
+    expect(controls('tenure_cu', 'south')(['column', 'tenure3'], ['column', 'in_south'], ['column', 'in_west'], ['column', 'tenure'])).toEqual(['column in_west', 'column tenure']);
+    expect(controls('woman')(['column', 'female'], ['column', 'iq'])).toEqual(['column iq']);
+    expect(controls('log_exper_x12')(['log', 'exper'], ['column', 'exper'])).toEqual(['column exper']);
+    expect(controls('iq100')(['column', 'iq'], ['square', 'iq'])).toEqual(['square iq']);
+    expect(controls('iq')(['column', 'iq100'], ['log', 'iq100'])).toEqual(['log iq100']);
+  });
+
+  it('survives two columns recorded as built from each other', () => {
+    const loop = [loaded('a', { kind: 'power', inputs: ['b'], params: { power: 2 } }), loaded('b', { kind: 'power', inputs: ['a'], params: { power: 3 } })];
+    expect(suggest(on(loop), ['educ', 'a'], 'ols', [['column', 'a'], ['column', 'iq']])).toEqual(['column iq']);
+    expect(suggest(on(loop), ['a', 'educ'], iv('a', 'z'), [['column', 'b'], ['column', 'iq']])).toEqual(['column iq']);
+  });
+
+  it('knows a term or an instrument renamed while Claude answered', () => {
+    const built: TermRecipe[] = [{ id: 'r1', name: 'exper_sq', kind: 'power', inputs: ['exper'], params: { power: 2 } }, { id: 'r2', name: 'log_z', kind: 'log', inputs: ['z'], params: { dropNonPositive: false } }];
+    const before = (now: Project): Project => ({ ...now, datasets: now.datasets.map((d) => ({ ...d, terms: d.terms.map((r) => ({ ...r, name: `${r.name}_new` })) })) });
+    expect(suggest(on([], built), ['educ', 'exper_sq'], iv('educ', 'log_z'), [['square', 'exper'], ['column', 'z'], ['column', 'iq']], { before })).toEqual(['column iq']);
+  });
+});
+
 describe('an answer on a card', () => {
   const { project } = locked('2sls');
   const place = { threadId: 't1' };
@@ -870,7 +1093,7 @@ describe('an answer on a card', () => {
     );
   });
 
-  it('keeps a candidate without a column or a stand-in that can’t join the equation', () => {
+  it('drops a candidate the model holds, and keeps one without a column or a stand-in that can’t join the equation', () => {
     const more: ColumnMeta[] = [
       { name: 'educsq', kind: 'numeric', recipe: { kind: 'power', inputs: ['educ'], params: { power: 2 } } },
       { name: 'iq', kind: 'numeric' },
@@ -878,16 +1101,16 @@ describe('an answer on a card', () => {
     ];
     const story = locked('2sls', { ...workers, meta: { ...workers.meta, columns: [...columns, ...more] } });
     const named_ = (name: string) => {
-      const read = (['column', 'proxy'] as const).map((as) =>
+      const [column, proxy] = (['column', 'proxy'] as const).map((as) =>
         answered(story.project, SUBJECTS.omitted, (id) => ({ candidates: [as === 'column' ? candidate('Talent', id(name)) : candidate('Talent', null, id(name))] })).said.map(({ value }) => (value as { column: string | null; proxy: string | null })[as]),
       );
-      expect(read[0], name).toEqual(read[1]);
-      return read[0];
+      return { column, proxy };
     };
-    // The outcome, what it is the log of, the variable of interest, its square, an instrument, two in the equation and a text column.
-    for (const name of ['lwage', 'wage', 'educ', 'educsq', 'nearc4', 'exper', 'region', 'occ']) expect(named_(name), name).toEqual([null]);
-    expect(named_('iq')).toEqual(['iq']);
-    expect(named_('state')).toEqual(['state']);
+    // The outcome, the variable of interest, an instrument and two controls are nothing the model leaves out.
+    for (const name of ['lwage', 'educ', 'nearc4', 'exper', 'region']) expect(named_(name), name).toEqual({ column: [], proxy: [null] });
+    // What the outcome is the log of, the variable of interest's square and a text column.
+    for (const name of ['wage', 'educsq', 'occ']) expect(named_(name), name).toEqual({ column: [null], proxy: [null] });
+    for (const name of ['iq', 'state']) expect(named_(name), name).toEqual({ column: [name], proxy: [name] });
   });
 
   it('gives each control its verdict under the card’s own key, once', () => {
