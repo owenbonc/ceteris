@@ -6,10 +6,30 @@ import type { ColumnRecipe, HelperRequest, ModelSpec, RunView, TermRecipe } from
 export const recipeIn = (name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): TermRecipe | ColumnRecipe | undefined =>
   recipes.find((r) => r.kind !== 'dummies' && r.name === name) ?? loaded[name];
 
+/** What a frame name is the log of, or null. */
+function insideLog(name: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
+  const recipe = recipeIn(name, recipes, loaded);
+  return recipe?.kind === 'log' ? recipe.inputs[0] : null;
+}
+
+const OPENED = ['power', 'interaction', 'rescale'];
+
+/** What name is built from, however indirectly, by recipes of kinds and not through stop: itself where they lead back. */
+function reach(name: string, kinds: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, stop?: string): Set<string> {
+  const inputs = (of: string): readonly string[] => {
+    const recipe = of === stop ? undefined : recipeIn(of, recipes, loaded);
+    return recipe && kinds.includes(recipe.kind) ? recipe.inputs : [];
+  };
+  const reached = new Set(inputs(name));
+  // A set's loop also visits what is added on the way.
+  for (const source of reached) for (const input of inputs(source)) reached.add(input);
+  return reached;
+}
+
 /** The variables a term multiplies together: its powers, products and rescales opened down (5.5, "At the average"). */
 function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>, within: string[] = []): string[] {
   const recipe = recipeIn(term, recipes, loaded);
-  if (!recipe || !['power', 'interaction', 'rescale'].includes(recipe.kind)) return [term];
+  if (!recipe || !OPENED.includes(recipe.kind)) return [term];
   if (within.includes(term)) {
     // One of a column’s units stands for them all, so terms of different ones still share a factor.
     const loop = within.slice(within.indexOf(term));
@@ -22,29 +42,34 @@ function factorsOf(term: string, recipes: TermRecipe[], loaded: Record<string, C
 /** Whether a product of these factors holds every one of parts, as often as parts does. */
 const holds = (factors: string[], parts: string[]) => parts.every((part) => factors.filter((f) => f === part).length >= parts.filter((p) => p === part).length);
 
-/** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. */
+/** Whether term is built from columns that are each the product of the others, and may move with name: the engine then refuses to read name (5.5). */
+function mayMove(name: string, term: string, recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): boolean {
+  const kinds = [...OPENED, 'log'];
+  const tangled = (column: string) => reach(column, OPENED, recipes, loaded).has(column) && !reach(column, ['rescale'], recipes, loaded).has(column);
+  const own = [name, insideLog(name, recipes, loaded)];
+  const from = reach(term, kinds, recipes, loaded);
+  return [term, ...reach(term, kinds, recipes, loaded, name)].some((column) => !own.includes(column) && tangled(column)) && [name, ...reach(name, kinds, recipes, loaded)].some((column) => from.has(column));
+}
+
+/** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. Those that mayMove count too. */
 function builtOn(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
-  const insideLog = (term: string) => {
-    const recipe = recipeIn(term, recipes, loaded);
-    return recipe?.kind === 'log' ? recipe.inputs[0] : null;
-  };
-  const level = insideLog(name);
+  const level = insideLog(name, recipes, loaded);
   const made = factorsOf(level ?? name, recipes, loaded);
   const moves = (term: string, within: string[]): boolean => {
     const factors = factorsOf(term, recipes, loaded);
     if (factors.includes(name) || holds(factors, made)) return true;
     return factors.some((factor) => {
-      const inside = within.includes(factor) ? null : insideLog(factor);
+      const inside = within.includes(factor) ? null : insideLog(factor, recipes, loaded);
       return inside !== null && moves(inside, [...within, factor]);
     });
   };
-  return regressors.filter((term) => term !== name && moves(term, []));
+  return regressors.filter((term) => term !== name && (moves(term, []) || mayMove(name, term, recipes, loaded)));
 }
 
 /** The one square or product that holds all of name's effect beside name itself, so its helper reads it (5.5), or null. */
 function readFrom(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string | null {
   const [only, ...more] = builtOn(name, regressors, recipes, loaded);
-  if (only === undefined || more.length > 0) return null;
+  if (only === undefined || more.length > 0 || mayMove(name, only, recipes, loaded)) return null;
   const recipe = recipeIn(only, recipes, loaded);
   if (recipe?.kind === 'power') return recipe.inputs[0] === name && recipe.params.power === 2 ? only : null;
   if (recipe?.kind !== 'interaction' || !recipe.inputs.includes(name)) return null;

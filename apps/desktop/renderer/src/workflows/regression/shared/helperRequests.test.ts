@@ -80,6 +80,15 @@ test('a product with a variable the file holds in two units reads at that variab
   expect(helperRequests({ outcome: 'y', regressors }, [product('z', 'm')], UNITS, 'z')).toEqual([{ kind: 'interaction', term: 'z', by: 'm', interaction: 'z_m' }]);
 });
 
+test('a control beside columns that are each the product of the others is asked nothing the engine refuses, and the rest of the model is', () => {
+  const of = (a: string, b: string) => ({ kind: 'interaction' as const, inputs: [a, b] as [string, string], params: {} });
+  const ly = { ly: { kind: 'log' as const, inputs: ['y'] as [string], params: {} } };
+  const groups = { a: of('b', 'ab'), b: of('a', 'ab'), ab: of('a', 'b') };
+  expect(helperRequests({ outcome: 'ly', regressors: ['x', 'a', 'b', 'ab'] }, [], { ...ly, ...groups }, 'x')).toEqual([{ kind: 'logs', term: 'x' }]);
+  const gdp = { gdp: of('perHead', 'people'), perHead: of('gdp', 'share') };
+  expect(helperRequests({ outcome: 'ly', regressors: ['x', 'perHead', 'people', 'gdp'] }, [], { ...ly, ...gdp }, 'x')).toEqual([{ kind: 'logs', term: 'x' }]);
+});
+
 test('a product reads the one of its variables nothing else is built from, whichever was picked first, and a rescaled square has no reading of one more', () => {
   const regressors = ['a', 'b', 'a2', 'a_b'];
   expect(helperRequests({ outcome: 'y', regressors }, [square('a'), product('a', 'b')], {}, 'c')).toEqual([{ kind: 'interaction', term: 'b', by: 'a', interaction: 'a_b' }]);
