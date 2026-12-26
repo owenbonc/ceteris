@@ -28,7 +28,7 @@ from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.io import read_file
-from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
+from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS, interaction_by, mde_form
 from ceteris_engine.regression.wald import ALONE
 
 # Words that describe a result rather than measure it.
@@ -62,15 +62,19 @@ NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
 
+def respond(type_: str, payload: dict, data: bytes | None = None) -> str:
+    return protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data)
+
+
 def ask(type_: str, payload: dict, data: bytes | None = None) -> dict:
-    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": type_, "payload": payload}), data))
+    response = json.loads(respond(type_, payload, data))
     assert response["ok"], response
     return response["result"]
 
 
 def answer(payload: dict) -> dict:
     """A listed test's result as the bridge holds it: the engine's answer, or its reason when it refuses one."""
-    response = json.loads(protocol.respond(json.dumps({"id": "r", "type": "runTest", "payload": payload})))
+    response = json.loads(respond("runTest", payload))
     if response["ok"]:
         return response["result"]
     assert response["error"]["kind"] in ("no-test", "nothing-to-compare", "bad-request"), response
@@ -150,6 +154,19 @@ class Fixture:
             "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
         }
+        unit, held = mde_form(spec, focus, recipes=list(terms), columns=recipes)
+        if held or unit == "perPercent":
+            by = interaction_by(spec, focus, recipes=list(terms), columns=recipes)
+            request = {"kind": "average" if held else "logs", "term": focus}
+            if by in self.expected[run["id"]]["result"]["binary"]:
+                request = {"kind": "interaction", "term": focus, "by": by, "interaction": held[0].term, "at": [0, 1]}
+            read = json.loads(respond("helper", keyed | {"recipes": recipes, "helper": request}))
+            assert read["ok"] or "divides by it" in read["error"]["message"], read
+            found = read.get("result", {"effects": []})
+            effects = found.get("effects", [found.get("effect", {}) | {"at": found.get("at", {})}])
+            if request["kind"] == "interaction":
+                effects = [effect | {"at": {by: effect["at"]}} for effect in effects]
+            self.expected[run["id"]]["effects"] = effects
         return run
 
     def recipes(self, dataset: str, clean) -> dict:
@@ -1250,6 +1267,80 @@ def test_the_variable_of_interests_effect_at_the_mean_reruns_as_the_app_reads_it
     assert f"    exactly {exact['estimate']:.4g} percent, SE (HC1) {exact['se']:.4g}, SE (HC3) " in shown
 
 
+def readings(folder: Path) -> Fixture:
+    """Every way the variable of interest's effect is read (5.7), under every estimator: at its average, at 0 and at 1
+    of a variable that changes within a unit and of one that doesn't, at several averages, per 1 percent, where it would
+    divide by an average of 0 and where one cluster alone identifies one of the two."""
+    rng = np.random.default_rng(3)
+    unit, year = np.repeat(np.arange(40), 5), np.tile(np.arange(5), 40)
+    effect = rng.normal(size=40)[unit]
+    z1, z2, w, apart = rng.normal(size=(4, 200))
+    x = np.exp(0.4 * (z1 + z2 + w) + 0.2 * effect)
+    frame = pd.DataFrame({"nr": unit, "year": 2000 + year, "region": unit % 12, "x": x, "w": w, "z1": z1, "z2": z2})
+    frame["d"], frame["black"] = rng.integers(0, 2, 200), unit % 3 // 2
+    frame["own"] = ((frame.region == 3) & (year >= 2)) * 1
+    frame["u"] = np.where(np.arange(200) % 2, 1, -1)
+    frame["v"], frame["q"] = frame.u * np.exp(apart), z1 - z2 + w + rng.normal(size=200)
+    frame["y"] = (
+        x - 0.1 * x**2 + 0.4 * x * frame.d - 0.6 * x * frame.black + 0.3 * x * w + effect + rng.normal(size=200)
+    )
+    frame = frame.round(4)
+    frame.loc[::17, "w"], frame.loc[5::23, "x"] = np.nan, np.nan
+
+    def term(name: str, kind: str, *inputs: str, **params) -> dict:
+        return {"id": name, "name": name, "kind": kind, "inputs": list(inputs), "params": params}
+
+    terms = [term("xsq", "power", "x", power=2), term("lx", "log", "x", dropNonPositive=False)]
+    terms += [term(f"x_{by}", "interaction", "x", by) for by in ("d", "black", "w", "own")]
+    terms += [term("uv", "interaction", "u", "v"), term("luv", "log", "uv", dropNonPositive=False)]
+    f = Fixture(folder)
+    data = f.dataset("readings.csv", "csv", frame.to_csv(index=False).encode())
+    x, lx, u = (
+        f.thread(data, focus, small_sample=True) for focus in ({"column": "x"}, {"term": "lx"}, {"column": "u"})
+    )
+    models = [
+        (x, ["x", "xsq", "d"]),
+        (x, ["x", "x_d", "d"]),
+        (x, ["x", "x_black", "black"]),
+        (x, ["x", "xsq", "x_w", "w"]),
+        (x, ["x", "x_own", "own"]),
+        (lx, ["lx", "d"]),
+        (lx, ["lx", "x"]),
+        (u, ["u", "luv"]),
+    ]
+    region = {"se": "cluster", "clusterBy": "region"}
+    kinds = {
+        "ols": [{"se": "HC1"}, {"se": "HC3"}, region],
+        "fe": [{"se": "classical"}, {"se": "cluster", "clusterBy": "nr"}, region],
+        "re": [{"se": "classical"}, region],
+        "2sls": [{"se": "HC1"}, region],
+    }
+    for thread, regressors in models:
+        for kind, errors in kinds.items():
+            estimator = {"kind": kind} | ({"unit": "nr"} if kind in ("fe", "re") else {})
+            if kind == "2sls":
+                # What is built from the endogenous regressor would need instruments of its own.
+                estimator |= {"endogenous": "q", "instruments": ["z1", "z2"]}
+            own = [name for name in regressors if kind != "fe" or name != "black"] + ["q"] * (kind == "2sls")
+            for se in errors:
+                f.run(
+                    thread, regressors[0], {"outcome": "y", "regressors": own, "estimator": estimator} | se, terms=terms
+                )
+    return f
+
+
+def test_every_reading_under_every_estimator_reruns_as_the_app_reads_it(tmp_path):
+    f = readings(tmp_path)
+    check(f)
+    # Each model's effects under OLS, fixed effects, random effects and 2SLS in turn.
+    effects = [f.expected[run["id"]]["effects"] for run in f.project["runs"]]
+    by_model = [effects[i : i + 10] for i in range(0, 80, 10)]
+    assert [{len(found) for found in model} for model in by_model] == [{1}, {2}, {1, 2}, {1}, {2}, {1}, {1}, {0}]
+    # Fixed effects hold black, so its share is where their one effect is read.
+    assert [len(found) for found in by_model[2]] == [2, 2, 2, 1, 1, 1, 2, 2, 2, 2]
+    assert all(found[0]["at"].keys() == {"black"} for found in by_model[2])
+
+
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
     """Python writes to a file or a pipe on Windows in the system's own encoding, which has no letters for this name."""
     f = Fixture(tmp_path)
@@ -1289,7 +1380,9 @@ def test_an_effect_prints_each_se_type_once_and_says_why_one_is_missing(tmp_path
     f = Fixture(tmp_path)
     data = f.dataset("wage1.csv", "csv", wooldridge_data("wage1").head(200).to_csv(index=False).encode())
     thread = f.thread(data, {"column": "educ"}, small_sample=True)
-    f.run(thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": "HC3"})
+    f.run(
+        thread, "educ", {"outcome": "lwage", "regressors": ["educ", "exper"], "estimator": {"kind": "ols"}, "se": "HC3"}
+    )
     rng = np.random.default_rng(3)
     x, errors = rng.normal(size=20).repeat(2), rng.normal(size=20).repeat(2) * np.tile([1, -1], 20)
     x = np.append(x, 6e4)
