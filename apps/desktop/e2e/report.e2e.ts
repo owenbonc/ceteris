@@ -16,6 +16,8 @@ let dir: string;
 let ceteris: ElectronApplication;
 let page: Page;
 
+type Sized = { scrollWidth: number; clientWidth: number };
+
 const shots = path.join(import.meta.dirname, 'screenshots');
 const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2.4.6', scipy: '1.18.0', pandas: '3.0.2', statsmodels: '0.14.6', patsy: '1.0.2' };
 const at = (minute: number) => `2026-12-13T09:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -69,8 +71,12 @@ const SMALL = `y,x,z
 -53600,0.35,0.88
 `;
 
-async function seed(file: string, small = false): Promise<void> {
-  const bytes = small ? Buffer.from(SMALL) : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
+/** SMALL with y in the hundreds of billions. */
+const HUGE = SMALL.replace(/^-?\d+(?=,)/gm, (y) => `${y}0000000`);
+
+async function seed(file: string, made?: string): Promise<void> {
+  const small = made !== undefined;
+  const bytes = small ? Buffer.from(made) : await readFile(path.join(import.meta.dirname, '../../../engine/ceteris_engine/samples/wage1.csv'));
   const rows = small ? 40 : 526;
   const hash = createHash('sha256').update(bytes).digest('hex');
   const names = new TextDecoder().decode(bytes).split('\n')[0]?.trim().split(',') ?? [];
@@ -176,37 +182,43 @@ test.afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
 
-/** What an exported report cuts, breaks across lines, leaves without its heading or runs past its place at Full precision, with the longest number a value can print in every cell of numbers. */
-const cutAtFullPrecision = (html: string) =>
-  ceteris.evaluate(async ({ BrowserWindow }, { html, longest }) => {
+/**
+ * What an exported report cuts, breaks across lines, leaves without its heading or runs past its place in one of its two
+ * drawings, at each window width: at Full precision with the longest number a value can print in every cell of numbers.
+ */
+const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
+  ceteris.evaluate(async ({ BrowserWindow }, { html, drawing, widths, longest }) => {
     // A partition of its own: the app's session loads nothing but the app.
     const win = new BrowserWindow({ show: false, useContentSize: true, webPreferences: { partition: 'exported-report' } });
     try {
       await win.loadFile(html);
       const cut: string[] = [];
-      // Wider than the page's column, and A4 less its margins.
-      for (const width of [1000, 718]) {
+      for (const width of widths) {
         win.setContentSize(width, 900);
         cut.push(...(await win.webContents.executeJavaScript(`(async () => {
-          document.getElementById('full').checked = true;
-          for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
+          const full = ${String(drawing === 'full')};
+          document.getElementById('full').checked = full;
+          if (full) for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
           while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
           const page = document.documentElement;
-          const wraps = (cell) => { const text = document.createRange(); text.selectNodeContents(cell); return text.getClientRects().length > 1; };
+          const wraps = (cell) => { const text = document.createRange(); text.selectNodeContents(cell); return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size > 1; };
+          const grid = (cell) => getComputedStyle(cell.closest('tr')).display === 'grid';
           const headed = (cell) => getComputedStyle(cell, '::before').content.includes(cell.dataset.label);
-          const cells = [...document.querySelectorAll('.full .stacked td')].filter((cell) => cell.scrollWidth > cell.clientWidth || (cell.matches('.num') && wraps(cell)) || headed(cell) === cell.matches(':empty'));
-          return [...(page.scrollWidth > page.clientWidth ? ['the page'] : []), ...cells.map((cell) => cell.dataset.label)].map((what) => what + ' at ${String(width)}');
+          const cells = [...document.querySelectorAll('.${drawing} td')].filter((cell) => cell.scrollWidth > cell.clientWidth || (cell.matches('.num') && wraps(cell)) || (grid(cell) && headed(cell) === cell.matches(':empty')));
+          return [...(page.scrollWidth > page.clientWidth ? ['the page, by ' + String(page.scrollWidth - page.clientWidth)] : []), ...cells.map((cell) => cell.dataset.label ?? cell.textContent)].map((what) => what + ' at ${String(width)}');
         })()`)) as string[]);
       }
       return cut;
     } finally {
       win.destroy();
     }
-  }, { html, longest: formatExact(-1.2345678901234567e-123) });
+  }, { html, drawing, widths, longest: formatExact(-1.2345678901234567e-123) });
+/** Wider than the page's column, A4 less its margins, and two narrow windows. */
+const WIDTHS = [1000, 718, 540, 400];
 
 test('in a small-sample estimand the report prints HC3’s p beside each verdict it gives, as the engine and Robustness have it', async () => {
   const file = path.join(dir, 'small.ctrs');
-  await seed(file, true);
+  await seed(file, SMALL);
   await open(file);
   await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
   await addByKeyboard('z');
@@ -236,6 +248,43 @@ test('in a small-sample estimand the report prints HC3’s p beside each verdict
     expect(await robustness.locator('.rep-table').evaluate((box: { scrollWidth: number; clientWidth: number }) => box.scrollWidth - box.clientWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: path.join(shots, `report-small-${String(w)}.png`) });
   }
+  await closeProject();
+  await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
+});
+
+test('with values in the hundreds of billions no number is cut and nothing scrolls sideways, in the expanded report and in the exported file at any width', async () => {
+  const file = path.join(dir, 'huge.ctrs');
+  await seed(file, HUGE);
+  await open(file);
+  await expect(page.locator('.top-title')).toHaveText('Model', { timeout: 60_000 });
+  await addByKeyboard('z');
+  await estimate();
+  await page.getByRole('button', { name: /Next: Check/ }).click();
+  await page.getByRole('button', { name: 'Lock and see result' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Lock anyway' }).click();
+  await page.getByRole('button', { name: /Next: Robustness/ }).click({ timeout: 60_000 });
+  await expect(page.locator('.rob-summary')).toContainText('Holds in', { timeout: 120_000 });
+  await page.getByRole('button', { name: 'Next: Report' }).click();
+  await page.locator('.rep-card').getByRole('button', { name: /^Expand/ }).click({ timeout: 60_000 });
+  const expanded = page.locator('.xcard-body');
+  await expect(expanded).toBeVisible();
+  for (const [w, h] of [[1512, 945], [1280, 800], [1024, 700]] as const) {
+    await size(w, h);
+    const wider = await expanded.evaluate((body: Sized & { querySelectorAll: (selector: string) => Iterable<Sized> }) =>
+      [body, ...body.querySelectorAll('.rep-table, .res-scroll')].map((box) => box.scrollWidth - box.clientWidth).filter((by) => by > 0));
+    expect.soft(wider, `at ${String(w)}`).toEqual([]);
+    await page.screenshot({ path: path.join(shots, `report-huge-expanded-${String(w)}.png`) });
+  }
+  await expect(expanded.locator('tbody th[scope="row"]').first()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(expanded).toHaveCount(0);
+
+  const html = path.join(dir, 'huge.html');
+  await page.getByRole('button', { name: 'Export HTML' }).click();
+  await support.saveTo(ceteris, html);
+  await page.getByRole('button', { name: 'Save the file' }).click();
+  await expect.poll(() => readFile(html, 'utf8').catch(() => '')).toContain('</html>');
+  for (const drawing of ['display', 'full'] as const) expect.soft(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
 });
@@ -325,7 +374,7 @@ test('two runs, compare with Test the difference, lock, the report and its HTML 
   const exported = await readFile(html, 'utf8');
   expect(exported).toMatch(/^<!DOCTYPE html>/);
   expect(exported).toContain('Full precision');
-  expect(await cutAtFullPrecision(html)).toEqual([]);
+  for (const drawing of ['display', 'full'] as const) expect(await cutIn(drawing, html, WIDTHS), drawing).toEqual([]);
 
   await closeProject();
   await expect(page.locator('.top-title')).toHaveCount(0, { timeout: 30_000 });
