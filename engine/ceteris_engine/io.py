@@ -193,7 +193,6 @@ def read_csv(data: bytes, first_row: int | None = None) -> tuple[pd.DataFrame, d
 def read_separated(
     data: bytes, encoding: str, separator: str, first_row: int | None
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
-    """A CSV read at one separator, its data from first_row on."""
     _, rows, above = opened(data, encoding, separator, first_row)
     names, renamed = named(above)
     reading = {"firstRow": len(above) + 1, "renamed": renamed, "textNumbers": []}

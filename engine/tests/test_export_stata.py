@@ -2199,14 +2199,20 @@ def test_a_csv_loads_whatever_separates_its_values_and_however_it_is_saved(
     tmp_path, encoding, separator, ending, quoting
 ):
     frame = synthetic()[["age", "wage", "region"]]
-    frame["note; or not"] = [["ø, å", "b; c", "d"][i % 3] for i in range(len(frame))]
+    frame["note; or not"] = [["ø, å", "b; €", "d"][i % 3] for i in range(len(frame))]
     text = frame.to_csv(index=False, sep=separator, quoting=quoting)
     if ending:
         header, *rows = text.splitlines()
         text = "\n".join([header, *(row + separator for row in rows)]) + "\n"
-    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; c"])]
+    terms = [dummies(["note; or not"], ["d"], first=["ø, å"], second=["b; €"])]
     spec = AGE | {"regressors": ["age", "first"]}
-    _, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
+    script, stata = check(csv_run(tmp_path, text.encode(encoding), spec, terms=terms))
+    # The imitation knows encodings by Python's names, and Stata only by these.
+    known = {"utf-16": "UTF-16", "cp1252": "windows-1252"}.get(encoding, "UTF-8")
+    assert set(re.findall(r'encoding\("(.*?)"\)|ustrfrom\(fileread\(.*?\), "(.*?)"', script)) <= {
+        (known, ""),
+        ("", known),
+    }
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
@@ -2237,7 +2243,7 @@ def test_the_do_file_splits_a_file_where_the_app_does_though_another_separator_s
     assert len(stata.frames["dataset_1"].data.columns) == 5
 
 
-# Files #183's rule splits, with the first data row the user set, that quotation marks don't stop the do-file at.
+# Files that load (SPEC 5.1), with the first data row the user set and the separator each is split at.
 SPLIT = [
     (b"wage,educ\n3.5,12,\n4,13\n", None, ","),
     (b"wage;educ\n1,5;12\n3,5;13\n", None, ";"),
