@@ -5,7 +5,7 @@ import { threadOf, updateRun, updateThread, withStep, type Change } from './proj
 /** The steps a lock reaches: Result and Robustness (4.2). */
 const lockedSteps = (reached: EstimandStep[]): EstimandStep[] => withStep(withStep(reached, 'result'), 'robustness');
 
-export const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
+const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
 /** Records a run's first look. */
 export function markLooked(project: Project, { runId, at }: { runId: string; at: string }): Project {

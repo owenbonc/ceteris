@@ -58,7 +58,7 @@ export {
   type ColumnType,
 } from './datasets';
 export { changedSince, findRun, findRunNow, readsTheSame, sameEstimator, sameModel, sameSpec, specNames, specVariables } from './identity';
-export { addRun, addTest, claimRun, lostRuns, nestedTest, nests, noteRun, recordRun, runName, termsLine } from './runs';
+export { addRun, addTest, claimRun, landRun, lostRuns, nestedTest, nests, noteRun, recordRun, runName, termsLine } from './runs';
 export { changeRecipe, changeTerms, recipeFixed, renameColumn, renameInputs, renameTerm, usedBy } from './terms';
 export {
   askOnAnotherDataset,
@@ -73,5 +73,5 @@ export {
   setCard,
   setReleased,
 } from './estimands';
-export { AppMadeRunError, lastLock, lock, promote, refusedRows, refuseRow, unlock } from './lock';
+export { AppMadeRunError, landing, lastLock, lock, lockInForce, lockReplaced, promote, refusedRows, refuseRow, unlock, type LockId } from './lock';
 export { markLooked, reopened } from './replay';
