@@ -81,8 +81,9 @@ type Verdict = boolean | 'cant-test';
 /** A test that hasn't answered with either has no verdict. */
 export type Verdicts = Partial<Record<TestKind, Verdict>>;
 
-/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed. */
+/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed, unless it had nothing to compare. */
 function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
+  if (test.state === 'failed' && test.kind === 'nothing-to-compare') return 'cant-test';
   if (test.state !== 'shown') return undefined;
   return 'unavailable' in test ? 'cant-test' : test.conclusion.significant;
 }
@@ -96,12 +97,6 @@ export const verdictsOf = (tests: Tests): Verdicts =>
     }),
   );
 
-/** The Hausman card's reading of its answer; undefined, so not checked, on any refusal but having nothing to compare. */
-export function hausmanVerdict(answer: Tests['hausman']): Verdict | 'nothing-to-compare' | undefined {
-  if (answer?.state === 'failed') return answer.kind === 'nothing-to-compare' ? answer.kind : undefined;
-  return answer && verdictOf(answer);
-}
-
 export type NoNumbers = { lead: string; why: string };
 
 const unfinished = (name: string, { message }: Failed): NoNumbers => ({ lead: `${name} didn't finish`, why: message });
@@ -114,7 +109,7 @@ export const withoutDiagnose = (name: string, diagnose: Diagnosed): NoNumbers[] 
 export function withoutNumbers(kinds: Diagnostic[], tests: Tests): NoNumbers[] {
   return kinds.flatMap((kind) => {
     const test = tests[kind];
-    if (test?.state === 'failed') return [test.kind === 'nothing-to-compare' ? { lead: 'Nothing to compare', why: test.message } : unfinished(TEST_NAMES[kind], test)];
+    if (test?.state === 'failed') return [test.kind === 'nothing-to-compare' ? { lead: `${TEST_NAMES[kind]} has nothing to compare`, why: test.message } : unfinished(TEST_NAMES[kind], test)];
     if (test?.state === 'shown' && 'unavailable' in test) return [{ lead: `${TEST_NAMES[kind]} can't be run on this model`, why: test.unavailable }];
     return [];
   });

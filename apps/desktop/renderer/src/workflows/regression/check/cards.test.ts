@@ -2,7 +2,7 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, Estimator, LogEntry, Run, RunView, SeType, TestKind, TestView, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, hausmanVerdict, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type PanelKind, type Tests, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type Failed, type PanelKind, type Tests, type Verdicts } from './cards';
 import { cardsIn, openIn, type CardContext, type Checklist, type Shown } from './checklist';
 import { ivChecklist } from './iv';
 import { olsChecklist } from './ols';
@@ -334,14 +334,15 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
 
   test('a refused test is told apart by the engine’s kind, never by its words', () => {
     const words = 'There is nothing to compare: too few clusters.';
-    expect(hausmanVerdict({ state: 'failed', kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
-    expect(hausmanVerdict({ state: 'failed', kind: 'internal', message: words })).toBeUndefined();
-    expect(hausmanVerdict({ state: 'failed', kind: 'bad-request', message: words })).toBeUndefined();
+    const verdict = (kind: Failed['kind']) => verdictsOf({ hausman: { state: 'failed', kind, message: words } }).hausman;
+    expect(verdict('nothing-to-compare')).toBe('cant-test');
+    expect(verdict('internal')).toBeUndefined();
+    expect(verdict('bad-request')).toBeUndefined();
   });
 
   test('one the data can’t give can’t be tested, and the lock lists it as open', () => {
     const view: TestView = { state: 'shown', test: 'hausman', unavailable: 'These terms vary in too few clusters.', terms: [] };
-    expect(hausmanVerdict(view)).toBe('cant-test');
+    expect(verdictsOf({ hausman: view }).hausman).toBe('cant-test');
     for (const estimator of KINDS) {
       const context = panelContext({ estimator, jarqueBera: false, hausman: view });
       expect(panelCardStatus('hausman', context)).toBe('cant-test');
@@ -361,9 +362,11 @@ describe('the cards a lock leaves open', () => {
     expect(openPanelCards(panelContext({ estimator: 're', se: 'classical', hausman: true }))).toEqual(['fe1', 'fe2', 're4', 're5', 'fe6']);
   });
 
-  test('a Hausman card with nothing to compare is not left open: no reasoning could close it', () => {
-    expect(openPanelCards(panelContext({ jarqueBera: false, hausman: 'nothing-to-compare' }))).not.toContain('hausman');
+  test('a Hausman card with nothing to compare is left open, as any test the data can’t give, whatever is stored for it', () => {
+    for (const estimator of KINDS)
+      for (const cards of [[], reasoned(['hausman'])]) expect(openPanelCards(panelContext({ estimator, cards, jarqueBera: false, hausman: 'nothing-to-compare' }))).toContain('hausman');
     expect(openPanelCards(panelContext({ jarqueBera: false }))).toContain('hausman');
+    expect(openPanelCards(panelContext({ jarqueBera: false, hausman: false }))).not.toContain('hausman');
   });
 });
 

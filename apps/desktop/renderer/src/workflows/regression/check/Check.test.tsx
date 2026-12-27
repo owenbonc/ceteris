@@ -2379,22 +2379,28 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(card.textContent).toContain('Compares married. Leaves out educ.');
   });
 
-  test('nothing to compare can’t be tested, says why, and isn’t left open at the lock', async () => {
+  test('nothing to compare can’t be tested, says why, and is left open at the lock, which names the test', async () => {
     refused = { hausman: { kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.' } };
-    show(await panel('re'));
+    const threadId = await panel('re');
+    const lock = vi.spyOn(store.actions, 'lock');
+    show(threadId);
     await waitFor(() => {
-      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'Nothing to compare']);
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'The Hausman test has nothing to compare']);
     });
     const card = await openRow(/Fixed or random effects/);
-    expect(card.textContent).toContain('Nothing to compare. The model has no regressor that changes within nr.');
+    expect(card.textContent).toContain('The Hausman test has nothing to compare. The model has no regressor that changes within nr.');
     await userEvent.setup().keyboard('{Escape}');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
     expect([...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
       'FE.1 Linear, with a unit effect · no reasoning yet',
+      'Fixed or random effects · The Hausman test has nothing to compare',
       'FE.2 Random sampling · no reasoning yet',
       'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors · 0 of 6 reasoned',
     ]);
+    // What the report lists under "Assumptions open at lock".
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.[2]).toEqual(['fe1', 'hausman', 'fe2', 're4']);
   });
 
   test('FE.3 isn’t checked until its VIFs have answered', async () => {
