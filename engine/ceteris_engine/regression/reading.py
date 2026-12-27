@@ -77,7 +77,7 @@ def loops(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | Ter
     return ends, {name for name in met if name in reach(name, built, _OPENED, ends)}
 
 
-def built_from(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> list[Held]:
+def parts_moving_with(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> list[Held]:
     """The derivative in focus of every other regressor built from it (5.5), by the product rule: one Held for each
     part of a term that moves with focus. Those are focus itself with all that it is made of, a log of either, a log of
     that, and for a focus that is a log its level, since one more of the log moves the level by itself.
@@ -141,7 +141,7 @@ def mde_form(
     recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
     built = built_by_name(recipes, columns)
     logged = [name in built and built[name]["kind"] == "log" for name in (spec["outcome"], focus)]
-    return _UNITS[(logged[0], logged[1])], built_from(focus, spec["regressors"], built)
+    return _UNITS[(logged[0], logged[1])], parts_moving_with(focus, spec["regressors"], built)
 
 
 def interaction_by(
@@ -151,7 +151,7 @@ def interaction_by(
     at that variable's values (5.7). None when focus's effect is read at the averages alone, as beside a product with a
     power or a product, whose mean isn't the one that what it is made of gives."""
     built = built_by_name(recipes, columns)
-    terms = {h.term for h in built_from(focus, spec["regressors"], built)}
+    terms = {h.term for h in parts_moving_with(focus, spec["regressors"], built)}
     recipe = built.get(terms.pop()) if len(terms) == 1 else None
     if recipe is None or recipe["kind"] != "interaction" or focus not in recipe["inputs"]:
         return None

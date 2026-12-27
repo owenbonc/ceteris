@@ -27,7 +27,7 @@ from .estimate import (
 from .identifying_units import identifying_units
 from .inference import combined, solved, typed
 from .least_squares import Ols
-from .reading import built_by_name, built_from, mde_form
+from .reading import built_by_name, mde_form, parts_moving_with
 from .reasons import no_se
 
 
@@ -488,7 +488,9 @@ def reading_of(
         return {"kind": "average", "form": shape, "at": means, "effect": effect}
 
     read = (request.get("square"), request.get("interaction"))
-    others = list(dict.fromkeys(h.term for h in built_from(term, spec["regressors"], built) if h.term not in read))
+    others = list(
+        dict.fromkeys(h.term for h in parts_moving_with(term, spec["regressors"], built) if h.term not in read)
+    )
     if others:
         raise EngineError(
             "bad-request",
