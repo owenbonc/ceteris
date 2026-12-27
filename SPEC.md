@@ -158,7 +158,7 @@ A workflow is a kind of analysis: the shared flow (4.2) plus its own checks, car
   - on 12 to 15 rows, some copies among cents in single precision that lie above about 5,000, or beside one value far from the rest, whose steps so few values can leave open;
   - a rounded column with a value off its step, as one whose missing values were filled in with its mean;
   - a rounded column with fewer than 10 different values and fewer than 100 steps from least to most, once a change of units has hidden its decimals, or one with steps too fine for a double to show there, as cents in other units can be once ten billion is added to them;
-  - a copy whose code for a missing value isn't its source's and that is missing on other rows too: the log of a wage, coded 99 where the wage is 99999 and where it is 0;
+  - a copy whose code for a missing value isn't its source's and that is missing on rows where its source has a value too: the log of a wage, coded 99 where the wage is 99999 and where it is 0;
   - a triple product without any of its pairs loaded: educ·exper·tenure without educ·exper, exper·tenure or educ·tenure;
   - a combination across two other columns without any of its pairs loaded: female·married·smsa without female·married, married·smsa or female·smsa, because the narrowing takes one column at a time and a search over pairs of columns for every dummy costs too much;
   - a reciprocal, or another power of a column with decimals: 1/wage, wage⁴;
