@@ -1,36 +1,13 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history).
-import {
-  columnRecipe,
-  termRecipe,
-  variableRef,
-  type CardState,
-  type CleanBlock,
-  type ColumnKind,
-  type ColumnMeta,
-  type ColumnRecipe,
-  type Dataset,
-  type DatasetMeta,
-  type DatasetStep,
-  type Estimand,
-  type EstimandStep,
-  type LogEntry,
-  type ModelSpec,
-  type Panel,
-  type Project,
-  type Run,
-  type TermRecipe,
-  type TestRequest,
-  type Thread,
-  type VariableRef,
-} from '@ceteris/contracts';
+import { columnRecipe, termRecipe, variableRef, type CardState, type CleanBlock, type ColumnKind, type ColumnMeta, type ColumnRecipe, type Dataset, type DatasetMeta, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type ModelSpec, type Panel, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import { appMade } from './history';
 import { draftOf, estimatorName, followsUnit, panelNow, seStart, underUnit, unitChanged, unitOf } from './panel';
-import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
+import { datasetOf, estimated, sameValue, threadOf, unchanged, updateDataset, updateRun, updateThread, withStep, type Change } from './project';
 import { columnName, frameOf, heldFor, refOf, sameRef, specNow, termNames, variableName } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
-export { datasetOf, sameValue, type Change } from './project';
+export { createProject, datasetOf, estimated, renameProject, sameValue, threadOf, type Change } from './project';
 export {
   DraftRefusedError,
   estimatorName,
@@ -70,59 +47,16 @@ export {
   type ReportedResult,
 } from './history';
 
-const withStep = <T extends string>(steps: T[], step: T): T[] => (steps.includes(step) ? steps : [...steps, step]);
-
-export function threadOf(project: Project, threadId: string): Thread {
-  const thread = project.threads.find((t) => t.id === threadId);
-  if (!thread) throw new Error(`The project has no estimand ${threadId}.`);
-  return thread;
-}
-
 function runOf(project: Project, threadId: string, runId: string): Run {
   const run = project.runs.find((r) => r.id === runId && r.threadId === threadId);
   if (!run) throw new Error(`The estimand has no run ${runId}.`);
   return run;
 }
 
-const updateThread = (project: Project, threadId: string, update: (thread: Thread) => Thread): Project => ({
-  ...project,
-  threads: project.threads.map((t) => (t.id === threadId ? update(t) : t)),
-});
-
-const updateRun = (project: Project, runId: string, update: (run: Run) => Run): Project => ({
-  ...project,
-  runs: project.runs.map((r) => (r.id === runId ? update(r) : r)),
-});
-
-/** Whether the estimand has a run, which fixes its dataset, outcome, variable of interest, reading and expected sign (5.4). */
-export const estimated = (project: Project, threadId: string) => project.runs.some((r) => r.threadId === threadId);
-
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
 
 function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
   return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: {}, released: [] };
-}
-
-export function createProject({ id, name, track, now }: { id: string; name: string; track: Project['track']; now: string }): Project {
-  return {
-    id,
-    name,
-    createdAt: now,
-    track,
-    workflow: 'regression',
-    datasets: [],
-    pipelines: {},
-    recipes: {},
-    threads: [],
-    reached: {},
-    runs: [],
-  };
-}
-
-export function renameProject(project: Project, name: string): Project {
-  const trimmed = name.trim();
-  if (!trimmed) throw new Error('A project needs a name.');
-  return { ...project, name: trimmed };
 }
 
 /**
