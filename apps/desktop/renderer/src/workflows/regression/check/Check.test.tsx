@@ -678,6 +678,22 @@ describe('Check', () => {
     expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: the conclusion follows the HC3 SEs.');
   });
 
+  test.each([
+    { ses: 'robust SEs', se: 'HC1', rows: 526, says: 'Not needed: robust SEs, 526 rows', card: 'Not needed: robust SEs.' },
+    { ses: 'classical SEs beside HC3', se: 'classical', rows: 120, says: 'Not needed: HC3 SEs, 120 rows', card: 'Not needed: the conclusion follows the HC3 SEs.' },
+    { ses: 'classical SEs in a large sample', se: 'classical', rows: 526, says: 'Not needed: 526 rows', card: 'Not needed: with 526 rows the tests rest on large-sample results.' },
+  ] as const)('5.6: with $ses MLR.6 reads not needed when Jarque-Bera doesn’t reject too, and its card says why', async ({ se, rows, says, card }) => {
+    n = rows;
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se }));
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').querySelector('.check-found')?.textContent).toBe(says);
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe(`No evidence against normal residuals. ${card}`);
+  });
+
   test('5.6: robust SEs in a small-sample estimand: MLR.6 keeps the robust wording beside an HC3 column', async () => {
     n = 120;
     p = { jarqueBera: { p: 0.0001, rejects: true } };
@@ -2294,7 +2310,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
         ['FE.4 Strict exogeneity', "Can't be tested", '0 of 5 reasoned'],
         ['FE.5 Homoskedasticity', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
         ['FE.6 No serial correlation', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
-        ['FE.7 Normality', 'Looks fine', 'Jarque-Bera p = 0.500'],
+        ['FE.7 Normality', 'Looks fine', 'Not needed: SEs clustered by nr'],
       ]);
     });
     expect(asked).toEqual([{ kind: 'hausman', time: 'year' }, { kind: 'jarqueBera' }]);
@@ -2363,22 +2379,43 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(card.textContent).toContain('Compares married. Leaves out educ.');
   });
 
-  test('nothing to compare can’t be tested, says why, and isn’t left open at the lock', async () => {
+  test('nothing to compare can’t be tested, says why, and is left open at the lock, which names the test', async () => {
     refused = { hausman: { kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.' } };
-    show(await panel('re'));
+    const threadId = await panel('re');
+    const lock = vi.spyOn(store.actions, 'lock');
+    show(threadId);
     await waitFor(() => {
-      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'Nothing to compare']);
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'The Hausman test has nothing to compare']);
     });
     const card = await openRow(/Fixed or random effects/);
-    expect(card.textContent).toContain('Nothing to compare. The model has no regressor that changes within nr.');
+    expect(card.textContent).toContain('The Hausman test has nothing to compare. The model has no regressor that changes within nr.');
     await userEvent.setup().keyboard('{Escape}');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
     expect([...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
       'FE.1 Linear, with a unit effect · no reasoning yet',
+      'Fixed or random effects · The Hausman test has nothing to compare',
       'FE.2 Random sampling · no reasoning yet',
       'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors · 0 of 6 reasoned',
     ]);
+    // What the report lists under "Assumptions open at lock".
+    await userEvent.setup().click(within(dialog).getByRole('button', { name: 'Lock anyway' }));
+    expect(lock.mock.calls[0]?.[2]).toEqual(['fe1', 'hausman', 'fe2', 're4']);
+  });
+
+  test.each([
+    { kind: 'fe', card: /FE\.3/, lead: 'Every regressor changes within nr, and none is an exact combination: the model estimated.' },
+    { kind: 're', card: /RE\.3/, lead: 'No exact combination: the model estimated.' },
+  ] as const)('FE.1’s plot is of the transformed model and the VIFs are the transformed regressors’ on $kind; only FE.3 says every regressor changes within the unit (P2.2)', async ({ kind, card, lead }) => {
+    hausman = BOTH;
+    show(await panel(kind));
+    await waitFor(() => { expect(rowsOf()[1]?.[1]).toBe('Looks fine'); });
+    const shape = await openRow(/FE\.1/);
+    expect(within(shape).getByRole('img', { name: /^Scatter/ }).getAttribute('aria-label')).toBe("Scatter of the transformed model's residuals against its fitted values, with a dashed line at zero.");
+    await userEvent.setup().keyboard('{Escape}');
+    const varies = await openRow(card);
+    expect(varies.querySelector('.read')?.textContent).toBe(lead);
+    expect(within(varies).getByRole('heading', { name: /^Variance inflation/ }).textContent).toBe('Variance inflation, by term, on the transformed regressors');
   });
 
   test('FE.3 isn’t checked until its VIFs have answered', async () => {
@@ -2682,6 +2719,8 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     });
     expect(asked).toEqual([{ kind: 'overid' }, { kind: 'endogeneity' }]);
     expect(page()).not.toMatch(/MLR\.|RESET|Influential|didn't finish/);
+    // 2SLS is estimated on the data as they are, so its plot names no transformed model.
+    expect(within(await openRow(/2SLS\.1/)).getByRole('img', { name: /^Scatter/ }).getAttribute('aria-label')).toBe("Scatter of the model's residuals against its fitted values, with a dashed line at zero.");
   });
 
   test.each(['concise', 'detailed'] as const)('rule 5: no card, expanded view or note holds a hidden number, nor any of the reduced form (%s)', async (explanations) => {
