@@ -22,6 +22,7 @@ export {
   withPrintedTests,
   type DraftRefusal,
   type DraftSpec,
+  type EstimatorChoice,
   type ModelDraft,
   type SeChoice,
 } from './panel';
