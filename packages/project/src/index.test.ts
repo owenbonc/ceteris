@@ -649,6 +649,13 @@ describe('runs', () => {
     expect(smallSampleIn(story.log, 't2')).toBe(false);
   });
 
+  it('turns it small-sample for a run the project has already, logging nothing (rule 10)', () => {
+    const story = new Story().dataset().estimand('t1', 2);
+    story.apply(addRun(story.project, { run: run('A', ['educ']), clean, terms, now: at(3) }));
+    const again = record(story, run('B', ['educ']), 249, clean, terms);
+    expect([again.run.id, again.entries, again.project.threads[0]?.smallSample]).toEqual(['A', [], true]);
+  });
+
   it('names a run by what changed from the run it came from', () => {
     const story = new Story().dataset().estimand('t1', 2);
     const recipes = (power: 2 | 3): TermRecipe[] => [{ id: 'r1', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power } }];

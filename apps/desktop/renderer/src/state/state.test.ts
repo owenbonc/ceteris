@@ -2723,6 +2723,20 @@ describe('log first', () => {
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'robustness' });
   });
 
+  it('a lock taken off again, neither saved, restores after a crash unlocked and adds no step (4.2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    const { reached } = threadOf(session().project, threadId);
+    main.writesFail(new Error('disk full'));
+    await store.actions.lock(threadId, a, []);
+    await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
+    main.writesFail(null);
+    await crashAndRestore();
+    expect(types(session().log).slice(-3)).toEqual(['lock', 'look', 'unlock']);
+    expect(lockOf(threadId)).toBeNull();
+    expect(threadOf(session().project, threadId).reached).toEqual(reached);
+  });
+
   it('an estimand not locked restores after a crash with the steps it reached and no more', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf(spec(['educ'])));
