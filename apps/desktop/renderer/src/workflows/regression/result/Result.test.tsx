@@ -513,6 +513,7 @@ describe('Result', () => {
     await waitFor(() => {
       expect(page()).toContain('· p = 0.030 (HC3)');
     });
+    expect(page()).toContain('HC3 · under 250 rows');
     expect(page()).not.toContain('Borderline');
     cleanup();
 

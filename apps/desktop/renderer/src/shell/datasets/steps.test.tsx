@@ -200,6 +200,24 @@ describe('a step whose engine gave no answer (section 8)', () => {
   });
 });
 
+describe('a file past the target size (5.1)', () => {
+  test.each([
+    [100_000, 50, false],
+    [100_001, 50, true],
+    [100_000, 51, true],
+  ])('of %i rows by %i columns: Data says each step may be slow, %s', async (rows, wide, warned) => {
+    columns = Array.from({ length: wide }, (_, i) => `x${String(i)}`);
+    open([]);
+    const [dataset] = store.session?.project.datasets ?? [];
+    if (!dataset) throw new Error('no dataset');
+    // Another file than the other tests', since answers are kept by it.
+    Object.assign(dataset.meta, { rows, hash: 'd'.repeat(64) });
+    show(<Data dataset={dataset.meta.hash} />);
+    await screen.findAllByText('3.24');
+    expect(document.body.textContent.includes('This file is past the target size of 100,000 rows by 50 columns')).toBe(warned);
+  });
+});
+
 describe('a step the engine failed', () => {
   test('offers no Try again for a fault, which would repeat', async () => {
     open([]);
