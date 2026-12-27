@@ -652,9 +652,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     (refusal.current ?? estimateButton.current ?? estimatorChip.current)?.focus();
   });
 
-  // A refused Retry, which left its focus on the card.
+  // A refused Retry left its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
   useEffect(() => {
-    if (failure && refusedByEngine && document.activeElement === card.current) refusal.current?.focus();
+    if (failure && refusedByEngine && [document.body, card.current].some((el) => el === document.activeElement)) refusal.current?.focus();
   }, [failure, refusedByEngine]);
 
   const detailsHandlers: DetailsHandlers = {

@@ -2929,6 +2929,21 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(document.activeElement).toBe(search);
   });
 
+  test('a refused Retry whose full reasons get no answer puts focus on the first one (5.5)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    const user = userEvent.setup();
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    unheld = { neverChange: ['educ'], collinear: [] };
+    heldRequest = { type: 'fixedEffectsTerms', until: failing(await lost()) };
+    await user.click(retry);
+    await waitFor(() => { expect(document.activeElement?.textContent).toContain('The first reason only.'); });
+    expect(document.activeElement?.className).toContain('card-note');
+  });
+
   test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
     const step = show(await panel());
     await choose('Fixed effects');
