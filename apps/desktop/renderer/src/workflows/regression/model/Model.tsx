@@ -2,7 +2,7 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import type { Estimator, ModelSpec, Run, VariableRef } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, sameRef, sameValue, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, sameRef, unitOf, variableName } from '@ceteris/project';
 import { useEffect, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -37,7 +37,6 @@ import {
   isRestrictionTest,
   levelOf,
   namesOf,
-  seChoiceLabel,
   seName,
   termsOf,
   testsUnderWideTable,
@@ -48,6 +47,7 @@ import {
   type ClusterColumns,
   type HelperItem,
 } from '../shared';
+import { describeChange } from './describeChange';
 import { pooled } from './draft';
 import { EquationCard } from './EquationCard';
 import { ModelMargin } from './ModelMargin';
@@ -518,30 +518,4 @@ function ModelStep(props: StepProps) {
       )}
     </>
   );
-}
-
-/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type too, unless the estimator changed. nowChosen: its estimator is a choice the run didn't make. */
-function describeChange({ regressors, estimator, se }: ModelDraft, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
-  const kind = estimator?.kind ?? null;
-  const then = before.estimator;
-  const [now, was] = [estimator?.kind === '2sls' ? estimator : null, then.kind === '2sls' ? then : null];
-  const gained = (now?.instruments ?? []).filter((t) => !was?.instruments.includes(t));
-  const lost = now && was ? was.instruments.filter((t) => !now.instruments.includes(t)) : [];
-  const added = regressors.filter((t) => !before.regressors.includes(t));
-  const removed = before.regressors.filter((t) => !regressors.includes(t));
-  const instruments = (names: string[]) => `${names.length === 1 ? 'instrument' : 'instruments'}: ${names.join(', ')}`;
-  const other = kind && (nowChosen || kind !== then.kind) && estimatorName(kind, onPanel);
-  const parts = [
-    added.length > 0 && `+ ${added.join(', ')}`,
-    removed.length > 0 && `without ${removed.join(', ')}`,
-    other && `estimator: ${other}`,
-    now && was && now.endogenous !== was.endogenous && `instruments for ${now.endogenous}`,
-    gained.length > 0 && `+ ${instruments(gained)}`,
-    lost.length > 0 && `without ${instruments(lost)}`,
-  ].filter(Boolean);
-  if (kind && !other && !sameValue(se, draftOf(before).se)) {
-    if (parts.length === 0) return { what: 'SE type', how: seChoiceLabel(se) };
-    parts.push(`SE: ${seChoiceLabel(se)}`);
-  }
-  return other && parts.length === 1 ? { what: 'Estimator', how: other } : { what: 'Equation', how: parts.join('; ') };
 }
