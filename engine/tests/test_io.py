@@ -1585,7 +1585,7 @@ def test_a_product_with_a_dummy_rare_on_most_rows_is_an_interaction(wage1):
 
 def test_a_square_filled_only_in_the_last_rows_is_a_square(wage1):
     late = (wage1.exper**2).where(wage1.index >= len(wage1) * 0.95)
-    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late}))["late"] == ("power", ["exper"], {"power": 2})
+    assert recipes(pd.DataFrame({"exper": wage1.exper, "late": late})).get("late") == ("power", ["exper"], {"power": 2})
 
 
 def test_a_clean_filter_that_keeps_no_row_answers_zero_rows():
