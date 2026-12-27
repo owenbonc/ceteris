@@ -1,4 +1,4 @@
-import type { Dataset, FixedEffectsTerms, ModelSpec, Project, Run, TermRecipe, Thread } from '@ceteris/contracts';
+import type { Dataset, Estimator, FixedEffectsTerms, ModelSpec, Project, Run, SeType, TermRecipe, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { EngineError } from '@ceteris/engine-bridge';
 import { askPanel, automaticRows, leftOutLines, rowInputs, rowsLeftOut, stillRefused } from './alternatives';
@@ -73,6 +73,19 @@ describe('the rows the app fills in (5.8)', () => {
     expect(named({ panel: panel('firm'), grouping: 'firm' })).toEqual([other]);
     expect(named({})).toEqual([other]);
   });
+});
+
+test.each<[Estimator, SeType[]]>([
+  [{ kind: 'ols' }, ['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster']],
+  [{ kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] }, ['classical', 'HC1', 'cluster']],
+  [{ kind: 'fe', unit: 'nr' }, ['classical', 'cluster']],
+  [{ kind: 're', unit: 'nr' }, ['classical', 'cluster']],
+])('a $kind model’s standard rows are every SE type it takes, and no other (rule 10)', (estimator, ses) => {
+  // Under SEs clustered by a third column, so none of its types is the main model's own.
+  const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator, se: 'cluster', clusterBy: 'region' };
+  const rows = automaticRows({ ...inputs, main: spec, grouping: 'nr' }, [spec]).filter((row) => row.spec.estimator.kind === estimator.kind);
+  expect(rows.map((row) => row.spec.se)).toEqual(ses);
+  expect(rows.at(-1)?.spec).toEqual({ ...spec, clusterBy: 'nr' });
 });
 
 describe('the standard rows of a 2SLS model (P2.3, P2-21)', () => {

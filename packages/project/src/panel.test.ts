@@ -1,6 +1,6 @@
-import type { Estimator, Panel, TestRequest } from '@ceteris/contracts';
+import type { Estimator, Panel, SeType, TestRequest } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { addRun, addTest, changeClean, setPanel, withPrintedTests } from './index';
+import { addRun, addTest, changeClean, setPanel, specToEstimate, withPrintedTests, type ModelDraft, type SeChoice } from './index';
 import { Story, at, hash } from './fixtures.test-util';
 
 describe('the tests the report prints under each run (P2.2)', () => {
@@ -38,5 +38,30 @@ describe('the tests the report prints under each run (P2.2)', () => {
       [{ kind: 'hausman' }],
     ]);
     expect({ ...printed, runs: story.project.runs }).toEqual(story.project);
+  });
+});
+
+describe('the SE types a draft’s estimator takes (rule 10)', () => {
+  const SES: SeType[] = ['classical', 'HC0', 'HC1', 'HC2', 'HC3', 'cluster'];
+  const seOf = (se: SeType): SeChoice => (se === 'cluster' ? { se, clusterBy: 'region' } : { se });
+  const iv: ModelDraft['estimator'] = { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] };
+  const made = (estimator: ModelDraft['estimator'], panel: Panel | null, repeats = 0) =>
+    SES.map((se) => {
+      const answer = specToEstimate({ panel, clean: [] }, { outcome: 'lwage', regressors: ['educ'], estimator, se: seOf(se) }, repeats);
+      return 'refused' in answer ? answer.refused : answer.spec.se;
+    });
+  const nr = { unit: 'nr', time: 'year' };
+
+  it('make a model, and any other is refused by the estimator’s own reason', () => {
+    for (const panel of [null, nr]) {
+      expect(made('ols', panel)).toEqual(SES);
+      expect(made(iv, panel)).toEqual(['classical', 'iv-se-type', 'HC1', 'iv-se-type', 'iv-se-type', 'cluster']);
+    }
+    for (const kind of ['fe', 're'] as const) expect(made(kind, nr)).toEqual(['classical', 'se-type', 'se-type', 'se-type', 'se-type', 'cluster']);
+  });
+
+  it('come after a panel to estimate on and before the rows that repeat a period', () => {
+    expect(made('fe', null)).toEqual(SES.map(() => 'no-panel'));
+    expect(made('re', nr, 3)).toEqual(['repeated-periods', 'se-type', 'se-type', 'se-type', 'se-type', 'repeated-periods']);
   });
 });
