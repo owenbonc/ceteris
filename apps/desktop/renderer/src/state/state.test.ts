@@ -1571,6 +1571,103 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     expect(lockOf(threadId)).toBeNull();
   });
 
+  /** The lock an estimate sets out to change: none, one another has taken the place of since, or the one in force. */
+  const changing = (which: 'none' | 'an earlier one' | 'the one in force') => ({ changes: which === 'the one in force' });
+
+  it.each<[data: string, equation: string, which: Parameters<typeof changing>[0], off: boolean]>([
+    ['the same data', 'the same equation', 'none', false],
+    ['the same data', 'the same equation', 'an earlier one', false],
+    ['the same data', 'the same equation', 'the one in force', false],
+    ['the same data', 'another equation', 'none', false],
+    ['the same data', 'another equation', 'an earlier one', false],
+    ['the same data', 'another equation', 'the one in force', true],
+    ['changed data', 'the same equation', 'none', true],
+    ['changed data', 'the same equation', 'an earlier one', true],
+    ['changed data', 'the same equation', 'the one in force', true],
+    ['changed data', 'another equation', 'none', true],
+    ['changed data', 'another equation', 'an earlier one', true],
+    ['changed data', 'another equation', 'the one in force', true],
+  ])('an estimate on %s, of %s, that sets out to change the lock “%s” takes the lock off: %s; never one made meanwhile (4.3, 5.5)', async (data, equation, which, off) => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, ['mlr4']);
+    if (data === 'changed data') await store.actions.changeClean(file, () => [duplicates]);
+    const draft: ModelDraft = { ...draftOf(spec(['educ'])), se: { se: equation === 'another equation' ? 'HC3' : 'HC1' } };
+
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, draft, changing(which));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.unlock(threadId);
+    await store.actions.lock(threadId, run.id, ['mlr4', 'mlr5']);
+    resolve(undefined);
+    await estimating;
+    answers();
+    expect(lockOf(threadId)).toBe(run.id);
+
+    const before = session().log.length;
+    // Its model is a run by now, so the same estimate reopens it.
+    await store.actions.estimate(threadId, draft, changing(which));
+    expect(lockOf(threadId)).toBe(off ? null : run.id);
+    expect(types(session().log.slice(before))).toEqual(off ? ['unlock'] : []);
+  });
+
+  it('a run reopened that changes nothing writes nothing, though an earlier save failed (5.11)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.noteRun(run.id, 'first')).rejects.toThrow('the disk is full');
+    const writes = main.sent('project:write').length;
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ reopened: true });
+    expect(main.sent('project:write')).toHaveLength(writes);
+    expect(store.useFailure()).toBeNull();
+  });
+
+  it('a run reopened in the place of a lock taken off meanwhile saves what that unlock couldn’t (5.11)', async () => {
+    const { threadId } = await reopenedOnRun2();
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'applyPipeline' && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), se: { se: 'HC3' } }, changing('the one in force'));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    main.writesFail(new Error('the disk is full'));
+    await expect(store.actions.unlock(threadId)).rejects.toThrow('the disk is full');
+    main.writesFail(null);
+    const [writes, logged] = [main.sent('project:write').length, session().log.length];
+    resolve(undefined);
+    await estimating;
+    expect(main.sent('project:write')).toHaveLength(writes + 1);
+    expect(session().log).toHaveLength(logged);
+  });
+
+  it('a run reopened as a choice of pooled OLS that has too few rows switches the small-sample rule on with it, for every model shown from then on (P2.2, rule 10)', async () => {
+    const threadId = await ready();
+    const { run: other } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    await crash();
+    // The engine counts fewer rows than when the run was made, which only a fake one can.
+    engine.observations(200);
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: run.id }, reopened: true });
+    expect(session().log.at(-1)).toMatchObject({ type: 'run', runId: run.id, smallSample: true });
+    expect(threadOf(session().project, threadId).smallSample).toBe(true);
+    for (const id of [run.id, other.id]) expect((await store.actions.runView(id)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+  });
+
+  it('a standard row’s model is newly estimated when it becomes the user’s, and a row without a control reopens (5.8, 5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, run.id, []);
+    const hc0: ModelSpec = { ...spec(['educ', 'exper']), se: 'HC0' };
+    const standard = await store.actions.estimateAlternative(threadId, run.id, hc0, true);
+    const without = await store.actions.estimateAlternative(threadId, run.id, spec(['educ']));
+    await expect(store.actions.estimate(threadId, draftOf(hc0))).resolves.toMatchObject({ run: { id: standard?.id }, reopened: false });
+    await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: without?.id }, reopened: true });
+  });
+
   it('a model made before the panel, chosen on it in the locked one’s place, records the choice and the unlock in one append, or neither (P2.2, rule 2)', async () => {
     const threadId = await ready();
     const { run: before } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
