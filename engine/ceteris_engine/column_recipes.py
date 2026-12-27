@@ -1,6 +1,6 @@
-"""What each column of a frame is built from (5.1): the log, power, product, rescale or dummy of the others that it equals
-row by row. And how near two columns must be to count as equal, within what rounding and storage moved, which rule 5's own
-check (built_from) reads too."""
+"""What each column of a frame is built from (5.1): the log, power, product, rescale or dummy of the others that it
+equals row by row. And how near two columns must be to count as equal, within what rounding and storage moved, which
+rule 5's own check (built_from) reads too."""
 
 from collections.abc import Iterator
 from itertools import product
