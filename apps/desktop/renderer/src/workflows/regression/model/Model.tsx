@@ -4,9 +4,9 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft, type SeChoice } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, lockInForce, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
+import { actions, askedFor, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
@@ -89,9 +89,9 @@ type Kind = Exclude<Next['estimator'], object>;
  * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
  * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
  * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
- * changed the estimator meanwhile; replaces: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
+ * changed the estimator meanwhile; changes: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
  */
-export type Grows = { from: string | null; chosen: Kind; before?: Grows; replaces?: Estimating['replaces'] };
+export type Grows = { from: string | null; chosen: Kind; before?: Grows; changes?: LockId | null };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
 const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
@@ -254,8 +254,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const items = trayItems(dataset, outcome, dummies).filter((item) => !item.terms.every((t) => terms.includes(t) || iv?.instruments.includes(t)));
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
-  /** Whether a lock to be replaced is still the one there: one made since stays (5.5). */
-  const stillLocked = (lock: Grows['replaces']) => lock != null && sameValue(lock, lockOf(thread));
   /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
   const unitGone = (spec: ModelSpec) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
   const variableIn = (name: string, { meta, clean, terms }: Dataset) => refOf(name, meta.columns, clean, terms);
@@ -534,10 +532,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: it changes the locked model
-   * (4.3), which another equation then unlocks too, not only changed data (5.5).
+   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: the lock the user set
+   * out to change (4.3), which another equation takes off too, not only changed data (5.5).
    */
-  const estimate = async (to: Next, changes = false, started = grows): Promise<boolean> => {
+  const estimate = async (to: Next, changes: LockId | null = null, started = grows): Promise<boolean> => {
     if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
@@ -570,7 +568,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       toRefusal.current = why !== null && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
-        const asChosen = { ...started, chosen: withoutInstruments(to.estimator), replaces: changes ? lockOf(thread) : null };
+        const asChosen = { ...started, chosen: withoutInstruments(to.estimator), changes };
         setGrows((now) => (now === started ? asChosen : now));
         setAskedAs(asChosen);
       }
@@ -604,7 +602,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const changeSe = async (to: SeChoice) => {
     if (!runNow) return;
     chipBack.current = seChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, true))) chipBack.current = null;
+    if (!(await estimate({ regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread)))) chipBack.current = null;
   };
 
   /**
@@ -617,13 +615,13 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setRow('none');
     setToRow(false);
     if (!runNow || since?.equation) {
-      setGrows({ from: null, chosen: kind, replaces: lockOf(thread) });
+      setGrows({ from: null, chosen: kind, changes: lockInForce(thread) });
       actions.equationChanged(thread.id);
       return;
     }
     setGrows(FROM_SCREEN);
     chipBack.current = estimatorChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: kind, se: to }, true, FROM_SCREEN))) chipBack.current = null;
+    if (!(await estimate({ regressors: runNow.regressors, estimator: kind, se: to }, lockInForce(thread), FROM_SCREEN))) chipBack.current = null;
   };
 
   useEffect(() => {
@@ -757,7 +755,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, stillLocked(grows.replaces))}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, grows.changes)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -852,7 +850,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             failure={failure}
             spec={asked.spec}
             why={noRetry(asked)}
-            onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), stillLocked(asked.replaces), askedAs) : undefined}
+            onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, askedAs) : undefined}
           />
         )}
       </div>

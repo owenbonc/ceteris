@@ -1463,6 +1463,21 @@ describe('Model', () => {
     expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
   });
 
+  test('Retry of a model the user has moved on from names it by its change from the run they started from (5.5, 5.10)', async () => {
+    const threadId = await two();
+    show(threadId);
+    await onScreen('Run 2:');
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    await act(async () => { gate.reject(await lost('cancelled')); });
+    heldRequest = null;
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Retry' }));
+    await onScreen('Run 3:');
+    expect(written?.runs[2]).toMatchObject({ parentId: written?.runs[0]?.id, spec: { regressors: ['educ', 'tenure'], se: 'HC0' } });
+  });
+
   test('an SE type picked after starting from another run is the next estimate’s too (5.5)', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'classical' } });
