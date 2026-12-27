@@ -124,13 +124,13 @@ export function readsTheSame(then: Dataset, now: Dataset, names: string[]): bool
 /**
  * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, estimator, outcome, terms as a
  * set, rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
- * seen's to run's as 5.5 compares it. false when a snapshot is missing.
+ * seen's to run's as 5.5 compares it. false when a snapshot, the estimand or its dataset is missing.
  */
 export function sameModel(project: Project, seen: Run, run: Run): boolean {
-  if (seen.threadId !== run.threadId) return false;
-  const hash = threadOf(project, run.threadId).dataset;
-  if (hash === null || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
-  const frame = frameOf(project, datasetOf(project, hash), run);
+  const thread = project.threads.find((t) => t.id === run.threadId);
+  const dataset = project.datasets.find((d) => d.meta.hash === thread?.dataset);
+  if (seen.threadId !== run.threadId || !dataset || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
+  const frame = frameOf(project, dataset, run);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
   const since = snapshotsSince(project, frame, seen, { ...run.spec, ...draftOf(seen.spec).se });
   return cluster(seen.spec) === cluster(run.spec) && !since.equation && !since.data;
