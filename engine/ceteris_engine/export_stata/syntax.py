@@ -4,6 +4,8 @@
 import math
 import re
 from itertools import groupby
+from pathlib import Path
+from string import Template
 from typing import Any
 
 from .. import EngineError
@@ -32,3 +34,14 @@ def _number(value: Any) -> str:
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         raise EngineError("bad-request", f"{value!r} isn't a number.")
     return repr(value)
+
+
+class _Template(Template):
+    # Stata reads $ as a macro and a regular expression as the end of the text.
+    delimiter = "@"
+
+
+def _filled(file: str, **values: Any) -> str:
+    """A .do file of this package with each @name in it replaced by that value, as it is given: text from the project
+    comes through _note or _text."""
+    return _Template((Path(__file__).parent / file).read_text(encoding="utf-8")).substitute(values)
