@@ -131,3 +131,50 @@ export const brokenWords = (page: Page, selector: string) =>
     }
     return broken;
   })`);
+
+/** The text of the sentences a selector finds that an ellipsis cuts, and the names in them that sit off the line of the words beside them. */
+export const sentenceFaults = (page: Page, selector: string) =>
+  page.evaluate<{ cut: string[]; offLine: string[] }>(`(() => {
+    const sentences = [...document.querySelectorAll(${JSON.stringify(selector)})];
+    const lines = (text) => {
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return [...range.getClientRects()];
+    };
+    const texts = (el) => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const found = [];
+      while (walker.nextNode()) found.push(walker.currentNode);
+      return found;
+    };
+    const besideButOff = (a, b) => Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > a.height / 2 && Math.abs(a.bottom - b.bottom) > 1;
+    return {
+      cut: sentences.flatMap((el) => [...el.querySelectorAll('*')].filter((part) => part.scrollWidth > part.clientWidth && getComputedStyle(part).overflowX !== 'visible').map((part) => part.textContent)),
+      offLine: sentences.flatMap((el) => {
+        const words = [...el.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE && node.data.trim()).flatMap(lines);
+        return [...el.querySelectorAll('bdi')].filter((name) => texts(name).flatMap(lines).some((line) => words.some((word) => besideButOff(line, word)))).map((name) => name.textContent);
+      }),
+    };
+  })()`);
+
+/** The sides of the focused control's ring that a box around it cuts off, with that box, where the control itself shows. */
+export const ringCuts = (page: Page) =>
+  page.evaluate<string[]>(`(() => {
+    if (document.activeElement.hasAttribute('data-base-ui-focus-guard')) return [];
+    const control = document.activeElement.getBoundingClientRect();
+    const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(document.activeElement);
+    const ring = outlineStyle === 'none' ? 0 : parseFloat(outlineWidth) + parseFloat(outlineOffset);
+    const cuts = [];
+    for (let box = document.activeElement.parentElement; box; box = box.parentElement) {
+      const { overflowX, overflowY, overflowClipMargin } = getComputedStyle(box);
+      const margin = parseFloat(overflowClipMargin) || 0;
+      const edge = box.getBoundingClientRect();
+      const [left, top] = [edge.left + box.clientLeft, edge.top + box.clientTop];
+      const sides = [
+        ...(overflowX === 'visible' ? [] : [['left', control.left - left], ['right', left + box.clientWidth - control.right]]),
+        ...(overflowY === 'visible' ? [] : [['top', control.top - top], ['bottom', top + box.clientHeight - control.bottom]]),
+      ];
+      for (const [side, room] of sides) if (room > -0.5 && room + margin < ring - 0.1) cuts.push(side + ' of ' + (document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent) + ' by ' + box.className);
+    }
+    return cuts;
+  })()`);

@@ -208,6 +208,13 @@
   min-height: 0;
   overflow: auto;
 }
+/* Room for focus rings, which would be clipped at the scroll edge. */
+.peek-main,
+.check-tabpanel,
+.check-tables {
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+}
 .peek-main > *,
 .check-tabpanel > *,
 .check-x-body > * {

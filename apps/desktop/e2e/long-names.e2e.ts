@@ -414,6 +414,8 @@ test('Clean and the Estimand page keep long names inside their cards, no two rea
     await expectTellable('.est-built-list > li', 2);
     for (const reason of await read('.est-built-list .muted')) expect.soft(reason).toMatch(/^built from the_.*main_job$/);
     expect.soft((await read('.est-pick'))[1]).toMatch(/main_job/);
+    expect.soft(await support.sentenceFaults(page, '.est-sign, .est-built-title')).toEqual({ cut: [], offLine: [] });
+    expect.soft((await support.sentenceFaults(page, '.est-built-why')).offLine).toEqual([]);
   });
   await page.getByRole('button', { name: /^Variable of interest: / }).click();
   await atEach('estimand-menu', () => expectTellable('.est-menu-list [role="menuitem"]', 3));

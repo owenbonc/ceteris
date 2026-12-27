@@ -438,6 +438,10 @@
   text-align: left;
   font-size: var(--text-sm);
 }
+/* The list would clip a ring drawn outside a row that fills it. */
+.spec-ask:focus-visible {
+  outline-offset: -2px;
+}
 .spec-ask > span {
   display: flex;
   flex-direction: column;

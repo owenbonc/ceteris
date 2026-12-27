@@ -4,7 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { launch, openSample, pickVariable, saveTo, type Launched } from './support';
+import { launch, openSample, pickVariable, ringCuts, saveTo, sentenceFaults, type Launched } from './support';
 
 const shots = path.join(import.meta.dirname, 'screenshots');
 let dir: string;
@@ -61,6 +61,18 @@ test.afterAll(async () => {
 
 test('a regressor gets its instruments from its details card, one dragged in and one from the keyboard (P2-14)', async () => {
   await openSample(app, 'mroz');
+  // Its 22 variables are one Tab stop on the way to Next, and the arrow keys move between them (section 10).
+  const grid = page.getByRole('grid', { name: 'Variables' });
+  await expect(grid.getByRole('gridcell')).toHaveCount(4 * 22, { timeout: 60_000 });
+  await page.getByRole('button', { name: 'Search columns' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(grid.getByRole('combobox').first()).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('combobox', { name: 'Type of hours' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('region', { name: 'Rows of MROZ as loaded' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Next: Clean' })).toBeFocused();
   await press('Next: Clean');
   await press('Next: Summary');
   await press('Next: Estimand');
@@ -72,6 +84,12 @@ test('a regressor gets its instruments from its details card, one dragged in and
   await page.getByRole('combobox', { name: 'Unit of observation' }).fill('woman');
   await page.getByRole('radio', { name: 'Causal effect' }).click();
   await page.getByRole('radio', { name: 'Positive' }).click();
+  // A short name has room beside its label, whose words are never cut for it (section 10).
+  for (const [width, height] of [[1280, 820], [1024, 700], [1024, 640]] as const) {
+    await page.setViewportSize({ width, height });
+    expect.soft(await sentenceFaults(page, '.est-sign'), `at ${String(width)} × ${String(height)}`).toEqual({ cut: [], offLine: [] });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
   await press('No others');
   await press('Next: Model');
   for (const name of ['exper', 'expersq']) await add(name);
@@ -194,6 +212,14 @@ test('Check has 2SLS’s own cards, each with its verdict (P2-17)', async () => 
   await peek().getByRole('radiogroup', { name: 'Does motheduc affect lwage only through educ?' }).getByRole('radio', { name: 'Unsure' }).click();
   const why = peek().getByRole('textbox', { name: 'Why? Does motheduc affect lwage only through educ?' });
   await why.fill(reason);
+  // Every control of the card shows its whole focus ring, round to the first again (section 10).
+  const cuts: string[] = [];
+  for (let i = 0; i < 20; i++) {
+    cuts.push(...(await ringCuts(page)));
+    await page.keyboard.press('Tab');
+  }
+  expect(cuts).toEqual([]);
+  await why.focus();
   await why.blur();
   await press('Mark as reasoned through');
   await expect(item(/^2SLS\.4/)).toContainText('2 of 2 reasoned');
