@@ -2403,6 +2403,21 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(lock.mock.calls[0]?.[2]).toEqual(['fe1', 'hausman', 'fe2', 're4']);
   });
 
+  test.each([
+    { kind: 'fe', card: /FE\.3/, lead: 'Every regressor changes within nr, and none is an exact combination: the model estimated.' },
+    { kind: 're', card: /RE\.3/, lead: 'No exact combination: the model estimated.' },
+  ] as const)('FE.1’s plot is of the transformed model and the VIFs are the transformed regressors’ on $kind; only FE.3 says every regressor changes within the unit (P2.2)', async ({ kind, card, lead }) => {
+    hausman = BOTH;
+    show(await panel(kind));
+    await waitFor(() => { expect(rowsOf()[1]?.[1]).toBe('Looks fine'); });
+    const shape = await openRow(/FE\.1/);
+    expect(within(shape).getByRole('img', { name: /^Scatter/ }).getAttribute('aria-label')).toBe("Scatter of the transformed model's residuals against its fitted values, with a dashed line at zero.");
+    await userEvent.setup().keyboard('{Escape}');
+    const varies = await openRow(card);
+    expect(varies.querySelector('.read')?.textContent).toBe(lead);
+    expect(within(varies).getByRole('heading', { name: /^Variance inflation/ }).textContent).toBe('Variance inflation, by term, on the transformed regressors');
+  });
+
   test('FE.3 isn’t checked until its VIFs have answered', async () => {
     hausman = BOTH;
     const { promise, resolve } = Promise.withResolvers<undefined>();
@@ -2704,6 +2719,8 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     });
     expect(asked).toEqual([{ kind: 'overid' }, { kind: 'endogeneity' }]);
     expect(page()).not.toMatch(/MLR\.|RESET|Influential|didn't finish/);
+    // 2SLS is estimated on the data as they are, so its plot names no transformed model.
+    expect(within(await openRow(/2SLS\.1/)).getByRole('img', { name: /^Scatter/ }).getAttribute('aria-label')).toBe("Scatter of the model's residuals against its fitted values, with a dashed line at zero.");
   });
 
   test.each(['concise', 'detailed'] as const)('rule 5: no card, expanded view or note holds a hidden number, nor any of the reduced form (%s)', async (explanations) => {
