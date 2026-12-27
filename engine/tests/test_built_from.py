@@ -1158,6 +1158,8 @@ def test_a_code_counts_as_missing_beside_twelve_other_rows():
     frame = pd.DataFrame({"pay": pay, "copy": np.where(pay == 99999, pay, (0.79 * pay).round(2))})
     assert built(frame, ["pay"]) == ["copy"]
     assert built(frame.drop(index=0), ["pay"]) == []
+    assert len(check.both_present(frame, "pay", "copy")) == 12
+    assert len(check.both_present(frame.drop(index=0), "pay", "copy")) == 12
 
 
 def test_a_form_that_holds_a_code_where_the_focus_holds_its_own_multiple_of_it_is_built_from_it():
