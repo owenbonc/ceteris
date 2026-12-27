@@ -69,10 +69,7 @@ def both_present(frame: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
     if not all(pd.api.types.is_numeric_dtype(rows[name]) for name in (a, b)):
         return rows
     x, y = (_missing_codes(column) for column in rows.to_numpy(float).T)
-    coded = np.zeros(len(rows), dtype=bool)
-    for code in _shared_codes(x, y, ~coded):
-        coded |= x[code] | y[code]
-    return rows[~coded]
+    return rows[~_shared_codes(x, y, np.ones(len(rows), dtype=bool))]
 
 
 def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
@@ -93,12 +90,20 @@ def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
             return found
 
 
-def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: np.ndarray) -> frozenset[float]:
-    """The codes that two columns hold on one same row; none when too few of the rows in both would be left without."""
-    shared = frozenset(code for code in x.keys() & y.keys() if (x[code] & y[code]).any())
-    for code in shared:
-        both = both & ~(x[code] | y[code])
-    return shared if both.sum() >= _ROWS + 2 else frozenset()
+def _go_together(code: float, rows: np.ndarray, others: dict[float, np.ndarray]) -> list[np.ndarray]:
+    """The rows of each code of another column that is the same one, on a common row, or on exactly the same rows."""
+    return [
+        held for other, held in others.items() if (other == code and (rows & held).any()) or np.array_equal(rows, held)
+    ]
+
+
+def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: np.ndarray) -> np.ndarray:
+    """The rows of the codes that go together in two columns; none when too few of the rows in both would be left."""
+    coded = np.zeros(both.size, dtype=bool)
+    for code, rows in x.items():
+        for held in _go_together(code, rows, y):
+            coded |= rows | held
+    return coded if (both & ~coded).sum() >= _ROWS + 2 else np.zeros(both.size, dtype=bool)
 
 
 def _same(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -230,12 +235,12 @@ class _Columns:
         self.by_decimals: _Columns | None = None
         self.decimals_differ = False
         codes = {name: _missing_codes(values[:, i]) for name, i in self.index.items()}
-        # Nines that no other column holds on one same row may be a value, as 99 is a year.
+        # Nines that go together with no other column's may be a value, as 99 is a year.
         self.missing_codes = {
             name: {
                 code: rows
                 for code, rows in own.items()
-                if any((rows & other[code]).any() for z, other in codes.items() if z != name and code in other)
+                if any(_go_together(code, rows, other) for z, other in codes.items() if z != name)
             }
             for name, own in codes.items()
         }
@@ -281,9 +286,9 @@ class _Columns:
     def kind(self, c: str, h: str) -> _Kind:
         if (c, h) not in self.kinds:
             x, y = (self.missing_codes.get(name, {}) for name in (c, h))
-            # As numbers, a code both hold on one row would make them look alike.
-            shared = _shared_codes(x, y, self._present(c) & self._present(h))
-            reads = [self.uncoded if x or y else None, self.by_decimals if shared else self]
+            # As numbers, codes that go together would make the two look alike.
+            shared = _shared_codes(x, y, self._present(c) & self._present(h)).any()
+            reads = [self.uncoded, self.by_decimals if shared else self]
             kinds = {read.built(c, h) for read in reads if read}
             self.kinds[c, h] = "exact" if "exact" in kinds else "nested" if "nested" in kinds else None
         return self.kinds[c, h]

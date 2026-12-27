@@ -1120,6 +1120,27 @@ def test_a_year_of_99_that_no_other_column_shares_is_a_year():
     assert built(frame.assign(answer=answer), ["y92"]) == []
 
 
+@pytest.mark.parametrize("codes", [(99999, 9999), (99999, -999), (9999, 999), (99999, 99)])
+def test_columns_with_codes_of_their_own_on_the_same_rows_are_read_without_them(codes):
+    missing = np.arange(ROWS) % 15 == 0
+    own = rng(83).integers(0, 2, (ROWS, 2))
+    assert built(pd.DataFrame(np.where(missing[:, None], codes, own), columns=["x", "z"]), ["x"]) == []
+    wage = rng(84).lognormal(2, 0.5, ROWS).round(2)
+    columns = np.where(missing[:, None], codes, np.column_stack([wage, np.log(wage).round(4)]))
+    frame = pd.DataFrame(columns, columns=["wage", "lwage"])
+    assert built(frame, ["wage"]) == ["lwage"]
+    assert len(check.both_present(frame, "wage", "lwage")) == (~missing).sum()
+
+
+def test_a_product_that_is_blank_where_its_other_column_holds_a_long_code_is_built_from_the_focus():
+    missing, educ = np.arange(ROWS) % 20 == 0, rng(85).integers(6, 20, ROWS)
+    tenure, other = (np.where(missing, 999999999, draw) for draw in rng(86).integers(1, 9, (2, ROWS)))
+    frame = pd.DataFrame(
+        {"educ": educ, "tenure": tenure, "other": other, "both": np.where(missing, np.nan, educ * tenure)}
+    )
+    assert built(frame, ["educ"]) == ["both"]
+
+
 def test_dummies_that_share_seven_nines_stay_hidden_with_each_other_and_are_no_form_by_their_steps():
     frame = pd.DataFrame(rng(81).integers(0, 2, (ROWS, 2)), columns=["x", "z"])
     frame.iloc[::15] = 9999999
