@@ -1271,6 +1271,26 @@ def test_a_smaller_model_stata_would_fit_to_the_end_stops_at_the_regressor_it_le
     assert "Stata left out a regressor as collinear" in stata.runs[1][-1]["error"]
 
 
+@pytest.mark.parametrize("stage", ["x", "y"])
+def test_a_smaller_first_stage_or_reduced_form_stops_at_the_regressor_stata_leaves_out(tmp_path, stage):
+    """Stata would leave out w, which neither the instrument's test nor anything after it needs back."""
+    frame = small_panel(5)
+    frame["w"] = np.random.default_rng(6).normal(size=len(frame))
+    estimator = {"kind": "2sls", "endogenous": "x", "instruments": ["trend"]}
+    spec = {"outcome": "y", "regressors": ["x", "z", "w"], "estimator": estimator, "se": "classical"}
+    f = one_run(tmp_path, frame, spec)
+    script, _ = check(f)
+    model, restored = f"regress {stage} z w trend if e(sample)\n", "quietly estimates restore ceteris_model\n"
+    before, found, after = script.partition(model)
+    assert found
+    # Collinear in this one regression alone, so the other's own stop can't be the one that ends the file.
+    before += "generate double held = w\nreplace w = 2 * z\n"
+    stata = Stata(f.folder)
+    with pytest.raises(StataError, match="exit 459"):
+        stata.run(before + model + after.replace(restored, restored + "replace w = held\n", 1))
+    assert "Stata left out a regressor as collinear" in stata.runs[1][-1]["error"]
+
+
 def retype(f: Fixture, **kinds: str) -> None:
     """The types the user gave the columns: any may become categorical, text or a date, and no data changes (5.1)."""
     for data in f.project["datasets"]:
