@@ -205,9 +205,9 @@ def run_test(
 ) -> TestResult:
     """Any test but a nested one: one of the estimator's own, or on its fit a joint Wald F, a t test of a linear
     combination (with the one-sided p in test's direction) or several restrictions together, under spec's SE type with
-    the classical version beside it and HC3 when follows_hc3. built: as helper reads it, for an extra gap's null. Raises
-    EngineError("no-test"), saying why, when the data can't give one of these, and EngineError("bad-request") for a test
-    the estimator doesn't have, never another's in its place (rule 2)."""
+    the classical version beside it and, for OLS, HC3 when follows_hc3. built: as helper reads it, for an extra
+    gap's null. Raises EngineError("no-test"), saying why, when the data can't give one of these, and
+    EngineError("bad-request") for a test the estimator doesn't have, never another's in its place (rule 2)."""
     estimator, kind = estimator_of(spec), test["kind"]
     if kind in estimator.tests:
         return estimator.tests[kind](frame, spec, test, small_sample)

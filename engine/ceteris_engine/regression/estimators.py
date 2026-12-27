@@ -1,5 +1,4 @@
-"""What each estimator does, by the kind a spec names: every request looks its estimator up here, so none is answered by
-another's numbers."""
+"""What each estimator does, by the kind a spec names."""
 
 from collections.abc import Callable
 from typing import NamedTuple

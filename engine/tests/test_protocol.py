@@ -423,8 +423,9 @@ def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(wa
 
     own = spec | {"estimator": spec["estimator"] | {"instruments": ["educsq"]}}
     judged = asked | {"key": key | {"recipes": squared["recipeHash"]}, "spec": own, "instrument": "educsq"}
-    error = ask("judgeInstrument", judged)["error"]
-    assert error["message"].startswith("educsq can't be an instrument. educsq is built from educ")
+    message = ask("judgeInstrument", judged).get("error", {}).get("message", "")
+    assert message.startswith("educsq can't be an instrument. educsq is built from educ")
+    assert ask("judgeInstrument", judged | {"recorded": None})["ok"]
     error = ask("judgeInstrument", judged | {"key": key})["error"]
     assert error["message"] == "The data has no variable called educsq."
 

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 import statsmodels.api as sm
+from conftest import COMMAS
 from linearmodels.iv import IV2SLS
 from linearmodels.panel import PanelOLS, RandomEffects
 from reference import close
@@ -29,7 +30,6 @@ SPECS = {
         "2sls": {"endogenous": "union", "instruments": INSTRUMENTS},
     }.items()
 }
-COMMAS = {"separator": ",", "encoding": "utf-8-sig"}
 
 
 @pytest.fixture
@@ -267,9 +267,11 @@ def test_an_se_type_an_estimator_doesnt_have_is_refused_and_every_other_is_its_o
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_a_nested_test_counts_the_smaller_models_rows_by_the_same_estimator(rows, kind):
-    """The rows the smaller run alone uses are said, and an estimator's own refusal of the smaller run stands."""
-    frame = rows.assign(hours=rows.hours.where(rows.index % 9 != 0))
+    """Every seventh row lacks what the estimator alone needs, so OLS would count more."""
+    own = {"fe": ["nr"], "re": ["nr"], "2sls": ["south"]}.get(kind, [])
+    lacking = {name: rows[name].where(rows.index % 7 != 0) for name in own}
+    frame = rows.assign(hours=rows.hours.where(rows.index % 9 != 0), **lacking)
     result = result_of(ran(held(frame), kind, "nested"))
-    complete = frame.dropna(subset=["hours"])
-    assert f"The smaller run used 480 rows and this one {len(complete)};" in result["reading"]
+    smaller, bigger = (len(frame.dropna(subset=needed)) for needed in (own, [*own, "hours"]))
+    assert f"The smaller run used {smaller} rows and this one {bigger};" in result["reading"]
     close(result["p"], stats.f.sf(result["statistic"], *result["df"]))
