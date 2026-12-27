@@ -361,7 +361,12 @@ describe('Data', () => {
     says('wage').setSelectionRange(3, 3);
     await user.keyboard('{ArrowDown}{ArrowDown}');
     expect(document.activeElement).toBe(says('educ'));
-    // Tab comes back to where the keyboard was.
+    // Left and right move by eye and the cursor's place counts by reading order, so there the field keeps them.
+    fireEvent.change(says('educ'), { target: { value: 'سنوات' } });
+    says('educ').setSelectionRange(0, 0);
+    await user.keyboard('{ArrowLeft}');
+    expect(document.activeElement).toBe(says('educ'));
+    await screen.findByRole('textbox', { name: 'Description of educ', description: /^Missing \d+$/ });
     await user.tab();
     await user.tab({ shift: true });
     expect(document.activeElement).toBe(says('educ'));

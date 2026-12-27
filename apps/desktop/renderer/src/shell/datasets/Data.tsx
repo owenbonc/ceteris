@@ -2,7 +2,7 @@
 // project's other datasets, whether its rows are a panel (P2.2), and the rows as loaded. Types come from the project, never from the engine's re-inference.
 import type { ColumnKind, ColumnMeta, Dataset } from '@ceteris/contracts';
 import { columnName, sameValue } from '@ceteris/project';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { actions, useLoadingDataset, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
 import { Card, Chip, DecisionBar, Notice, Skeleton, StepBody } from '../../ui/card';
@@ -171,6 +171,7 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
 /** heldKinds: each column's kind as loaded and after Clean, by its loaded name. */
 function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: Map<string, number>; heldKinds: Map<string, ColumnKind[]> | null }) {
   const [search, setSearch] = useState<string | null>(null);
+  const missing = useId();
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
     <div className="ds-scroll">
@@ -204,11 +205,11 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
             </Th>
             <Th>Type</Th>
             <Th>Description</Th>
-            <Th num>Missing</Th>
+            <Th num id={missing}>Missing</Th>
           </tr>
         </thead>
         <tbody ref={oneTabStop}>
-          {columns.map((column) => (
+          {columns.map((column, i) => (
             <tr key={column.name}>
               <Td className="ds-name">
                 <span className="nm" title={column.name}>
@@ -222,9 +223,9 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
                 </span>
               </Td>
               <Td>
-                <Description hash={dataset.meta.hash} column={column} />
+                <Description hash={dataset.meta.hash} column={column} describedBy={`${missing} ${missing}-${String(i)}`} />
               </Td>
-              <Td num>{counts.has(column.name) ? formatCount(counts.get(column.name) ?? 0) : <Skeleton width={24} className="ds-inline-sk" />}</Td>
+              <Td num id={`${missing}-${String(i)}`}>{counts.has(column.name) ? formatCount(counts.get(column.name) ?? 0) : <Skeleton width={24} className="ds-inline-sk" />}</Td>
             </tr>
           ))}
         </tbody>
@@ -445,13 +446,14 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
 }
 
 /** The column's plain-English description, saved when the field is left (5.1). */
-function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
+function Description({ hash, column, describedBy }: { hash: string; column: ColumnMeta; describedBy: string }) {
   const saved = column.description ?? '';
   return (
     <textarea
       className="ds-desc"
       rows={1}
       aria-label={`Description of ${column.name}`}
+      aria-describedby={describedBy}
       placeholder="Add a description"
       defaultValue={saved}
       onBlur={(event) => {

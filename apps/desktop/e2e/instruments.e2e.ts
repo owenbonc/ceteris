@@ -73,6 +73,26 @@ test('a regressor gets its instruments from its details card, one dragged in and
   await expect(page.getByRole('region', { name: 'Rows of MROZ as loaded' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Next: Clean' })).toBeFocused();
+  // A field that closes as it is left never pulls the focus back from where it was going.
+  const hours = page.getByRole('combobox', { name: 'Type of hours' });
+  const says = page.getByRole('textbox', { name: 'Description of kidslt6' });
+  const chooseOption = async (name: RegExp) => { await page.getByRole('option', { name }).click(); };
+  await hours.click();
+  await chooseOption(/^log/);
+  await page.getByRole('combobox', { name: 'hours is the log of' }).click();
+  await chooseOption(/^Not in this file/);
+  await expect(page.getByRole('textbox', { name: 'hours is the log of' })).toBeFocused();
+  await says.click();
+  await page.waitForTimeout(300);
+  await expect(says).toBeFocused();
+  await grid.getByRole('button', { name: 'Keep the type it had' }).click();
+  // Letters meant for a description change no type.
+  await expect(hours).toHaveText('numeric');
+  await says.press('Enter');
+  await expect(page.getByRole('combobox', { name: 'Type of kidslt6' })).toBeFocused();
+  const before = await page.getByRole('combobox', { name: 'Type of kidslt6' }).textContent();
+  await page.keyboard.type('text');
+  await expect(page.getByRole('combobox', { name: 'Type of kidslt6' })).toHaveText(before ?? '');
   await press('Next: Clean');
   await press('Next: Summary');
   await press('Next: Estimand');
@@ -164,6 +184,8 @@ test('the estimate is 2SLS, with educ’s result hidden (P2-15)', async () => {
   await expect(table.getByRole('row', { name: /^exper\b/ })).toContainText('0.044');
   await expect(table.getByRole('row', { name: /^educ\b/ })).toContainText('0.033');
   await expect(page.locator('body')).not.toContainText('0.061');
+  await page.locator('.spec-ask').first().focus();
+  expect(await ringCuts(page)).toEqual([]);
   await shoot('2-results');
 });
 

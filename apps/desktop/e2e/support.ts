@@ -157,14 +157,14 @@ export const sentenceFaults = (page: Page, selector: string) =>
     };
   })()`);
 
-/** The sides of the focused control's ring that a box around it cuts off, with that box, where the control itself shows. */
+/** What is wrong with the focused control's ring: that it has none, or each side a box around it cuts off, where the control itself shows. */
 export const ringCuts = (page: Page) =>
   page.evaluate<string[]>(`(() => {
-    if (document.activeElement.hasAttribute('data-base-ui-focus-guard')) return [];
+    if (document.activeElement === document.body || document.activeElement.hasAttribute('data-base-ui-focus-guard')) return [];
     const control = document.activeElement.getBoundingClientRect();
     const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(document.activeElement);
-    const ring = outlineStyle === 'none' ? 0 : parseFloat(outlineWidth) + parseFloat(outlineOffset);
-    const cuts = [];
+    const ring = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+    const cuts = outlineStyle === 'none' ? ['no ring on ' + (document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent)] : [];
     for (let box = document.activeElement.parentElement; box; box = box.parentElement) {
       const { overflowX, overflowY, overflowClipMargin } = getComputedStyle(box);
       const margin = parseFloat(overflowClipMargin) || 0;
