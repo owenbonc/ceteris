@@ -96,7 +96,7 @@ export function changedSince(project: Project, dataset: Dataset, run: Run, spec:
 }
 
 /** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */
-function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
+export function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
   const clean = project.pipelines[run.pipelineHash];
   const recipes = project.recipes[run.recipeHash];
   const now = specNow(project, dataset, run);
