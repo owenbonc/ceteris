@@ -1233,6 +1233,21 @@ def test_the_do_file_stops_when_stata_reads_another_shape_or_leaves_a_regressor_
         Stata(everything.folder).run(script.replace("generate double age2 = age^2", "generate double age2 = age * 2"))
 
 
+@pytest.mark.parametrize("kind", ["ols", "fe", "2sls"])
+def test_a_smaller_model_stata_would_fit_to_the_end_stops_at_the_regressor_it_leaves_out(tmp_path, kind):
+    """Nothing after these models needs the regressor back, so the stop alone keeps Stata's other model out."""
+    more = {"fe": {"unit": "nr"}, "2sls": {"endogenous": "x", "instruments": ["trend"]}}.get(kind, {})
+    spec = {"outcome": "y", "regressors": ["x", "z"], "estimator": {"kind": kind} | more, "se": "classical"}
+    f = one_run(tmp_path, small_panel(5), spec)
+    script, _ = check(f)
+    spoiled = re.sub(r"^((?:regress|xtreg|ivregress 2sls) y )", r"replace z = 2 * x\n\1", script, count=1, flags=re.M)
+    assert spoiled != script
+    stata = Stata(f.folder)
+    with pytest.raises(StataError, match="exit 459"):
+        stata.run(spoiled)
+    assert "Stata left out a regressor as collinear" in stata.runs[1][-1]["error"]
+
+
 def retype(f: Fixture, **kinds: str) -> None:
     """The types the user gave the columns: any may become categorical, text or a date, and no data changes (5.1)."""
     for data in f.project["datasets"]:
@@ -3100,6 +3115,22 @@ def test_a_small_sample_factor_of_statas_own_stops_the_do_file(tmp_path, kind, s
         assert "ceteris_factor y" not in export_stata(
             one_run(tmp_path / "c", small_panel(4), panel_spec("fe", ["x"], "classical", "y")).project
         )
+
+
+def test_fixed_effects_after_another_clustered_model_are_held_to_ceteris_factor_too(tmp_path):
+    """The model before leaves behind all that this one's table needs, so only the factor's check stops it."""
+    f = Fixture(tmp_path)
+    data = f.dataset("x.csv", "csv", small_panel(4).to_csv(index=False).encode())
+    thread = f.thread(data, {"column": "x"}, small_sample=False)
+    pooled = {"outcome": "y", "regressors": ["x", "z"], "estimator": {"kind": "ols"}, "se": "cluster"}
+    f.run(thread, "x", pooled | {"clusterBy": "nr"})
+    f.run(thread, "x", panel_spec("fe", ["x", "z"], "cluster", "y"))
+    script, _ = check(f)
+    stata = Stata(f.folder)
+    stata.xtreg_factor["cluster"] = 1 + 1e-5
+    with pytest.raises(StataError, match=UNSURE):
+        stata.run(script)
+    assert ["Stata's standard errors for this model" in entry.get("error", "") for entry in stata.runs[2]] == [True]
 
 
 def test_statas_own_factor_for_classical_random_effects_stops_a_hausman_test_on_any_run(tmp_path):
