@@ -1,5 +1,5 @@
 // A dataset declared as a panel (P2.2): its columns as named now, and the model a draft on it makes.
-import type { Dataset, Estimator, ModelSpec, Panel, Project, Run, SeType, TestRequest } from '@ceteris/contracts';
+import { ESTIMATORS, type Dataset, type Estimator, type ModelSpec, type Panel, type Project, type Run, type SeType, type TestRequest } from '@ceteris/contracts';
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, loadedColumn, specNow } from './variables';
 
@@ -51,9 +51,10 @@ export const panelNow = ({ panel, clean }: Pick<Dataset, 'panel' | 'clean'>): Pa
  * The panel a model stands on, in the frame's names: the one declared, or, for a fixed or random effects model whose unit
  * is no longer the declared one, that unit without a time column.
  */
-export function panelOf(frame: Pick<Dataset, 'panel' | 'clean'>, { estimator }: ModelSpec): Panel | null {
+export function panelOf(frame: Pick<Dataset, 'panel' | 'clean'>, spec: ModelSpec): Panel | null {
   const panel = panelNow(frame);
-  return !('unit' in estimator) || estimator.unit === panel?.unit ? panel : { unit: estimator.unit, time: null };
+  const unit = unitOf(spec);
+  return unit === null || unit === panel?.unit ? panel : { unit, time: null };
 }
 
 /** The SE type a new model starts with (rule 10): clustered by the unit on a panel, pooled OLS included, else HC1. */
@@ -68,9 +69,9 @@ export function specToEstimate(dataset: Pick<Dataset, 'panel' | 'clean'>, { esti
   // A cross-section has no estimator to choose.
   if (estimator === 'ols' || (!panel && estimator === null)) return { spec: { ...equation, estimator: { kind: 'ols' }, ...se } };
   if (estimator === null) return { refused: 'no-estimator' };
-  if (typeof estimator === 'object') return ['classical', 'HC1', 'cluster'].includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
+  if (typeof estimator === 'object') return ESTIMATORS['2sls'].se.includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
   if (!panel) return { refused: 'no-panel' };
-  if (se.se !== 'classical' && se.se !== 'cluster') return { refused: 'se-type' };
+  if (!ESTIMATORS[estimator].se.includes(se.se)) return { refused: 'se-type' };
   if (repeats > 0) return { refused: 'repeated-periods', rows: repeats };
   return { spec: { ...equation, estimator: { kind: estimator, unit: panel.unit }, ...se } };
 }
@@ -91,12 +92,12 @@ export function setPanel(project: Project, { dataset, panel, now }: { dataset: s
   return { project: updateDataset(project, dataset, (d) => ({ ...d, panel })), entries: [{ type: 'panelChange', at: now, dataset, panel }] };
 }
 
-const ESTIMATORS: Record<Exclude<Estimator['kind'], 'ols'>, string> = { fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
+const NAMES: Record<Exclude<Estimator['kind'], 'ols'>, string> = { fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
 /** An estimator's name: OLS is pooled only on a panel, the one its run was asked for under or its draft stands on (P2.2). */
-export const estimatorName = (kind: Estimator['kind'], onPanel: boolean) => (kind === 'ols' ? (onPanel ? 'pooled OLS' : 'OLS') : ESTIMATORS[kind]);
+export const estimatorName = (kind: Estimator['kind'], onPanel: boolean) => (kind === 'ols' ? (onPanel ? 'pooled OLS' : 'OLS') : NAMES[kind]);
 /** "motheduc, fatheduc for educ"; empty for a run without instruments. */
 export const instrumentsOf = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
-export const unitOf = ({ estimator }: ModelSpec) => ('unit' in estimator ? estimator.unit : null);
+export const unitOf = ({ estimator }: Pick<ModelSpec, 'estimator'>) => ('unit' in estimator ? estimator.unit : null);
 const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : estimator.kind);
 const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
 
@@ -138,7 +139,7 @@ export function startingModel(project: Project, dataset: Dataset, run: Run | nul
   const start = seStart(dataset);
   if (!run) return { estimator: dataset.panel ? null : 'ols', se: start };
   const now = specNow(project, dataset, run);
-  const pooled = unitOf(now) === null;
+  const pooled = !ESTIMATORS[now.estimator.kind].byUnit;
   if (!dataset.panel) return pooled ? { estimator: choiceOf(now), se: seChoice(now) } : { estimator: 'ols', se: start };
   if (pooled && !run.panel) return { estimator: null, se: start };
   // SEs clustered by the unit follow the declaration; those clustered by another column stay the user's.
@@ -153,7 +154,7 @@ export function startingModel(project: Project, dataset: Dataset, run: Run | nul
 export function followsUnit(project: Project, dataset: Dataset, run: Run): boolean {
   const now = specNow(project, dataset, run);
   const start = startingModel(project, dataset, run);
-  return unitOf(now) === null && now.se === 'cluster' && start.estimator !== null && !sameValue(start.se, seChoice(now));
+  return !ESTIMATORS[now.estimator.kind].byUnit && now.se === 'cluster' && start.estimator !== null && !sameValue(start.se, seChoice(now));
 }
 
 type HausmanRequest = Extract<TestRequest, { kind: 'hausman' }>;
@@ -162,7 +163,7 @@ type HausmanRequest = Extract<TestRequest, { kind: 'hausman' }>;
 export const hausmanOf = ({ panel }: Pick<Run, 'panel'>): HausmanRequest => ({ kind: 'hausman', ...(panel?.time && { time: panel.time }) });
 
 /** The Hausman test the report prints under a fixed or random effects model none was run of (P2.2). */
-export const reportsHausman = (run: Run): HausmanRequest | null => (unitOf(run.spec) === null || run.tests.some((test) => test.kind === 'hausman') ? null : hausmanOf(run));
+export const reportsHausman = (run: Run): HausmanRequest | null => (!ESTIMATORS[run.spec.estimator.kind].byUnit || run.tests.some((test) => test.kind === 'hausman') ? null : hausmanOf(run));
 
 /** The project as both scripts are written from it: every run with each test the report prints under it (5.10). */
 export const withPrintedTests = (project: Project): Project => ({

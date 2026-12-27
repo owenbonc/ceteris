@@ -1,4 +1,4 @@
-import type { Dataset, Estimator, FixedEffectsTerms, ModelSpec, Project, Run, SeType, TermRecipe, Thread } from '@ceteris/contracts';
+import { ESTIMATORS, type Dataset, type Estimator, type FixedEffectsTerms, type ModelSpec, type Project, type Run, type SeType, type TermRecipe, type Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
 import { EngineError } from '@ceteris/engine-bridge';
 import { askPanel, automaticRows, leftOutLines, rowInputs, rowsLeftOut, stillRefused } from './alternatives';
@@ -85,6 +85,7 @@ test.each<[Estimator, SeType[]]>([
   const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator, se: 'cluster', clusterBy: 'region' };
   const rows = automaticRows({ ...inputs, main: spec, grouping: 'nr' }, [spec]).filter((row) => row.spec.estimator.kind === estimator.kind);
   expect(rows.map((row) => row.spec.se)).toEqual(ses);
+  expect(ses).toEqual(ESTIMATORS[estimator.kind].se);
   expect(rows.at(-1)?.spec).toEqual({ ...spec, clusterBy: 'nr' });
 });
 

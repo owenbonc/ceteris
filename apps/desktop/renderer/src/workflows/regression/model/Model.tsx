@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -54,7 +54,6 @@ import {
   type ClusterColumns,
   type PanelChoice,
   type HelperItem,
-  type SeChoice,
 } from '../shared';
 import { arrange, move } from './line';
 import { Equation } from './Equation';
@@ -902,7 +901,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
       {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-      <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} unit={unitOf(runNow)} instruments={runNow.estimator.kind === '2sls'} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
+      <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} estimator={runNow.estimator} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
     </>
   );
   const results = run && runNow && (
@@ -1149,7 +1148,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
                     ? `Classical standard errors assume the errors spread the same in every row and that those of one ${unit} are unrelated. SEs clustered by ${unit} allow for both.`
                     : 'Classical standard errors assume the errors spread the same in every row. Robust ones don’t, which is why HC1 is the default.'
                   : `${runNow.se} standard errors stay valid when the errors spread more in some rows than others; HC1 matches Stata’s , robust.`}{' '}
-              {unitOf(runNow) === null && runNow.estimator.kind !== '2sls' && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
+              {runNow.estimator.kind === 'ols' && runNow.se !== 'cluster' && runNow.se !== 'HC3' && 'Under 250 rows an HC3 column joins, the more cautious one. '}
               <InfoLink entry="se" />
             </Teach>
           )}

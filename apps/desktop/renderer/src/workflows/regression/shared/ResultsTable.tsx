@@ -3,7 +3,7 @@
 // p, the interval and F wait (rule 10). A standard error the data can't give is marked in its cell, with its t, p and
 // interval empty and the reason under the rows (section 8). Stata's layout: the interval as two columns, the fit as a
 // labelled block, several runs as etable's estimate over its SE. No stars.
-import type { CoefView, Effect, Run, RunView } from '@ceteris/contracts';
+import { ESTIMATORS, type CoefView, type Effect, type Run, type RunView } from '@ceteris/contracts';
 import { groupedBy, instrumentsOf, specNames, unitOf } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../../ui/explain';
@@ -491,6 +491,7 @@ function Compared({ columns, precision }: Pick<ResultsTableProps, 'columns' | 'p
     </tr>
   );
   const f = formats(precision);
+  const byUnit = (view: RunView) => ESTIMATORS[view.estimator].byUnit;
   /** One of the R-squared rows' cells: 2SLS has neither, and a run has only its own estimator's. */
   const r2 = (view: RunView, own: boolean, x: number | undefined) => (view.estimator === '2sls' ? <span className="muted">none for 2SLS</span> : own && x !== undefined && <Num x={x} format={f.r2} />);
   return (
@@ -526,9 +527,9 @@ function Compared({ columns, precision }: Pick<ResultsTableProps, 'columns' | 'p
                   <Sentence text={instrumentsOf(spec)} names={specNames(spec)} />
                 </span>
               ))}
-            {columns.some(({ view }) => !view.panel && view.estimator !== '2sls') && summaryRow('R-squared', ({ view }) => r2(view, !view.panel, view.fit.state === 'hidden' ? undefined : view.fit.r2))}
-            {columns.some(({ view }) => view.panel) &&
-              summaryRow('R-squared (within)', ({ view }) => r2(view, view.panel !== undefined, view.fit.state === 'hidden' ? undefined : (view.fit.panel?.r2?.within ?? view.fit.r2)))}
+            {columns.some(({ view }) => !byUnit(view) && view.estimator !== '2sls') && summaryRow('R-squared', ({ view }) => r2(view, !byUnit(view), view.fit.state === 'hidden' ? undefined : view.fit.r2))}
+            {columns.some(({ view }) => byUnit(view)) &&
+              summaryRow('R-squared (within)', ({ view }) => r2(view, byUnit(view), view.fit.state === 'hidden' ? undefined : (view.fit.panel?.r2?.within ?? view.fit.r2)))}
             {summaryRow('SE type', ({ run, view }) => (
               <>
                 {view.seType === 'cluster' ? <span className="res-names">clustered by <Name>{view.clusterBy ?? ''}</Name></span> : view.seType}
