@@ -493,14 +493,14 @@ function RowsTable({ lines, adding, names, precision }: { lines: Line[]; adding:
   const hc3 = effects.some((effect) => effect.hc3 !== undefined);
   const columns = hc3 ? 12 : 10;
   const labels = lines.map((line) => isolated(line.label, names));
-  const draw = ({ row, at, read, where, why: refused, holds: kept, ...line }: Line) => {
+  const draw = ({ row, at, read, where, why: refusal, holds: kept, ...line }: Line) => {
     const { run, view, judged } = row;
     const isMain = row === main;
     const label = isolated(line.label, names);
     const effect = read?.effect;
     const own = effect && !('unavailable' in effect) ? effect : null;
     const small = effect?.hc3 && !('unavailable' in effect.hc3) ? effect.hc3 : null;
-    const why = refused === undefined ? undefined : { unavailable: refused };
+    const why = refusal === undefined ? undefined : { unavailable: refusal };
     return (
       <tr key={`${run.id}:${String(at)}`} className={isMain ? 'rob-main' : undefined}>
         <th scope="row" aria-label={where ? `${label}, ${isolated(where, names)}` : label}>

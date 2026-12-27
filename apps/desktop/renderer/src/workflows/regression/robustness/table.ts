@@ -7,14 +7,14 @@ import { asTable, robustnessSummary, rowName, type Judged, type ShownCoef } from
 import type { Read } from '../shared/verdict';
 import { leftOutLines, rowInputs, rowsLeftOut, stillRefused, type PanelAnswer } from './alternatives';
 
-/** judged: null until it has an answer. */
+/** judged: null until it has an answer, and for a model without the variable of interest. */
 type Row = { run: Run; view?: RunView | undefined; judged: Judged | null };
 /** A row that couldn't be added. run: the one the user picked from History, which Retry adds; none for a row the app fills in. */
 export type Refusal = { spec: ModelSpec; reason: string; run?: Run };
 
 /**
  * One line of a row: it has one for each effect its reading gives (at: which), and one with no read when the engine
- * refused it, with why, or hasn't answered yet. where: what the table says of where it is read. holds: undefined on the
+ * refused it or gave no answer, with why, or hasn't answered yet. where: what the table says of where it is read. holds: undefined on the
  * main result's lines and while there is no count.
  */
 export type Line<R extends Row = Row> = { row: R; label: string; at: number; read: Read | undefined; where: string; why: string | undefined; holds: boolean | null | undefined };
@@ -54,7 +54,7 @@ export function robustnessTable<R extends Row>({ project, thread, dataset, locke
     lines,
     summary,
     /** The estimator rows that can't be, each with why. */
-    cannotExist: panel && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [],
+    cannotExist: standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [],
     /** On a panel the unit is the grouping, and no card asks for a column. */
     unmatched: standsOn ? null : unmatchedGrouping(thread.cards, run.spec.estimator.kind),
     /** The rows still to name as not added, by what differs in each. */

@@ -37,7 +37,7 @@ function drawn(table: HTMLElement, nameOf: (row: HTMLElement) => string): Shown[
 
 const texts = (within: ParentNode, selector: string) => [...within.querySelectorAll(selector)].map((p) => p.textContent);
 
-/** refused: how many rows the step can't add, the last it does as it fills them in. */
+/** refused: how many rows the step can't add, which it names by the time every other row is in. */
 async function onStep(threadId: string, refused: number): Promise<Shown> {
   const view = show(kit, `${threadId}/robustness`, <steps.Robustness threadId={threadId} />);
   await waitFor(() => {
@@ -106,6 +106,30 @@ const cases: Case[] = [
     summary: 'Holds in 1 of 1 alternative: same sign, significant at 5%',
     rows: [['Main result (locked)', ''], ['Estimator: pooled OLS', 'holds']],
     under: ['No fixed effects row: educ never changes within nr, so fixed effects can’t estimate it.', 'Couldn’t add SE: classical: The engine refuses this model.'],
+  },
+  {
+    name: 'a random effects model whose panel was undeclared since, still ruled by its own unit',
+    make: async (threadId) => {
+      state.unheld = { neverChange: ['educ'], collinear: [] };
+      await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+      await lock(threadId, { ...MAIN, estimator: { kind: 're', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' });
+      await kit.store.actions.setPanel(hash, null);
+    },
+    summary: 'Holds in 2 of 2 alternatives: same sign, significant at 5%',
+    rows: [['Main result (locked)', ''], ['SE: classical', 'holds'], ['Estimator: pooled OLS', 'holds']],
+    under: ['No fixed effects row: educ never changes within nr, so fixed effects can’t estimate it.'],
+  },
+  {
+    name: 'OLS on a panel with repeated rows, its unit renamed since: named as the locked model has it',
+    make: async (threadId) => {
+      Object.assign(state, { influential: [], repeats: 3 });
+      await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+      await lock(threadId, { ...MAIN, se: 'cluster', clusterBy: 'nr' });
+      await kit.store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
+    },
+    summary: 'Holds in 5 of 5 alternatives: same sign, significant at 5%',
+    rows: [['Main result (locked)', ''], ['SE: classical', 'holds'], ['SE: HC0', 'holds'], ['SE: HC1', 'holds'], ['SE: HC2', 'holds'], ['SE: HC3', 'holds']],
+    under: ['No fixed effects or random effects row: 3 rows repeat a pair of nr and year, which neither estimator can use.'],
   },
   {
     name: 'a 2SLS model with a row that couldn’t be added and a grouping column that can’t be matched',
