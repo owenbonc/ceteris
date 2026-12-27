@@ -32,8 +32,10 @@ export function difference(project: Project, a: Run, b: Run): Difference {
   const sameSe = sameValue(draftOf(one).se, draftOf(other).se);
   if (readsTheSame(frameOf(project, dataset, a), frameOf(project, dataset, b), specVariables(a.spec))) {
     if (!sameSe) return { why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.' };
-    const names = ({ spec }: Run) => JSON.stringify(specNames(spec).sort());
-    return { why: `The runs are the same model${names(a) === names(b) ? '' : ' under different names'}, so there is no difference to test.` };
+    const own = specNames(b.spec);
+    const calledByB = new Map(specNames(other).map((name, i) => [name, own[i]]));
+    const renamed = specNames(one).some((name, i) => calledByB.get(name) !== specNames(a.spec)[i]);
+    return { why: `The runs are the same model${renamed ? ' under different names' : ''}, so there is no difference to test.` };
   }
   return { why: `The runs have the same terms: only ${sameSe ? 'the data differs' : 'the data and the SE type differ'}, so there are no extra terms to test.` };
 }

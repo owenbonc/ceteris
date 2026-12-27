@@ -112,6 +112,12 @@ describe('a name another variable has taken since', () => {
     }
   });
 
+  test('leaves two runs of all of them one model under different names', () => {
+    const all = specOf({ regressors: ['educ', 'exper', 'tenure'] });
+    const { project, runs } = pair(all, all, swapped('exper', 'tenure'));
+    expect(difference(project, ...runs)).toEqual({ why: 'The runs are the same model under different names, so there is no difference to test.' });
+  });
+
   test('is told apart in the reason, by the names they have now', () => {
     const fe = (unit: string) => specOf({ regressors: ['educ'], estimator: { kind: 'fe', unit }, clusterBy: unit });
     const units = pair(fe('nr'), fe('nr'), swapped('nr', 'firm'));
