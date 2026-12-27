@@ -39,7 +39,6 @@ export function SeChip({
   onChange,
 }: {
   value: SeChoice;
-  /** The model's, which says the SE types it takes; a fixed or random effects one clusters by its unit or a column above it (P2.2). */
   estimator: Estimator;
   columns: ClusterColumns;
   off?: string | null;

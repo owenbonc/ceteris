@@ -374,7 +374,6 @@ export type TestItem = { request: TestRequest; view: TestView };
 export type TestListProps = {
   /** Tests run on the run, each with its masked view, or why it has none; a withheld one shows nothing (rule 5). */
   tests: ListedTest[];
-  /** Its SE type is named before the statistics of a test that depends on it, and what clustered SEs group its rows by under a test that few of them identify. */
   run: Asked;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;

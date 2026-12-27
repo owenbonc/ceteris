@@ -1,9 +1,9 @@
 // Robustness (5.8): the locked main result, which never changes (rule 2), with its alternatives as rows under it. When
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
-import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { ESTIMATORS, type Dataset, type ModelSpec, type Project, type Run, type RunView, type Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { frameOf, panelNow, panelOf, sameValue, unitOf } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, sameValue } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -253,7 +253,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const rows = automaticRows({ ...inputs, influential }, taken);
     // Without the panel's answer, which terms another panel estimator can hold isn't known.
-    const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
+    const todo = panel.state === 'failed' ? rows.filter(({ spec }) => !ESTIMATORS[spec.estimator.kind].byUnit || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo, stopsBefore.current));
   }, [locked.id, coef !== null, ready, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
   const added = rowRuns.map((r) => r.spec);

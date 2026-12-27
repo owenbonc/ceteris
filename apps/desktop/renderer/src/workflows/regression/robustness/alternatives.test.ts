@@ -22,6 +22,13 @@ describe('the rows the app fills in (5.8)', () => {
     expect(automaticRows({ ...inputs, main: excluding, influential: [8, 3] }, [excluding]).at(-1)?.spec).toEqual({ ...main, excludeRows: [3, 5, 8] });
   });
 
+  test('the other SE types leave out the rows the model leaves out', () => {
+    const excluding: ModelSpec = { ...main, excludeRows: [5] };
+    const rows = automaticRows({ ...inputs, main: excluding, grouping: 'school' }, [excluding]);
+    expect(rows.map((row) => row.spec.excludeRows)).toEqual(rows.map(() => [5]));
+    expect(rows).toHaveLength(5);
+  });
+
   test('cluster-robust by the grouping column the MLR.2 card names; a clustered main model gets HC1 and not its own clustering', () => {
     expect(automaticRows({ ...inputs, grouping: 'school' }, [main]).map(labelOf)).toContain('cluster school');
     const clustered: ModelSpec = { ...main, se: 'cluster', clusterBy: 'school' };

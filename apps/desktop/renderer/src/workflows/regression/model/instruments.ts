@@ -1,4 +1,4 @@
-// The way into Model's instruments row from another step (P2.3), which knows the drafts Model keeps.
+// The way into Model's instruments row from another step (P2.3).
 import type { Project, Run, Thread } from '@ceteris/contracts';
 import { datasetOf, frameOf, refOf, sameRef, startingModel } from '@ceteris/project';
 import { screenKey } from '../../../shell/tree';
