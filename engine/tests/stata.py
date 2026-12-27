@@ -140,6 +140,9 @@ class Stata:
                 for number in range(int(loop[2]), int(loop[4]) + step, step):
                     local[loop[1]] = str(number)
                     self.block(body, local)
+            elif line.startswith("while "):
+                while self.truth(self.expand(line[6:-1], local)):
+                    self.block(body, local)
             elif line.startswith("if ") and line.endswith("{"):
                 taken = self.truth(self.expand(line[3:-1], local))
                 if taken:
@@ -174,6 +177,8 @@ class Stata:
             return " ".join(self.e["colnames"])
         if found := re.fullmatch(r"rownames (\w+)", function):
             return " ".join(self.row_names[found[1]])
+        if found := re.fullmatch(r"word 1 of ?(.*)", function):
+            return next(iter(found[1].split()), "")
         if found := re.fullmatch(r"char (\w+)\[(\w+)\]", function):
             return self.frame.chars.get((found[1], found[2]), "")
         if found := re.fullmatch(r"type (\w+)", function):
@@ -202,9 +207,13 @@ class Stata:
                 return self.line(line.removeprefix("quietly "), local)
             finally:
                 self.quiet = before
-        if found := re.fullmatch(r"local (\w+) : list (\w+) - (\w+)", line):
-            gone = local[found[3]].split()
-            local[found[1]] = " ".join(name for name in local[found[2]].split() if name not in gone)
+        if found := re.fullmatch(r"local (\S+) : list (\S+) (-|&|in) (\S+)", line):
+            target, first, operator, second = (self.expand(part, local) for part in found.groups())
+            names, others = (local.get(name, "").split() for name in (first, second))
+            if operator == "in":
+                local[target] = f"{set(names) <= set(others):d}"
+            else:
+                local[target] = " ".join(name for name in names if (name in others) == (operator == "&"))
             return
         if found := re.fullmatch(r"gettoken (\w+) (\w+) : (\w+)", line):
             local[found[1]], _, local[found[2]] = local[found[3]].partition(" ")
@@ -1184,12 +1193,13 @@ class Expression:
             self.at += 3
             self.take(")")
             return self.stata.frames[link].data[column].to_numpy()
-        if name in {"colnumb", "rownumb", "rowsof", "trace"}:
+        if name in {"colnumb", "rownumb", "rowsof", "colsof", "trace"}:
             matrix = self.tokens[self.at]["name"]
             self.at += 1
-            if name in {"rowsof", "trace"}:
+            if name in {"rowsof", "colsof", "trace"}:
                 self.take(")")
-                return float({"rowsof": len, "trace": np.trace}[name](self.stata.matrices[matrix]))
+                found = {"rowsof": len, "colsof": lambda m: m.shape[1], "trace": np.trace}[name]
+                return float(found(self.stata.matrices[matrix]))
             self.take(",")
             found = self.either()
             self.take(")")

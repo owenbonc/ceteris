@@ -27,8 +27,10 @@ from test_export import (
     grouped,
     identified_by_few,
     named_again,
+    other_bases,
     printed,
     readings,
+    same,
     synthetic,
 )
 from test_io import XLS, xlsx
@@ -69,11 +71,21 @@ STATA_17 = {
     "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "levelsof", "lincom",
     "local",
     "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
-    "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "xtreg", "xtset",
+    "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "while", "xtreg", "xtset",
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
 PROGRAMS += ["transformed", "factor", "changes", "hausman", "textbook", "second", "lone", "marked", "rests", "shown"]
-PROGRAMS += ["clustered", "basis", "grouped", "few_clusters", "few_identify", "identified", "level", "effect"]
+PROGRAMS += [
+    "clustered",
+    "basis",
+    "grouped",
+    "few_clusters",
+    "few_identify",
+    "add_set",
+    "identified",
+    "level",
+    "effect",
+]
 PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above", "counts", "spare"]
 FUNCTIONS = {
     "missing",
@@ -118,6 +130,7 @@ FUNCTIONS = {
     "colnumb",
     "rownumb",
     "rowsof",
+    "colsof",
     "trace",
     "rnormal",
     "J",
@@ -1290,6 +1303,27 @@ def test_a_labelled_file_keeps_its_first_duplicate_and_so_its_row_numbers(tmp_pa
     assert stata.runs[1][0]["n"] == 28
 
 
+def test_both_scripts_number_the_rows_a_run_leaves_out_from_1_as_the_app_does(tmp_path):
+    frame = synthetic()[["wage", "age"]]
+    spec = {"outcome": "wage", "regressors": ["age"], "se": "classical", "excludeRows": [0, 4, 31]}
+    fixtures = []
+    for kind in ("ols", "fe", "2sls"):
+        estimator = {"kind": kind}
+        if kind == "fe":
+            estimator["unit"] = "unit"
+        if kind == "2sls":
+            estimator |= {"endogenous": "age", "instruments": ["z"]}
+        own = frame.assign(unit=np.arange(len(frame)) // 5, z=frame.age + np.arange(len(frame)) % 7)
+        fixtures.append(one_run(tmp_path / kind, own, spec | {"estimator": estimator}))
+    for f in fixtures:
+        do_file, _ = check(f)
+        script, rerun = f.rerun()
+        assert "replace ceteris_kept = 0 if inlist(ceteris_row, 1, 5, 32)" in do_file
+        assert ", without rows 1, 5, 32\n" in script and "exclude=[1, 5, 32]" in script
+        assert ", without rows 1, 5, 32\n" in printed(f)
+        same(rerun["run-0"], f.expected["run-0"])
+
+
 def test_steps_on_several_columns_and_values_reach_each(tmp_path):
     frame = synthetic()[["wage", "age", "tenure"]].round(0)
     frame["one"], frame["two"] = (np.where(np.arange(len(frame)) % n, frame.age % 9, -n) for n in (7, 5))
@@ -1598,6 +1632,16 @@ def test_the_do_file_warns_under_a_test_that_few_clusters_identify(tmp_path):
     assert {f"{n} {word}" for n in ("4", "9") for word in ("clusters", "units")} <= {
         line[5:].partition(" identify")[0] for line in said if line.startswith("Only ")
     }
+
+
+def test_the_do_file_counts_the_same_clusters_whichever_group_of_a_category_is_the_base(tmp_path):
+    _, stata = check(other_bases(tmp_path))
+    said = [
+        entry["says"] for printed in stata.runs.values() for entry in printed if "identify" in entry.get("says", "")
+    ]
+    assert [line.partition(" identify")[0] for line in said] == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4 + [
+        "Only 8 clusters"
+    ] * 2
 
 
 @pytest.mark.parametrize("small", [False, True])

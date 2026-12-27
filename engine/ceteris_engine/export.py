@@ -303,10 +303,10 @@ def codes(frame, name, rows):
 
 
 def fit(frame, outcome, regressors, se, cluster=None, exclude=(), small_sample=False):
-    """OLS on the rows that have every variable of the model, leaving out the rows in exclude (positions in the
-    original file), with the classical fit beside it and the HC3 fit when the conclusion follows HC3."""
+    """OLS on the rows that have every variable of the model, leaving out the rows in exclude (their numbers in
+    the loaded file, from 1), with the classical fit beside it and the HC3 fit when the conclusion follows HC3."""
     names = list(dict.fromkeys([outcome, *regressors, *([cluster] if cluster else [])]))
-    kept = frame.loc[~frame.index.isin(exclude), names]
+    kept = frame.loc[~(frame.index + 1).isin(exclude), names]
     rows = kept.dropna()
     y = rows[outcome].astype(float)
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
@@ -334,7 +334,7 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
     with its first stage and its reduced form: the endogenous regressor, and the outcome, on the instruments and the
     other regressors."""
     names = list(dict.fromkeys([outcome, *regressors, *instruments, *([cluster] if cluster else [])]))
-    kept = frame.loc[~frame.index.isin(exclude), names]
+    kept = frame.loc[~(frame.index + 1).isin(exclude), names]
     rows = kept.dropna()
     x = sm.add_constant(rows[regressors].astype(float), has_constant="add")
     on = x.drop(columns=endogenous).join(rows[instruments].astype(float))
@@ -382,7 +382,7 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
     components xtreg, re takes by default), on the rows that have every variable of the model, a unit and a
     cluster."""
     names = list(dict.fromkeys([outcome, *regressors, unit, *([cluster] if cluster else [])]))
-    kept = frame.loc[~frame.index.isin(exclude), names]
+    kept = frame.loc[~(frame.index + 1).isin(exclude), names]
     rows = kept.dropna()
     units = codes(frame, unit, rows)
     y, slopes = rows[outcome].astype(float), rows[regressors].astype(float)
@@ -901,7 +901,7 @@ def hausman(run, time=None):
         return turned.T @ fit.effects, turned.T @ turned * fit.variance
 
     # On random effects' rows: some may miss a regressor fixed effects leaves out.
-    fixed = classical("fe", held, run.frame.index.difference(x.index))
+    fixed = classical("fe", held, run.frame.index.difference(x.index) + 1)
     # Of the powers of two the data were taken by, only those the two fits don't share count.
     powers = fixed.classical.unit - fixed.classical.powers[fixed.x.columns.get_indexer(compared)]
     (own_estimates, variance), (random_estimates, smaller) = estimates(fixed), estimates(random)
@@ -1271,8 +1271,10 @@ def _run(
     title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {_estimator(run)}, {spec['se']} SEs"
     if spec["se"] == "cluster":
         title += f" by {spec['clusterBy']}"
-    if spec.get("excludeRows"):
-        title += f", without rows {', '.join(map(str, spec['excludeRows']))}"
+    # Positions count from 0 and the app shows rows from 1.
+    excluded = [row + 1 for row in spec.get("excludeRows") or []]
+    if excluded:
+        title += f", without rows {', '.join(map(str, excluded))}"
     if run.get("note"):
         title += f" ({run['note']})"
     function, arguments = "fit", [*map(_literal, (spec["outcome"], spec["regressors"], spec["se"]))]
@@ -1283,8 +1285,8 @@ def _run(
         function, arguments = "panel_fit", [_literal(estimator["kind"]), _literal(estimator["unit"]), *arguments]
     if spec["se"] == "cluster":
         arguments.append(f"cluster={_literal(spec['clusterBy'])}")
-    if spec.get("excludeRows"):
-        arguments.append(f"exclude={_literal(spec['excludeRows'])}")
+    if excluded:
+        arguments.append(f"exclude={_literal(excluded)}")
     if estimator["kind"] == "ols":
         arguments.append(f"small_sample={_literal(small_sample)}")
     tests = [f"tested({_literal(test['kind'])}, {_test(test, spec)})" for test in run["tests"]]
