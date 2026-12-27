@@ -3,7 +3,7 @@
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { datasetOf, groupedBy, nameNow, nestedTest, unitOf } from '@ceteris/project';
+import { datasetOf, nameNow, nestedTest } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -14,11 +14,10 @@ import { focusPart } from '../../ui/focus';
 import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
-import { Sentence } from '../../ui/name';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, namesOf, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, noSeReasons, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
-import { difference, focusName, instruments } from './runs';
+import { difference, focusName } from './runs';
 
 export function Compare({ threadId, runIds, onClose }: { threadId: string; runIds: string[]; onClose: () => void }) {
   const session = useSession();
@@ -87,14 +86,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
   const dataset = datasetOf(project, thread.dataset ?? '');
   const table = (precision: Precision) => (
     <ResultsTable
-      runs={shown.map((s) => s.view)}
-      focus={shown.map((s) => focusName(project, thread, s.run))}
-      units={shown.map((s) => unitOf(s.run.spec))}
-      groups={shown.map((s) => groupedBy(s.run))}
-      pooled={shown.map((s) => s.run.panel !== null)}
-      variables={shown.map((s) => nameNow(project, dataset, s.run))}
-      instruments={shown.map((s) => instruments(s.run.spec) && <Sentence text={instruments(s.run.spec)} names={namesOf(project)} />)}
-      titles={shown.map((s) => title(s.run))}
+      columns={shown.map(({ run, view }) => ({ run, view, focus: focusName(project, thread, run), title: title(run), variable: nameNow(project, dataset, run) }))}
       precision={precision}
     />
   );
@@ -248,7 +240,7 @@ function Difference({ project, runs, views, number, onClose }: { project: Projec
             needs one sample.
           </span>
         )}
-        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} groups={groupedBy(bigger)} />}
+        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} run={bigger} binary={new Set(views.get(bigger.id)?.binary)} />}
         {done?.state === 'withheld' && (
           <span className="muted">
             It tests the variable of interest&rsquo;s terms, so it shows once Run {number(bigger)} is looked at <InfoLink entry="lockrule" />

@@ -2,7 +2,7 @@
 // precision beside Lock and see result, the app's one reveal path from a step (rule 5). Nothing here reads a hidden
 // number: the run's view carries none before the lock, and only actions.lock reveals.
 import type { CleanBlock, Dataset, DiagnoseResult, LogEntry, Project, Run, RunView, TermRecipe, TestKind, TestRequest, Thread } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, hausmanOf, lastLock, panelNow, readAs, refOf, sameRef, startingModel, variableName } from '@ceteris/project';
+import { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, groupedBy, hausmanOf, lastLock, panelNow, readAs, variableName } from '@ceteris/project';
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { flushSync } from 'react-dom';
 import { actions, engine, failureKind, plainMessage, useReadyRun, useSession, useSettings, useShownRun } from '../../../state';
@@ -16,11 +16,9 @@ import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView, SidePeek } from '../../../ui/overlays';
-import { draftLeft, leaveDraft, placeKey, useDraft, usePlaceKey } from '../../../ui/place';
+import { useDraft, usePlaceKey } from '../../../ui/place';
 import { STATUS, StatusLegend, StatusSymbol, type Status } from '../../../ui/status';
-import { screenKey } from '../../../shell/tree';
-import type { InstrumentDraft } from '../model/InstrumentRow';
-import type { Grows } from '../model/Model';
+import { useInstrumentsLink } from '../model/instruments';
 import { periodSet } from '../model/panel';
 import { CardNote, DataChanged, RunName, decidingP, formats, mdeNames, mdeReading, pText, seName, useHidden, type MdeNames, type Precision, type RowGroups } from '../shared';
 import {
@@ -422,28 +420,13 @@ function CheckStep({
     };
   });
 
-  const toModel = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
-  const model = placeKey(true, screenKey(toModel));
-  const [grows] = useDraft<Grows | null>(model, 'grows', null);
-  // A run asked for under no panel takes instruments on one declared since once Pooled OLS is chosen for it (P2.2).
-  const unchosen = startingModel(project, dataset, run).estimator === null;
-  const instrumentsOff = unchosen && grows?.chosen !== 'ols';
-
-  const fixInModel = () => {
-    actions.navigate(toModel);
+  const instruments = useInstrumentsLink(project, thread, run);
+  const useInstrument = () => {
+    instruments.open(focus);
   };
 
-  const useInstrument = () => {
-    const held = draftLeft(model, 'instruments') as InstrumentDraft | 'none' | undefined;
-    const endogenous = refOf(focus, dataset.meta.columns, clean, recipes) ?? { column: focus };
-    // Instruments already chosen for it, but not estimated yet, stay.
-    if (!held || held === 'none' || !sameRef(held.endogenous, endogenous)) leaveDraft(model, 'instruments', { endogenous, instruments: [] } satisfies InstrumentDraft);
-    leaveDraft(model, 'toInstruments', true);
-    // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
-    leaveDraft(model, 'grows', { ...(unchosen && grows), from: run.id, chosen: unchosen ? 'ols' : null } satisfies Grows);
-    // A run that became ready since stays off the screen, or its equation would meet this one's SEs.
-    actions.showRun(thread.id, run.id);
-    actions.navigate(toModel);
+  const fixInModel = () => {
+    actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'model' });
   };
 
   const stillOpen: AnyCardId[] = panelContext ? openPanelCards(panelContext) : ivContext ? openIvCards(ivContext) : openCards(context);
@@ -742,7 +725,7 @@ function CheckStep({
                 iv={iv}
                 fixInModel={fixInModel}
                 useInstrument={thread.estimand.reading === 'causal' ? useInstrument : undefined}
-                instrumentsOff={instrumentsOff}
+                instrumentsOff={instruments.off}
               />
             </div>
             {explanations === 'detailed' && (
@@ -806,7 +789,7 @@ function CheckStep({
               iv={iv}
               fixInModel={fixInModel}
               useInstrument={thread.estimand.reading === 'causal' ? useInstrument : undefined}
-              instrumentsOff={instrumentsOff}
+              instrumentsOff={instruments.off}
             />
           </div>
         )}

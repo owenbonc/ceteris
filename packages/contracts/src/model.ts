@@ -165,6 +165,14 @@ export const estimator = z.discriminatedUnion('kind', [
 ]);
 export type Estimator = z.infer<typeof estimator>;
 
+/** What each estimator takes. se: its SE types, HC3 for OLS alone (rule 10); byUnit: whether it stands on a panel's unit, as fixed and random effects do (P2.2). */
+export const ESTIMATORS: Record<Estimator['kind'], { se: readonly SeType[]; byUnit: boolean }> = {
+  ols: { se: seType.options, byUnit: false },
+  fe: { se: ['classical', 'cluster'], byUnit: true },
+  re: { se: ['classical', 'cluster'], byUnit: true },
+  '2sls': { se: ['classical', 'HC1', 'cluster'], byUnit: false },
+};
+
 const spec = {
   outcome: name,
   regressors: columns,
@@ -177,12 +185,8 @@ export const modelSpec = z
     z.strictObject({ ...spec, se: seType.exclude(['cluster']) }),
     z.strictObject({ ...spec, se: z.literal('cluster'), clusterBy: name }),
   ])
-  .refine(
-    // The engine refuses a clusterBy that changes within the unit, which only the data can show.
-    (s) => !('unit' in s.estimator) || s.se === 'classical' || s.se === 'cluster',
-    'fixed and random effects take classical or clustered SEs',
-  )
-  .refine((s) => s.estimator.kind !== '2sls' || ['classical', 'HC1', 'cluster'].includes(s.se), '2SLS takes classical, HC1 or clustered SEs')
+  // The engine refuses a panel model's clusterBy that changes within the unit, which only the data can show.
+  .refine((s) => ESTIMATORS[s.estimator.kind].se.includes(s.se), 'an SE type the estimator takes')
   // An instrument that can't be one is the engine's to refuse, with the reason the user reads (P2.3).
   .refine((s) => s.estimator.kind !== '2sls' || s.regressors.includes(s.estimator.endogenous), 'the endogenous regressor is one of the regressors');
 export type ModelSpec = z.infer<typeof modelSpec>;

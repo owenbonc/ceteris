@@ -1,14 +1,11 @@
 // What History and Compare decide without the engine: which compared run nests which, or why none does (5.5).
 import type { ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
-import { datasetOf, draftOf, estimatorName, frameOf, nests, readsTheSame, sameEstimator, sameValue, specNames, specNow, specVariables, threadOf, unitOf, variableName } from '@ceteris/project';
+import { datasetOf, draftOf, estimatorName, frameOf, instrumentsOf, nests, readsTheSame, sameEstimator, sameValue, specNames, specNow, specVariables, threadOf, unitOf, variableName } from '@ceteris/project';
 
 /** Up to four runs side by side (5.10). */
 export const MAX_COMPARED = 4;
 
 export type Difference = { bigger: Run; smaller: Run } | { why: string };
-
-/** "motheduc, fatheduc for educ"; empty for a run without instruments. */
-export const instruments = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
 
 export const reopenedWords = (number: number) => `Reopened Run ${String(number)}: the same model, so nothing was run again.`;
 
@@ -24,7 +21,7 @@ export function difference(project: Project, a: Run, b: Run): Difference {
   if (kind !== otherKind) return { why: `The runs use different estimators (${estimatorName(kind, a.panel !== null)} and ${estimatorName(otherKind, b.panel !== null)}), so no F test compares them.` };
   const [unit, otherUnit] = [unitOf(one), unitOf(other)];
   if (unit !== null && otherUnit !== null && unit !== otherUnit) return { why: `The runs have different units (${unit} and ${otherUnit}), so no F test compares them.` };
-  if (!sameEstimator(one, other)) return { why: `The runs use different instruments (${instruments(one)}; ${instruments(other)}), so no F test compares them.` };
+  if (!sameEstimator(one, other)) return { why: `The runs use different instruments (${instrumentsOf(one)}; ${instrumentsOf(other)}), so no F test compares them.` };
   const rows = ({ excludeRows = [] }: ModelSpec) => JSON.stringify([...excludeRows].sort((x, y) => x - y));
   if (rows(one) !== rows(other)) return { why: 'The runs leave out different rows, and an F test needs one sample.' };
   const terms = ({ regressors }: ModelSpec) => JSON.stringify([...regressors].sort());

@@ -1,6 +1,6 @@
 // What Check's cards store, read for the steps after it, so none of them reads the answers' shape itself. An answer
 // about a variable holds the variable's ref, never the name it had, so it stays with it through a Rename (5.6).
-import { variableRef, type CardState, type CleanBlock, type Dataset, type Estimator, type Run, type VariableRef } from '@ceteris/contracts';
+import { ESTIMATORS, variableRef, type CardState, type CleanBlock, type Dataset, type Estimator, type Run, type VariableRef } from '@ceteris/contracts';
 import { columnName, refOf, sameRef } from '@ceteris/project';
 import { z } from 'zod';
 import { isolated } from '../../../ui/name';
@@ -55,7 +55,7 @@ export const INSTRUMENT_QUESTIONS = {
 };
 
 /** Those marked in the card the model's estimator asks: fixed and random effects have their own (P2.2). 2SLS asks none, so what was answered under OLS stands. */
-export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, estimator === 'fe' || estimator === 're' ? 'fe4-bad' : 'mlr4-bad'));
+export const debatableControls = (cards: CardState[], estimator: Estimator['kind']): VariableRef[] => debatableOf(answersOf(cards, ESTIMATORS[estimator].byUnit ? 'fe4-bad' : 'mlr4-bad'));
 
 const columnAnswer = z.strictObject({ column: z.string().min(1) });
 /** The column an answer names, as loaded, or null when it names none. */
