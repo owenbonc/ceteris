@@ -799,6 +799,34 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
+def test_the_reason_a_run_is_left_out_never_runs_as_code(tmp_path):
+    bad = "day `x' $S_DATE */ ///\n! erase"
+    frame = synthetic()[["wage", "age"]]
+    frame[bad] = [f"2020-01-{1 + i % 28:02}" for i in range(len(frame))]
+    f = one_run(tmp_path, frame, AGE, clean=[block("filter", column=bad, op="<", value="2020-01-15T10:00")])
+    lines = export_stata(f.project).splitlines()
+    reason = next(line for line in lines if "isn't in the do-file" in line)
+    assert reason.startswith("* This run") and "`" not in reason and "$S" not in reason and "*/" not in reason
+    assert not any(line.startswith("!") for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("fmt", "kind", "numbers", "lacks"),
+    [
+        ("xlsx", "text", set(), ["In a column of numbers", "No run uses these", "doubted"]),
+        ("xlsx", "numeric", {"x"}, ["In any other column", "No run uses these", "doubted"]),
+        ("xlsx", "numeric", set(), ["In any other column"]),
+        ("dta", "numeric", {"x"}, ["rename ("]),
+    ],
+)
+def test_a_load_has_no_lines_for_a_kind_of_column_the_file_lacks(fmt, kind, numbers, lacks):
+    meta = {"name": f"d.{fmt}", "format": fmt, "hash": "h", "rows": 3, "columns": [{"name": "x", "kind": kind}]}
+    meta["reading"] = {"firstRow": 2}
+    script = "\n".join(load_lines(meta, Data("dataset_1", fmt, {"x": "x"}, {"x": kind}), numbers))
+    assert not [part for part in lacks if part in script]
+    assert "@" not in script and "foreach column in x {" in script
+
+
 def test_a_placeholder_in_the_projects_text_stays_text():
     text = "@title @file @if names @end @@ @"
     script = export_stata({"name": text, "threads": [], "runs": []})
