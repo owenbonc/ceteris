@@ -19,7 +19,7 @@ import pandas as pd
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, grouped_by, stored_name
+from .described import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, grouped_by, stored_name
 from .io import BOOLS, EXACT, SIGNS, iso_dates
 from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.panel import POSITIVE
