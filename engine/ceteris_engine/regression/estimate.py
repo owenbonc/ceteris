@@ -12,21 +12,11 @@ from scipy.sparse.csgraph import connected_components
 from .. import EngineError
 from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
 from ..panel_data import by_date
-from .wald import (
-    Ols,
-    combined,
-    many_valued,
-    mean,
-    no_f,
-    no_se,
-    ols,
-    raised,
-    scaled,
-    settled,
-    too_few_clusters,
-    wald_f,
-    within_units,
-)
+from .added_terms import many_valued
+from .inference import combined, raised, too_few_clusters, wald_f
+from .least_squares import Ols, mean, ols, scaled, settled
+from .panel_ols import within_units
+from .reasons import no_f, no_se
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
 EXACT_FIT = 1e-12

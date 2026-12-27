@@ -9,7 +9,7 @@ import pandas as pd
 from .clean import column, numbers
 from .contracts import ColumnRef, SummaryResult
 from .io import cell, dates_of, iso_dates
-from .regression.wald import scaled
+from .regression.least_squares import scaled
 
 EPS = np.finfo(float).eps
 

@@ -15,9 +15,10 @@ from exact import Design, Exact
 from statsmodels.stats.stattools import jarque_bera
 from test_wald import ENVELOPE, TOLERANCE
 
-from ceteris_engine.regression import wald
+from ceteris_engine.regression import least_squares
 from ceteris_engine.regression.diagnose import _without, diagnose, diagnostic_test
-from ceteris_engine.regression.wald import combined, ols
+from ceteris_engine.regression.inference import combined
+from ceteris_engine.regression.least_squares import ols
 
 EXACT = "the model fits every other row exactly, within rounding"
 UNSURE = "rounding leaves it unsure how far the model is from fitting every other row exactly"
@@ -352,7 +353,7 @@ def test_a_corrected_fits_coefficient_is_the_exact_one_beside_a_copy_a_hundred_b
     """The fit's own is a hundred-thousandth off: solving for it has to count what turns the basis."""
     y, x = thirteen_rows()
     fit = ols(y, np.column_stack([np.ones(13), x]), "classical", None)
-    estimate = combined(wald.corrected(fit, y, 1), np.eye(1, 3, k=1))[0][0]
+    estimate = combined(least_squares.corrected(fit, y, 1), np.eye(1, 3, k=1))[0][0]
     assert estimate == pytest.approx(float(exact(y, x)[0].estimates()[0]), rel=1e-9)
 
 
@@ -523,8 +524,8 @@ def corrected(monkeypatch) -> list[int]:
         rows.append(len(x))
         return product(x, *rest)
 
-    product = wald.missed
-    monkeypatch.setattr("ceteris_engine.regression.wald.missed", missed)
+    product = least_squares.missed
+    monkeypatch.setattr("ceteris_engine.regression.least_squares.missed", missed)
     return rows
 
 

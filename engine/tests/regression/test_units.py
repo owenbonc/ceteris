@@ -16,8 +16,8 @@ from test_wald import TOLERANCE
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
 from ceteris_engine.regression.estimate import estimate, mde_form
+from ceteris_engine.regression.inference import raised
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import raised
 from ceteris_engine.terms import build_terms
 
 TESTS = ("reset", "breuschPagan", "white", "jarqueBera")

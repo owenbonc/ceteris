@@ -28,7 +28,9 @@ from .estimate import (
     verdicts,
     wald,
 )
-from .wald import Ols, combined, no_se, solved, typed
+from .inference import combined, solved, typed
+from .least_squares import Ols
+from .reasons import no_se
 
 
 class Weighted(TypedDict):

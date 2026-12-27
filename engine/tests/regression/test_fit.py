@@ -33,11 +33,13 @@ from test_influence import thirteen_rows
 from test_wald import EACH, ENVELOPE, FULL_ENVELOPE, TOLERANCE
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression import wald as wald_module
+from ceteris_engine.regression import added_terms
+from ceteris_engine.regression.added_terms import CELLS, TERMS, white_regressors, with_powers
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
 from ceteris_engine.regression.estimate import EXACT_FIT, estimate, fit, wald
+from ceteris_engine.regression.inference import combined
+from ceteris_engine.regression.least_squares import missed, ols, settled
 from ceteris_engine.regression.refine import helper, restriction_test
-from ceteris_engine.regression.wald import CELLS, TERMS, combined, missed, ols, settled, white_regressors, with_powers
 
 
 class Judged(NamedTuple):
@@ -486,7 +488,9 @@ def test_a_row_fitted_exactly_behind_near_copies_is_refused_whatever_rounding_le
 
 def test_a_fit_that_is_perfect_as_first_computed_is_refused_without_the_exact_product(monkeypatch):
     """A rescale of the outcome among the regressors: on a million rows the product would take a minute to say so."""
-    monkeypatch.setattr("ceteris_engine.regression.wald.missed", lambda *_: pytest.fail("the exact product was taken"))
+    monkeypatch.setattr(
+        "ceteris_engine.regression.least_squares.missed", lambda *_: pytest.fail("the exact product was taken")
+    )
     x, y = np.random.default_rng(0).normal(size=(2, 50))
     frame = pd.DataFrame({"x0": x, "x1": 3 * y + 1, "y": y})
     with pytest.raises(EngineError, match="fit y exactly"):
@@ -1329,7 +1333,7 @@ def test_reset_says_at_most_one_power_adds_something_where_exact_arithmetic_rule
 def exact_fits(name: str, script: dict, monkeypatch) -> list[tuple[int, int]]:
     """The rows and terms of each exact fit made from here on."""
     calls = []
-    names = script["white_regressors"].__globals__ if name == "script" else vars(wald_module)
+    names = script["white_regressors"].__globals__ if name == "script" else vars(added_terms)
     exactly_added = names["exactly_added"]
     monkeypatch.setitem(names, "exactly_added", lambda *given: calls.append(given[0].shape) or exactly_added(*given))
     return calls
@@ -1433,7 +1437,7 @@ def test_the_exact_count_is_the_same_in_any_order_of_the_columns():
         for _ in range(4):
             shuffled = columns[:, rng.permutation(columns.shape[1])]
             found = [
-                wald_module.exactly_added(shuffled, design.y, *powers) for powers in (([1, 2], True), ([2, 3], False))
+                added_terms.exactly_added(shuffled, design.y, *powers) for powers in (([1, 2], True), ([2, 3], False))
             ]
             assert found == list(counts)
     assert len(seen) > 3, seen
