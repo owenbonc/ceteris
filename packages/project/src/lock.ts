@@ -1,6 +1,7 @@
-import type { EstimandStep, LogEntry, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
+import type { LogEntry, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
 import { appMade } from './history';
-import { sameValue, threadOf, unchanged, updateRun, updateThread, withStep, type Change } from './project';
+import { sameValue, threadOf, unchanged, updateThread, type Change } from './project';
+import { lockedSteps } from './replay';
 
 function runOf(project: Project, threadId: string, runId: string): Run {
   const run = project.runs.find((r) => r.id === runId && r.threadId === threadId);
@@ -15,9 +16,6 @@ export class AppMadeRunError extends Error {
     super('This run is a robustness row Ceteris made, so it can’t be the locked model. Estimate the model on Model to lock it.');
   }
 }
-
-/** The steps a lock reaches: Result and Robustness (4.2). */
-export const lockedSteps = (reached: EstimandStep[]): EstimandStep[] => withStep(withStep(reached, 'result'), 'robustness');
 
 /** Lock and see result; it reaches lockedSteps. log: the project's log, which says which runs the app made. */
 export function lock(
@@ -87,9 +85,4 @@ export function refuseRow(
 ): Change {
   if (refusedRows(log, threadId, lockedRunId).some((row) => row.reason === reason && sameValue(row.spec, spec))) return unchanged(project);
   return { project, entries: [{ type: 'rowRefused', at: now, threadId, lockedRunId, spec, reason }] };
-}
-
-/** Records a run's first look, once the bridge's reveal has logged it. */
-export function markLooked(project: Project, { runId, at }: { runId: string; at: string }): Project {
-  return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
 }

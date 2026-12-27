@@ -2,7 +2,8 @@ import type { CleanBlock, LogEntry, ModelSpec, Panel, Project, Run, TermRecipe, 
 import { appMade } from './history';
 import { findRun, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
 import { estimatorName, panelNow, unitOf } from './panel';
-import { datasetOf, sameValue, threadOf, unchanged, updateRun, updateThread, type Change } from './project';
+import { datasetOf, sameValue, threadOf, unchanged, updateRun, type Change } from './project';
+import { underRule } from './replay';
 import { frameOf, specNow } from './variables';
 
 /**
@@ -60,7 +61,6 @@ export function addRun(
 }
 
 const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
-const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
 /**
  * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
