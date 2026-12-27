@@ -301,8 +301,14 @@ test('FE.7’s row says why the test isn’t needed or didn’t answer, and only
     const card = cardsIn(panelChecklist({ ...at, panel: { unit: 'nr', time: 'year', kind: 'fe' }, left: null })).find(({ id }) => id === 'fe7');
     return { row: card?.finding('display'), missing: card?.missing?.lead, fixable: card?.fixable };
   };
-  expect(fe7({ n: 4360, jarqueBera: true })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
-  expect(fe7({ se: 'cluster', n: 100, jarqueBera: true }).row).toBe('Not needed: SEs clustered by nr');
+  // Whatever Jarque-Bera finds, as on MLR.6 (5.6).
+  for (const jarqueBera of [true, false]) {
+    expect(fe7({ n: 4360, jarqueBera })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
+    expect(fe7({ n: 250, jarqueBera }).row).toBe('Not needed: 250 rows');
+    expect(fe7({ se: 'cluster', n: 100, jarqueBera }).row).toBe('Not needed: SEs clustered by nr');
+    expect(fe7({ n: 249, jarqueBera }).row).toBe(`Jarque-Bera p ${jarqueBera ? '= 0.900' : '= 0.001'}`);
+  }
+  expect(fe7({}).row).toBe('');
   expect(fe7({ n: 100, jarqueBera: true }).fixable).toBe(true);
   expect(fe7({ jarqueBera: 'cant-test' }).missing).toBe("Jarque-Bera can't be run on this model");
   expect(fe7({}, { jarqueBera: { state: 'failed', message: 'The engine stopped.' } }).missing).toBe("Jarque-Bera didn't finish");

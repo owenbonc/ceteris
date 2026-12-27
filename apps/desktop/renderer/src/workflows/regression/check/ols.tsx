@@ -2,7 +2,7 @@
 import { groupedBy } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import type { useInstrumentsLink } from '../model/instruments';
-import { cardWithoutNumbers, verdictsOf, withoutDiagnose } from './cards';
+import { cardWithoutNumbers, withoutDiagnose } from './cards';
 import { collinearity, exogeneity, FAILS, followed, sampling, tabOf, type CardContext, type Checklist } from './checklist';
 import { olsNotes } from './notes';
 import { BadControls, Measurement, Omitted, Proxy } from './Reasoning';
@@ -17,7 +17,7 @@ export function olsChecklist(at: OlsContext): Checklist {
   const notes = olsNotes({ focus, outcome });
   const ses = view && sesOf(view);
   const spread = followed('mlr5', evidence);
-  // No conclusion rests on normality, so a rejection leaves it fine: SEs are robust, HC3 leads (rule 10), or the sample is large.
+  // No conclusion rests on normality, so it is fine whatever Jarque-Bera finds: SEs are robust, HC3 leads (rule 10), or the sample is large.
   const normal = followed('mlr6', evidence, 'looks-fine');
   return [
     {
@@ -70,10 +70,7 @@ export function olsChecklist(at: OlsContext): Checklist {
           id: 'mlr6',
           status: normal,
           missing: cardWithoutNumbers('mlr6', tests),
-          finding: (precision) => {
-            if (view && ses && verdictsOf(tests).jarqueBera === true) return `Not needed: ${{ robust: 'robust SEs, ', hc3: 'HC3 SEs, ', classical: '' }[ses]}${formatCount(view.n)} rows`;
-            return normal === 'looks-fine' ? `Jarque-Bera ${pIn(tests.jarqueBera, precision)}` : '';
-          },
+          finding: () => (ses && normal === 'looks-fine' ? `Not needed: ${{ robust: 'robust SEs, ', hc3: 'HC3 SEs, ', classical: '' }[ses]}${formatCount(view.n)} rows` : ''),
           fails: FAILS.normal,
           expands: 'card',
           notes: notes.mlr6,

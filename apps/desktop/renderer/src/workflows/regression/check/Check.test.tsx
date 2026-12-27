@@ -678,6 +678,22 @@ describe('Check', () => {
     expect(card.querySelector('.read')?.textContent).toBe('Jarque-Bera rejects normal residuals. Not needed: the conclusion follows the HC3 SEs.');
   });
 
+  test.each([
+    { ses: 'robust SEs', se: 'HC1', rows: 526, says: 'Not needed: robust SEs, 526 rows', card: 'Not needed: robust SEs.' },
+    { ses: 'classical SEs beside HC3', se: 'classical', rows: 120, says: 'Not needed: HC3 SEs, 120 rows', card: 'Not needed: the conclusion follows the HC3 SEs.' },
+    { ses: 'classical SEs in a large sample', se: 'classical', rows: 526, says: 'Not needed: 526 rows', card: 'Not needed: with 526 rows the tests rest on large-sample results.' },
+  ] as const)('5.6: with $ses MLR.6 reads not needed when Jarque-Bera doesn’t reject too, and its card says why', async ({ se, rows, says, card }) => {
+    n = rows;
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...model(['educ', 'exper']), se }));
+    show(threadId);
+    await settled();
+    expect(statusOf('MLR.6 Normality')).toBe('Looks fine');
+    expect(row('MLR.6 Normality').querySelector('.check-found')?.textContent).toBe(says);
+    await userEvent.setup().click(row('MLR.6 Normality'));
+    expect((await screen.findByRole('dialog')).querySelector('.read')?.textContent).toBe(`No evidence against normal residuals. ${card}`);
+  });
+
   test('5.6: robust SEs in a small-sample estimand: MLR.6 keeps the robust wording beside an HC3 column', async () => {
     n = 120;
     p = { jarqueBera: { p: 0.0001, rejects: true } };
@@ -2294,7 +2310,7 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
         ['FE.4 Strict exogeneity', "Can't be tested", '0 of 5 reasoned'],
         ['FE.5 Homoskedasticity', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
         ['FE.6 No serial correlation', 'Handled by the SEs', 'Handled by the SEs clustered by nr'],
-        ['FE.7 Normality', 'Looks fine', 'Jarque-Bera p = 0.500'],
+        ['FE.7 Normality', 'Looks fine', 'Not needed: SEs clustered by nr'],
       ]);
     });
     expect(asked).toEqual([{ kind: 'hausman', time: 'year' }, { kind: 'jarqueBera' }]);

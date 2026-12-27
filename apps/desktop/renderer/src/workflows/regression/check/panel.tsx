@@ -1,7 +1,7 @@
 // A fixed or random effects model's checklist (P2.2), in place of the MLR cards.
 import { groupedBy } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
-import { cardWithoutNumbers, hausmanVerdict, verdictsOf } from './cards';
+import { cardWithoutNumbers, hausmanVerdict } from './cards';
 import { collinearity, exogeneity, FAILS, followed, handledBySes, sampling, tabOf, untestedShape, type CardContext, type Checklist, type Shown } from './checklist';
 import { panelNotes } from './notes';
 import { HandledBySes, Hausman, hausmanRow, StrictExogeneity, type LeftOut, type PanelModel } from './PanelCards';
@@ -30,13 +30,14 @@ export function panelChecklist(at: PanelContext): Checklist {
   ];
   const spread = (id: 'fe5' | 're5' | 'fe6') => handledBySes(at, id, notes[id], <HandledBySes card={id} evidence={evidence} unit={unit} groups={groupedBy(at.run)} />);
   const incomparable = hausmanVerdict(tests.hausman) === 'nothing-to-compare';
-  const normal = followed('fe7', evidence, spec.se === 'classical' && view && view.n < 250 ? 'violated' : 'looks-fine');
+  const needed = spec.se === 'classical' && view !== null && view.n < 250;
+  const normal = followed('fe7', evidence, needed ? 'violated' : 'looks-fine');
   const normality: Shown = {
     id: 'fe7',
     status: normal,
     missing: cardWithoutNumbers('fe7', tests),
     finding: (precision) => {
-      if (view && verdictsOf(tests).jarqueBera === true && normal === 'looks-fine') return `Not needed: ${view.seType === 'cluster' ? `SEs clustered by ${view.clusterBy ?? ''}` : `${formatCount(view.n)} rows`}`;
+      if (view && !needed && normal === 'looks-fine') return `Not needed: ${view.seType === 'cluster' ? `SEs clustered by ${view.clusterBy ?? ''}` : `${formatCount(view.n)} rows`}`;
       return tests.jarqueBera ? `Jarque-Bera ${pIn(tests.jarqueBera, precision)}` : '';
     },
     fails: FAILS.normal,
