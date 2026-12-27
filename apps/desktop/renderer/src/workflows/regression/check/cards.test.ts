@@ -83,6 +83,15 @@ const ORDER = idsOf(cardsIn(ols(NOTHING)));
 const REASONING = tabsIn(ols(NOTHING));
 const DIAGNOSTICS = testsOf({ kind: 'ols' });
 
+test('MLR.5’s row never says classical SEs handle unequal spread', () => {
+  const row = (se: SeType) => {
+    const card = cardsIn(olsChecklist(contextOf({ kind: 'ols' }, se, [], answers({ breuschPagan: true, white: true }), null, {}))).find((c) => c.id === 'mlr5');
+    return [card?.status, card?.finding('display')];
+  };
+  expect(row('classical')).toEqual(['violated', 'Classical SEs assume equal spread']);
+  expect(row('HC1')).toEqual(['violated', 'Handled by robust SEs']);
+});
+
 describe('criterion 12: an untestable card never shows looks fine', () => {
   test('whatever is stored for it, its reasoning cards or the tests', () => {
     const ids = [...UNTESTABLE, ...REASONING.map((r) => r.id)];

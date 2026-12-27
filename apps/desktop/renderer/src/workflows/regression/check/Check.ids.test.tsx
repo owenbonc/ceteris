@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The card ids Check writes to a project: a lock's open cards and each reasoning card's answers. Users' files hold them,
-// so none ever changes.
+// The card ids Check writes to a project, a lock's open cards and each reasoning card's answers: users' files hold them, so
+// none ever changes. And the tab each family's reasoning card opens on.
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CardState, Project, Run, Thread } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
@@ -124,6 +124,23 @@ test.each([
   await user.click(screen.getByRole('button', { name: 'Lock and see result' }));
   await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Lock anyway' }));
   expect(store.actions.lock.mock.calls[0]?.[2]).toEqual(open);
+});
+
+test('the tab left open is kept for MLR.4 and for the panel cards apart, and fixed effects never opens on random effects’ own', async () => {
+  const user = userEvent.setup();
+  const selected = async (estimator: Run['spec']['estimator'], name: RegExp, choose?: string) => {
+    cleanup();
+    show(estimator);
+    await user.click(screen.getByRole('button', { name }));
+    const peek = await screen.findByRole('dialog');
+    if (choose) await user.click(within(peek).getByRole('tab', { name: choose }));
+    return within(peek).getByRole('tab', { selected: true }).textContent;
+  };
+  await selected({ kind: 're', unit: 'firm' }, /RE\.4/, 'Unit effect');
+  expect(await selected({ kind: 'fe', unit: 'firm' }, /FE\.4/)).toBe('Omitted variables');
+  await selected({ kind: 'ols' }, /MLR\.4/, 'Proxy variables');
+  expect(await selected({ kind: 're', unit: 'firm' }, /RE\.4/)).toBe('Unit effect');
+  expect(await selected({ kind: 'ols' }, /MLR\.4/)).toBe('Proxy variables');
 });
 
 test('the report names every card a lock can have left open', () => {
