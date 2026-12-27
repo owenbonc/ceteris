@@ -1,8 +1,8 @@
 // Model (5.5): build the equation from the tray, estimate it, and test what belongs in it. Results come only as masked
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
-import type { Estimator, ModelSpec, Run, VariableRef } from '@ceteris/contracts';
-import { builtFrom, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, frameOf, lastLock, sameRef, unitOf, variableName } from '@ceteris/project';
+import type { Run, VariableRef } from '@ceteris/contracts';
+import { builtFrom, columnRecipes, datasetColumns, frameOf, lastLock, sameRef, variableName } from '@ceteris/project';
 import { useEffect, useState, type ReactNode } from 'react';
 import { actions, useSession } from '../../../state';
 import { Button, IconButton } from '../../../ui/buttons';
@@ -24,13 +24,11 @@ import {
   askedAt,
   atDummyValues,
   CardNote,
-  EstimatorChip,
   FirstStageCard,
   Helpers,
   NoAnswer,
   ResultsTable,
   RunName,
-  SeChip,
   TestBuilder,
   TestList,
   helperRequests,
@@ -44,17 +42,17 @@ import {
   useRunTests,
   useRunView,
   type Ask,
-  type ClusterColumns,
   type HelperItem,
 } from '../shared';
 import { describeChange } from './describeChange';
 import { pooled } from './draft';
 import { EquationCard } from './EquationCard';
+import { EstimatorPick, RunChips } from './ModelChips';
 import { ModelMargin } from './ModelMargin';
 import { InstrumentsFor } from './notices';
 import { usePanelFacts } from './panel';
 import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
-import { unitGone, useEstimate } from './useEstimate';
+import { useEstimate } from './useEstimate';
 import { useInstruments } from './useInstruments';
 import { useModelDraft, type StepProps } from './useModelDraft';
 import './model.css';
@@ -72,11 +70,9 @@ export function Model({ threadId }: { threadId: string }) {
   return <ModelStep key={thread.id} project={project} log={session.log} thread={thread} dataset={dataset} outcome={outcome} focus={focus} />;
 }
 
-const askedUnderNone = ({ estimator }: ModelSpec) => `Off: this run was asked for under no panel. ${estimator.kind === '2sls' ? 'Choose Pooled OLS, then name its instruments again.' : 'Estimate it with an estimator first.'}`;
-
 function ModelStep(props: StepProps) {
   const step = useModelDraft(props);
-  const { key, project, thread, dataset, outcome, focus, focusTerms, runs, run, runNow, locked, draft, at, line, terms, iv, next, estimator, panel, busy, unchosen, nowChosen, since, stale, said } = step;
+  const { key, project, thread, dataset, outcome, focus, focusTerms, runs, run, runNow, locked, draft, at, line, terms, iv, next, estimator, panel, busy, nowChosen, since, stale, said } = step;
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
   const [builder, setBuilder] = useState<Ask | null>(null);
@@ -94,7 +90,7 @@ function ModelStep(props: StepProps) {
   const instruments = useInstruments(step);
   const { judging } = instruments;
   const estimating = useEstimate(step, { shown, take });
-  const { estimate, changeSe, changeEstimator, warnings, compared, setCompared, estimateButton, estimatorChip, seChip, resultsCard } = estimating;
+  const { estimate, warnings, compared, setCompared, estimateButton, resultsCard } = estimating;
   const { periods, focusNeverChanges } = usePanelFacts(dataset, focus);
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
@@ -129,34 +125,7 @@ function ModelStep(props: StepProps) {
   }, [run?.id, shown?.visibility]);
 
   const specTerms = run?.spec.regressors.filter((t) => !runFocusTerms.has(t)) ?? [];
-  // Never the outcome, a regressor or a log, nor the unit, which has its own line: grouping columns first (5.6, P2.2).
-  const clusterable = dataset.meta.columns
-    .filter((c) => c.kind !== 'log')
-    .map((c) => ({ kind: c.kind, name: columnName(c.name, dataset.clean) }))
-    .filter((c) => c.name !== outcome && !(runNow?.regressors ?? terms).includes(c.name) && !(runNow && c.name === unitOf(runNow)));
-  const grouping = new Set(['categorical', 'text', 'binary']);
-  const clusterColumns: ClusterColumns = {
-    grouping: clusterable.filter((c) => grouping.has(c.kind)).map((c) => c.name),
-    other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
-  };
   const change = runNow && describeChange(next, runNow, panel !== null, nowChosen);
-  const chipFor = (shown: Estimator['kind'] | null, onPanel: boolean) =>
-    panel && (
-      <EstimatorChip
-        ref={estimatorChip}
-        shown={shown && estimatorName(shown, onPanel)}
-        chosen={estimator?.kind ?? null}
-        unit={panel.unit}
-        neverChanges={focusNeverChanges ? focus : null}
-        endogenous={estimator?.kind === '2sls' ? estimator.endogenous : null}
-        busy={busy}
-        onChange={(kind) => void changeEstimator(kind)}
-      />
-    );
-
-  const gone = runNow && unitGone(runNow, panel);
-  const seOff = runNow && (unchosen ? askedUnderNone(runNow) : gone === null ? null : `Off: ${gone} is no longer the panel’s unit. Estimate the equation again first.`);
-
   // Which it will be, beside Estimate; a panel's chip says 2SLS itself.
   const willBe = iv && (iv.instruments.length === 0 ? `${panel ? 'Pooled OLS' : 'OLS'} until the row holds an instrument` : !panel && '2SLS');
   const estimateAction = (
@@ -192,13 +161,7 @@ function ModelStep(props: StepProps) {
       </CardNote>
     );
 
-  const modelChips = run && runNow && (
-    <>
-      {chipFor(estimator === null && stale ? null : runNow.estimator.kind, run.panel !== null)}
-      {!panel && runNow.estimator.kind === '2sls' && <span className="chip">2SLS</span>}
-      <SeChip ref={seChip} value={draftOf(runNow).se} columns={clusterColumns} estimator={runNow.estimator} off={seOff} busy={busy} onChange={(to) => void changeSe(to)} />
-    </>
-  );
+  const modelChips = run && runNow && <RunChips step={step} estimating={estimating} neverChanges={focusNeverChanges} run={run} runNow={runNow} />;
   const results = run && runNow && (
     <Card
       ref={resultsCard}
@@ -366,7 +329,7 @@ function ModelStep(props: StepProps) {
           >
             {!run && (
               <div className="eq-act">
-                {chipFor(estimator?.kind ?? null, true)}
+                <EstimatorPick step={step} estimating={estimating} neverChanges={focusNeverChanges} shown={estimator?.kind ?? null} onPanel />
                 {estimator !== null && estimateAction}
               </div>
             )}
