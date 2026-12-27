@@ -37,6 +37,7 @@ from test_io import XLS, xlsx
 
 from ceteris_engine import EngineError
 from ceteris_engine.clean import apply_pipeline
+from ceteris_engine.described import runs
 from ceteris_engine.export_stata import (
     _LIKE_A_DATE,
     _TERMS,
@@ -2135,13 +2136,13 @@ with _r_b _r_ci _r_cri _r_crlb _r_crub _r_df _r_lb _r_p _r_se _r_ub _r_z _est_ce
 
 @pytest.mark.parametrize("name", [*REFUSED.split(), "x²", "x\u0301"])
 def test_a_name_stata_keeps_for_itself_is_never_a_variables(name):
-    given = _names({"threads": [], "runs": []}, {"hash": "h", "columns": [{"name": name}]})[name]
+    given = _names([], {"hash": "h", "columns": [{"name": name}]})[name]
     assert given != name and _valid(given)
 
 
 def test_a_refused_name_keeps_its_letters_and_stays_within_32():
     names = ["été 1", f"4{'x' * 31}"]
-    given = _names({"threads": [], "runs": []}, {"hash": "h", "columns": [{"name": name} for name in names]})
+    given = _names([], {"hash": "h", "columns": [{"name": name} for name in names]})
     assert list(given.values()) == ["été_1", f"_4{'x' * 30}"]
 
 
@@ -2326,7 +2327,7 @@ def test_the_do_file_holds_the_table_the_app_read_whatever_else_could_split_it(
     app = read_file(data, "csv", first_row=first_row, chosen=chosen).frame
     f.dataset("d.csv", "csv", data, first_row, {"csv": chosen, "rows": len(app), "columns": list(app)})
     script, stata = loaded(f)
-    names = _names(f.project, f.project["datasets"][0]["meta"])
+    names = _names(runs(f.project), f.project["datasets"][0]["meta"])
     held = stata.data[[names[name] for name in app]].astype(object)
     assert held.where(held.notna() & (held != ""), None).to_numpy().tolist() == (
         app.astype(object).where(app.notna(), None).to_numpy().tolist()
@@ -2339,7 +2340,7 @@ def loaded(f: Fixture) -> tuple[list[str], Stata]:
     """The commands that load a project's one dataset, and Stata once it has run them."""
     meta = f.project["datasets"][0]["meta"]
     kinds = {column["name"]: column["kind"] for column in meta["columns"]}
-    lines = _load(meta, _Data("dataset_1", meta["format"], _names(f.project, meta), kinds), set())
+    lines = _load(meta, _Data("dataset_1", meta["format"], _names(runs(f.project), meta), kinds), set())
     opening = export_stata({"name": "", "threads": [], "runs": []})
     return commands("\n".join(lines)), Stata(f.folder).run(opening + "\n".join(lines))
 
