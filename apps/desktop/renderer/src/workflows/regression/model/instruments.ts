@@ -5,14 +5,14 @@ import { screenKey } from '../../../shell/tree';
 import { actions } from '../../../state';
 import { leaveDraft, placeKey } from '../../../ui/place';
 import type { Draft } from './draft';
-import { heldDraft, useModelDraft } from './useModelDraft';
+import { heldDraft, useDraftAt } from './useModelDraft';
 
 /** off: whether the run can't take instruments yet; open: opens Model on the run, with an instruments row for focus, a name in the run's frame. */
 export function useInstrumentsLink(project: Project, thread: Thread, run: Run): { off: boolean; open: (focus: string) => void } {
   const dataset = datasetOf(project, thread.dataset ?? '');
   const toModel = { screen: 'estimand', threadId: thread.id, step: 'model' } as const;
   const model = placeKey(true, screenKey(toModel));
-  const [{ grows }] = useModelDraft(model);
+  const [{ grows }] = useDraftAt(model);
   // A run asked for under no panel takes instruments on one declared since once Pooled OLS is chosen for it (P2.2).
   const unchosen = startingModel(project, dataset, run).estimator === null;
   const open = (focus: string) => {
