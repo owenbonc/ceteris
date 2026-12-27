@@ -320,6 +320,41 @@ def identified_by_few(folder: Path) -> Fixture:
     return f
 
 
+def other_bases(folder: Path) -> Fixture:
+    """Two categories in one test, for each base of the first, whose group a0 is three firms, one category firms move
+    between under fixed effects, three of them alone between its halves, and three crossed in pairs, in both orders."""
+    rng = np.random.default_rng(3)
+    firm, year = np.repeat(np.arange(60), 6), np.tile(np.arange(6), 60)
+    a = np.where(firm < 3, 0, 1 + firm % 2)
+    most, late = (year > 0) | (firm > 20), year > 2
+    m = np.select([firm < 30, firm < 57], [late, 2 + late], 1 + late)
+    frame = pd.DataFrame({f"a{i}": (a == i) * 1 for i in range(3)} | {f"m{i}": (m == i) * 1 for i in range(4)})
+    # Never in a1 and never in a2, and each commoner than the group it does occur in.
+    frame["b1"] = (((a == 0) & (year < 4)) | ((a == 2) & most)) * 1
+    frame["b2"] = (((a == 0) & (year > 1)) | ((a == 1) & most)) * 1
+    # Four firms in each of the cells 010 and 101, which the pairs set apart together, and 8 or 9 in each other.
+    cell = np.repeat(np.arange(8), [9, 9, 4, 9, 9, 4, 8, 8])[firm]
+    c = {f"c{i}": cell >> (2 - i) & 1 for i in range(3)}
+    frame = frame.assign(**c, c01=c["c0"] * c["c1"], c02=c["c0"] * c["c2"], c12=c["c1"] * c["c2"])
+    frame = frame.assign(firm=firm, x=rng.normal(size=360))
+    frame["y"] = frame.x + rng.normal(size=60)[firm] + rng.normal(size=360)
+    f = Fixture(folder)
+    thread = f.thread(
+        f.dataset("bases.csv", "csv", frame.to_csv(index=False).encode()), {"column": "x"}, small_sample=False
+    )
+    spec = {"outcome": "y", "se": "cluster", "clusterBy": "firm"}
+    for held, estimator in (("a0 a1 a2", {"kind": "ols"}), ("m0 m1 m2 m3", {"kind": "fe", "unit": "firm"})):
+        for base in held.split():
+            terms = [name for name in held.split() if name != base] + ["b1", "b2"] * (estimator["kind"] == "ols")
+            tests = [{"kind": "joint", "terms": terms}]
+            f.run(thread, "x", spec | {"regressors": ["x", *terms], "estimator": estimator}, tests=tests)
+    crossed = ["c0", "c1", "c2", "c01", "c02", "c12"]
+    for terms in (crossed, crossed[::-1]):
+        tests = [{"kind": "joint", "terms": terms}]
+        f.run(thread, "x", spec | {"regressors": ["x", *terms], "estimator": {"kind": "ols"}}, tests=tests)
+    return f
+
+
 def printed(fixture: Fixture) -> str:
     """What the script check wrote last prints when it is run as a user runs it."""
     run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
@@ -367,6 +402,8 @@ def check(fixture: Fixture) -> str:
     counters = {str(i) for i in range(len(fixture.project["runs"]) + len(fixture.project["threads"]) + 1)}
     # Hashes go first: their digit runs would vouch for any short number.
     known = set(NUMBER.findall(HASH.sub("", json.dumps(fixture.project)) + " ".join(versions)))
+    # The project holds left-out rows' positions, from 0, and the script their numbers, from 1.
+    counters |= {str(row + 1) for run in fixture.project["runs"] for row in run["spec"].get("excludeRows", [])}
     stray = set(NUMBER.findall(HASH.sub("", script))) - known - counters - GENERATOR
     assert not stray, stray
     return script
@@ -1606,6 +1643,14 @@ def test_the_script_warns_under_a_test_that_few_clusters_identify(tmp_path):
     wanted = [few_identify(run, f.expected[run["id"]]["tests"]) for run in f.project["runs"]]
     assert warned == [line for lines in wanted for line in lines] and any("this term" in line for line in warned)
     assert {re.split(r" \d+ | identify", line)[1] for line in warned} == {"units", "clusters"}
+
+
+def test_the_script_counts_the_same_clusters_whichever_group_of_a_category_is_the_base(tmp_path):
+    f = other_bases(tmp_path)
+    check(f)
+    assert [test["identifyingUnits"] for run in f.expected.values() for test in run["tests"]] == [3] * 7 + [8] * 2
+    warned = [line.partition(" identify")[0] for line in printed(f).splitlines() if "reject too often" in line]
+    assert warned == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4 + ["Only 8 clusters"] * 2
 
 
 def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
