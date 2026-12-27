@@ -11,7 +11,7 @@ import { InfoLink } from '../../../ui/help';
 import { Name } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { FewClusters, NoSeMark, TEST_NAMES, decidingP, formats, noSeReasons, oncePerSe, pText, seCell, seIn, seName, termLabel, type Precision, type RowGroups } from '../shared';
-import { cardOf, DIAGNOSED, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type AnyCardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
+import { CARDS, verdictsOf, withoutDiagnose, withoutNumbers, withoutResult, type CardId, type Diagnosed, type Diagnostic, type Failed, type NoNumbers, type Tests } from './cards';
 import { testLead, type Ses } from './notes';
 import { Bar, Scatter } from './plots';
 
@@ -34,9 +34,19 @@ export type Evidence = {
 /** What the run's inference rests on. */
 export const sesOf = (view: RunView): Ses => (view.seType !== 'classical' ? 'robust' : view.coefs.some((c) => c.hc3 !== undefined) ? 'hc3' : 'classical');
 
+/** What the SEs make of the error's spread, in the row of a card no test here checks. */
+export const spreadFinding = ({ seType, clusterBy }: RunView) =>
+  seType === 'classical' ? 'Classical SEs assume it' : seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Handled by robust SEs';
+
+/** The p a test's verdict follows, as a row gives it; '' while it has none. */
+export function pIn(test: Tests[Diagnostic], precision: Precision): string {
+  const [shown] = answered(test);
+  return shown ? `p ${pText(formats(precision).p(decidingP(shown)))}` : '';
+}
+
 /** The engine's full sentences for a card's tests: teaching text, so Detailed only. */
-export function readings(card: AnyCardId, tests: Tests): string[] {
-  return cardOf(card).tests.flatMap((kind) => answered(tests[kind]).map((test) => test.reading));
+export function readings(card: CardId, tests: Tests): string[] {
+  return CARDS[card].tests.flatMap((kind) => answered(tests[kind]).map((test) => test.reading));
 }
 
 /** A testable card's short lead in words, bold, with the consequence after it. */
@@ -55,7 +65,7 @@ function Lead({ card, tests, view }: { card: 'mlr1' | 'mlr5' | 'mlr6'; tests: Te
 }
 
 /** In the expanded view, Detailed's readings sit under the lead and scroll inside their own area. */
-function ExpandedReadings({ card, tests }: { card: AnyCardId; tests: Tests }) {
+function ExpandedReadings({ card, tests }: { card: CardId; tests: Tests }) {
   return (
     <div className="check-x-notes">
       {readings(card, tests).map((text) => (
@@ -183,12 +193,14 @@ export function Mlr1({ evidence: { view, tests, diagnose }, precision }: { evide
   );
 }
 
+export const highestVif = ({ vif }: DiagnoseResult) => vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
+
 /** unit: a panel model's, whose VIFs are its transformed regressors' (P2.2); varies: fixed effects also needs each to change within it. */
 export function Mlr3({ evidence: { view, diagnose, related }, precision, unit, varies = false }: { evidence: Evidence; precision: Precision; unit?: string; varies?: boolean }) {
-  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.mlr3, diagnose)} />;
+  if (diagnose?.state === 'failed') return <Said items={withoutDiagnose('VIF', diagnose)} />;
   if (!view || !diagnose) return <Waiting />;
   const f = formats(precision);
-  const highest = diagnose.vif.reduce<DiagnoseResult['vif'][number] | null>((top, v) => (top === null || v.value > top.value ? v : top), null);
+  const highest = highestVif(diagnose);
   const scale = Math.max(15, highest?.value ?? 0);
   const vif = (
     <section className="check-sec shrink">
@@ -404,7 +416,7 @@ const rowLabel = (diagnose: DiagnoseResult, i: number) => `row ${formatCount((di
 export function Influence({ evidence: { diagnose }, precision }: { evidence: Evidence; precision: Precision }) {
   const whyId = useId();
   if (!diagnose) return <Waiting />;
-  if (diagnose.state === 'failed') return <Said items={withoutDiagnose(DIAGNOSED.influence, diagnose)} />;
+  if (diagnose.state === 'failed') return <Said items={withoutDiagnose("Cook's distance", diagnose)} />;
   const { leverage, cooks, studentized, influential, noStudentized } = diagnose;
   if (!leverage || !cooks || !studentized || !influential) return null;
   const f = formats(precision);

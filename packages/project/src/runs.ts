@@ -2,7 +2,8 @@ import type { CleanBlock, LogEntry, ModelSpec, Panel, Project, Run, TermRecipe, 
 import { appMade } from './history';
 import { findRun, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
 import { estimatorName, panelNow, unitOf } from './panel';
-import { datasetOf, sameValue, threadOf, unchanged, updateRun, updateThread, type Change } from './project';
+import { datasetOf, sameValue, threadOf, unchanged, updateRun, type Change } from './project';
+import { logged, underRule } from './replay';
 import { frameOf, specNow } from './variables';
 
 /**
@@ -37,9 +38,6 @@ const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, panel, 
   ...(smallSample && { smallSample }),
 });
 
-/** Whether the log has a run whose estimate switched the estimand's small-sample rule on (rule 10). */
-export const smallSampleIn = (log: LogEntry[], threadId: string): boolean => log.some((e) => e.type === 'run' && e.threadId === threadId && e.smallSample === true);
-
 /**
  * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
  * standard, debatable: the app made it for a robustness row of that kind (5.8). smallSample: its estimate switches the rule on (rule 10).
@@ -60,7 +58,6 @@ export function addRun(
 }
 
 const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
-const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
 /**
  * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
@@ -84,9 +81,7 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
   const held = project.runs.find((r) => r.id === runId);
   if (!held) throw new Error(`The project has no run ${runId}.`);
   const run = { ...held, panel: panelNow({ panel, clean: project.pipelines[held.pipelineHash] ?? [] }) };
-  const smallSample = switchesOn(project, run.threadId, n);
-  const next = updateRun(project, runId, () => run);
-  return { project: smallSample ? underRule(next, run.threadId) : next, entries: [runEntry(run, now, { smallSample })], run };
+  return { ...logged(project, runEntry(run, now, { smallSample: switchesOn(project, run.threadId, n) })), run };
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;

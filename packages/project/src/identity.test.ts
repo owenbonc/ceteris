@@ -81,6 +81,15 @@ describe('the same model (5.5, 5.10, rule 5)', () => {
     expect(answers({ ...after(), threads: threads.map((t) => ({ ...t, dataset: null })) }, seen, next)).toEqual({ ...same, model: false });
   });
 
+  it('is none’s, and never throws, when the project lost the estimand or its dataset', () => {
+    for (const lost of ['threads', 'datasets'] as const)
+      for (const spec of [seen.spec, as({ excludeRows: [3] })]) {
+        const answer = () => sameModel({ ...after(), [lost]: [] }, seen, { ...next, spec });
+        expect(answer, lost).not.toThrow();
+        expect(answer(), lost).toBe(false);
+      }
+  });
+
   it('ends when the data change, but not at a Rename of a column it doesn’t read', () => {
     const moved = { equation: false, data: true };
     expect(answers(after([{ id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['tenure'] } }]), seen, next)).toEqual({ ...same, model: false, since: moved });

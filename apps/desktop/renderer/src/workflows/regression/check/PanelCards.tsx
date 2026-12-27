@@ -1,6 +1,6 @@
 // The cards of a fixed or random effects model that the MLR cards have no body for (P2.2): the Hausman card, the ones the
 // SEs clustered by unit handle, and the questions asked of what changes over time.
-import type { FixedEffectsTerms, FrameKey, ModelSpec, Panel, RunView } from '@ceteris/contracts';
+import type { FixedEffectsTerms, FrameKey, ModelSpec, Panel } from '@ceteris/contracts';
 import type { ReactNode } from 'react';
 import { article } from '../../../shell/datasets/logic';
 import { useRequest } from '../../../shell/datasets/requests';
@@ -8,10 +8,10 @@ import { InfoLink } from '../../../ui/help';
 import { Name, type Words } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { names } from '../model/Refusal';
-import { FewClusters, NO_TEXTBOOK, decidingP, formats, pText, type Precision, type RowGroups } from '../shared';
-import { hausmanVerdict, withoutNumbers, type PanelKind, type PanelReasoningId } from './cards';
+import { FewClusters, NO_TEXTBOOK, formats, type Precision, type RowGroups } from '../shared';
+import { withoutNumbers, type PanelKind } from './cards';
 import { Question, unsure, Verdict, type Saved } from './Reasoning';
-import { answered, NoView, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
+import { answered, NoView, pIn, ResidualPlot, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 export type PanelModel = Panel & { kind: PanelKind };
 
@@ -88,11 +88,7 @@ export function Hausman({ evidence: { view, tests, focus }, panel, left, precisi
   if (!test?.textbook)
     return (
       <>
-        {hausmanVerdict(tests.hausman) === 'nothing-to-compare' && tests.hausman.state === 'failed' ? (
-          <Said items={[{ lead: 'Nothing to compare', why: tests.hausman.message }]} />
-        ) : (
-          <Said items={withoutNumbers(['hausman'], tests)} />
-        )}
+        <Said items={withoutNumbers(['hausman'], tests)} />
         {byReasoning}
       </>
     );
@@ -201,8 +197,6 @@ export function HandledBySes({ card, evidence, unit, groups }: { card: keyof typ
   );
 }
 
-export const handledFinding = ({ seType, clusterBy }: Pick<RunView, 'seType' | 'clusterBy'>) => (seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Classical SEs assume it');
-
 const YES_NO = [
   { value: 'no', label: 'No' },
   { value: 'yes', label: 'Yes' },
@@ -216,14 +210,14 @@ function Ask({ saved, id, label }: { saved: Saved; id: string; label: string }) 
 }
 
 /** FE.1 and 2SLS.1, whose shape no test here checks: the residual plot, then whether the effect could bend or differ. */
-export function UntestedShape({ saved, evidence, precision, transformed }: { saved: Saved; evidence: Evidence; precision: Precision; transformed: boolean }) {
+export function UntestedShape({ saved, evidence, transformed }: { saved: Saved; evidence: Evidence; transformed: boolean }) {
   const { view, diagnose, focus } = evidence;
   const bends = answerOf(saved, 'bends');
   const differs = answerOf(saved, 'differs');
   const missing = [bends === 'yes' && 'a square or a log', differs === 'yes' && 'an interaction'].filter((what) => what !== false);
   return (
     <>
-      {precision === 'display' && (view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <NoView evidence={evidence} />)}
+      {view ? <ResidualPlot diagnose={diagnose} view={view} label={`Scatter of the ${transformed ? 'transformed ' : ''}model's residuals against its fitted values, with a dashed line at zero.`} /> : <NoView evidence={evidence} />}
       <div className="duo">
         <Ask saved={saved} id="bends" label={`Could the effect of ${focus} bend?`} />
         <Ask saved={saved} id="differs" label="Could it differ between groups?" />
@@ -244,7 +238,7 @@ export function UntestedShape({ saved, evidence, precision, transformed }: { sav
 }
 
 /** FE.4's feedback and lagged-outcome questions, and RE.4's about the unit effect. */
-export function StrictExogeneity({ saved, id, focus, outcome, unit }: { saved: Saved; id: Extract<PanelReasoningId, 'fe4-feedback' | 'fe4-lagged' | 're4-unit'>; focus: string; outcome: string; unit: string }) {
+export function StrictExogeneity({ saved, id, focus, outcome, unit }: { saved: Saved; id: 'fe4-feedback' | 'fe4-lagged' | 're4-unit'; focus: string; outcome: string; unit: string }) {
   const { label, about, said } = (
     {
       'fe4-feedback': {
@@ -294,5 +288,5 @@ export function hausmanRow(evidence: Evidence, kind: PanelKind, precision: Preci
   const [test] = answered(evidence.tests.hausman);
   if (!test) return '';
   const said = hausmanFinding(kind, test.conclusion.significant, test.terms?.includes(evidence.focus) ? null : evidence.focus);
-  return precision === 'full' ? `${said} · p ${pText(formats('full').p(decidingP(test)))}` : said;
+  return precision === 'full' ? `${said} · ${pIn(test, precision)}` : said;
 }

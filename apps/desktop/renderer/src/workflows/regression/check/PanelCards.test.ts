@@ -39,8 +39,8 @@ describe('the Hausman card’s row', () => {
 });
 
 describe('the notes beside a panel model’s card', () => {
-  const on = (kind: 'fe' | 're', se: 'nr' | 'region' | 'classical', card: Parameters<typeof panelNotes>[0], tab: Parameters<typeof panelNotes>[1] = 'fe4-omitted') =>
-    panelNotes(card, tab, { focus: 'union', outcome: 'lwage', unit: 'nr', kind, clusterBy: se === 'classical' ? null : se }).map(([, text]) => text).join(' ');
+  const on = (kind: 'fe' | 're', se: 'nr' | 'region' | 'classical', card: keyof ReturnType<typeof panelNotes> | 'fe4' | 're4', tab: keyof ReturnType<typeof panelNotes> = 'fe4-omitted') =>
+    panelNotes({ focus: 'union', outcome: 'lwage', unit: 'nr', kind, clusterBy: se === 'classical' ? null : se })[card === 'fe4' || card === 're4' ? tab : card].map(([, text]) => text).join(' ');
 
   it('tell random effects that what is fixed about a unit still biases it, and fixed effects that it is held constant', () => {
     expect(on('fe', 'nr', 'fe4')).toContain('Only what changes over time within nr.');
