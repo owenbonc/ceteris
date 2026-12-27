@@ -3,8 +3,8 @@ import { ESTIMATORS, type Dataset, type Estimator, type ModelSpec, type Panel, t
 import { datasetOf, sameValue, unchanged, updateDataset, type Change } from './project';
 import { columnName, loadedColumn, specNow } from './variables';
 
-/** The estimator a draft names: a 2SLS one with its instruments, the others by their kind alone. */
-export type EstimatorChoice = Exclude<Estimator['kind'], '2sls'> | Extract<Estimator, { kind: '2sls' }>;
+/** The estimator a draft names: a 2SLS one with its instruments, the others by their kind alone, since the unit is the declared panel's. */
+export type EstimatorChoice = { kind: Exclude<Estimator['kind'], '2sls'> } | Extract<Estimator, { kind: '2sls' }>;
 
 export type SeChoice = { se: Exclude<SeType, 'cluster'> } | { se: 'cluster'; clusterBy: string };
 
@@ -67,13 +67,15 @@ export function seStart(dataset: Pick<Dataset, 'panel' | 'clean'>): SeChoice {
 export function specToEstimate(dataset: Pick<Dataset, 'panel' | 'clean'>, { estimator, se, ...equation }: ModelDraft, repeats: number): DraftSpec {
   const panel = panelNow(dataset);
   // A cross-section has no estimator to choose.
-  if (estimator === 'ols' || (!panel && estimator === null)) return { spec: { ...equation, estimator: { kind: 'ols' }, ...se } };
-  if (estimator === null) return { refused: 'no-estimator' };
-  if (typeof estimator === 'object') return ESTIMATORS[estimator.kind].se.includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
+  if (estimator === null) return panel ? { refused: 'no-estimator' } : { spec: { ...equation, estimator: { kind: 'ols' }, ...se } };
+  const { kind } = estimator;
+  if (kind === 'ols') return { spec: { ...equation, estimator: { kind }, ...se } };
+  const takes = ESTIMATORS[kind].se.includes(se.se);
+  if (kind === '2sls') return takes ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
   if (!panel) return { refused: 'no-panel' };
-  if (!ESTIMATORS[estimator].se.includes(se.se)) return { refused: 'se-type' };
+  if (!takes) return { refused: 'se-type' };
   if (repeats > 0) return { refused: 'repeated-periods', rows: repeats };
-  return { spec: { ...equation, estimator: { kind: estimator, unit: panel.unit }, ...se } };
+  return { spec: { ...equation, estimator: { kind, unit: panel.unit }, ...se } };
 }
 
 /**
@@ -98,7 +100,7 @@ export const estimatorName = (kind: Estimator['kind'], onPanel: boolean) => (kin
 /** "motheduc, fatheduc for educ"; empty for a run without instruments. */
 export const instrumentsOf = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
 export const unitOf = ({ estimator }: Pick<ModelSpec, 'estimator'>) => ('unit' in estimator ? estimator.unit : null);
-const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : estimator.kind);
+const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : { kind: estimator.kind });
 const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
 
 /** The draft that makes this model, on the panel panelOf names. */
@@ -137,10 +139,10 @@ export function underUnit(spec: ModelSpec, run: ModelSpec): ModelSpec {
  */
 export function startingModel(project: Project, dataset: Dataset, run: Run | null): Pick<ModelDraft, 'estimator' | 'se'> {
   const start = seStart(dataset);
-  if (!run) return { estimator: dataset.panel ? null : 'ols', se: start };
+  if (!run) return { estimator: dataset.panel ? null : { kind: 'ols' }, se: start };
   const now = specNow(project, dataset, run);
   const pooled = !ESTIMATORS[now.estimator.kind].byUnit;
-  if (!dataset.panel) return pooled ? { estimator: choiceOf(now), se: seChoice(now) } : { estimator: 'ols', se: start };
+  if (!dataset.panel) return pooled ? { estimator: choiceOf(now), se: seChoice(now) } : { estimator: { kind: 'ols' }, se: start };
   if (pooled && !run.panel) return { estimator: null, se: start };
   // SEs clustered by the unit follow the declaration; those clustered by another column stay the user's.
   const byUnit = pooled ? byPanel(run) : byOwnUnit(run.spec);

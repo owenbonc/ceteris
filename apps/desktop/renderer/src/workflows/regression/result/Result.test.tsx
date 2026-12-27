@@ -163,7 +163,7 @@ describe('Result', () => {
   test('a locked fixed effects model keeps its chip once the panel is no longer declared', async () => {
     const threadId = await ready(kit);
     await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
-    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: 'fe', se: { se: 'classical' } });
+    const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: { kind: 'fe' }, se: { se: 'classical' } });
     await kit.store.actions.lock(threadId, run.id, []);
     await kit.store.actions.setPanel(hash, null);
     showResult(threadId);
@@ -178,7 +178,7 @@ describe('Result', () => {
     const open = async () => {
       const threadId = await ready(kit);
       await kit.store.actions.setPanel(hash, { unit: 'female', time: null });
-      const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
+      const { run } = await kit.store.actions.estimate(threadId, { ...draftOf(MAIN), estimator: { kind: 'fe' }, se: { se: 'cluster', clusterBy: 'female' } });
       await kit.store.actions.lock(threadId, run.id, []);
       showResult(threadId);
       await waitFor(() => { expect(document.querySelector('.result-headline')).not.toBeNull(); });

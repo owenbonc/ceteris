@@ -84,18 +84,17 @@ const askedUnderNone = ({ estimator }: ModelSpec) => `Off: this run was asked fo
 /** What the next estimate is of, beside its outcome. */
 type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
 
-type Kind = Exclude<Next['estimator'], object>;
 /**
  * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
  * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
  * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
  * changed the estimator meanwhile; changes: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
  */
-export type Grows = { from: string | null; chosen: Kind; before?: Grows; changes?: LockId | null };
+export type Grows = { from: string | null; chosen: PanelChoice | null; before?: Grows; changes?: LockId | null };
 const FROM_SCREEN: Grows = { from: null, chosen: null };
 /** An estimator without its instruments, which the row under the equation holds. */
-const withoutInstruments = (estimator: Next['estimator']): Kind => (typeof estimator === 'object' && estimator !== null ? 'ols' : estimator);
-const kindOf = (estimator: Next['estimator']) => (typeof estimator === 'object' ? (estimator?.kind ?? null) : estimator);
+const withoutInstruments = (estimator: Next['estimator']): PanelChoice | null => (estimator?.kind === '2sls' ? 'ols' : (estimator?.kind ?? null));
+const kindOf = (estimator: Next['estimator']) => estimator?.kind ?? null;
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
 // Moves are announced in the step's own words (5.5), not dnd-kit's ids.
@@ -184,10 +183,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const base = panel ? (grows.chosen ?? withoutInstruments(start.estimator)) : 'ols';
   const pooledWith = (names: string[], held: InstrumentDraft | 'none'): Exclude<Next['estimator'], null> => {
     const now = instrumentsNow(held, names, dataset);
-    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : 'ols';
+    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : { kind: 'ols' };
   };
   /** The model's estimator with these terms and this row: 2SLS while the row holds an instrument, and only on a pooled model (P2.3). */
-  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => (base === 'ols' ? pooledWith(names, held) : base);
+  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => (base === 'ols' ? pooledWith(names, held) : base && { kind: base });
   const iv = base === 'ols' ? instrumentsNow(row, terms, dataset) : null;
   const estimator = estimatorWith(terms, row);
   /** The SEs a model starts with: those of the run it grows from under its own estimator, a new model's under another (P2.2). */
@@ -518,7 +517,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       // The constant can be in a collinear set, but nobody can take it out.
       return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const') };
     }
-    if (!(error instanceof EngineError) || to.estimator !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
+    if (!(error instanceof EngineError) || to.estimator?.kind !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
     const made = specToEstimate(dataset, { outcome, ...to }, 0);
     if (!('spec' in made)) return null;
     try {
@@ -611,7 +610,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * equation at once, as an SE type does, and waits only if refused. Chosen by name, it closes the instruments row (P2.3).
    */
   const changeEstimator = async (kind: PanelChoice) => {
-    const to = startSe(kind, run);
+    const to = startSe({ kind }, run);
     setRow('none');
     setToRow(false);
     if (!runNow || since?.equation) {
@@ -621,7 +620,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     }
     setGrows(FROM_SCREEN);
     chipBack.current = estimatorChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: kind, se: to }, lockInForce(thread), FROM_SCREEN))) chipBack.current = null;
+    if (!(await estimate({ regressors: runNow.regressors, estimator: { kind }, se: to }, lockInForce(thread), FROM_SCREEN))) chipBack.current = null;
   };
 
   useEffect(() => {
@@ -737,7 +736,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         chosen={kindOf(estimator)}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
-        endogenous={typeof estimator === 'object' && estimator ? estimator.endogenous : null}
+        endogenous={estimator?.kind === '2sls' ? estimator.endogenous : null}
         busy={busy}
         onChange={(kind) => void changeEstimator(kind)}
       />
@@ -1286,7 +1285,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
   const kind = kindOf(estimator);
   const then = before.estimator;
-  const [now, was] = [typeof estimator === 'object' && estimator ? estimator : null, then.kind === '2sls' ? then : null];
+  const [now, was] = [estimator?.kind === '2sls' ? estimator : null, then.kind === '2sls' ? then : null];
   const gained = (now?.instruments ?? []).filter((t) => !was?.instruments.includes(t));
   const lost = now && was ? was.instruments.filter((t) => !now.instruments.includes(t)) : [];
   const added = regressors.filter((t) => !before.regressors.includes(t));

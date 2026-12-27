@@ -795,7 +795,7 @@ describe('a dataset’s panel (P2.2)', () => {
     await expect(store.actions.estimate(threadId, draft())).rejects.toMatchObject({ refusal: { refused: 'no-estimator' }, message: 'Choose an estimator for this model first.' });
     expect(engine.of('estimate')).toEqual([]);
     expect(session().project.runs).toEqual([]);
-    const estimate = (estimator: 'ols' | 'fe') => store.actions.estimate(threadId, { ...draft(), estimator });
+    const estimate = (kind: 'ols' | 'fe') => store.actions.estimate(threadId, { ...draft(), estimator: { kind } });
     const pooled = await estimate('ols');
     expect(pooled.run.spec).toMatchObject({ se: 'cluster', clusterBy: 'exper' });
     expect((await store.actions.lock(threadId, pooled.run.id, [])).visibility).toBe('revealed');
@@ -803,7 +803,7 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(fixed.run.id).not.toBe(pooled.run.id);
     expect(fixed.view).toMatchObject({ visibility: 'hidden', estimator: 'fe', fit: { state: 'hidden' } });
     expect(fixed.view.coefs.find((c) => c.term === 'educ')?.state).toBe('hidden');
-    expect(draft().estimator).toBe('fe');
+    expect(draft().estimator).toEqual({ kind: 'fe' });
   });
 
   it('asks the engine about a time column first, and stores no declaration it refuses (P2.2)', async () => {
@@ -845,7 +845,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const estimate = (estimator: ModelDraft['estimator']) => expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow('Asked to estimate.');
     await estimate({ kind: '2sls', endogenous: 'educ', instruments: ['exper'] });
     expect(engine.of('panelShape')).toHaveLength(checks);
-    await estimate('fe');
+    await estimate({ kind: 'fe' });
     expect(engine.of('panelShape')).toHaveLength(checks + 1);
   });
 
@@ -869,7 +869,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const threadId = await ready();
     await store.actions.setPanel(file, before);
     const held = holding(at);
-    const refused = expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator, se: { se: 'classical' } })).rejects.toThrow(CHANGED);
+    const refused = expect(store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: estimator }, se: { se: 'classical' } })).rejects.toThrow(CHANGED);
     await held.asked;
     await store.actions.setPanel(file, after);
     held.answer();
@@ -878,7 +878,7 @@ describe('a dataset’s panel (P2.2)', () => {
     expect(types(session().log)).not.toContain('run');
     expect(engine.of('estimate')).toHaveLength(at === 'estimate' ? 1 : 0);
     // Nothing was chosen on the new declaration, so the next model starts as any first one on it does.
-    expect(startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toBe(after ? null : 'ols');
+    expect(startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toEqual(after ? null : { kind: 'ols' });
   });
 
   it('a panel declared while a later model is estimated, or a run chosen again, records neither on it (P2.2)', async () => {
@@ -953,9 +953,9 @@ describe('a dataset’s panel (P2.2)', () => {
     await store.actions.setPanel(file, panel);
     const start = () => startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId));
     expect(start().estimator).toBeNull();
-    const again = await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: 'ols' });
+    const again = await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } });
     expect(again).toMatchObject({ run: { id: run.id }, reopened: true });
-    expect(start()).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
+    expect(start()).toEqual({ estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     expect(session().project.runs).toHaveLength(1);
     // Chosen once, it isn't logged again.
     const entries = session().log.length;
@@ -965,10 +965,10 @@ describe('a dataset’s panel (P2.2)', () => {
 
   it('records the panel each model was asked for under, whatever is declared after it (P2.2)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: 'ols' });
+    await store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } });
     await store.actions.setPanel(file, panel);
     expect(startingModel(session().project, datasetOf(session().project, file), store.shownRun(threadId)).estimator).toBeNull();
-    await store.actions.estimate(threadId, { ...draftOf(spec(['exper'])), estimator: 'ols' });
+    await store.actions.estimate(threadId, { ...draftOf(spec(['exper'])), estimator: { kind: 'ols' } });
     await store.actions.setPanel(file, null);
     expect(session().log.flatMap((e) => (e.type === 'run' ? [e.panel] : []))).toEqual([null, panel]);
     expect(session().project.runs.map((r) => r.panel)).toEqual([null, panel]);
@@ -1012,7 +1012,7 @@ describe('a dataset’s panel (P2.2)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = 0;
     engine.intercept((type) => type === 'estimate' && ++asked > 0, () => answer.promise);
-    const twice = [1, 2].map(() => store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: 'ols' }));
+    const twice = [1, 2].map(() => store.actions.estimate(threadId, { ...draftOf(spec(['educ'])), estimator: { kind: 'ols' } }));
     await vi.waitFor(() => { expect(asked).toBe(2); });
     answer.resolve(undefined);
     await Promise.all(twice);
@@ -1781,16 +1781,16 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     'no panel': {
       panel: null,
       models: {
-        educ: { of: { regressors: ['educ'], estimator: 'ols' }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
-        'educ, exper': { of: { regressors: ['educ', 'exper'], estimator: 'ols' }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+        educ: { of: { regressors: ['educ'], estimator: { kind: 'ols' } }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
+        'educ, exper': { of: { regressors: ['educ', 'exper'], estimator: { kind: 'ols' } }, ses: [{ se: 'HC1' }, { se: 'HC3' }], fit: ['r2', 'adjR2'] },
       },
     },
     'a panel': {
       panel: PANEL,
       models: {
-        pooled: { of: { regressors: ['educ'], estimator: 'ols' }, ses: [CLUSTERED, { se: 'HC1' }], fit: ['r2', 'adjR2'] },
-        fe: { of: { regressors: ['educ'], estimator: 'fe' }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
-        re: { of: { regressors: ['educ'], estimator: 're' }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        pooled: { of: { regressors: ['educ'], estimator: { kind: 'ols' } }, ses: [CLUSTERED, { se: 'HC1' }], fit: ['r2', 'adjR2'] },
+        fe: { of: { regressors: ['educ'], estimator: { kind: 'fe' } }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
+        re: { of: { regressors: ['educ'], estimator: { kind: 're' } }, ses: [CLUSTERED, { se: 'classical' }], fit: ['r2', 'panel'] },
         '2sls': { of: { regressors: ['educ'], estimator: IV }, ses: [CLUSTERED, { se: 'HC1' }], fit: [] },
       },
     },

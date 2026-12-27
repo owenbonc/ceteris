@@ -1219,8 +1219,8 @@ describe('Model', () => {
 
   test('starting from another run while a model is estimated keeps that run’s terms and SE type for the next estimate (5.5)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'classical' } });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'classical' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     await onScreen('Run 2:');
     await add('female');
@@ -1241,8 +1241,8 @@ describe('Model', () => {
 
   test('an SE type picked just before starting from another run is the picked model’s alone (5.5)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'classical' } });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'classical' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     await onScreen('Run 2:');
     const gate = Promise.withResolvers<undefined>();
@@ -1480,8 +1480,8 @@ describe('Model', () => {
 
   test('an SE type picked after starting from another run is the next estimate’s too (5.5)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'classical' } });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'classical' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     await onScreen('Run 2:');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
@@ -1496,7 +1496,7 @@ describe('Model', () => {
 
   test('why an estimate gave no model goes when the user starts from another run or closes the project (5.5)', async () => {
     const threadId = await ready();
-    const run = (regressors: string[]) => store.actions.estimate(threadId, { outcome: 'lwage', regressors, estimator: 'ols', se: { se: 'HC1' } });
+    const run = (regressors: string[]) => store.actions.estimate(threadId, { outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await run(['educ', 'exper']);
     await run(['educ', 'tenure']);
     const step = show(threadId);
@@ -1550,8 +1550,8 @@ describe('Model', () => {
 
   const two = async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'classical' } });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'classical' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     return threadId;
   };
   const over = () => screen.getByTestId('said').textContent;
@@ -2152,8 +2152,8 @@ describe('Model', () => {
 
   test('a clustered SE type started from keeps its column through a Rename (5.5)', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'cluster', clusterBy: 'tenure' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     await onScreen('Run 2:');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
@@ -2396,7 +2396,7 @@ describe('Model', () => {
 
   test('a start from a run that differs only in its SE type says the SE type changed, the data too when it has (5.5)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.lock(threadId, run.id, []);
     for (const se of [{ se: 'classical' }, { se: 'cluster', clusterBy: 'female' }] as const) {
       const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, ...se }, true);
@@ -2512,7 +2512,7 @@ describe('Model', () => {
   /** Three tests kept on Run 1, read again as Model opens: each answered, or not, by hand. */
   async function kept() {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure', 'female'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure', 'female'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     const terms = ['exper', 'tenure', 'female'];
     for (const term of terms) await store.actions.runTest(run.id, { kind: 'joint', terms: [term] });
     // Check's, not listed here.
@@ -2578,7 +2578,7 @@ describe('Model', () => {
 
   test('a kept test of the variable of interest is not on Model, whether it has its answer or not (rule 5, 5.7)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     for (const terms of [['educ', 'exper'], ['educ', 'tenure'], ['exper']]) await store.actions.runTest(run.id, { kind: 'joint', terms });
     await store.actions.lock(threadId, run.id, []);
     const runTest = store.actions.runTest.bind(store.actions);
@@ -2592,9 +2592,9 @@ describe('Model', () => {
 
   test('a test answered under another run leaves the tests of the run on screen listed (5.5)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper'] });
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     await onScreen('Run 2:');
     const answer = Promise.withResolvers<undefined>();
@@ -2712,7 +2712,7 @@ describe('Model', () => {
   test('the effect is read at the last value typed, though the value before it is answered later or not at all (5.5)', async () => {
     const threadId = await ready();
     await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'x2', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } }]);
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'expersq'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     show(threadId);
     const field = () => screen.findByRole('textbox', { name: /^Value of exper to read the effect at/ });
     await field();
@@ -3455,7 +3455,7 @@ describe('Model on a declared panel (P2.2)', () => {
     columns = PANEL;
     focus = 'union';
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.lock(threadId, run.id, []);
     const row = await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
     await store.actions.promote(threadId, run.id, row?.id ?? '', true);
@@ -3488,7 +3488,7 @@ describe('Model on a declared panel (P2.2)', () => {
     columns = PANEL;
     focus = 'union';
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
     vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(await lost());
     show(threadId);
@@ -3503,7 +3503,7 @@ describe('Model on a declared panel (P2.2)', () => {
 
   test('a row’s model that the user estimates is announced by its own number (5.10)', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.lock(threadId, run.id, []);
     await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
     show(threadId);
@@ -3515,7 +3515,7 @@ describe('Model on a declared panel (P2.2)', () => {
 
   test('a run is announced by its number within its own estimand', async () => {
     const threadId = await ready();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.newEstimand('Again?', hash);
     const again = written?.threads.at(-1)?.id ?? '';
     await store.actions.editEstimand(again, { ...written?.threads[0]?.estimand, text: 'Again?' });
@@ -3783,7 +3783,7 @@ describe('Model on a declared panel (P2.2)', () => {
     focus = 'union';
     const threadId = await ready();
     await store.actions.setPanel(hash, PANEL_NOW);
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     await store.actions.setPanel(hash, null);
     show(threadId);
     await screen.findByRole('table');
@@ -3811,7 +3811,7 @@ describe('Model on a declared panel (P2.2)', () => {
 
   test('a fixed effects run whose unit was renamed keeps its SE type chip (P2.2)', async () => {
     const threadId = await panel();
-    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'fe', se: { se: 'classical' } });
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'fe' }, se: { se: 'classical' } });
     await store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]);
     show(threadId);
     await screen.findByRole('table');
@@ -3822,7 +3822,7 @@ describe('Model on a declared panel (P2.2)', () => {
     const threadId = await panel();
     show(threadId);
     heldRequest = { type: 'estimate', until: failing(await lost()) };
-    await act(() => store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'fe', se: { se: 'classical' } }).catch(() => undefined));
+    await act(() => store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'fe' }, se: { se: 'classical' } }).catch(() => undefined));
     heldRequest = null;
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]));
@@ -4727,7 +4727,7 @@ describe('instruments (P2.3)', () => {
 
   test('SEs brought by a robustness row go when the model gains its first instrument', async () => {
     const threadId = await ready();
-    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], estimator: 'ols', se: { se: 'HC3' } });
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: { se: 'HC3' } });
     await store.actions.lock(threadId, run.id, []);
     await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
     show(threadId);
