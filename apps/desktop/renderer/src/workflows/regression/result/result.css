@@ -90,10 +90,6 @@
 .result-lower {
   position: relative;
 }
-/* Past the cards where they are too short for a test against a value (5.7): the step scrolls, not the builder. */
-.result-lower > .tb {
-  max-height: max(calc(100% - 64px), 420px);
-}
 .result-table {
   flex: 1;
   min-width: 0;

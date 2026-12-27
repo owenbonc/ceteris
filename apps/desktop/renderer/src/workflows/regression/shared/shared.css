@@ -284,6 +284,10 @@
   border-radius: var(--r-card);
   box-shadow: var(--shadow-pop);
 }
+/* Past the cards where they are too short for a test against a value (5.5, 5.7): the step scrolls, not the builder. */
+:is(.res-card, .result-lower) > .tb {
+  max-height: max(calc(100% - 64px), 420px);
+}
 .tb-head,
 .tb-actions {
   flex: none;

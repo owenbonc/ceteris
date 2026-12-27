@@ -223,6 +223,17 @@ test('Example 7.6: build by keyboard and drag, estimate, test a control, change 
   await expect(page.getByRole('button', { name: /Next: Check/ })).toBeVisible();
   await shoot('estimated');
 
+  // A new test's builder shows whole over a results card shorter than it, its button in view (5.5).
+  for (const [width, height] of [[1280, 800], [1024, 700]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.getByRole('button', { name: 'New test', exact: true }).click();
+    const whole = page.getByRole('dialog', { name: 'New test' });
+    await expect(whole.getByRole('button', { name: 'Run test' })).toBeInViewport({ ratio: 1 });
+    expect(await whole.locator('.tb-body').evaluate((body: { scrollHeight: number; clientHeight: number }) => body.scrollHeight - body.clientHeight)).toBeLessThanOrEqual(1);
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   // A specification test offers no term built from educ.
   await page.getByRole('button', { name: /Do several terms matter together/ }).click();
   const builder = page.getByRole('dialog', { name: 'New test' });

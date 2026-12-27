@@ -325,7 +325,7 @@ function Fraction({ top, bottom }: { top: string; bottom: string }) {
 }
 
 /** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). */
-export function Omitted({ saved, focus, outcome, over, onInstrument }: { saved: Saved; focus: string; outcome: string; over?: string; onInstrument?: () => void }) {
+export function Omitted({ saved, focus, outcome, over, onInstrument, instrumentsOff }: { saved: Saved; focus: string; outcome: string; over?: string; onInstrument?: () => void; instrumentsOff: boolean }) {
   const candidates = candidatesOf(saved.answers);
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
@@ -469,8 +469,16 @@ export function Omitted({ saved, focus, outcome, over, onInstrument }: { saved: 
       </p>
       {onInstrument && (
         <p className="small check-instrument">
-          If you can’t measure it or hold it fixed, a variable that moves {focus} for unrelated reasons can stand in: <Button onClick={onInstrument}>Use an instrument</Button>
+          If you can’t measure it or hold it fixed, a variable that moves {focus} for unrelated reasons can stand in: {' '}
+          <Button aria-disabled={instrumentsOff} aria-describedby={instrumentsOff ? 'check-instrument-off' : undefined} onClick={instrumentsOff ? undefined : onInstrument}>
+            Use an instrument
+          </Button>
           <InfoLink entry="instruments" />
+          {instrumentsOff && (
+            <span id="check-instrument-off" className="muted">
+              Choose Pooled OLS as the estimator on Model first.
+            </span>
+          )}
         </p>
       )}
       <Verdict saved={saved}>

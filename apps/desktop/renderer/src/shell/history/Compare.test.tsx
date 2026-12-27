@@ -59,10 +59,15 @@ test('an OLS run asked for under no panel and a pooled OLS one are told apart (P
   const { run: alone } = await actions.estimate(threadId, draftOf(MAIN));
   await actions.setPanel(hash, { unit: 'female', time: null });
   const { run: pooled } = await actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }));
+  const { run: alsoPooled } = await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ'] }));
   const { Compare } = await import('./Compare');
-  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[alone.id, pooled.id]} onClose={() => undefined} />);
+  const shown = show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[alone.id, pooled.id]} onClose={() => undefined} />);
   await screen.findByRole('row', { name: /^SE type/ });
   expect([...(screen.queryByRole('row', { name: /^Estimator/ })?.querySelectorAll('td') ?? [])].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS']);
+  shown.unmount();
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[pooled.id, alsoPooled.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  expect(screen.queryByRole('row', { name: /^Estimator/ })).toBeNull();
 });
 
 test.each(['fe', 're'] as const)('rule 5: a hidden %s run beside one looked at shows no estimate of the variable of interest and no R-squared (P2-8)', async (kind) => {
