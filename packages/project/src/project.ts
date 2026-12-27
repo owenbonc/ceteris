@@ -1,4 +1,4 @@
-// What every operation on the Project model stands on: the change it answers, its dataset and value equality.
+// What every operation on the Project model stands on: the change it answers, value equality, and its datasets, estimands and runs.
 import type { Dataset, LogEntry, Project, Run, Thread } from '@ceteris/contracts';
 
 /** An operation's result: the project's next state and the log entries to append for it. */

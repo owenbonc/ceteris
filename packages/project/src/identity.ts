@@ -102,12 +102,7 @@ export function snapshotsSince(project: Project, dataset: Dataset, run: Run, spe
   const now = specNow(project, dataset, run);
   const then = frameOf(project, dataset, run);
   return {
-    equation:
-      now.outcome !== spec.outcome ||
-      asSet(spec.regressors) !== asSet(now.regressors) ||
-      !sameEstimator(spec, now) ||
-      asSet(spec.excludeRows) !== asSet(now.excludeRows) ||
-      seLabel(spec) !== seLabel(now),
+    equation: !sameSpec(spec, now),
     data:
       !clean ||
       !recipes ||
@@ -132,15 +127,14 @@ export function readsTheSame(then: Dataset, now: Dataset, names: string[]): bool
  * seen's to run's as 5.5 compares it. false when a snapshot is missing.
  */
 export function sameModel(project: Project, seen: Run, run: Run): boolean {
-  if (seen.threadId !== run.threadId || asSet(seen.spec.excludeRows) !== asSet(run.spec.excludeRows)) return false;
+  if (seen.threadId !== run.threadId) return false;
   const hash = threadOf(project, run.threadId).dataset;
   if (hash === null || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
   const frame = frameOf(project, datasetOf(project, hash), run);
   const seenNow = specNow(project, frame, seen);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  if (!sameEstimator(seenNow, run.spec) || cluster(seenNow) !== cluster(run.spec)) return false;
-  const since = snapshotsSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
-  return !since.equation && !since.data;
+  const since = snapshotsSince(project, frame, seen, { ...run.spec, ...draftOf(seenNow).se });
+  return cluster(seenNow) === cluster(run.spec) && !since.equation && !since.data;
 }
 
 /**
