@@ -377,6 +377,19 @@ def _same_estimator(a: dict[str, Any], b: dict[str, Any]) -> bool:
     )
 
 
+def _as_named(frame: pandas.DataFrame, spec: dict[str, Any], renamed: list[dict[str, str]]) -> pandas.DataFrame:
+    """The frame with the columns spec reads under spec's names, renamed saying what the frame calls some of them. The
+    others go, since a Rename can give one's name to another."""
+    if not renamed:
+        return frame
+    was = {each["name"]: each["was"] for each in renamed}
+    estimator = spec["estimator"]
+    names = {spec["outcome"], *spec["regressors"], *estimator.get("instruments", [])}
+    names |= {name for name in (estimator.get("unit"), spec.get("clusterBy")) if name is not None}
+    called = {was.get(name, name): name for name in names}
+    return frame[[column for column in frame.columns if column in called]].rename(columns=called)
+
+
 def _run_test(p: dict[str, Any]) -> Any:
     test = _item(p.get("test"), "test", _TESTS)
     spec, small_sample, columns, held = _spec(p, "spec"), _flag(p, "smallSample"), _column_recipes(p), _frame(p)
@@ -401,19 +414,20 @@ def _run_test(p: dict[str, Any]) -> Any:
     against = _object(test, "against")
     smaller_key = {"dataset": _hash(_object(p, "key"), "dataset")}
     smaller_key |= {"pipeline": _hash(against, "pipelineHash"), "recipes": _hash(against, "recipeHash")}
-    smaller, smaller_spec = _frame({"key": smaller_key}), _spec(against, "spec")
+    smaller_spec = _spec(against, "spec")
+    smaller = _as_named(_frame({"key": smaller_key}).frame, smaller_spec, against.get("renamed", []))
     if not _same_estimator(smaller_spec["estimator"], spec["estimator"]):
         raise EngineError(
             "bad-request", "The runs use different estimators or instruments, so an F test can't compare them."
         )
     if _is_panel(spec):
-        return panel.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
+        return panel.run_test(held.frame, spec, test, smaller=smaller, **read)
     if _is_iv(spec):
-        return iv.run_test(held.frame, spec, test, smaller=smaller.frame, **read)
+        return iv.run_test(held.frame, spec, test, smaller=smaller, **read)
     return refine.nested_test(
         held.frame,
         spec,
-        smaller.frame,
+        smaller,
         smaller_spec,
         against=_text(against, "runId"),
         small_sample=small_sample,
@@ -664,7 +678,15 @@ _TESTS: dict[str, dict[str, _Shape]] = {kind: {} for kind in (*DIAGNOSTICS, *INS
     "linear": {"combination": _COMBINATION, "value": _NUMBER, "direction?": _one_of("+", "-")},
     "restrictions": {"restrictions": _Each({"combination": _COMBINATION, "value": _NUMBER})},
     # The nested run's spec gets _spec's own checks where it is used.
-    "nested": {"against": {"runId": _NAME, "spec": {}, "pipelineHash": _HASH, "recipeHash": _HASH}},
+    "nested": {
+        "against": {
+            "runId": _NAME,
+            "spec": {},
+            "pipelineHash": _HASH,
+            "recipeHash": _HASH,
+            "renamed?": _Each({"name": _NAME, "was": _NAME}),
+        }
+    },
     "hausman": {"time?": _NAME},
 }
 _ESTIMATORS: dict[str, dict[str, _Shape]] = {
