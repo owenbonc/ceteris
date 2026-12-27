@@ -1065,6 +1065,34 @@ def test_a_copy_in_a_few_tenths_that_shares_a_code_is_built_from_the_focus():
     assert built(pd.DataFrame({"pay": pay, "tenths": tenths}), ["pay"]) == ["tenths"]
 
 
+def test_a_copy_known_on_some_of_the_rows_where_the_focus_holds_the_code_is_built_from_it():
+    every, wage = np.arange(ROWS), rng(75).lognormal(2, 0.5, ROWS).round(2)
+    logs = np.where(every % 30 == 0, 99999, np.log(wage).round(4))
+    assert built(pd.DataFrame({"wage": np.where(every % 15 == 0, 99999, wage), "lwage": logs}), ["wage"]) == ["lwage"]
+
+
+@pytest.mark.parametrize("codes", [(99999, -999), (99999, 99999)])
+def test_a_product_of_two_columns_with_their_own_codes_is_built_from_either(codes):
+    every, educ, tenure = np.arange(ROWS), rng(76).integers(6, 20, ROWS), rng(77).integers(1, 9, ROWS)
+    missing = [every % 20 == 0, every % 25 == 1]
+    own = {"educ": np.where(missing[0], codes[0], educ), "tenure": np.where(missing[1], codes[1], tenure)}
+    frame = pd.DataFrame(own).assign(both=np.select(missing, codes, educ * tenure))
+    assert built(frame, ["educ"]) == built(frame, ["tenure"]) == ["both"]
+
+
+def test_a_frame_is_read_without_its_codes_once_however_many_sets_of_them_its_columns_hold(monkeypatch):
+    reads, codes, draw = [], [-9, -99, -999, 9999, 99999], rng(78)
+    rows = [draw.random(ROWS) < 0.05 for _ in codes]
+    frame = pd.DataFrame(draw.uniform(0, 3, (ROWS, 20)).round(2)).add_prefix("v")
+    for name in frame:
+        for code, held in zip(codes, rows, strict=True):
+            frame.loc[held & (draw.random() < 0.6), name] = code
+    read = check._Columns.__init__
+    monkeypatch.setattr(check._Columns, "__init__", lambda self, frame: (reads.append(1), read(self, frame))[1])
+    built(frame, ["v0"])
+    assert len(reads) == 2
+
+
 def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column_is_called():
     pay = rng(67).normal(10, 2, ROWS).round(2)
     missing = np.arange(ROWS) % 20 == 0

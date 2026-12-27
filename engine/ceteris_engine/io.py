@@ -814,7 +814,7 @@ def _errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False
 
 
 def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndarray:
-    here = np.sort(x[np.isfinite(x)])  # once, since each distinct value below is found by sorting
+    here = np.sort(x[np.isfinite(x)])  # np.unique, called often below, is faster on sorted values
     if not here.size:
         return np.zeros(x.size)
     size, middle, span = np.abs(x), np.median(here), np.ptp(here)
@@ -834,8 +834,9 @@ def _error(x: np.ndarray, half: float, steps: bool, steps_only: bool) -> np.ndar
         half = max(half, step / 2)
     worked = 4 * _SINGLE * (np.abs(x - middle) + np.abs(here - middle).mean())
     # Stored in single precision: within what nine printed digits leave, and no two values made one. Numbers in steps as
-    # wide as single's own lost no more to it, but those whose steps show only through its blur did.
+    # wide as single's own lost no more to it.
     stored = step < finest and (np.abs(here - single) <= 2.0**-27 * np.abs(here)).all()
+    # Steps that show only through its blur were stored in it, whatever units the values are in now.
     if blurred or (stored and np.unique(single).size == distinct):
         worked = np.maximum(worked, _SINGLE * size)
     return half + worked + _DOUBLE * size
@@ -870,7 +871,6 @@ def _divided(
     gaps, blur = apart[: values.size - 1], error[1:] + error[:-1]
     finest = np.maximum(4 * blur, gaps / _MOST_STEPS_IN_A_GAP)
     gap = finest.argmin()
-    # A step no clearer than this of the blur isn't told by enough gaps.
     least_told = 4 * np.partition(blur, _CODES - 2)[_CODES - 2]
     parts = np.arange(1, int(gaps[gap] / max(finest[gap], least_told)) + 1)
     low, high = (gaps[gap] - blur[gap]) / parts, (gaps[gap] + blur[gap]) / parts
@@ -878,8 +878,7 @@ def _divided(
     lengths = np.geomspace(gaps[gap], apart[order[-1]], _DIFFERENCES_READ)
     of_every_length = np.searchsorted(apart[order], lengths).clip(max=order.size - 1)
     read = order[np.union1d(of_every_length, np.arange(min(_DIFFERENCES_READ, order.size)))]
-    # Within its error a part may go into a difference one whole number of times or another. At first only parts sure of
-    # theirs learn from it; then, among values too few for that to settle it, each number is followed.
+    # Among few values, learning only where one whole number of times fits can leave many parts: each is then followed.
     passes = (1, _MOST_STEPS_IN_A_GAP) if values.size <= _FEW_VALUES else (1,)
     for followed, j in product(passes, read):
         short, long = apart[j] - blurs[j], apart[j] + blurs[j]

@@ -34,12 +34,14 @@ def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = 
 
 def relations(frame: pd.DataFrame, *, decimals: bool = False) -> Callable[..., BuiltFromFocusResult]:
     """built_from on one frame, whose columns are read once however many times it is asked. A column's rounding comes
-    from its steps, so an answer is the same in any units (P2.3); decimals: a relation that shows only by its decimals
-    counts too, as for what rule 5 hides. any_units, of an answer: whether a product counts whatever units its columns
-    are in."""
+    from its steps (P2.3); decimals: a relation that shows only by its decimals counts too, as for what rule 5 hides.
+    any_units, of an answer: whether a product counts whatever units its columns are in."""
     read = _Columns(frame)
+    if any(read.missing_codes.values()):
+        read.uncoded = _Columns(read.without_codes())
     if decimals:
-        read.read_decimals()
+        for columns in filter(None, (read, read.uncoded)):
+            columns.read_decimals()
     return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
@@ -62,7 +64,7 @@ def _found(read: _Columns, focus: list[str], released: Iterable[str], any_units:
 
 
 def both_present(frame: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
-    """a and b on the rows where both have a value, one code for a missing one being none."""
+    """a and b on the rows where both have a value; a code for a missing value that both share is none."""
     rows = frame[[a, b]].dropna()
     if not all(pd.api.types.is_numeric_dtype(rows[name]) for name in (a, b)):
         return rows
@@ -75,7 +77,7 @@ def both_present(frame: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
 
 def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
     """The rows of each code for a missing value in x: nines alone, as 99999, -9 or 99.9, farther from every other value
-    than those lie from each other. Each code is as single precision stores it, so a column has it in either."""
+    than those lie from each other. A code is keyed as single precision stores it, so it is one in either precision."""
     found: dict[float, np.ndarray] = {}
     left = np.where(np.isfinite(x), x, np.nan)
     while True:
@@ -92,8 +94,7 @@ def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
 
 
 def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: np.ndarray) -> frozenset[float]:
-    """The codes that two columns, by the rows each holds its codes on, hold on one same row, unless that leaves too few
-    of the rows where both have a value to compare."""
+    """The codes that two columns hold on one same row; none when too few of the rows in both would be left without."""
     shared = frozenset(code for code in x.keys() & y.keys() if (x[code] & y[code]).any())
     for code in shared:
         both = both & ~(x[code] | y[code])
@@ -229,8 +230,7 @@ class _Columns:
         self.by_decimals: _Columns | None = None
         self.decimals_differ = False
         self.missing_codes = {name: _missing_codes(values[:, i]) for name, i in self.index.items()}
-        self.shared: dict[tuple[str, str], frozenset[float]] = {}
-        self.uncoded: dict[frozenset[float], _Columns] = {}
+        self.uncoded: _Columns | None = None
 
     def read_decimals(self) -> None:
         self.by_decimals = columns = copy(self)
@@ -243,18 +243,23 @@ class _Columns:
         """1 where a column of two values takes the larger, 0 where it takes the other and missing where it is."""
         return np.where(np.isfinite(values), values == np.fmax.reduce(values), np.nan)
 
+    def without_codes(self) -> pd.DataFrame:
+        """The frame, with each column missing where it holds a code for a missing value."""
+        frame = self.frame.copy(deep=False)
+        for name, codes in self.missing_codes.items():
+            if codes:
+                frame[name] = frame[name].mask(np.logical_or.reduce(list(codes.values())))
+        return frame
+
     def asked(self, seeds: list[str], any_units: bool) -> _Columns:
         """These columns, with what they read of the frame, about seeds: a relation depends on the rows seeds reach."""
-        seen = np.zeros(len(self.frame), dtype=bool)
-        for name in seeds:
-            seen |= self._present(name)
-        return self._about(seen, any_units)
-
-    def _about(self, seen: np.ndarray, any_units: bool) -> _Columns:
         columns = copy(self)
-        columns.seen, columns.kinds, columns.any_units = seen, {}, any_units
-        if self.by_decimals:
-            columns.by_decimals = self.by_decimals._about(seen, any_units)
+        columns.seen = np.zeros(len(self.frame), dtype=bool)
+        for name in seeds:
+            columns.seen |= self._present(name)
+        columns.kinds, columns.any_units = {}, any_units
+        columns.by_decimals = self.by_decimals and self.by_decimals.asked(seeds, any_units)
+        columns.uncoded = self.uncoded and self.uncoded.asked(seeds, any_units)
         return columns
 
     def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
@@ -266,35 +271,13 @@ class _Columns:
 
     def kind(self, c: str, h: str) -> _Kind:
         if (c, h) not in self.kinds:
-            shared = self._shared(c, h)
-            # c is missing where a product's or a narrowed dummy's other column holds the code with it, too.
-            beside = {self._shared(c, z) for z in self.missing_codes if z != c} - {shared, frozenset()}
-            reads = [self._without(shared) if shared else self, *map(self._without, beside)]
-            if shared and self.by_decimals:
-                reads.append(self.by_decimals)
-            kinds = {read.built(c, h) for read in reads}
+            x, y = (self.missing_codes.get(name, {}) for name in (c, h))
+            # As numbers, a code both hold on one row would make them look alike.
+            shared = _shared_codes(x, y, self._present(c) & self._present(h))
+            reads = [self.uncoded if x or y else None, self.by_decimals if shared else self]
+            kinds = {read.built(c, h) for read in reads if read}
             self.kinds[c, h] = "exact" if "exact" in kinds else "nested" if "nested" in kinds else None
         return self.kinds[c, h]
-
-    def _shared(self, c: str, h: str) -> frozenset[float]:
-        """The codes for a missing value that c and h share."""
-        if (c, h) not in self.shared:
-            x, y = (self.missing_codes.get(name, {}) for name in (c, h))
-            apart = x.keys().isdisjoint(y)
-            self.shared[c, h] = frozenset() if apart else _shared_codes(x, y, self._present(c) & self._present(h))
-        return self.shared[c, h]
-
-    def _without(self, codes: frozenset[float]) -> _Columns:
-        """These columns, with each of codes missing wherever a column holds it, read once for every pair."""
-        if codes not in self.uncoded:
-            frame = self.frame.copy(deep=False)
-            for name, held in self.missing_codes.items():
-                for code in codes & held.keys():
-                    frame[name] = frame[name].mask(held[code])
-            self.uncoded[codes] = read = _Columns(frame)
-            if self.by_decimals:
-                read.read_decimals()
-        return self.uncoded[codes]._about(self.seen, self.any_units)
 
     def built(self, c: str, h: str) -> _Kind:
         if (self._present(c) & self.seen & ~self._present(h)).any():
