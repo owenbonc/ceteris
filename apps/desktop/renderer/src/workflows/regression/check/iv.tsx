@@ -7,7 +7,7 @@ import { Endogeneity, ErrorSpread, Exclusion, Relevance, relevanceFinding, saved
 import { ivNotes } from './notes';
 import { pIn } from './TestCards';
 
-export type IvContext = CardContext & { iv: IvModel };
+type IvContext = CardContext & { iv: IvModel };
 
 export function ivChecklist(at: IvContext): Checklist {
   const { thread, evidence, iv } = at;

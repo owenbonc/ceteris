@@ -9,7 +9,7 @@ import { BadControls, Measurement, Omitted, Proxy } from './Reasoning';
 import { Influence, Mlr1, Mlr5, Mlr6, pIn, sesOf } from './TestCards';
 
 /** instrument: absent when the estimand's reading is an association. */
-export type OlsContext = CardContext & { instrument?: ReturnType<typeof useInstrumentsLink> };
+type OlsContext = CardContext & { instrument?: ReturnType<typeof useInstrumentsLink> };
 
 export function olsChecklist(at: OlsContext): Checklist {
   const { evidence } = at;

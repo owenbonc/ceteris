@@ -9,7 +9,7 @@ import { BadControls, Measurement, Omitted } from './Reasoning';
 import { Mlr6, pIn } from './TestCards';
 
 /** left: what the Hausman test left out of its comparison. */
-export type PanelContext = CardContext & { panel: PanelModel; left: LeftOut | null };
+type PanelContext = CardContext & { panel: PanelModel; left: LeftOut | null };
 
 export function panelChecklist(at: PanelContext): Checklist {
   const { evidence, panel, left } = at;
