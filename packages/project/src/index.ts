@@ -37,6 +37,7 @@ export {
   draftOf,
   groupedBy,
   hausmanOf,
+  instrumentsOf,
   panelNow,
   panelOf,
   reportsHausman,

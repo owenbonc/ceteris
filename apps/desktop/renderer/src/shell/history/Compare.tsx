@@ -3,7 +3,7 @@
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { datasetOf, groupedBy, nameNow, nestedTest, unitOf } from '@ceteris/project';
+import { datasetOf, groupedBy, instrumentsOf, nameNow, nestedTest, unitOf } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -18,7 +18,7 @@ import { Sentence } from '../../ui/name';
 import { ExpandView } from '../../ui/overlays';
 import { ResultsTable, TestList, namesOf, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
-import { difference, focusName, instruments } from './runs';
+import { difference, focusName } from './runs';
 
 export function Compare({ threadId, runIds, onClose }: { threadId: string; runIds: string[]; onClose: () => void }) {
   const session = useSession();
@@ -93,7 +93,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       groups={shown.map((s) => groupedBy(s.run))}
       pooled={shown.map((s) => s.run.panel !== null)}
       variables={shown.map((s) => nameNow(project, dataset, s.run))}
-      instruments={shown.map((s) => instruments(s.run.spec) && <Sentence text={instruments(s.run.spec)} names={namesOf(project)} />)}
+      instruments={shown.map((s) => instrumentsOf(s.run.spec) && <Sentence text={instrumentsOf(s.run.spec)} names={namesOf(project)} />)}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />

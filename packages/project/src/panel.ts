@@ -94,6 +94,8 @@ export function setPanel(project: Project, { dataset, panel, now }: { dataset: s
 const ESTIMATORS: Record<Exclude<Estimator['kind'], 'ols'>, string> = { fe: 'fixed effects', re: 'random effects', '2sls': '2SLS' };
 /** An estimator's name: OLS is pooled only on a panel, the one its run was asked for under or its draft stands on (P2.2). */
 export const estimatorName = (kind: Estimator['kind'], onPanel: boolean) => (kind === 'ols' ? (onPanel ? 'pooled OLS' : 'OLS') : ESTIMATORS[kind]);
+/** "motheduc, fatheduc for educ"; empty for a run without instruments. */
+export const instrumentsOf = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? `${estimator.instruments.join(', ')} for ${estimator.endogenous}` : '');
 export const unitOf = ({ estimator }: ModelSpec) => ('unit' in estimator ? estimator.unit : null);
 const choiceOf = ({ estimator }: ModelSpec): EstimatorChoice => (estimator.kind === '2sls' ? estimator : estimator.kind);
 const seChoice = (spec: ModelSpec): SeChoice => (spec.se === 'cluster' ? { se: spec.se, clusterBy: spec.clusterBy } : { se: spec.se });
