@@ -100,6 +100,8 @@ const cases: Case[] = [
       state.refuses = (spec) => spec.se === 'classical';
       await kit.store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
       await lock(threadId, { ...MAIN, estimator: { kind: 're', unit: 'nr' }, se: 'cluster', clusterBy: 'nr' });
+      // The unit is the grouping on a panel, so a column a card named before is no row's.
+      await groupedByName(threadId, 'mlr2');
     },
     summary: 'Holds in 1 of 1 alternative: same sign, significant at 5%',
     rows: [['Main result (locked)', ''], ['Estimator: pooled OLS', 'holds']],
