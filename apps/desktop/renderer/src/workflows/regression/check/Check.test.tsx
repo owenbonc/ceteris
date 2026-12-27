@@ -2241,6 +2241,25 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     return screen.findByRole('dialog');
   };
 
+  test('FE.1 reads as a straight line only by the user’s own No to both questions (rule 7)', async () => {
+    show(await panel('fe'));
+    const card = await openRow(/FE\.1/);
+    const user = userEvent.setup();
+    const said = () => card.textContent.includes('A straight line for every group, as you answered');
+    expect(said()).toBe(false);
+    for (const [question, answer, straight] of [
+      ['Could the effect of union bend?', 'No', false],
+      ['Could it differ between groups?', 'Unsure', false],
+      ['Could it differ between groups?', 'No', true],
+      ['Could the effect of union bend?', 'Unsure', false],
+    ] as const) {
+      const option = within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: answer });
+      await user.click(option);
+      await waitFor(() => { expect(option.getAttribute('aria-checked')).toBe('true'); });
+      expect([question, answer, said()]).toEqual([question, answer, straight]);
+    }
+  });
+
   test.each(['fe', 're'] as const)('the small-sample rule switched on by a model asked for before takes the tests of %s from before it, also from an open lock dialog, and locks the run it names (5.6, rule 10)', async (kind) => {
     hausman = BOTH;
     const threadId = await panel(kind);
@@ -2763,6 +2782,31 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     card = await openRow(/2SLS\.4/);
     expect(within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY('tenure')}` }).value).toBe('No other route');
     expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
+    // An answer about firm is saved beside tenure's mark, and the project doesn't call the card reasoned through for it.
+    await say(ONLY('firm'), 'Yes');
+    await waitFor(() => { expect(answered()?.map((c) => [c.status, (c.answers.instruments as { reasoned: boolean }[]).map((i) => i.reasoned)])).toEqual([['cant-test', [true, true, false]]]); });
+  });
+
+  test('exclusion reads as valid only by the user’s own Yes to both questions about every instrument (rule 7)', async () => {
+    p = { overid: { p: 0.505, rejects: false } };
+    show(await iv(['tenure', 'female']));
+    const card = await openRow(/2SLS\.4/);
+    const user = userEvent.setup();
+    const said = () => card.textContent.includes('Valid, as you answered');
+    expect(said()).toBe(false);
+    for (const [question, answer, valid] of [
+      [ONLY('tenure'), 'Yes', false],
+      [UNRELATED('tenure'), 'Yes', false],
+      [ONLY('female'), 'Yes', false],
+      [UNRELATED('female'), 'Unsure', false],
+      [UNRELATED('female'), 'Yes', true],
+      [ONLY('tenure'), 'Unsure', false],
+    ] as const) {
+      const option = within(within(card).getByRole('radiogroup', { name: question })).getByRole('radio', { name: answer });
+      await user.click(option);
+      await waitFor(() => { expect(option.getAttribute('aria-checked')).toBe('true'); });
+      expect([question, answer, said()]).toEqual([question, answer, valid]);
+    }
   });
 
   test('exclusion expands to its test and its diagram, and its questions stay in the panel', async () => {
