@@ -168,6 +168,8 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
     expect(status(false)).toBe('looks-fine');
     // Still waiting for the test: not checked, so the lock lists it as open.
     expect(status()).toBe('not-checked');
+    // Nor does its row say anything yet.
+    expect(cardsIn(ols({ cards: [], verdicts: {}, diagnose: null, estimated: true })).find(({ id }) => id === 'mlr6')?.finding('display')).toBe('');
     expect(openCards({ cards: [], verdicts: { jarqueBera: true }, diagnose: null, estimated: true })).not.toContain('mlr6');
     // MLR.1 and MLR.5 still follow their tests.
     expect(cardStatus('mlr1', { cards: [], verdicts: { reset: true }, diagnose: null, estimated: true })).toBe('violated');
