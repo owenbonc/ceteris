@@ -212,10 +212,11 @@ export const testRequest = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal(linear), ...restriction.shape, direction: direction.optional() }),
   // Wald F: several restrictions together.
   z.strictObject({ kind: z.literal(restrictions), restrictions: z.array(restriction).min(1) }),
-  // F test of this run's extra terms against a run it nests, on this run's sample.
+  // F test of this run's extra terms against a run it nests, on this run's sample. spec: the nested run's, as this run
+  // names its variables; renamed: those the nested run's own frame calls otherwise, absent when there are none.
   z.strictObject({
     kind: z.literal(nested),
-    against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256 }),
+    against: z.strictObject({ runId: name, spec: modelSpec, pipelineHash: sha256, recipeHash: sha256, renamed: z.array(z.strictObject({ name, was: name })).min(1).optional() }),
   }),
   // Whether the fixed and random effects estimates differ, on either one's model (P2.2). time: the frame's name of the
   // panel's time column, whose period dummies the comparison leaves out; absent when none is declared.

@@ -3,7 +3,7 @@
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { groupedBy, unitOf } from '@ceteris/project';
+import { datasetOf, groupedBy, nameNow, nestedTest, unitOf } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -83,6 +83,8 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       {run.lookedAt && <Icon name="eye" small />}
     </>
   );
+  // Each variable under its name today, which no other has, whatever each run called it.
+  const dataset = datasetOf(project, thread.dataset ?? '');
   const table = (precision: Precision) => (
     <ResultsTable
       runs={shown.map((s) => s.view)}
@@ -90,7 +92,8 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
       units={shown.map((s) => unitOf(s.run.spec))}
       groups={shown.map((s) => groupedBy(s.run))}
       pooled={shown.map((s) => s.run.panel !== null)}
-      instruments={shown.map((s) => instruments(s.run) && <Sentence text={instruments(s.run)} names={namesOf(project)} />)}
+      variables={shown.map((s) => nameNow(project, dataset, s.run))}
+      instruments={shown.map((s) => instruments(s.run.spec) && <Sentence text={instruments(s.run.spec)} names={namesOf(project)} />)}
       titles={shown.map((s) => title(s.run))}
       precision={precision}
     />
@@ -215,10 +218,7 @@ function Difference({ project, runs, views, number, onClose }: { project: Projec
     const key = `${a}:${b}:${bigger.lookedAt ?? ''}`;
     const nBig = views.get(bigger.id)?.n;
     const nSmall = views.get(smaller.id)?.n;
-    const test = {
-      kind: 'nested' as const,
-      against: { runId: smaller.id, spec: smaller.spec, pipelineHash: smaller.pipelineHash, recipeHash: smaller.recipeHash },
-    };
+    const test = nestedTest(project, bigger, smaller);
     const done = result?.key === key ? result.view : null;
     body = (
       <>

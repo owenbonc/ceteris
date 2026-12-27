@@ -2396,7 +2396,7 @@ describe('Model', () => {
     await act(() => store.actions.changeClean(hash, () => [{ id: 'f', enabled: true, kind: 'filter', params: { column: 'wage', op: '<', value: 20 } }]));
     expect(document.querySelector('.res-card .card-note')?.textContent).toBe('SE type and data changed since Run 1 (clustered by female). Showing Run 1.');
     await add('tenure');
-    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('Equation and data changed since Run 1 (+ tenure). Showing Run 1.');
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('Equation and data changed since Run 1 (+ tenure; SE: clustered by female). Showing Run 1.');
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {
