@@ -297,19 +297,19 @@ describe('the cards the estimate and the SE type decide', () => {
 });
 
 test('FE.7’s row says why the test isn’t needed or didn’t answer, and only a violated one leads to Model', () => {
-  const fe7 = (change: Partial<PanelContext>, tests?: Tests) => {
+  const fe7 = (change: Partial<PanelContext>, tests?: Tests, clusterBy = 'nr') => {
     const c = panelContext({ se: 'classical', ...change });
-    const at = contextOf({ kind: 'fe', unit: 'nr' }, c.se, [], tests ?? answers({ jarqueBera: c.jarqueBera }), DIAGNOSE, { n: c.n, ...(c.se === 'cluster' ? { clusterBy: 'nr' } : {}) });
+    const at = contextOf({ kind: 'fe', unit: 'nr' }, c.se, [], tests ?? answers({ jarqueBera: c.jarqueBera }), DIAGNOSE, { n: c.n, ...(c.se === 'cluster' ? { clusterBy } : {}) });
     const card = cardsIn(panelChecklist({ ...at, panel: { unit: 'nr', time: 'year', kind: 'fe' }, left: null })).find(({ id }) => id === 'fe7');
     return { row: card?.finding('display'), missing: card?.missing?.lead, fixable: card?.fixable };
   };
-  // Whatever Jarque-Bera finds, as on MLR.6 (5.6).
   for (const jarqueBera of [true, false]) {
     expect(fe7({ n: 4360, jarqueBera })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
     expect(fe7({ n: 250, jarqueBera }).row).toBe('Not needed: 250 rows');
     expect(fe7({ se: 'cluster', n: 100, jarqueBera }).row).toBe('Not needed: SEs clustered by nr');
     expect(fe7({ n: 249, jarqueBera }).row).toBe(`Jarque-Bera p ${jarqueBera ? '= 0.900' : '= 0.001'}`);
   }
+  expect(fe7({ se: 'cluster', jarqueBera: false }, undefined, 'region').row).toBe('Not needed: SEs clustered by region');
   expect(fe7({}).row).toBe('');
   expect(fe7({ n: 100, jarqueBera: true }).fixable).toBe(true);
   expect(fe7({ jarqueBera: 'cant-test' }).missing).toBe("Jarque-Bera can't be run on this model");

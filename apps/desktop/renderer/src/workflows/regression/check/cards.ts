@@ -81,7 +81,7 @@ type Verdict = boolean | 'cant-test';
 /** A test that hasn't answered with either has no verdict. */
 export type Verdicts = Partial<Record<TestKind, Verdict>>;
 
-/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed, unless it had nothing to compare. */
+/** A test's verdict, as the engine concludes it under rule 10; undefined when it is withheld or failed. A test with nothing to compare is one the data can't give. */
 function verdictOf(test: NonNullable<Tests[TestKind]>): Verdict | undefined {
   if (test.state === 'failed' && test.kind === 'nothing-to-compare') return 'cant-test';
   if (test.state !== 'shown') return undefined;
