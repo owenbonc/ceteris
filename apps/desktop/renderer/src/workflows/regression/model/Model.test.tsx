@@ -2938,10 +2938,16 @@ describe('Model on a declared panel (P2.2)', () => {
     await user.click(screen.getByRole('button', { name: 'Estimate' }));
     const retry = await screen.findByRole('button', { name: 'Retry' });
     unheld = { neverChange: ['educ'], collinear: [] };
-    heldRequest = { type: 'fixedEffectsTerms', until: failing(await lost()) };
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'fixedEffectsTerms', until: gate.promise };
     await user.click(retry);
-    await waitFor(() => { expect(document.activeElement?.textContent).toContain('The first reason only.'); });
-    expect(document.activeElement?.className).toContain('card-note');
+    await waitFor(() => { expect(asked.some((a) => a.type === 'fixedEffectsTerms')).toBe(true); });
+    await settle();
+    gate.reject(await lost());
+    await settle();
+    const line = screen.getByText('The first reason only.').closest('.card-note');
+    expect(line).not.toBeNull();
+    expect(document.activeElement).toBe(line);
   });
 
   test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
