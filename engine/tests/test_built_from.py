@@ -1057,6 +1057,34 @@ def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column
     assert built(frame.astype({"self": np.float32}), ["pay"]) == ["self"]
 
 
+def test_nines_that_are_a_value_of_their_column_are_not_missing():
+    flag = rng(70).integers(0, 2, ROWS)
+    dummies = pd.DataFrame({"x": np.where(flag, 9, 1), "copy": np.where(flag, 9, 2)})
+    assert relations(dummies)(["x"])["built"] == ["copy"]
+    score = rng(71).integers(80, 100, ROWS)
+    other = np.where(np.arange(ROWS) % 7 == 0, 99, score)
+    assert built(pd.DataFrame({"x": score, "other": other}), ["x"]) == []
+
+
+def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
+    status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
+    sex = pd.Series(status).map({1: 1, 2: 1, 99: 1, 3: 2, 4: 2, 5: 99}).to_numpy()
+    assert relations(pd.DataFrame({"sex": sex, "status": status}))(["sex"])["built"] == ["status"]
+
+
+def test_a_status_that_splits_the_rows_whose_sex_is_a_code_stays_hidden_with_sex():
+    status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
+    sex = np.select([status < 3, status < 5], [1, 2], 99)
+    assert built(pd.DataFrame({"sex": sex, "status": status}), ["sex"]) == ["status"]
+
+
+def test_a_code_counts_as_missing_beside_twelve_other_rows():
+    pay = np.append(rng(72).normal(20, 4, 12).round(2), 99999)
+    frame = pd.DataFrame({"pay": pay, "copy": np.where(pay == 99999, pay, (0.79 * pay).round(2))})
+    assert built(frame, ["pay"]) == ["copy"]
+    assert built(frame.drop(index=0), ["pay"]) == []
+
+
 def test_a_form_that_holds_a_code_where_the_focus_holds_its_own_multiple_of_it_is_built_from_it():
     """Thousands worked out before anyone read 99999 as missing, beside a third column that has the code too."""
     pay = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(68).integers(200, 900, ROWS))

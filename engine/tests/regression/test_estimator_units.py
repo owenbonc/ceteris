@@ -497,6 +497,13 @@ def test_a_band_of_the_outcome_that_shares_a_code_for_a_missing_value_is_refused
         assert OUTCOME in (verdict(coded({"y": y, "z": band}, 99999, 20)) or "")
 
 
+def test_a_band_that_is_known_on_some_of_the_rows_where_the_outcome_holds_the_code_is_refused():
+    frame = coded({"y": np.random.default_rng(58).normal(20, 4, 300)}, 99999, 20)
+    band = np.where(frame.y == 99999, np.arange(300) % 3, np.digitize(frame.y, [15, 19, 22]))
+    frame["z"] = np.where((frame.y == 99999) & (np.arange(300) % 2 == 0), 99999, band)
+    assert OUTCOME in (verdict(frame) or "")
+
+
 def test_a_shared_far_value_that_is_no_code_and_a_code_with_few_rows_beside_it_still_count():
     rng = np.random.default_rng(57)
     x = rng.uniform(0, 5, 300)
