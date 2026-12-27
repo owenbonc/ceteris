@@ -4,6 +4,7 @@ in decimal units exact arithmetic judges."""
 
 from collections.abc import Callable
 from fractions import Fraction
+from functools import partial
 from io import BytesIO
 
 import numpy as np
@@ -15,6 +16,7 @@ from test_units import MOVES, in_first_units, numbers, off
 from test_wald import TOLERANCE
 
 from ceteris_engine import EngineError
+from ceteris_engine.built_from import built_from
 from ceteris_engine.io import read_file
 from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.instruments import refuse_bad_instruments
@@ -316,13 +318,17 @@ def judged(made: Callable[[pd.DataFrame], pd.Series], seed: int) -> pd.DataFrame
     return frame.assign(z=made(frame))[["y", "x", "w", "z"]]
 
 
-def verdict(frame: pd.DataFrame) -> str | None:
+def verdict(frame: pd.DataFrame, *, product: bool = False) -> str | None:
+    """Why z can't be an instrument. What is refused as a form of x is hidden with x too, in the same units, but for a
+    product, which rule 5 hides only in its own."""
     spec = {"kind": "2sls", "endogenous": "x", "instruments": ["z"]}
     try:
         refuse_bad_instruments(
             frame, {"outcome": "y", "regressors": ["x", "w"], "se": "HC1", "estimator": spec}, recorded=[], **PLAIN
         )
     except EngineError as error:
+        if ENDOGENOUS in error.message and not product:
+            assert "z" in built_from(frame, ["x"])["built"]
         return error.message
     return None
 
@@ -336,14 +342,15 @@ def test_an_instruments_verdict_is_the_same_in_any_units_and_at_any_level(kind):
     changed = []
     for seed in range(3):
         frame = judged(made, seed)
-        kept = verdict(frame)
+        judge = partial(verdict, product="times" in kind)
+        kept = judge(frame)
         assert (kept is None) if expected is None else expected in (kept or "")
         moves = {f"{name} x {unit}": frame.assign(**{name: frame[name] * unit}) for name in frame for unit in UNITS}
         if kind in MADE:
             for level in (1e7, -1e10, 1e13):
                 moves |= {f"{name} + {level}": frame.assign(**{name: frame[name] + level}) for name in frame}
                 moves[f"all + {level}"] = frame + level
-        changed += [(seed, move, found) for move, there in moves.items() if (found := verdict(there)) != kept]
+        changed += [(seed, move, found) for move, there in moves.items() if (found := judge(there)) != kept]
     assert not changed
 
 
@@ -417,6 +424,104 @@ def test_a_copy_among_cents_that_a_dta_file_stored_in_single_precision_is_refuse
                 for there in (loaded * unit, loaded.astype(float) * unit):
                     found = verdict(there)
                     assert (found is None) if reason is None else reason in (found or ""), (seed, unit, found)
+
+
+@pytest.mark.parametrize("rows", [15, 40, 150])
+@pytest.mark.parametrize("middle", [6000, 12_000, 15_000])
+def test_a_copy_among_cents_in_single_precision_is_refused_up_to_16000_and_on_few_rows(middle, rows):
+    for seed in range(10):
+        rng = np.random.default_rng([50, seed])
+        x = rng.normal(middle, 300, rows)
+        frame = pd.DataFrame({"x": x.round(2), "z": (0.79 * x).round(2)}).astype(np.float32).astype(float)
+        frame = frame.assign(y=rng.normal(size=rows), w=rng.normal(size=rows))
+        for unit in (1, 0.45359237):
+            assert ENDOGENOUS in (verdict(frame.assign(x=frame.x * unit)) or ""), (seed, unit)
+
+
+# A variable's own numbers, by how many of its rows hold a code for a missing value.
+OWN: dict[str, Callable[[np.random.Generator], np.ndarray]] = {
+    "a dummy": lambda rng: rng.integers(0, 2, 300) * 1.0,
+    "answers from 1 to 5": lambda rng: rng.integers(1, 6, 300) * 1.0,
+    "its own numbers": lambda rng: rng.normal(size=300),
+    "dollars": lambda rng: rng.normal(500, 90, 300).round(),
+}
+
+
+def coded(columns: dict[str, np.ndarray], code: float, rows: int) -> pd.DataFrame:
+    frame = pd.DataFrame(columns)
+    frame.iloc[:rows] = code
+    rng = np.random.default_rng(51)
+    return frame.assign(**{name: rng.normal(size=len(frame)) for name in ("y", "x", "w") if name not in frame})
+
+
+@pytest.mark.parametrize("own", OWN)
+@pytest.mark.parametrize("code", [9999, 99999, -99999, 9999.99, 999999999])
+@pytest.mark.parametrize("rows", [1, 20])
+def test_a_code_for_a_missing_value_that_two_variables_share_makes_neither_a_form_of_the_other(own, code, rows):
+    for seed in range(5):
+        rng = np.random.default_rng([52, seed])
+        for other in ("y", "x"):
+            frame = coded({other: OWN[own](rng), "z": OWN[own](rng)}, code, rows)
+            assert verdict(frame) is None, (seed, other)
+
+
+def test_two_codes_for_a_missing_value_that_two_variables_share_make_neither_a_form_of_the_other():
+    x, z = np.random.default_rng(53).integers(0, 2, (2, 300)) * 1.0
+    x[:20] = z[:20] = 99999
+    x[20:30] = z[20:30] = -999
+    rest = np.random.default_rng(54).normal(size=(300, 2))
+    assert verdict(pd.DataFrame({"y": rest[:, 0], "x": x, "w": rest[:, 1], "z": z})) is None
+
+
+COPIES: dict[str, Callable[[np.ndarray], np.ndarray]] = {
+    "the same": lambda x: x,
+    "in other units, to the cent": lambda x: (0.79 * x).round(2),
+    "backwards": lambda x: 3 - 2 * x,
+    "its square": lambda x: x**2,
+}
+
+
+@pytest.mark.parametrize("copy", COPIES)
+@pytest.mark.parametrize("rows", [1, 20])
+def test_a_copy_that_shares_a_code_for_a_missing_value_is_refused(copy, rows):
+    for seed in range(5):
+        source = np.random.default_rng([55, seed]).normal(20, 4, 300).round(2)
+        for other, reason in (("y", OUTCOME), ("x", ENDOGENOUS)):
+            for code in (99999, 999999999):
+                assert reason in (verdict(coded({other: source, "z": COPIES[copy](source)}, code, rows)) or "")
+
+
+def test_a_band_of_the_outcome_that_shares_a_code_for_a_missing_value_is_refused():
+    y = np.random.default_rng(56).normal(20, 4, 300)
+    for band in ((y > 22) * 1.0, (np.abs(y - 20) < 3) * 1.0, np.digitize(y, [15, 19, 22]) * 1.0, np.exp(-y / 9)):
+        assert OUTCOME in (verdict(coded({"y": y, "z": band}, 99999, 20)) or "")
+
+
+def test_a_variable_that_falls_as_the_outcome_rises_is_refused_where_both_share_a_code():
+    y = np.random.default_rng(59).permutation(np.arange(16.0) ** 2)
+    band = np.digitize(y, [2, 5, 30, 60, 150])
+    assert OUTCOME in (verdict(coded({"y": y, "z": np.array([40.0, 31, 24, 11, 5, 3])[band]}, -999, 1)) or "")
+
+
+def test_a_variable_that_lies_inside_the_outcomes_groups_by_chance_is_allowed_where_both_share_a_code():
+    y = np.where(np.arange(40) < 37, 1.0, 2.0)
+    z = np.where(y == 1, np.array([1.0, 3, 4])[np.arange(40) % 3], np.array([2.0, 5])[np.arange(40) % 2])
+    assert verdict(coded({"y": y, "z": z}, 99999, 10)) is None
+
+
+def test_a_band_that_is_known_on_some_of_the_rows_where_the_outcome_holds_the_code_is_refused():
+    frame = coded({"y": np.random.default_rng(58).normal(20, 4, 300)}, 99999, 20)
+    band = np.where(frame.y == 99999, np.arange(300) % 3, np.digitize(frame.y, [15, 19, 22]))
+    frame["z"] = np.where((frame.y == 99999) & (np.arange(300) % 2 == 0), 99999, band)
+    assert OUTCOME in (verdict(frame) or "")
+
+
+def test_a_shared_far_value_that_is_no_code_and_a_code_with_few_rows_beside_it_still_count():
+    rng = np.random.default_rng(57)
+    x = rng.uniform(0, 5, 300)
+    assert ENDOGENOUS in (verdict(coded({"x": x, "z": x.round()}, 1000, 1)) or "")
+    x = rng.normal(60, 20, 12)
+    assert ENDOGENOUS in (verdict(coded({"x": x, "z": x}, 999, 1)) or "")
 
 
 def test_a_copy_beside_one_value_far_from_the_rest_is_refused_and_an_unrelated_variable_isnt():
