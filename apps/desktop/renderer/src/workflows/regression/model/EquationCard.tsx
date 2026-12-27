@@ -38,7 +38,7 @@ type Props = {
   periods: Cell[];
   details: ReturnType<typeof useVariableDetails>;
   onBuild: () => void;
-  /** The estimator and Estimate before the first run, which the decision bar has after it. */
+  /** The estimator and Estimate before the first run; after it, the results card and the decision bar have them. */
   children: ReactNode;
 };
 

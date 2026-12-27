@@ -7,7 +7,7 @@ import { arrange, move } from './line';
 
 /** The instruments row, 'none' while it is closed (P2.3). */
 type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
-export type Row = InstrumentDraft | 'none';
+type Row = InstrumentDraft | 'none';
 export type Instruments = { endogenous: string; instruments: string[] };
 
 /**
@@ -19,7 +19,7 @@ export type Instruments = { endogenous: string; instruments: string[] };
 export type Grows = { from: string | null; chosen: PanelChoice | null; before?: Grows; changes?: LockId | null };
 export const FROM_SCREEN: Grows = { from: null, chosen: null };
 
-/** line, instruments: absent until the user changes them, and then as the run on screen had them when Model opened. */
+/** line, instruments: absent while untouched, when they are what Model opened with. */
 export type Draft = { line?: VariableRef[]; instruments?: Row; grows: Grows };
 export const UNTOUCHED: Draft = { grows: FROM_SCREEN };
 

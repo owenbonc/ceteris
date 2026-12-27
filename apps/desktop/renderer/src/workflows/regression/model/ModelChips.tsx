@@ -1,4 +1,4 @@
-// The chips that change the model on screen at once: its estimator on a panel (P2.2) and its SE type (rule 10).
+// The chips of the model on screen: its estimator on a panel (P2.2) and its SE type (rule 10).
 import type { Estimator, ModelSpec, Run } from '@ceteris/contracts';
 import { columnName, draftOf, estimatorName, unitOf } from '@ceteris/project';
 import { EstimatorChip, SeChip, type ClusterColumns } from '../shared';
