@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, NamedTuple
 
+from .. import EngineError
 from ..contracts import ModelSpec, TestRequest
 from ..described import PANEL_ESTIMATORS, Run
 from .frame import known_line
@@ -336,14 +337,10 @@ def _on_instruments(columns: str, instruments: list[str], model: _Model) -> list
     tests = [test, _DROPPED]
     if model.spec["se"] != "classical":
         tests += ["* The same test under classical SEs.", f"quietly {regress}", test]
-    if not model.cluster:
-        return [f"{regress}{_vce(model)}", "ceteris_complete", *tests]
-    return [
-        f"quietly {regress}{_vce(model)}",
-        "ceteris_complete",
-        _clustered(columns.split()[1:], model),
-        *_if_enough_clusters(tests, [[(name, 1)] for name in instruments], model),
-    ]
+    lines = [f"{'quietly ' if model.cluster else ''}{regress}{_vce(model)}", "ceteris_complete"]
+    if model.cluster:
+        lines.append(_clustered(columns.split()[1:], model))
+    return [*lines, *_if_enough_clusters(tests, [[(name, 1)] for name in instruments], model)]
 
 
 _ESTIMATE = {"ols": _regress, "fe": _xtreg, "re": _xtreg, "2sls": _ivregress}
@@ -383,6 +380,9 @@ def _endogeneity(_: TestRequest, model: _Model) -> list[str]:
 
 
 def _hausman(test: TestRequest, model: _Model) -> list[str]:
+    # Only a project file edited by hand asks it of another model.
+    if model.kind not in PANEL_ESTIMATORS:
+        raise EngineError("bad-request", "The Hausman test compares fixed and random effects, so it needs one of them.")
     time = f" time({model.names[test['time']]})" if "time" in test else ""
     return [
         f"ceteris_hausman {model.columns}, cluster({model.cluster or 'ceteris_unit'}){time}",
@@ -497,5 +497,5 @@ def _sum(pairs: list[tuple[str, float]]) -> str:
 _DIAGNOSTICS = {"reset": _reset, "breuschPagan": _breusch_pagan, "white": _white, "jarqueBera": _normality}
 _TESTS = _DIAGNOSTICS | {"joint": _joint, "linear": _linear, "restrictions": _restrictions, "nested": _nested}
 _TESTS |= {"hausman": _hausman, "overid": _overid, "endogeneity": _endogeneity}
-# These fit another model on their way and come back to the run's own.
+# These come back to the run's own model after others. What 2SLS's tests come back to, _ivregress has stored.
 _FIT_ANOTHER = {"breuschPagan", "white", "hausman"}
