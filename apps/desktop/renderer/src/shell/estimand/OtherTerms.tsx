@@ -98,8 +98,8 @@ export function OtherTerms({ dataset, thread, focus, focusRef, names, built, ask
   }, [pressed, asks]);
   return (
     <section className="est-built" aria-labelledby={heading}>
-      <h2 id={heading} className="est-built-title" aria-label={`Are there other terms built from ${focus}?`}>
-        Are there other terms built from <Name among={names}>{focus}</Name>?
+      <h2 id={heading} className="est-built-title">
+        Are there other terms built from <Name>{focus}</Name>?
       </h2>
       <p className="est-built-why small muted">
         Their results stay hidden with <Name among={names}>{focus}</Name>’s until you lock the model. <InfoLink entry="builtfrom" />

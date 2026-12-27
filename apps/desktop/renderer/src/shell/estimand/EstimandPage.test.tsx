@@ -423,7 +423,7 @@ describe('other terms built from the variable of interest', () => {
     explanations.level = 'detailed';
     engine();
     page(ready({ column: 'female' }));
-    expect(screen.getByTitle('Expected sign of female').querySelector('bdi')?.textContent).toBe('female');
+    expect(document.querySelector('.est-sign bdi')?.textContent).toBe('female');
     expect([...(screen.getByText('An estimand').parentElement?.querySelectorAll('bdi') ?? [])].map((b) => b.textContent)).toEqual(['female', 'lwage']);
   });
 

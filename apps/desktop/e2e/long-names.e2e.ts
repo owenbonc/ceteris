@@ -414,6 +414,8 @@ test('Clean and the Estimand page keep long names inside their cards, no two rea
     await expectTellable('.est-built-list > li', 2);
     for (const reason of await read('.est-built-list .muted')) expect.soft(reason).toMatch(/^built from the_.*main_job$/);
     expect.soft((await read('.est-pick'))[1]).toMatch(/main_job/);
+    expect.soft(await support.sentenceFaults(page, '.est-sign, .est-built-title')).toEqual({ cut: [], offLine: [] });
+    expect.soft((await support.sentenceFaults(page, '.est-built-why')).offLine).toEqual([]);
   });
   await page.getByRole('button', { name: /^Variable of interest: / }).click();
   await atEach('estimand-menu', () => expectTellable('.est-menu-list [role="menuitem"]', 3));
@@ -716,7 +718,7 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
   expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'Data’s variables').toBeLessThanOrEqual(0);
   expect.soft((await page.getByRole('textbox', { name: /^Where is this data from/ }).boundingBox())?.width, 'the source').toBeGreaterThan(250);
-  const description = page.getByRole('group', { name: 'Variables', exact: true }).getByRole('textbox', { name: /^Description of/ }).first();
+  const description = page.getByRole('grid', { name: 'Variables' }).getByRole('textbox', { name: /^Description of/ }).first();
   await description.scrollIntoViewIfNeeded();
   await expect.soft(description).toBeInViewport({ ratio: 1 });
 

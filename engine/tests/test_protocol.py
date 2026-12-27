@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from conftest import COMMAS
 
-from ceteris_engine import built_from, clean, io, panel_data, protocol, summary, terms
+from ceteris_engine import built_from, clean, column_recipes, io, panel_data, protocol, summary, terms
 from ceteris_engine.contracts import Table
 from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
 
@@ -29,7 +29,9 @@ def data_modules(monkeypatch):
         "read_file",
         lambda data, fmt, name, row, chosen: Table(pd.read_csv(BytesIO(data)), {}, {"firstRow": 2, "csv": COMMAS}),
     )
-    monkeypatch.setattr(io, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame])
+    monkeypatch.setattr(
+        column_recipes, "column_meta", lambda table: [{"name": c, "kind": "numeric"} for c in table.frame]
+    )
     monkeypatch.setattr(clean, "apply_pipeline", lambda frame, blocks: (frame, []))
     monkeypatch.setattr(terms, "build_terms", lambda frame, recipes: (frame, []))
 
@@ -81,7 +83,7 @@ def test_a_sample_comes_back_with_its_file_bytes_whose_hash_keys_it(monkeypatch)
         "read_sample",
         lambda name: (sample, Table(pd.DataFrame({"wage": [3.1]}), {}, {"firstRow": 2, "csv": COMMAS})),
     )
-    monkeypatch.setattr(io, "column_meta", lambda table: [])
+    monkeypatch.setattr(column_recipes, "column_meta", lambda table: [])
     result = ask("loadSample", {"name": "wage1"})["result"]
     assert base64.b64decode(result["bytes"]) == sample
     assert result["meta"]["hash"] == hashlib.sha256(sample).hexdigest()
