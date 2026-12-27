@@ -1050,6 +1050,20 @@ def test_a_product_whose_other_column_holds_its_code_for_a_missing_value_is_buil
     assert built(frame, ["educ"]) == ["both"]
 
 
+def test_a_product_in_other_units_whose_other_column_shares_its_code_counts_when_asked():
+    educ, tenure, missing = rng(65).integers(6, 20, ROWS), rng(66).integers(1, 9, ROWS), np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"educ": educ, "tenure": tenure, "both": educ * tenure / 7}).astype(float)
+    frame.loc[missing, ["tenure", "both"]] = 99999
+    assert relations(frame)(["educ"])["built"] == []
+    assert relations(frame)(["educ"], any_units=True)["built"] == ["both"]
+
+
+def test_a_copy_in_a_few_tenths_that_shares_a_code_is_built_from_the_focus():
+    pay = rng(74).uniform(1, 1.8, ROWS)
+    pay[::20] = 99999
+    assert built(pd.DataFrame({"pay": pay, "tenths": pay.round(1)}), ["pay"]) == ["tenths"]
+
+
 def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column_is_called():
     pay = rng(67).normal(10, 2, ROWS).round(2)
     missing = np.arange(ROWS) % 20 == 0
@@ -1070,6 +1084,18 @@ def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
     status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
     sex = pd.Series(status).map({1: 1, 2: 1, 99: 1, 3: 2, 4: 2, 5: 99}).to_numpy()
     assert relations(pd.DataFrame({"sex": sex, "status": status}))(["sex"])["built"] == ["status"]
+
+
+def test_a_code_with_too_few_known_rows_beside_it_is_a_category():
+    sex = np.array([1, 2] * 5 + [1] + [99] * 2 + [np.nan] * 5)
+    frame = pd.DataFrame({"sex": sex, "recode": np.where(sex < 99, 5 - sex, sex)})
+    assert relations(frame)(["sex"])["built"] == ["recode"]
+
+
+def test_a_line_that_shares_a_code_cannot_be_released_as_a_recode():
+    grade = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(73).integers(1, 5, ROWS) + 0.5)
+    frame = pd.DataFrame({"grade": grade, "double": np.where(grade == 99999, grade, 2 * grade)})
+    assert built_from(frame, ["grade"]) == {"built": ["double"], "releasable": []}
 
 
 def test_a_status_that_splits_the_rows_whose_sex_is_a_code_stays_hidden_with_sex():
