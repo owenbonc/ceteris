@@ -660,8 +660,8 @@ def identifying_units(
                 add(both, totals[i] + totals[j])
             pair, fits = 1 << i | 1 << j, apart[i] & apart[j]
             had = [family for family in families if family & pair == pair]
-            # Each set that fits the two is in some family with them. shortcut: past 20 terms only the first family is
-            # tried, which can miss the scarcest set of crossed categories; try them all once that is fast enough.
+            # Each set that fits the two is in some family with them. shortcut: past 20 terms the first family does,
+            # for time. Either way crossed categories can hide the scarcest set, often past 20; search the span then.
             left = fits if few else 0
             for family in had:
                 left &= ~family

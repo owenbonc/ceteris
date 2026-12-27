@@ -604,18 +604,23 @@ program ceteris_few_identify
                     local left "`fits'"
                 }
                 local had = 0
-                forvalues f = 1/`families' {
+                local f = 1
+                while `f' <= `families' & (`had' == 0 | "`left'" != "") {
                     local holds : list pair in family`f'
                     if `holds' {
                         local had = 1
                         local left : list left - family`f'
                     }
+                    local f = `f' + 1
                 }
                 while `had' == 0 | "`left'" != "" {
                     local had = 1
                     local family "`pair'"
                     local room "`fits'"
-                    local next : word 1 of `left'
+                    local next ""
+                    if "`left'" != "" {
+                        local next : word 1 of `left'
+                    }
                     while "`room'" != "" {
                         if "`next'" == "" {
                             local next : word 1 of `room'
