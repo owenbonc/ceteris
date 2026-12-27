@@ -19,6 +19,8 @@ from .least_squares import CORRECT, REFIT, Ols, corrected, ols, over, passes, sc
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
+# From this many rows classical SEs' tests rest on large-sample results; under it, with no HC3, on normality (P2.1).
+ASYMPTOTIC = 250
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
 
@@ -71,14 +73,11 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
         else:
             reading += " Handled by robust SEs, which this model uses."
     if kind == "jarqueBera":
-        if hc3:
-            reading += f" With the HC3 SEs the conclusion follows and {n:,} rows,"
-            reading += " inference rests on large-sample results"
-        elif se != "classical":
-            reading += f" With robust SEs and {n:,} rows, inference rests on large-sample results"
+        if se == "classical" and not hc3 and n < ASYMPTOTIC:
+            reading += f" With classical SEs and {n:,} rows, the t and F tests rest on normality."
         else:
-            reading += f" With {n:,} rows, inference rests on large-sample results"
-        reading += ", not on normality."
+            ses = "the HC3 SEs the conclusion follows and " if hc3 else "robust SEs and " if se != "classical" else ""
+            reading += f" With {ses}{n:,} rows, inference rests on large-sample results, not on normality."
     if rejects and n >= LARGE:
         reading += f" With {n:,} rows, tests reject departures too small to matter, so judge the size from the plot."
     if not rejects and n < FEW:

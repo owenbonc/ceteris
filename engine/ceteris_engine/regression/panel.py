@@ -243,11 +243,15 @@ def _within_fit(s: Sample, spec: ModelSpec) -> Ols:
     return fit
 
 
+class _TooFewUnits(EngineError):
+    """Random effects can't be estimated on units that fixed effects may be."""
+
+
 def _random_spread(s: Sample, within: Ols, unit: str) -> float:
     """unit_spread of s. Refuses fewer units than random effects needs."""
     between = between_units(s.endog, s.exog, s.units)
     if between.left < 1:
-        raise EngineError(
+        raise _TooFewUnits(
             "bad-request",
             f"Random effects needs more units than coefficients to tell the units' own variance from the rows': {unit} "
             f"has {len(between.x)} here. Leave some regressors out.",
@@ -364,10 +368,14 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     {unavailable: why}. terms: the regressors whose coefficients both compare, those fixed effects can estimate less any
     that is the same for every unit in a period of time, the panel's time column, and any whose unit averages the model
     already holds.
-    Raises EngineError("nothing-to-compare") when there is no coefficient to compare."""
+    Raises EngineError("nothing-to-compare") when there is no coefficient to compare, and EngineError("no-test") when
+    there are too few units for the test."""
     unit = spec["estimator"]["unit"]
     by = spec.get("clusterBy", unit)
-    model = fitted(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
+    try:
+        model = fitted(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
+    except _TooFewUnits as refusal:
+        raise EngineError("no-test", refusal.message) from None
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
@@ -392,7 +400,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     q, count, slopes = len(compared), int(clusters.max() + 1), exog.shape[1] - 1
     if count <= slopes:
         raise EngineError(
-            "bad-request",
+            "no-test",
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )

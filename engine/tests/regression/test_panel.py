@@ -1060,8 +1060,20 @@ def test_the_hausman_test_compares_no_term_of_a_relation_between_the_averages(wa
 def test_the_hausman_test_needs_more_units_than_the_slopes_it_adds_up_to(wagepan):
     frame = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:6])]
     error = refused(panel.hausman, frame, panel_spec("re", ["union", "hours", "expersq"], "classical"), time="year")
-    assert error.kind == "bad-request"
+    assert error.kind == "no-test"
     assert "makes 6 slopes" in error.message and "nr has 6 here" in error.message
+
+
+def test_the_hausman_test_is_one_the_data_cant_give_where_only_fixed_effects_can_be_estimated():
+    """Two units of three rows, on one regressor: random effects has no unit to spare for the units' own variance."""
+    rng = np.random.default_rng(3)
+    frame = pd.DataFrame({"nr": [1, 1, 1, 2, 2, 2], "x": rng.normal(size=6), "lwage": rng.normal(size=6)})
+    fixed, random = (panel_spec(kind, ["x"], "classical") for kind in ("fe", "re"))
+    assert np.isfinite(estimated(frame, fixed, "x")["by"]["x"]["se"])
+    error = refused(panel.hausman, frame, fixed, time=None)
+    assert error.kind == "no-test"
+    assert error.message.startswith("Random effects needs more units than coefficients")
+    assert refused(estimated, frame, random, "x").kind == "bad-request"
 
 
 def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):
@@ -1352,6 +1364,23 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
             refused(refine.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, small_sample=False, **PLAIN).kind
             == "bad-request"
         )
+
+
+@pytest.mark.parametrize(
+    ("rows", "se", "says"),
+    [
+        (249, "classical", "With classical SEs and 249 rows, the t and F tests rest on normality."),
+        (250, "classical", "With 250 rows, inference rests on large-sample results, not on normality."),
+        (249, "cluster", "With robust SEs and 249 rows, inference rests on large-sample results, not on normality."),
+    ],
+)
+def test_fixed_effects_tests_rest_on_normality_with_classical_ses_under_250_rows_alone(wagepan, rows, se, says):
+    """FE.7 (P2.2), whether or not Jarque-Bera rejects."""
+    rng = np.random.default_rng(1)
+    for outcome, rejects in ((rng.normal(size=rows), False), (rng.exponential(size=rows), True)):
+        result = panel.normality(wagepan[:rows].assign(lwage=outcome), panel_spec("fe", CHANGING, se))
+        assert result["conclusion"]["significant"] == rejects
+        assert result["reading"].endswith(says)
 
 
 def test_the_helpers_read_the_models_coefficients_at_the_datas_own_values(few):
