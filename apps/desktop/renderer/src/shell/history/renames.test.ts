@@ -44,7 +44,7 @@ describe.each(RENAMES)('two runs either side of a Rename of the $what', ({ from,
   const classical: ModelSpec = { outcome: now.outcome, regressors: now.regressors, estimator: now.estimator, se: 'classical' };
 
   test.each([
-    { differs: 'names alone', spec: now, clean, compare: 'The runs are the same model under different names, so there is no difference to test.', history: [], since: { equation: false, data: !unread } },
+    { differs: 'names alone', spec: now, clean, compare: `The runs are the same model${unread ? '' : ' under different names'}, so there is no difference to test.`, history: [], since: { equation: false, data: !unread } },
     { differs: 'a term', spec: { ...now, regressors: [...now.regressors, 'tenure'] }, clean, compare: null, history: ['+ tenure'], since: { equation: true, data: !unread } },
     { differs: 'the SE type', spec: classical, clean, compare: `${SAME} the SE type differs, so there is no difference to test.`, history: ['SE: classical'], since: { equation: true, data: !unread } },
     { differs: 'the rows', spec: now, clean: [filter, ...clean], compare: `${SAME} the data differs, so there are no extra terms to test.`, history: ['Clean changed'], since: { equation: false, data: true } },
@@ -102,7 +102,17 @@ describe('a name another variable has taken since', () => {
     expect(difference(more.project, ...more.runs)).toEqual(neither);
   });
 
-  test('is told apart in the reason, by the later run’s names', () => {
+  test('is not shared by a robustness row that came later on the data as it was', () => {
+    const terms: TermRecipe = { id: 'sq', name: 'exper', kind: 'power', inputs: ['years'], params: { power: 2 } };
+    for (const extra of [[], ['nr']]) {
+      const { project, runs: [one, two] } = pair(specOf({ regressors: ['educ', 'exper'] }), specOf({ regressors: ['educ', 'exper', ...extra] }), [rename('exper', 'years')], terms);
+      const row: Run = { ...one, id: '3', spec: { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'classical' }, parentId: '1' };
+      const later = { ...project, recipes: { ...project.recipes, [NO_TERMS]: [] }, runs: [one, two, row] };
+      expect(difference(later, two, row)).toEqual({ why: 'Neither run has every term of the other: an F test compares a model with one it contains.' });
+    }
+  });
+
+  test('is told apart in the reason, by the names they have now', () => {
     const fe = (unit: string) => specOf({ regressors: ['educ'], estimator: { kind: 'fe', unit }, clusterBy: unit });
     const units = pair(fe('nr'), fe('nr'), swapped('nr', 'firm'));
     expect(difference(units.project, ...units.runs)).toEqual({ why: 'The runs have different units (firm and nr), so no F test compares them.' });

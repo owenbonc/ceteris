@@ -194,6 +194,17 @@ test('each variable has one row whatever a Rename made of its name, and one that
   await waitFor(() => { expect(state.asked.filter((a) => a.type === 'runTest').map((a) => a.payload.test)).toMatchObject([{ kind: 'nested', against: { spec: { regressors: ['educ', 'tenure'] }, renamed: [{ name: 'tenure', was: 'exper' }] } }]); });
 });
 
+test('the constant stays last and on its own row, also beside a variable called const since (5.10)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'] }));
+  await actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper', 'tenure'] }));
+  await actions.changeClean(hash, () => [{ id: 'c', enabled: true, kind: 'rename', params: { from: 'exper', to: 'const' } }]);
+  (await reopened(threadId)).compare();
+  await waitFor(() => { expect(columns()).toEqual(['Term', 'Run 1', 'Run 2']); });
+  expect([...screen.getByRole('table').querySelectorAll('tbody th')].map((th) => th.getAttribute('aria-label'))).toEqual(['exper', 'tenure', 'constant']);
+});
+
 test('2SLS runs each name their instruments and what they stand in for, and have no R-squared row to leave empty (5.10, P2.3)', async () => {
   const threadId = await ready(kit);
   const twoStage = (endogenous: string, instruments: string[]) => kit.store.actions.estimate(threadId, draftOf({ ...MAIN, regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous, instruments } }));

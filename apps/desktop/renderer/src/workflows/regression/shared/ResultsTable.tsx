@@ -467,7 +467,7 @@ function Compared({ runs, focus, groups, pooled = [], variables = [], instrument
   for (const [i, run] of runs.entries())
     for (const { term } of run.coefs) if (term !== focus[i]) called.set(variable(term, i), (called.get(variable(term, i)) ?? new Set()).add(term));
   const labelled = (each: string[]) => isolated(each.join(' / '), each.length > 1 ? each : []);
-  const others = constLast([...called].map(([key, terms]) => ({ key, label: labelled([...terms].map(termLabel)) })), ({ key }) => key || 'const');
+  const others = constLast([...called].map(([key, terms]) => ({ key, label: labelled([...terms].map(termLabel)) })), ({ key }) => (key === '' ? 'const' : ''));
   const focusLabel = labelled([...new Set(focus.filter((name) => name !== null))]);
   const names = [focusLabel, ...others.map(({ label }) => label)];
   const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (

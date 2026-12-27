@@ -1288,7 +1288,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 }
 
-/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type too, but beside another estimator, whose SEs are its own. nowChosen: its estimator is a choice the run didn't make. */
+/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type too, unless the estimator changed. nowChosen: its estimator is a choice the run didn't make. */
 function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
   const kind = kindOf(estimator);
   const then = before.estimator;
@@ -1342,8 +1342,6 @@ function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: stri
 }
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
-
-/** Every variable a model names. */
 
 /** The model an estimate gave no answer for, and why (5.5). why: the reason it has no Retry, when it has none. */
 function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {

@@ -533,7 +533,8 @@ def test_a_test_of_two_runs_either_side_of_a_rename_is_the_test_without_it(woold
     assert without["terms"] == ["exper", "tenure"]
     assert tested(renamed, renamed=[{"name": "educ", "was": "x"}])["result"] == without
     assert "educ has different values" in tested(renamed)["error"]["message"]
-    assert tested(renamed, renamed=[])["error"]["kind"] == "bad-request"
+    for malformed in ([], [{"name": "educ"}], [{"name": "educ", "was": 1}]):
+        assert "malformed request" in tested(renamed, renamed=malformed)["error"]["message"]
 
 
 def test_the_hausman_test_is_refused_on_an_ols_model(data_modules):

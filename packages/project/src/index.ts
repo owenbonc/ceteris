@@ -939,13 +939,10 @@ export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
   );
 }
 
-/** The spec run would have under other's names, other being a run on the same dataset: what differs between two runs' models is read off these, so a Rename between them is no difference (5.5). */
-export const specAs = (project: Project, run: Run, other: Run): ModelSpec =>
-  specNow(project, frameOf(project, datasetOf(project, threadOf(project, other.threadId).dataset ?? ''), other), run);
-
-/** Test the difference on bigger, which nests smaller (5.5). */
+/** Test the difference on bigger, which nests smaller (5.5), so its frame has every variable smaller reads. */
 export function nestedTest(project: Project, bigger: Run, smaller: Run): TestRequest {
-  const spec = specAs(project, smaller, bigger);
+  const dataset = datasetOf(project, threadOf(project, bigger.threadId).dataset ?? '');
+  const spec = specNow(project, frameOf(project, dataset, bigger), smaller);
   const own = specNames(smaller.spec);
   const was = new Map(specNames(spec).map((name, i) => [name, own[i] ?? name]));
   const renamed = [...was].flatMap(([name, before]) => (name === before ? [] : [{ name, was: before }]));

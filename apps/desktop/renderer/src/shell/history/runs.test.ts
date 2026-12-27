@@ -60,6 +60,13 @@ describe('Test the difference (5.5)', () => {
     expect(difference(here, filtered({ se: 'cluster', clusterBy: 'tenure' }))).toEqual(why('the data and the SE type differ'));
   });
 
+  test('rows left out in another order are the same rows, and a term’s own recipe changed is a data change', () => {
+    const without = (rows: number[], se: 'HC1' | 'HC3') => run(se, ['educ'], { excludeRows: rows, se });
+    expect(difference(without([1, 3], 'HC1'), without([3, 1], 'HC3'))).toEqual({ why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.' });
+    const logged = { ...run('b', ['educ', 'exper']), columnRecipes: { exper: { kind: 'log' as const, inputs: ['age'] as [string], params: {} } } };
+    expect(difference(run('a', ['educ', 'exper']), logged)).toEqual({ why: 'The runs have the same terms: only the data differs, so there are no extra terms to test.' });
+  });
+
   test('runs either side of a Rename of their cluster column have one SE type, and another column’s name is another (5.5)', () => {
     const [before, after] = ['nr', 'person'].map((clusterBy, i) => ({ ...run('ab'[i] ?? '', ['educ'], { se: 'cluster', clusterBy }), ...(i === 1 && { pipelineHash: FILTERED }) })) as [Run, Run];
     const clean = [{ id: 'n', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }];
