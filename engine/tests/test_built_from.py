@@ -1130,7 +1130,9 @@ def test_dummies_that_share_seven_nines_stay_hidden_with_each_other_and_are_no_f
 def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
     status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
     sex = pd.Series(status).map({1: 1, 2: 1, 99: 1, 3: 2, 4: 2, 5: 99}).to_numpy()
-    assert relations(pd.DataFrame({"sex": sex, "status": status}))(["sex"])["built"] == ["status"]
+    answer = np.where((status == 99) | (sex == 99), 99, rng(82).integers(1, 6, ROWS))
+    frame = pd.DataFrame({"sex": sex, "status": status, "answer": answer})
+    assert relations(frame)(["sex"])["built"] == ["status"]
 
 
 def test_a_code_with_too_few_known_rows_beside_it_is_a_category():
