@@ -47,6 +47,6 @@ _PART = re.compile(r"^@if (\w+)\n(.*?)^@end\n", re.M | re.S)
 
 def filled(file: str, /, **values: Any) -> str:
     """A .do file of this package with each @name in it replaced by that value, as it is given: text from the project
-    comes through note or literal."""
+    comes through stata_names, note or literal."""
     text = (Path(__file__).parent / file).read_text(encoding="utf-8")
     return _Template(_PART.sub(lambda part: part[2] if values[part[1]] else "", text)).substitute(values)

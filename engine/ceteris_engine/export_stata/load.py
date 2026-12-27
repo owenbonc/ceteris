@@ -41,7 +41,7 @@ class Data:
     kinds: dict[str, str]
 
 
-def variables(spec: dict[str, Any]) -> list[str]:
+def model_variables(spec: dict[str, Any]) -> list[str]:
     return [spec["outcome"], *spec["regressors"], *spec["estimator"].get("instruments", [])]
 
 
@@ -56,7 +56,7 @@ def long_numbers(run: Run, described: list[Run]) -> list[str]:
             groups |= {same.spec.get("clusterBy"), same.spec["estimator"].get("unit")}
             groups |= {test.get("time") for test in same.tests}
     built = built_columns(run.terms)
-    return [name for name in variables(run.spec) if name not in groups and name not in built]
+    return [name for name in model_variables(run.spec) if name not in groups and name not in built]
 
 
 def stata_names(described: list[Run], meta: dict[str, Any]) -> dict[str, str]:
@@ -99,7 +99,7 @@ def _path(meta: dict[str, Any]) -> str:
     return f'"data/" + {literal(meta["hash"])} + "/" + {literal(stored_name(meta))}'
 
 
-def uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
+def loaded_as(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
     """Columns by their loaded names, whatever type each was given since: those that may have loaded as text, since a
     step marks text missing in them or reads them as numbers, and those that loaded as numbers, since a run uses them
     so."""
@@ -120,7 +120,7 @@ def uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]
                 marked |= {loaded[name] for name in params["columns"] if text}
             if block["enabled"] and block["kind"] == "readNumber":
                 marked |= {loaded[name] for name in params["columns"]}
-        used = variables(run.spec)
+        used = model_variables(run.spec)
         for recipe in run.terms:
             used += recipe["inputs"] if recipe["kind"] != "dummies" else []
         numbers |= {loaded[name] for name in used if name in loaded}

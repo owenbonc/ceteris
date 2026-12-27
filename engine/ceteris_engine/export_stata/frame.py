@@ -45,7 +45,7 @@ def _own(data: Data, name: str, values: list[str | float]) -> str:
     return data.names[name]
 
 
-def known(columns: list[str], *, compared: bool = False) -> str:
+def known_line(columns: list[str], *, compared: bool = False) -> str:
     return f"ceteris_known {' '.join(columns)}{', compared' if compared else ''}"
 
 
@@ -77,7 +77,7 @@ def _is_date(x: str) -> str:
 
 def _drop_missing(data: Data, params: dict[str, Any]) -> list[str]:
     columns = [data.names[name] for name in params["columns"]]
-    return [known(columns), f"drop if missing({', '.join(columns)})"]
+    return [known_line(columns), f"drop if missing({', '.join(columns)})"]
 
 
 def _filter(data: Data, params: dict[str, Any]) -> list[str]:
@@ -86,7 +86,7 @@ def _filter(data: Data, params: dict[str, Any]) -> list[str]:
     # The comparison is the one value from the project written as code, so it must be one of the engine's own.
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
-    lines = [known([x], compared=True)]
+    lines = [known_line([x], compared=True)]
     date = _date(value)
     if not pd.isna(date):
         if op not in ("==", "!=") and date != date.normalize():
@@ -142,7 +142,7 @@ def _mark_missing(data: Data, params: dict[str, Any]) -> list[str]:
         if data.format in TYPED:
             numeric.insert(0, f"assert !{_is_date(x)}")
         lines += [
-            known([x], compared=True),
+            known_line([x], compared=True),
             f"capture confirm string variable {x}",
             "if _rc == 0 {",
             *(f"    {line}" for line in _marked(x, '""', texts)),
@@ -162,7 +162,7 @@ def _drop_duplicates(data: Data, _: dict[str, Any]) -> list[str]:
     columns = [data.names[name] for name in data.kinds]
     return [
         "* The row's number would make every row unique, so it is left out.",
-        known(columns),
+        known_line(columns),
         f"duplicates drop {' '.join(columns)}, force",
         "sort ceteris_row",
     ]
@@ -188,7 +188,7 @@ def _read_number(data: Data, params: dict[str, Any]) -> list[str]:
     written = rf"^\s*{sign}\s*{money}{sign}\s*{number}\s*{money}{percent}\z"
     return [
         "* Text read as numbers, in the one way of writing them that Ceteris was told and found in every value.",
-        known(columns),
+        known_line(columns),
         f"foreach column in {' '.join(columns)} {{",
         "    capture confirm string variable `column'",
         "    if _rc == 0 {",
@@ -240,7 +240,7 @@ def _dummies(data: Data, recipe: TermRecipe) -> list[str]:
     groups = zip(*(dummy["values"] for dummy in dummies), strict=True)
     columns = [_own(data, name, list(values)) for name, values in zip(inputs, groups, strict=True)]
     lines = [note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
-    lines.append(known(columns, compared=True))
+    lines.append(known_line(columns, compared=True))
     for place, x in enumerate(columns, 1):
         dates = [value for dummy in dummies if not pd.isna(_date(value := dummy["values"][place - 1]))]
         if dates:

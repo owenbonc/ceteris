@@ -4,8 +4,8 @@ from fractions import Fraction
 from typing import Any
 
 from ..described import PANEL_ESTIMATORS, Run
-from .frame import known
-from .load import variables
+from .frame import known_line
+from .load import model_variables
 from .syntax import note, numeral
 
 _VCE = {
@@ -45,13 +45,13 @@ def run_lines(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[st
             rows = ", ".join(map(str, left_out[start : start + _ROWS_IN_A_LINE]))
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
-    lines.append(known([names[x] for x in dict.fromkeys([*variables(spec), unit, group]) if x]))
+    lines.append(known_line([names[x] for x in dict.fromkeys([*model_variables(spec), unit, group]) if x]))
     if grouped := [names[x] for x in dict.fromkeys([unit, group]) if x]:
         lines.append(f"ceteris_grouped {' '.join(grouped)}")
     above = panel and clustered and group != unit
     if maybe_text:
         lines.append(f"ceteris_doubles {' '.join(names[name] for name in maybe_text)}")
-    lines.append(f"ceteris_sized {' '.join(names[name] for name in variables(spec))}")
+    lines.append(f"ceteris_sized {' '.join(names[name] for name in model_variables(spec))}")
     if panel:
         conditions.append("!missing(ceteris_unit)")
         lines += [f"egen long ceteris_unit = group({names[unit]})", "quietly xtset ceteris_unit"]
@@ -151,7 +151,7 @@ def _effect(run: Run, names: dict[str, str], hc3: bool) -> tuple[list[str], list
     at = f"at 0 and at 1 of {names[by]} when it holds no other value, else at its average" if by else "at the averages"
     lines.append(f"{size}, as Ceteris reads it, {at} over the rows the model used.")
     if beside := [names[v] for v in averages if v not in spec["regressors"]]:
-        lines.append(known(beside))
+        lines.append(known_line(beside))
     for v, average in averages.items():
         lines += [f"summarize {names[v]} if e(sample)", f"scalar {average} = r(mean)"]
     sums: dict[str, list[str]] = {}
@@ -196,7 +196,7 @@ def _gap(spec: dict[str, Any], product: tuple[str, str] | None, names: dict[str,
     absent = " ".join(names[name] for name in unheld)
     beside = f", unheld({absent})" if unheld else ""
     return [
-        *([known(absent.split())] if unheld else []),
+        *([known_line(absent.split())] if unheld else []),
         f"ceteris_extra {' '.join(names[name] for name in product)}{beside}",
     ]
 

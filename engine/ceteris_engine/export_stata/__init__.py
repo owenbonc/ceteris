@@ -2,7 +2,8 @@
 pipeline and terms from the recipes that run used, and estimates and tests every run in the order it was made.
 
 It holds the project's recipes and specs, never a fitted number (rule 5). Text from the project reaches the file only
-through stata_names, literal and note, and numbers through numeral, for the reason syntax.py gives.
+through stata_names, literal and note, and numbers through numeral, for the reason syntax.py gives. The one exception is
+a .dta file's own column names, which load_dta.do renames from as they stand.
 """
 
 from dataclasses import replace
@@ -12,7 +13,7 @@ from ..described import runs
 from ..regression.least_squares import ALONE
 from ..regression.panel import POSITIVE
 from .frame import CannotWrite, frame_lines
-from .load import NUMBER_CELL, NUMBER_KINDS, Data, load_lines, long_numbers, stata_names, uses
+from .load import NUMBER_CELL, NUMBER_KINDS, Data, load_lines, loaded_as, long_numbers, stata_names
 from .run import heading, run_lines
 from .syntax import filled, note
 
@@ -41,7 +42,7 @@ def export_stata(project: Project) -> str:
     for run in described:
         meta = run.meta
         if meta["hash"] not in loaded:
-            names, (marked, numbers) = stata_names(described, meta), uses(described, meta)
+            names, (marked, numbers) = stata_names(described, meta), loaded_as(described, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
             kinds |= {name: "text" for name in marked if kinds[name] in NUMBER_KINDS}
             data = loaded[meta["hash"]] = Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
