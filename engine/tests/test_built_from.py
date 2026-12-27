@@ -1068,7 +1068,10 @@ def test_a_copy_in_a_few_tenths_that_shares_a_code_is_built_from_the_focus():
 def test_a_copy_known_on_some_of_the_rows_where_the_focus_holds_the_code_is_built_from_it():
     every, wage = np.arange(ROWS), rng(75).lognormal(2, 0.5, ROWS).round(2)
     logs = np.where(every % 30 == 0, 99999, np.log(wage).round(4))
-    assert built(pd.DataFrame({"wage": np.where(every % 15 == 0, 99999, wage), "lwage": logs}), ["wage"]) == ["lwage"]
+    frame = pd.DataFrame({"wage": np.where(every % 15 == 0, 99999, wage), "lwage": logs})
+    assert built(frame, ["wage"]) == ["lwage"]
+    other = np.where(every % 15 == 0, 99999, rng(80).normal(size=ROWS))
+    assert built(frame.assign(lwage=np.log(wage).round(4), other=other), ["wage"]) == ["lwage"]
 
 
 @pytest.mark.parametrize("codes", [(99999, -999), (99999, 99999)])
@@ -1111,7 +1114,17 @@ def test_nines_that_are_a_value_of_their_column_are_not_missing():
 
 def test_a_year_of_99_that_no_other_column_shares_is_a_year():
     year = np.tile([92, 95, 99], ROWS // 3 + 1)[:ROWS]
-    assert built(pd.DataFrame({"y92": (year == 92) * 1, "year": year, "y99": (year == 99) * 1}), ["y92"]) == []
+    frame = pd.DataFrame({"y92": (year == 92) * 1, "year": year, "y99": (year == 99) * 1})
+    assert built(frame, ["y92"]) == []
+    answer = np.where((year == 95) & (np.arange(ROWS) % 2 == 0), 99, rng(79).integers(1, 6, ROWS))
+    assert built(frame.assign(answer=answer), ["y92"]) == []
+
+
+def test_dummies_that_share_seven_nines_stay_hidden_with_each_other_and_are_no_form_by_their_steps():
+    frame = pd.DataFrame(rng(81).integers(0, 2, (ROWS, 2)), columns=["x", "z"])
+    frame.iloc[::15] = 9999999
+    assert built(frame, ["x"]) == ["z"]
+    assert relations(frame)(["x"])["built"] == []
 
 
 def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
