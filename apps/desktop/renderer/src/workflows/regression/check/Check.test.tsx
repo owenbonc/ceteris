@@ -2985,15 +2985,32 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(answered()?.[0]?.answers.instruments).toEqual([...answers.instruments, { instrument: { column: 'tenure' }, endogenous: { column: 'educ' }, reasoned: true }]);
   });
 
-  test('Use an instrument keeps those already chosen on Model', async () => {
+  test.each([
+    ['those already chosen for it', 'educ', ['tenure']],
+    ['none chosen for another regressor', 'exper', []],
+  ])('Use an instrument keeps the equation left on Model and %s, and grows from the run Check shows', async (_what, endogenous, kept) => {
     const threadId = await ready();
     const { leaveDraft, draftLeft } = await import('../../../ui/place');
-    const chosen = { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }] };
-    leaveDraft(`project/estimand/${threadId}/model`, 'draft', { instruments: chosen, grows: FROM_SCREEN });
+    const line = ['educ', 'exper', 'firm'].map((column) => ({ column }));
+    leaveDraft(`project/estimand/${threadId}/model`, 'draft', { line, instruments: { endogenous: { column: endogenous }, instruments: [{ column: 'tenure' }] }, grows: FROM_SCREEN });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
-    expect((draftLeft(`project/estimand/${threadId}/model`, 'draft') as Draft).instruments).toEqual(chosen);
+    expect(draftLeft(`project/estimand/${threadId}/model`, 'draft')).toEqual({
+      line,
+      instruments: { endogenous: { column: 'educ' }, instruments: kept.map((column) => ({ column })) },
+      grows: { from: store.shownRun(threadId)?.id, chosen: null },
+    });
+  });
+
+  test('Use an instrument is for the run’s variable of interest, though another variable has its name since', async () => {
+    const threadId = await ready();
+    await store.actions.changeClean(hash, () => Object.entries({ educ: 'schooling', exper: 'educ' }).map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } })));
+    const { draftLeft } = await import('../../../ui/place');
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    expect((draftLeft(`project/estimand/${threadId}/model`, 'draft') as Draft).instruments).toEqual({ endogenous: { column: 'educ' }, instruments: [] });
   });
 
   test('Use an instrument opens on the model Check shows, though another was asked for on Model before and is ready (5.6)', async () => {
