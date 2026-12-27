@@ -254,7 +254,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               }
             >
               {shown ? (
-                <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(locked)]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
+                <ResultsTable columns={[{ run: locked, view: shown, focus }]} classical={classical} footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} onAt={readAt} />} />
               ) : unread !== null ? (
                 <p className="result-wait muted">The table shows once this model’s result has its answer.</p>
               ) : (
@@ -295,7 +295,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               >
                 {shownTests.length > 0 ? (
                   <div className="spec-scroll">
-                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} />
+                    <TestList tests={shownTests} run={locked} binary={binary} />
                   </div>
                 ) : (
                   coef && (
@@ -416,7 +416,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} precision="full" />
+        <TestList tests={shownTests} run={locked} binary={binary} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView
@@ -426,7 +426,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
           }}
           title="Full table"
         >
-          <ResultsTable runs={[shown]} focus={[focus]} units={[unitOf(locked.spec)]} groups={[groupedBy(locked)]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
+          <ResultsTable columns={[{ run: locked, view: shown, focus }]} classical={classical} precision="full" footer={<Helpers helpers={helpers} seType={shown.seType} binary={binary} gap={shown.gap} level={levelName} precision="full" />} />
         </ExpandView>
       )}
     </>

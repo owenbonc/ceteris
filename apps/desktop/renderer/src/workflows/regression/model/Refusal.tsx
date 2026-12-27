@@ -1,7 +1,7 @@
 // Why a panel estimator can't take the equation (P2.2), as a line at the top of its card with the ways out as buttons:
 // regressors that never change within a unit, sets the unit effects make collinear, or rows that repeat a unit and period.
 // Here too is why a variable can't be an instrument, or stay beside one (P2.3).
-import type { Estimator, FixedEffectsTerms } from '@ceteris/contracts';
+import { ESTIMATORS, type Estimator, type FixedEffectsTerms } from '@ceteris/contracts';
 import type { Ref } from 'react';
 import { Button, Tip } from '../../../ui/buttons';
 import { formatCount } from '../../../ui/format';
@@ -31,7 +31,7 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
 /** The refusal while what was refused is still what the next estimate would ask for, or null. */
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
   if (!refused) return null;
-  if ('repeats' in refused) return estimator === 'fe' || estimator === 're' ? refused : null;
+  if ('repeats' in refused) return estimator && ESTIMATORS[estimator].byUnit ? refused : null;
   if ('message' in refused) return instruments && (refused.dropped !== undefined || (instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)))) ? refused : null;
   if (estimator !== 'fe') return null;
   const left = standing(refused, terms);
