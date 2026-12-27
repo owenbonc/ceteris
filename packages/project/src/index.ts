@@ -1,11 +1,12 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history).
-import { termRecipe, variableRef, type CardState, type CleanBlock, type ColumnRecipe, type Dataset, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type ModelSpec, type Panel, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
-import { changeClean, freeName, rowWork } from './datasets';
+import { termRecipe, variableRef, type CardState, type CleanBlock, type Dataset, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type ModelSpec, type Panel, type Project, type Run, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { changeClean, freeName } from './datasets';
 import { appMade } from './history';
-import { draftOf, estimatorName, followsUnit, panelNow, seStart, underUnit, unitChanged, unitOf } from './panel';
+import { findRun, meaning, recipeOf, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
+import { estimatorName, panelNow, unitOf } from './panel';
 import { datasetOf, estimated, sameValue, threadOf, unchanged, updateDataset, updateRun, updateThread, withStep, type Change } from './project';
-import { columnName, frameOf, heldFor, refOf, sameRef, specNow, termNames, variableName } from './variables';
+import { columnName, frameOf, heldFor, sameRef, specNow, termNames } from './variables';
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { createProject, datasetOf, estimated, renameProject, sameValue, threadOf, type Change } from './project';
@@ -64,6 +65,7 @@ export {
   setSource,
   type ColumnType,
 } from './datasets';
+export { changedSince, findRun, findRunNow, readsTheSame, sameEstimator, sameModel, sameSpec, specNames, specVariables } from './identity';
 
 function runOf(project: Project, threadId: string, runId: string): Run {
   const run = project.runs.find((r) => r.id === runId && r.threadId === threadId);
@@ -76,16 +78,6 @@ const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: nu
 function freshThread(id: string, dataset: string | null, estimand: Estimand): Thread {
   return { id, dataset, estimand, smallSample: false, lockedRunId: null, reached: ['estimand'], lockLog: [], cards: [], robustness: {}, released: [] };
 }
-
-const recipeOf = (dataset: Dataset, name: string) => dataset.terms.find((r) => termNames(r).includes(name));
-
-const inputKey = (dataset: Dataset, name: string) => JSON.stringify(refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? { name });
-
-const meaning = (dataset: Dataset, recipe: TermRecipe) => ({
-  kind: recipe.kind,
-  inputs: recipe.inputs.map((input) => inputKey(dataset, input)),
-  params: recipe.kind === 'dummies' ? { base: recipe.params.base, dummies: recipe.params.dummies.map(({ id, values }) => ({ id, values })) } : recipe.params,
-});
 
 /** Why the recipe can't go, or null: a recipe among terms built from it, an estimand about it, or a run whose model used it (5.5). */
 function usedIn(project: Project, dataset: Dataset, recipe: TermRecipe, terms: TermRecipe[]): string | null {
@@ -315,35 +307,6 @@ export function editEstimand(project: Project, { threadId, estimand, now }: { th
   return { project: updateThread(project, threadId, (t) => ({ ...t, estimand, released: [] })), entries: [...entries, ...cleared(thread, now, 'focus')] };
 }
 
-const sortedRows = (spec: ModelSpec) => [...(spec.excludeRows ?? [])].sort((a, b) => a - b);
-const asSet = (values: readonly (string | number)[] = []) => JSON.stringify([...values].sort());
-const seLabel = (spec: ModelSpec) => (spec.se === 'cluster' ? `clustered by ${spec.clusterBy}` : spec.se);
-
-/** Whether two models have one estimator, 2SLS's instruments as a set. */
-export const sameEstimator = (a: ModelSpec, b: ModelSpec): boolean => {
-  const sorted = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? { ...estimator, instruments: [...estimator.instruments].sort() } : estimator);
-  return sameValue(sorted(a), sorted(b));
-};
-/** What a model reads as a variable: its outcome, its terms and its instruments. */
-export const specVariables = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
-/** Every name a model reads: its variables, then its cluster and unit columns. */
-export const specNames = (spec: ModelSpec) => [...specVariables(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
-
-type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash' | 'columnRecipes'>;
-
-/** Same outcome, estimator, terms as a set, rows left out and SE type. */
-export const sameSpec = (a: ModelSpec, b: ModelSpec): boolean =>
-  a.outcome === b.outcome && sameEstimator(a, b) && asSet(a.regressors) === asSet(b.regressors) && asSet(a.excludeRows) === asSet(b.excludeRows) && seLabel(a) === seLabel(b);
-
-/** Run identity (5.10, P2.5): an existing run of the same model under the same SE type, its variables read by the same recipes. */
-export function findRun(project: Project, key: ModelKey): Run | undefined {
-  const read = (of: ModelKey) => {
-    const { dataset } = threadOf(project, key.threadId);
-    return dataset !== null && recipesRead(frameOf(project, datasetOf(project, dataset), of), specVariables(key.spec));
-  };
-  return project.runs.find((r) => r.threadId === key.threadId && r.pipelineHash === key.pipelineHash && r.recipeHash === key.recipeHash && sameSpec(r.spec, key.spec) && sameValue(read(r), read(key)));
-}
-
 /**
  * The runs the log has and the project doesn't, no save after them having gone through (5.11), but for a model estimated
  * again since. Its snapshots went with it, so any later run of the same spec counts, on the data as it then was; one
@@ -483,118 +446,6 @@ export function runName(project: Project, run: Run): string {
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
   ].filter((change) => change !== false);
   return changes.join('; ') || terms;
-}
-
-/** The enabled blocks that work on rows, without their ids, each column named as loaded. */
-const rowsWork = (dataset: Dataset) => rowWork(dataset, dataset.clean).flatMap(({ id: _id, ...block }) => (block.enabled ? [block] : []));
-
-/** The forms a reading opens a loaded column by; bins and dummies change none (5.5). */
-const READ: readonly ColumnRecipe['kind'][] = ['log', 'power', 'interaction', 'rescale'];
-
-/**
- * What makes each recipe the named variables are built from, however indirectly, names and notes aside: a built term's
- * by its id, a loaded column's (5.1) by its name in the file.
- */
-function recipesRead(dataset: Dataset, names: string[]): Record<string, unknown> {
-  const read: Record<string, unknown> = {};
-  const loaded = new Map(dataset.meta.columns.map((c) => [c.name, c.recipe]));
-  const visitColumn = (column: string) => {
-    const [recipe, key] = [loaded.get(column), JSON.stringify({ column })];
-    if (!recipe || !READ.includes(recipe.kind) || key in read) return;
-    read[key] = recipe;
-    recipe.inputs.forEach(visitColumn);
-  };
-  const visit = (name: string) => {
-    const recipe = recipeOf(dataset, name);
-    if (!recipe) {
-      const ref = refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
-      if (ref && 'column' in ref) visitColumn(ref.column);
-      return;
-    }
-    if (recipe.id in read) return;
-    read[recipe.id] = meaning(dataset, recipe);
-    recipe.inputs.forEach(visit);
-  };
-  names.forEach(visit);
-  return read;
-}
-
-/**
- * What differs between the run on screen and the model as it now stands (5.5). equation: its outcome and terms, as a
- * set under today's names, its estimator, the rows it leaves out, or SE type; data: a name the run reads (its outcome, a
- * term, an instrument, its cluster or unit column) called otherwise now, the enabled Clean blocks that work on rows, in
- * order, each column named as loaded, what makes a recipe the run's outcome or terms are built from, a loaded column's
- * too, against the run's own, or a unit, its own or its SEs', other than the one declared now (P2.2). A Rename of another
- * column, a disabled block, a block's id or a recipe's note changes nothing the run reads.
- */
-export function changedSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
-  const now = specNow(project, dataset, run);
-  // The unit is the dataset's, so a model that only follows its new declaration has the same equation.
-  const follows = (same: ModelSpec) => ({ equation: snapshotsSince(project, dataset, run, same).equation, data: true });
-  if (unitChanged(project, dataset, run)) return follows(underUnit(spec, now));
-  // A pooled model follows it in its SEs alone.
-  if (followsUnit(project, dataset, run)) return follows(sameValue(draftOf(spec).se, seStart(dataset)) ? { ...spec, ...draftOf(now).se } : spec);
-  return snapshotsSince(project, dataset, run, spec);
-}
-
-/** changedSince whatever panel is declared now, since a declaration never changes which model a run is (P2.2). */
-function snapshotsSince(project: Project, dataset: Dataset, run: Run, spec: ModelSpec): { equation: boolean; data: boolean } {
-  const clean = project.pipelines[run.pipelineHash];
-  const recipes = project.recipes[run.recipeHash];
-  const now = specNow(project, dataset, run);
-  const then = frameOf(project, dataset, run);
-  return {
-    equation:
-      now.outcome !== spec.outcome ||
-      asSet(spec.regressors) !== asSet(now.regressors) ||
-      !sameEstimator(spec, now) ||
-      asSet(spec.excludeRows) !== asSet(now.excludeRows) ||
-      seLabel(spec) !== seLabel(now),
-    data:
-      !clean ||
-      !recipes ||
-      !sameValue(now, run.spec) ||
-      !sameValue(rowsWork(then), rowsWork(dataset)) ||
-      !sameValue(recipesRead(then, specVariables(run.spec)), recipesRead(dataset, specVariables(now))),
-  };
-}
-
-/** Whether names, as then calls them, still read the same data now: the same rows and what makes each recipe. A new name changes nothing. */
-export function readsTheSame(then: Dataset, now: Dataset, names: string[]): boolean {
-  const today = names.map((name) => {
-    const ref = refOf(name, then.meta.columns, then.clean, then.terms);
-    return (ref && variableName(ref, now.clean, now.terms)) ?? name;
-  });
-  return sameValue(rowsWork(then), rowsWork(now)) && sameValue(recipesRead(then, names), recipesRead(now, today));
-}
-
-/**
- * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, estimator, outcome, terms as a
- * set, rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
- * seen's to run's as 5.5 compares it. false when a snapshot is missing.
- */
-export function sameModel(project: Project, seen: Run, run: Run): boolean {
-  if (seen.threadId !== run.threadId || asSet(seen.spec.excludeRows) !== asSet(run.spec.excludeRows)) return false;
-  const hash = threadOf(project, run.threadId).dataset;
-  if (hash === null || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
-  const frame = frameOf(project, datasetOf(project, hash), run);
-  const seenNow = specNow(project, frame, seen);
-  const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  if (!sameEstimator(seenNow, run.spec) || cluster(seenNow) !== cluster(run.spec)) return false;
-  const since = snapshotsSince(project, frame, seen, { ...seenNow, outcome: run.spec.outcome, regressors: run.spec.regressors });
-  return !since.equation && !since.data;
-}
-
-/**
- * Run identity on the data as it stands (5.10): the estimand's run whose data hasn't changed since (5.5), with the
- * same terms, estimator, SE type and rows left out, so estimating after a Rename of a column it doesn't read reopens it.
- */
-export function findRunNow(project: Project, dataset: Dataset, threadId: string, spec: ModelSpec): Run | undefined {
-  return project.runs.find((r) => {
-    if (r.threadId !== threadId) return false;
-    const since = snapshotsSince(project, dataset, r, spec);
-    return !since.equation && !since.data;
-  });
 }
 
 export function noteRun(project: Project, { runId, note }: { runId: string; note: string }): Project {
