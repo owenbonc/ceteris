@@ -4,7 +4,7 @@
 // and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
 // looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, frameOf, groupedBy, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, unitOf, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, groupedBy, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -156,7 +156,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
         </p>
       )}
       <div className="rep-table">
-        <ResultsTable runs={[locked.view]} focus={[focus]} units={[unitOf(locked.run.spec)]} groups={[groupedBy(locked.run)]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
+        <ResultsTable columns={[{ run: locked.run, view: locked.view, focus }]} precision={precision} footer={<Helpers helpers={helpers} seType={locked.view.seType} binary={binary} gap={locked.view.gap} level={level} precision={precision} />} />
       </div>
       {reads.some(({ where }) => where !== '') && (
         <div className="rep-table">
@@ -307,7 +307,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         </th>
         <Td className="rep-names">
           {runSe(row)}
-          {row.view && <SeWarningsCell run={row.view} groups={groupedBy(row.run)} />}
+          {row.view && <SeWarningsCell run={row.run} view={row.view} />}
         </Td>
         {cells(effect).map((cell, at) => (
           // The SE follows the estimate.
@@ -374,7 +374,7 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
               </tbody>
             </Table>
           </div>
-          <SeWarningsNote rows={named.map(({ row }) => ({ run: row.view, groups: groupedBy(row.run) }))} />
+          <SeWarningsNote rows={named.map(({ row }) => row)} />
           {withHc3 && <p className="small muted">HC3 p judges each line that has one. Every other line is judged by its own p.</p>}
           {reasons}
         </>
@@ -512,7 +512,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               </h4>
               {row.view && <CopyTableButton />}
             </div>
-            {row.view && <ResultsTable runs={[row.view]} focus={[focusName(data.project, thread, row.run)]} units={[unitOf(row.run.spec)]} groups={[groupedBy(row.run)]} precision={precision} />}
+            {row.view && <ResultsTable columns={[{ run: row.run, view: row.view, focus: focusName(data.project, thread, row.run) }]} precision={precision} />}
             {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} groups={groupedBy(row.run)} precision={precision} />}
             {row.failed !== undefined && (
               <p className="small muted">
