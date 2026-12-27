@@ -59,6 +59,22 @@ describe('Test the difference (5.5)', () => {
     expect(difference(here, filtered({ se: 'cluster', clusterBy: 'tenure' }))).toEqual(why('the data and the SE type differ'));
   });
 
+  test('runs either side of a Rename of their cluster column differ in the data, not in the SE type (5.5)', () => {
+    const [before, after] = ['nr', 'person'].map((clusterBy, i) => ({ ...run('ab'[i] ?? '', ['educ'], { se: 'cluster', clusterBy }), ...(i === 1 && { pipelineHash: FILTERED }) })) as [Run, Run];
+    const clean = [{ id: 'n', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }];
+    const renamed = {
+      ...project,
+      datasets: [{ meta: { hash: 'a', columns: ['lwage', 'educ', 'nr', 'firm'].map((name) => ({ name, kind: 'numeric' })) }, clean, terms: [], panel: null }],
+      pipelines: { [PIPELINE]: [], [FILTERED]: clean },
+    } as unknown as Project;
+    const why = (what: string) => ({ why: `The runs have the same terms: only ${what}.` });
+    expect(compare(renamed, before, after)).toEqual(why('the data differs, so there are no extra terms to test'));
+    expect(compare(renamed, after, before)).toEqual(why('the data differs, so there are no extra terms to test'));
+    const byFirm = { ...before, spec: { ...before.spec, clusterBy: 'firm' } } as Run;
+    expect(compare(renamed, before, byFirm)).toEqual(why('the SE type differs, so there is no difference to test'));
+    expect(compare(project, byFirm, { ...before, pipelineHash: FILTERED })).toEqual(why('the data and the SE type differ, so there are no extra terms to test'));
+  });
+
   test('runs under different estimators or units say so, never that only the SE type differs (P2.2)', () => {
     const terms = ['educ', 'exper'];
     const under = (kind: 'fe' | 're', unit = 'nr') => run(kind, terms, { estimator: { kind, unit }, se: 'cluster', clusterBy: unit });

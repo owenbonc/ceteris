@@ -1,6 +1,6 @@
 // What History and Compare decide without the engine: which compared run nests which, or why none does (5.5).
 import type { Project, Run, Thread } from '@ceteris/contracts';
-import { draftOf, estimatorName, nests, sameEstimator, sameModel, sameValue, unitOf, variableName } from '@ceteris/project';
+import { datasetOf, draftOf, estimatorName, nests, sameEstimator, sameModel, sameValue, specNow, threadOf, unitOf, variableName } from '@ceteris/project';
 
 /** Up to four runs side by side (5.10). */
 export const MAX_COMPARED = 4;
@@ -27,8 +27,11 @@ export function difference(project: Project, a: Run, b: Run): Difference {
   const terms = (run: Run) => JSON.stringify([...run.spec.regressors].sort());
   if (terms(a) === terms(b)) {
     const underOneSe = (run: Run): Run => ({ ...run, spec: { ...run.spec, se: 'HC1' } });
-    if (sameModel(project, underOneSe(a), underOneSe(b))) return { why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.' };
-    const what = sameValue(draftOf(a.spec).se, draftOf(b.spec).se) ? 'the data differs' : 'the data and the SE type differ';
+    // Under today's names, so a Rename of the cluster column is a data change (5.5) and not another SE type.
+    const dataset = datasetOf(project, threadOf(project, a.threadId).dataset ?? '');
+    const sameSe = sameValue(draftOf(specNow(project, dataset, a)).se, draftOf(specNow(project, dataset, b)).se);
+    if (!sameSe && sameModel(project, underOneSe(a), underOneSe(b))) return { why: 'The runs have the same terms: only the SE type differs, so there is no difference to test.' };
+    const what = sameSe ? 'the data differs' : 'the data and the SE type differ';
     return { why: `The runs have the same terms: only ${what}, so there are no extra terms to test.` };
   }
   return { why: 'Neither run has every term of the other: an F test compares a model with one it contains.' };

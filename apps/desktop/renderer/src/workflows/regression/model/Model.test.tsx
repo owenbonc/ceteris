@@ -1296,6 +1296,21 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
+  test('a Retry refused for terms that move together puts focus on the line that says why (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    heldRequest = { type: 'estimate', until: failing(new EngineError(COLLINEAR_ONE)) };
+    await user.click(retry);
+    const line = (await screen.findByText(/move together exactly/)).closest('.card-note');
+    await waitFor(() => { expect(document.activeElement).toBe(line); });
+  });
+
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
     show(await ready());
     await add('exper');

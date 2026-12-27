@@ -2950,10 +2950,13 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(draftLeft(place, 'instruments')).toBeUndefined();
     cleanup();
     // Chosen there, and waiting for Estimate.
-    leaveDraft(place, 'grows', { from: null, chosen: 'ols' });
+    const lock = { runId: 'locked', at: 'then' };
+    leaveDraft(place, 'grows', { from: null, chosen: 'ols', replaces: lock });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    // The lock that choice replaces goes with it (4.3).
+    expect(draftLeft(place, 'grows')).toMatchObject({ chosen: 'ols', replaces: lock });
     cleanup();
     const { Model } = await import('../model/Model');
     render(<ui.TipProvider><ui.PlaceContext value={place}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);

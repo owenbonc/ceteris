@@ -5,7 +5,7 @@ import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type Dra
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
 import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
@@ -568,7 +568,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       setExplaining(false);
       setRefused(why);
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
-      toRefusal.current = why !== null && [document.body, card.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
+      toRefusal.current = why !== null && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
         const asChosen = { ...started, chosen: withoutInstruments(to.estimator), replaces: changes ? lockOf(thread) : null };
@@ -651,6 +651,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     toRefusal.current = false;
     (refusal.current ?? estimateButton.current ?? estimatorChip.current)?.focus();
   });
+
+  // A refused Retry, which left its focus on the card.
+  useEffect(() => {
+    if (failure && refusedByEngine && document.activeElement === card.current) refusal.current?.focus();
+  }, [failure, refusedByEngine]);
 
   const detailsHandlers: DetailsHandlers = {
     open: details.open,
@@ -794,7 +799,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
         />
       )}
-      {failure && refusedByEngine && !why && <RefusedNotice failure={failure} terms={terms} focus={focus} onRemove={remove} />}
+      {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={remove} />}
       <div
         className="eq-line"
         onFocus={(e) => {
@@ -1351,11 +1356,12 @@ function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFail
  * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms (MLR.3), and those that
  * never change within a unit (P2.2), can each be left out here; a term one row determines names its three fixes (5.5).
  */
-function RefusedNotice({ failure, terms, focus, onRemove }: { failure: EngineFailure; terms: string[]; focus: string; onRemove: (term: string) => void }) {
+function RefusedNotice({ ref, failure, terms, focus, onRemove }: { ref: Ref<HTMLDivElement>; failure: EngineFailure; terms: string[]; focus: string; onRemove: (term: string) => void }) {
   const named = failure.kind === 'collinear' || failure.kind === 'never-changes';
   const removable = named ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
   return (
     <CardNote
+      ref={ref}
       tone="warn"
       actions={
         named && (
