@@ -6,6 +6,24 @@ rename (@changed) (@renamed)
 generate long ceteris_row = _n
 * Files older than Stata 14's hold text in Latin-1, which is how Ceteris reads it.
 local old = !inlist(substr(fileread(@file), 1, 31), "<stata_dta><header><release>118", "<stata_dta><header><release>119")
+* The file's own characteristics and display formats are text, which Stata would read as code where a line below asks a
+* column for them. None is kept but whether the column holds dates, found without putting the text in a line.
+foreach column in @names {
+    char `column'[ceteris_stored]
+    char `column'[ceteris_unsure]
+    local format : format `column'
+    local dates = 0
+    foreach kind in "%t" "%-t" "%d" "%-d" {
+        local rest : subinstr local format "`kind'" "", count(local found)
+        local dates = `dates' + `found'
+    }
+    local plain = cond(`dates' > 0, "%td", "%10.0g")
+    capture confirm string variable `column'
+    if _rc == 0 {
+        local plain "%9s"
+    }
+    format `column' `plain'
+}
 * Every number a double and every missing one alike. A filter needs to know which were single precision.
 foreach column in @names {
     capture confirm numeric variable `column'

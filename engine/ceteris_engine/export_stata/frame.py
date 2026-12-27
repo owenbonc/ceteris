@@ -10,17 +10,13 @@ from ..clean import _OPS
 from ..contracts import CleanBlock, TermRecipe
 from ..io import BOOLS, SIGNS, iso_dates
 from .load import DATE_FORMAT, INFINITIES, TYPED, Data, is_long
-from .syntax import literal, note, numeral
+from .syntax import CannotWrite, literal, note, numeral
 
 # Up to here single precision holds every whole number.
 _SINGLE_WHOLE = 2**24
 # How Read as number's marks and separators are written in a regular expression.
 _MARKS = {".": "[.]", ",": ","}
 _GROUPS = _MARKS | {" ": "[ \\u00a0\\u2009\\u202f]", "'": "['\\u2019]"}
-
-
-class CannotWrite(Exception):
-    """Why a run can't be rebuilt in Stata for certain, for the comment in its place."""
 
 
 def frame_lines(data: Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> list[str]:

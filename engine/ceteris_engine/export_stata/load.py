@@ -8,7 +8,7 @@ from ..clean import LONG_WHOLE
 from ..described import Run, stored_name
 from ..io import EXACT
 from ..terms import built_columns
-from .syntax import filled, literal, note, numeral
+from .syntax import bare, file_name, filled, literal, note, numeral
 
 NUMBER_KINDS = {"numeric", "log", "binary"}
 # The formats that give each cell or column a type, where Stata's dates are numbers.
@@ -96,7 +96,7 @@ def _free(name: str, taken: set[str]) -> str:
 
 def _path(meta: dict[str, Any]) -> str:
     """The dataset's path as an expression."""
-    return f'"data/" + {literal(meta["hash"])} + "/" + {literal(stored_name(meta))}'
+    return f'"data/" + {literal(meta["hash"])} + "/" + {file_name(stored_name(meta))}'
 
 
 def loaded_as(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
@@ -246,6 +246,6 @@ def _load_dta(meta: dict[str, Any], columns: list[str], names: list[str]) -> str
         file=_FILE,
         size=_size(meta),
         names=" ".join(names),
-        changed=" ".join(old for old, _ in changed),
+        changed=" ".join(bare(old) for old, _ in changed),
         renamed=" ".join(new for _, new in changed),
     ).removesuffix("\n")

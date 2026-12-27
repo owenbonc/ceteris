@@ -218,6 +218,12 @@ class Stata:
         if found := re.fullmatch(r"gettoken (\w+) (\w+) : (\w+)", line):
             local[found[1]], _, local[found[2]] = local[found[3]].partition(" ")
             return
+        if found := re.fullmatch(r'local (\w+) : subinstr local (\w+) "(.*)" "", count\(local (\w+)\)', line):
+            # The first of them goes, and the macro's text is never read ([P] macro).
+            target, source, wanted, count = found.groups()
+            wanted = self.expand(wanted, local)
+            local[target], local[count] = local[source].replace(wanted, "", 1), f"{wanted in local[source]:d}"
+            return
         if found := re.match(r"local (\w+) : (.*)", line):
             local[found[1]] = self.extended(self.expand(found[2], local))
             return
@@ -449,7 +455,8 @@ class Stata:
         self.frame.types[name] = kind
 
     def do_char(self, rest: str) -> None:
-        name, char, value = re.fullmatch(r"(\w+)\[(\w+)\] (.*)", rest).groups()
+        """[P] char: without text it is deleted."""
+        name, char, value = re.fullmatch(r"(\w+)\[(\w+)\] ?(.*)", rest).groups()
         self.frame.chars[name, char] = value
 
     def do_sort(self, rest: str) -> None:
@@ -480,6 +487,7 @@ class Stata:
 
     def do_format(self, rest: str) -> None:
         name, form = rest.split()
+        assert form.endswith("s") == (self.data[name].dtype == object), f"{form} isn't a format for {name}"
         self.frame.formats[name] = form
 
     def do_frame(self, rest: str) -> None:
@@ -524,7 +532,13 @@ class Stata:
             data = data.map(lambda x: as_utf8(x) if isinstance(x, str) else x)
             attached = {n: {v: as_utf8(text) for v, text in label.items()} for n, label in attached.items()}
         data = data.apply(lambda x: x.astype(object if types[x.name] == "str" else float))
-        self.frames[self.current] = Frame(data, types=types, labels=attached, formats=formats)
+        # A format 117 file or later holds each characteristic as its length, variable, name and text ([P] dta).
+        chars = {}
+        held = self.path(rest.removesuffix(", clear")).read_bytes().partition(b"<characteristics>")[2]
+        for found in re.finditer(rb"<ch>.{4}(.{129})(.{129})(.*?)\0</ch>", held, re.S):
+            name, char, text = (part.split(b"\0")[0].decode() for part in found.groups())
+            chars[name, char] = text
+        self.frames[self.current] = Frame(data, chars=chars, types=types, labels=attached, formats=formats)
 
     def do_import(self, rest: str) -> None:
         kind, _, _, options = re.match(r"(delimited|excel) using ((`\").*?\"'), (.*)", rest).groups()
