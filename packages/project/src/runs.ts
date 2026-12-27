@@ -60,8 +60,8 @@ export function addRun(
 const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
 
 /**
- * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, the thread's
- * smallSample turns on and never clears (rule 10).
+ * addRun, with n, the run's observation count, which its RunView shows before any look. Under 250, a new
+ * run turns the thread's smallSample on, which never clears (rule 10).
  */
 export function recordRun(
   project: Project,
@@ -85,7 +85,7 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
 /**
  * Lands the model asked, estimated on dataset with n observations: recorded, or the run it already is by then, claimed
  * when that has yet to be the user's own choice, as a robustness row's model or pooled OLS on a panel declared since
- * (P2.2). reopened: the user could have locked that run before.
+ * (P2.2). reopened: false for a run new to the user, one just recorded or a standard row's.
  */
 export function landRun(
   project: Project,

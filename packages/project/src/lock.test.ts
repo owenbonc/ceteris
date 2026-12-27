@@ -60,12 +60,12 @@ describe('the lock a model takes off (4.3, 5.5)', () => {
     const off = landing(change, { threadId: 't1', replaced: 2, now: at(8) });
     expect(off.entries).toEqual([...change.entries, { type: 'unlock', at: at(8), threadId: 't1', runId: 'A' }]);
     expect(off.project).toEqual(unlock(project, { threadId: 't1', now: at(8) }).project);
-    for (const replaced of [0, null]) expect(landing(change, { threadId: 't1', replaced, now: at(8) })).toBe(change);
+    for (const replaced of [0, null]) expect(landing(change, { threadId: 't1', replaced, now: at(8) })).toEqual(change);
   });
 
   it('is left as it is once nothing is locked', () => {
     const { project } = relocked().unlock('t1', 7);
     const change = { project, entries: [] };
-    for (const replaced of [2, null]) expect(landing(change, { threadId: 't1', replaced, now: at(8) })).toBe(change);
+    for (const replaced of [2, null]) expect(landing(change, { threadId: 't1', replaced, now: at(8) })).toEqual(change);
   });
 });

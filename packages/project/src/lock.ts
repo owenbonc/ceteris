@@ -55,7 +55,7 @@ export function lockReplaced(project: Project, dataset: Dataset, thread: Thread,
 
 /** The change that lands a model, with the lock it replaces taken off in it (rule 2) while that is still the one in force. */
 export function landing(change: Change, { threadId, replaced, now }: { threadId: string; replaced: LockId | null; now: string }): Change {
-  if (replaced === null || replaced !== lockInForce(threadOf(change.project, threadId))) return change;
+  if (replaced !== lockInForce(threadOf(change.project, threadId))) return change;
   const { project, entries } = unlock(change.project, { threadId, now });
   return { project, entries: [...change.entries, ...entries] };
 }

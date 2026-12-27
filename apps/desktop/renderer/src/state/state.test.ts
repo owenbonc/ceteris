@@ -1702,6 +1702,34 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     await expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).resolves.toMatchObject({ run: { id: without?.id }, reopened: true });
   });
 
+  it('a row without a control that the app records while the user’s own estimate of its model is at the engine reopens (5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.lock(threadId, run.id, []);
+    const { promise, resolve } = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && !asked && (asked = true), () => promise);
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    const row = await store.actions.estimateAlternative(threadId, run.id, spec(['educ']));
+    resolve(undefined);
+    await expect(estimating).resolves.toMatchObject({ run: { id: row?.id }, reopened: true });
+  });
+
+  it('a run locked while an estimate that reopens it waits its turn is answered revealed (rule 5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    const locks = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'lock');
+    const release = main.hold('project:appendLog', locks);
+    const locking = store.actions.lock(threadId, run.id, []);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(locks)).toBe(true); });
+    const estimating = store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await new Promise((settle) => setTimeout(settle, 20));
+    release();
+    await locking;
+    await expect(estimating).resolves.toMatchObject({ run: { id: run.id }, reopened: true, view: { visibility: 'revealed' } });
+  });
+
   it('a model made before the panel, chosen on it in the locked one’s place, records the choice and the unlock in one append, or neither (P2.2, rule 2)', async () => {
     const threadId = await ready();
     const { run: before } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));

@@ -1316,7 +1316,7 @@ export const actions = {
         stillAsked();
         const { project: before, log } = current();
         const { run, reopened, ...change } = domain.landRun(before, { asked, dataset: own, n, now: now(), log });
-        // A run reopened as it was, with no lock to take off, leaves nothing to save.
+        // A run reopened as it was, with no lock to take off, changes nothing.
         if (change.entries.length > 0 || replaced !== null) {
           // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
           const shown = shownOf(state, threadId);
