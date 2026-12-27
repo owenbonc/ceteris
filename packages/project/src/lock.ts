@@ -1,5 +1,6 @@
-import type { LogEntry, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
+import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread } from '@ceteris/contracts';
 import { appMade } from './history';
+import { changedSince } from './identity';
 import { sameValue, threadOf, unchanged, type Change } from './project';
 import { logged } from './replay';
 
@@ -33,6 +34,31 @@ export function lock(
 /** The run's last lock in the estimand's lock log: when, with the cards left open and any reason; none for no run. */
 export const lastLock = (thread: Pick<Thread, 'lockLog'>, runId: string | null): Thread['lockLog'][number] | undefined =>
   runId === null ? undefined : thread.lockLog.findLast((entry) => entry.runId === runId);
+
+/** One lock of an estimand's: its place in the lock log, which only grows, so a lock made again is another. */
+export type LockId = number;
+
+/** Its entry is the log's last: an unlock adds one of its own. */
+export const lockInForce = ({ lockedRunId, lockLog }: Pick<Thread, 'lockedRunId' | 'lockLog'>): LockId | null => (lockedRunId === null ? null : lockLog.length - 1);
+
+/**
+ * The lock that estimating spec on dataset takes off (4.3, 5.5), or null: the one in force once the locked model's data
+ * changed, or once spec is another equation and that lock is the one the user set out to change.
+ */
+export function lockReplaced(project: Project, dataset: Dataset, thread: Thread, spec: ModelSpec, changes: LockId | null): LockId | null {
+  const locked = project.runs.find((r) => r.id === thread.lockedRunId);
+  if (!locked) return null;
+  const inForce = lockInForce(thread);
+  const moved = changedSince(project, dataset, locked, spec);
+  return moved.data || (moved.equation && changes === inForce) ? inForce : null;
+}
+
+/** The change that lands a model, with the lock it replaces taken off in it (rule 2) while that is still the one in force. */
+export function landing(change: Change, { threadId, replaced, now }: { threadId: string; replaced: LockId | null; now: string }): Change {
+  if (replaced !== lockInForce(threadOf(change.project, threadId))) return change;
+  const { project, entries } = unlock(change.project, { threadId, now });
+  return { project, entries: [...change.entries, ...entries] };
+}
 
 export function unlock(project: Project, { threadId, now }: { threadId: string; now: string }): Change {
   const { lockedRunId } = threadOf(project, threadId);
