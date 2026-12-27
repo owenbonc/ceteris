@@ -456,7 +456,7 @@ def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(da
     read = [{"recorded": recorded}, {"recorded": None}, {"recorded": recorded, "recipes": [square]}]
     assert seen == [(3, IV, "fatheduc", {"recipes": [], "columns": recipes} | each) for each in read]
     for wrong in ({"instrument": "huseduc"}, {"instrument": ""}, {"spec": SPEC}, {"recorded": [{}]}, {"recipes": None}):
-        assert ask("judgeInstrument", asked | wrong)["error"]["kind"] == "bad-request"
+        assert ask("judgeInstrument", asked | wrong).get("error", {}).get("kind") == "bad-request"
     del asked["recorded"]
     assert ask("judgeInstrument", asked)["error"]["kind"] == "bad-request"
 
@@ -487,7 +487,7 @@ def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatc
     others = [(FE, SPEC), (SPEC, FE), (FE, FE | {"estimator": {"kind": "re", "unit": "nr"}})]
     others += [(IV, SPEC), (IV, fewer), (both, other)]
     for spec, against in others:
-        assert nested_on(key, spec, against)["error"] == {
+        assert nested_on(key, spec, against).get("error") == {
             "kind": "bad-request",
             "message": "The runs use different estimators or instruments, so an F test can't compare them.",
         }

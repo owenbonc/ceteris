@@ -10,11 +10,10 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from linearmodels.iv import IV2SLS
-from reference import PLAIN, close, detectable, native, printed
+from reference import PLAIN, close, detectable, native, printed, refused, unrefused
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
-from ceteris_engine import EngineError
 from ceteris_engine.regression import iv
 from ceteris_engine.regression.estimate import mde_form
 
@@ -71,11 +70,7 @@ def estimated(frame, spec, focus="educ", columns=LWAGE, recorded=RECORDED, recip
 
 
 def allowed(*arguments, **keywords) -> dict:
-    """estimated, for a model whose refusal is the fault a test looks for."""
-    try:
-        return estimated(*arguments, **keywords)
-    except EngineError as error:
-        pytest.fail(f"refused: {error.message}")
+    return unrefused(estimated, *arguments, **keywords)
 
 
 def ran(frame, spec, kind, **test) -> dict:
@@ -85,12 +80,6 @@ def ran(frame, spec, kind, **test) -> dict:
 def by(frame) -> str:
     """The column to cluster by, with more groups than the model has slopes; KWW is missing on some of CARD's rows."""
     return "KWW" if "KWW" in frame else "age"
-
-
-def refused(call, *arguments, **keywords) -> EngineError:
-    with pytest.raises(EngineError) as error:
-        call(*arguments, **keywords)
-    return error.value
 
 
 def complete(frame, regressors, instruments, se="classical") -> pd.DataFrame:

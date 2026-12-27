@@ -117,6 +117,7 @@ describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
     name(story, 'exper', null);
     story.apply(record(story, run('B', regressors)));
     name(story, 'educ', null);
+    expect(story.project.runs.map((r) => r.id)).toEqual(['A', 'B']);
     expect(kinds(frameOf(story.project, data(story), story.project.runs[1] as Run))).toEqual([['educ', 'log', log('wage')], ['exper', 'numeric', undefined]]);
   });
 

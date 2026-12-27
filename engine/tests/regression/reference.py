@@ -7,12 +7,32 @@ import pytest
 import statsmodels.formula.api as smf
 from scipy import stats
 
+from ceteris_engine import EngineError
+
 # Wooldridge Examples 7.6 and 8.1 (SPEC Phase 1 criterion 6).
 EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "tenure", "tenursq"]
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3"]
 PANEL = ["educ", "exper", "union", "married"]
 # What an answer reads of the recipes behind a model of plain columns.
 PLAIN = {"recipes": [], "columns": {}}
+
+
+def refused(call, *arguments, **keywords) -> EngineError:
+    """The refusal call answers with; an answer or any other error fails the test."""
+    try:
+        call(*arguments, **keywords)
+    except Exception as error:
+        assert isinstance(error, EngineError), f"not refused but failed: {error!r}"
+        return error
+    pytest.fail("not refused")
+
+
+def unrefused(call, *arguments, **keywords):
+    """What call returns, where a refusal is the fault a test looks for."""
+    try:
+        return call(*arguments, **keywords)
+    except EngineError as error:
+        pytest.fail(f"refused: {error.message}")
 
 
 def example76(wage1: pd.DataFrame) -> pd.DataFrame:
