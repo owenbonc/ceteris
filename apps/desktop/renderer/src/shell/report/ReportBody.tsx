@@ -4,7 +4,7 @@
 // and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
 // looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, frameOf, groupedBy, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -14,7 +14,7 @@ import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
 import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel, unmatchedGrouping } from '../../workflows/regression/check';
 import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
-import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, seName, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
+import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -171,7 +171,7 @@ function Result({ data, estimand, precision }: { data: ReportData; estimand: Est
       {locked.tests.length > 0 && (
         <>
           <h4>Tests on this model</h4>
-          <TestList tests={locked.tests} seLabel={seName(locked.run.spec.se)} binary={binary} groups={groupedBy(locked.run)} precision={precision} />
+          <TestList tests={locked.tests} run={locked.run} binary={binary} precision={precision} />
         </>
       )}
     </section>
@@ -513,7 +513,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
               {row.view && <CopyTableButton />}
             </div>
             {row.view && <ResultsTable columns={[{ run: row.run, view: row.view, focus: focusName(data.project, thread, row.run) }]} precision={precision} />}
-            {row.tests.length > 0 && <TestList tests={row.tests} seLabel={seName(row.run.spec.se)} binary={new Set(row.view?.binary)} groups={groupedBy(row.run)} precision={precision} />}
+            {row.tests.length > 0 && <TestList tests={row.tests} run={row.run} binary={new Set(row.view?.binary)} precision={precision} />}
             {row.failed !== undefined && (
               <p className="small muted">
                 {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}

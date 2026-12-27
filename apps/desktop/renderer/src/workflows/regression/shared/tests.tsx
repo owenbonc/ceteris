@@ -2,6 +2,7 @@
 // each test out as its reading, its null as a formula, and its statistics under the model's SE type with the classical
 // version beside them and HC3 where the small-sample rule applies (rule 10).
 import type { TestRequest, TestView } from '@ceteris/contracts';
+import { groupedBy } from '@ceteris/project';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { actions, plainMessage } from '../../../state';
 import { Button, IconButton, cx } from '../../../ui/buttons';
@@ -13,9 +14,9 @@ import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
 import { Name, Sentence, isolated } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, seName, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import type { ListedTest, UnansweredTest } from './hooks';
-import { formats, type Precision, type RowGroups } from './ResultsTable';
+import { formats, type Asked, type Precision, type RowGroups } from './ResultsTable';
 import './shared.css';
 
 export const Beta = ({ term }: { term: string }) => (
@@ -373,12 +374,10 @@ export type TestItem = { request: TestRequest; view: TestView };
 export type TestListProps = {
   /** Tests run on the run, each with its masked view, or why it has none; a withheld one shows nothing (rule 5). */
   tests: ListedTest[];
-  /** The run's SE type, named before the statistics of a test that depends on it. */
-  seLabel: string;
+  /** Its SE type is named before the statistics of a test that depends on it, and what clustered SEs group its rows by under a test that few of them identify. */
+  run: Asked;
   /** The run's 0/1 regressors, as the engine found them (RunView.binary): a test of one reads as its two groups. */
   binary: ReadonlySet<string>;
-  /** What the run's clustered SEs group its rows by, which a test that few of them identify names. */
-  groups: RowGroups;
   precision?: Precision;
 };
 
@@ -431,7 +430,7 @@ function Unanswered({ test: { request, failed, retry } }: { test: UnansweredTest
  * Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
  * data can't give has its reason in place of both.
  */
-export function TestList({ tests, seLabel, binary, groups, precision }: TestListProps) {
+export function TestList({ tests, run, binary, precision }: TestListProps) {
   const f = formats(precision);
   return (
     <ul className="tl">
@@ -449,7 +448,7 @@ export function TestList({ tests, seLabel, binary, groups, precision }: TestList
           ? []
           : oncePerSe([
               // The Hausman test's own statistic is the robust one, whatever the model's SEs (P2.2).
-              { se: free ?? (view.textbook ? 'robust' : seLabel), statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
+              { se: free ?? (view.textbook ? 'robust' : seName(run.spec.se)), statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
               ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
               ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
             ]);
@@ -532,7 +531,7 @@ export function TestList({ tests, seLabel, binary, groups, precision }: TestList
                 </tbody>
               </Table>
             )}
-            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW_IDENTIFYING && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groups} />}
+            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW_IDENTIFYING && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groupedBy(run)} />}
           </li>
         );
       })}

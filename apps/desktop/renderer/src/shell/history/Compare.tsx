@@ -3,7 +3,7 @@
 // card's header, runs the F test on the bigger run's sample (5.5); runs that don't nest say why no F test applies.
 import type { Project, Run, RunView, TestView } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { datasetOf, groupedBy, nameNow, nestedTest } from '@ceteris/project';
+import { datasetOf, nameNow, nestedTest } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, plainMessage, useSession } from '../../state';
 import { Button, IconButton } from '../../ui/buttons';
@@ -15,7 +15,7 @@ import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { ExpandView } from '../../ui/overlays';
-import { ResultsTable, TestList, noSeReasons, seName, type Precision } from '../../workflows/regression/shared';
+import { ResultsTable, TestList, noSeReasons, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
 import { difference, focusName } from './runs';
 
@@ -240,7 +240,7 @@ function Difference({ project, runs, views, number, onClose }: { project: Projec
             needs one sample.
           </span>
         )}
-        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} seLabel={seName(bigger.spec.se)} binary={new Set(views.get(bigger.id)?.binary)} groups={groupedBy(bigger)} />}
+        {done?.state === 'shown' && <TestList tests={[{ request: test, view: done }]} run={bigger} binary={new Set(views.get(bigger.id)?.binary)} />}
         {done?.state === 'withheld' && (
           <span className="muted">
             It tests the variable of interest&rsquo;s terms, so it shows once Run {number(bigger)} is looked at <InfoLink entry="lockrule" />

@@ -41,8 +41,8 @@ const FocusName = ({ name, among }: { name: string; among: string[] }) => <Cut c
 /** What clustered SEs group a run's rows by, as a word: the panel's units, or clusters of another column. */
 export type RowGroups = 'units' | 'clusters';
 
-/** What a run was asked for: its spec and panel, so what is known of its look or its tests stays out of the table's reach (rule 5). */
-type Asked = Pick<Run, 'spec' | 'panel'>;
+/** What a run was asked for: its spec and panel, so what else the project knows of it, such as its look, stays out of reach (rule 5). */
+export type Asked = Pick<Run, 'spec' | 'panel'>;
 
 export type Column = {
   run: Asked;

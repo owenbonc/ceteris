@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -1028,7 +1028,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     >
       {shownTests.length > 0 ? (
         <div className="spec-scroll">
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(run)} />
+          <TestList tests={shownTests} run={run} binary={binary} />
         </div>
       ) : (
         <ul className="spec-asks">
@@ -1278,7 +1278,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
           title="Specification tests"
         >
-          <TestList tests={shownTests} seLabel={seName(run.spec.se)} binary={binary} groups={groupedBy(run)} precision="full" />
+          <TestList tests={shownTests} run={run} binary={binary} precision="full" />
         </ExpandView>
       )}
     </>

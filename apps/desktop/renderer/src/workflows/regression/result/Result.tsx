@@ -295,7 +295,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               >
                 {shownTests.length > 0 ? (
                   <div className="spec-scroll">
-                    <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} />
+                    <TestList tests={shownTests} run={locked} binary={binary} />
                   </div>
                 ) : (
                   coef && (
@@ -416,7 +416,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
         }}
         title={`Hypothesis tests about ${focus}`}
       >
-        <TestList tests={shownTests} seLabel={seLabel} binary={binary} groups={groupedBy(locked)} precision="full" />
+        <TestList tests={shownTests} run={locked} binary={binary} precision="full" />
       </ExpandView>
       {shown && (
         <ExpandView
