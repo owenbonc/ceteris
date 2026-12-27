@@ -1031,9 +1031,9 @@ def test_a_code_for_a_missing_value_that_two_columns_share_builds_neither_from_t
 def test_cents_in_single_precision_far_from_zero_beside_their_spread_are_built_from_the_unrounded_focus(least, most):
     for seed in range(5):
         price = rng([64, seed]).uniform(least, most, 5000)
-        cents = price.round(2).astype(np.float32).astype(float)
-        for unit in (1, 0.45359237):
-            assert built(pd.DataFrame({"x": price, "cents": cents * unit}), ["x"]) == ["cents"], (seed, unit)
+        cents = price.round(2).astype(np.float32)
+        for copy in (cents, cents * 0.45359237, cents * np.float32(0.45359237), cents.astype(float) * 0.45359237):
+            assert built(pd.DataFrame({"x": price, "cents": copy}), ["x"]) == ["cents"], (seed, copy[0])
 
 
 def test_a_rounded_multiple_on_ten_rows_is_built_from_the_focus_whatever_else_is_loaded():
