@@ -12,6 +12,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { EngineFailure } from '@ceteris/engine-bridge';
 import { clock } from '../../../ui/format';
+import { FROM_SCREEN, type Draft } from '../model/draft';
 
 const hash = 'a'.repeat(64);
 let columns: { name: string; kind: string; recipe?: unknown }[] = [];
@@ -2988,11 +2989,11 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     const threadId = await ready();
     const { leaveDraft, draftLeft } = await import('../../../ui/place');
     const chosen = { endogenous: { column: 'educ' }, instruments: [{ column: 'tenure' }] };
-    leaveDraft(`project/estimand/${threadId}/model`, 'instruments', chosen);
+    leaveDraft(`project/estimand/${threadId}/model`, 'draft', { instruments: chosen, grows: FROM_SCREEN });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
-    expect(draftLeft(`project/estimand/${threadId}/model`, 'instruments')).toEqual(chosen);
+    expect((draftLeft(`project/estimand/${threadId}/model`, 'draft') as Draft).instruments).toEqual(chosen);
   });
 
   test('Use an instrument opens on the model Check shows, though another was asked for on Model before and is ready (5.6)', async () => {
@@ -3022,23 +3023,23 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     await store.actions.setPanel(hash, { unit: 'nr', time: null });
     const { draftLeft, leaveDraft } = await import('../../../ui/place');
     const place = `project/estimand/${threadId}/model`;
-    leaveDraft(place, 'grows', { from: null, chosen: 'fe' });
+    leaveDraft(place, 'draft', { grows: { from: null, chosen: 'fe' } });
     show(threadId);
     await settled();
     const button = within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' });
     expect(button.getAttribute('aria-disabled')).toBe('true');
     expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Choose Pooled OLS as the estimator on Model first.');
     await userEvent.setup().click(button);
-    expect(draftLeft(place, 'instruments')).toBeUndefined();
+    expect((draftLeft(place, 'draft') as Draft).instruments).toBeUndefined();
     cleanup();
     // Chosen there, and waiting for Estimate.
-    const lock = { runId: 'locked', at: 'then' };
-    leaveDraft(place, 'grows', { from: null, chosen: 'ols', replaces: lock });
+    const lock = 3;
+    leaveDraft(place, 'draft', { grows: { from: null, chosen: 'ols', changes: lock } });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
     // The lock that choice replaces goes with it (4.3).
-    expect(draftLeft(place, 'grows')).toMatchObject({ chosen: 'ols', replaces: lock });
+    expect((draftLeft(place, 'draft') as Draft).grows).toMatchObject({ chosen: 'ols', changes: lock });
     cleanup();
     const { Model } = await import('../model/Model');
     render(<ui.TipProvider><ui.PlaceContext value={place}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);
@@ -3049,7 +3050,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   test.each([[], ['tenure']])('Use an instrument puts the keyboard in the instruments row, so Enter in the tray adds there (P2.3), over %j', async (...chosen) => {
     const threadId = await ready();
     const { leaveDraft } = await import('../../../ui/place');
-    if (chosen.length > 0) leaveDraft(`project/estimand/${threadId}/model`, 'instruments', { endogenous: { column: 'educ' }, instruments: chosen.map((column) => ({ column })) });
+    if (chosen.length > 0) leaveDraft(`project/estimand/${threadId}/model`, 'draft', { instruments: { endogenous: { column: 'educ' }, instruments: chosen.map((column) => ({ column })) }, grows: FROM_SCREEN });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
@@ -3077,7 +3078,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     await userEvent.setup().click(within(card).getByRole('button', { name: 'Use an instrument' }));
     cleanup();
     const { useDraft } = await import('../../../ui/place');
-    expect(renderHook(() => [store.useRoute(), useDraft<unknown>(`project/estimand/${threadId}/model`, 'instruments', null)[0]]).result.current).toEqual([
+    expect(renderHook(() => [store.useRoute(), useDraft<Draft | null>(`project/estimand/${threadId}/model`, 'draft', null)[0]?.instruments]).result.current).toEqual([
       { screen: 'estimand', threadId, step: 'model' },
       { endogenous: { column: 'educ' }, instruments: [] },
     ]);

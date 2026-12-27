@@ -16,7 +16,7 @@ import {
   regressorsOf,
   remove,
   removeInstrument,
-  rowOpen,
+  rowOf,
   settled,
   startFrom,
   stopInstruments,
@@ -160,14 +160,14 @@ describe('a change to the instruments (P2.3)', () => {
 
   test('makes 2SLS with the first one, from a new model’s SEs, and OLS again without the last', () => {
     const empty = openInstruments(UNTOUCHED, 'educ', at);
-    expect(rowOpen(empty, at)).toBe(true);
+    expect(rowOf(empty, at)).not.toBe('none');
     expect(asks(empty, at)).toMatchObject({ estimator: OLS, se: { se: 'HC3' } });
     const one = withIv(UNTOUCHED, at, 'motheduc');
     expect(asks(one, at)).toMatchObject({ estimator: iv('motheduc'), se: { se: 'HC1' } });
     const none = removeInstrument(one, 'motheduc', at);
     expect(instruments(none, at)).toEqual([]);
     expect(asks(none, at)).toMatchObject({ estimator: OLS, se: { se: 'HC3' } });
-    expect(rowOpen(stopInstruments(one, at), at)).toBe(false);
+    expect(rowOf(stopInstruments(one, at), at)).toBe('none');
   });
 
   test('adds only what neither the row nor the equation has, and says whose they are', () => {
@@ -182,7 +182,7 @@ describe('a change to the instruments (P2.3)', () => {
   test('closes the row once its regressor leaves the equation', () => {
     const open = openInstruments(UNTOUCHED, 'exper', at);
     expect(remove(open, ['exper'], at)).toEqual({ line: [col('educ')], instruments: 'none', grows: FROM_SCREEN });
-    expect(rowOpen(add(open, ['tenure'], at), at)).toBe(true);
+    expect(rowOf(add(open, ['tenure'], at), at)).not.toBe('none');
   });
 });
 

@@ -2,9 +2,9 @@
 // views (rule 5): before the look the variable of interest and its built terms show only their standard errors, and R² and
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
-import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
+import type { Dataset, Estimator, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, lockInForce, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, lockInForce, panelNow, refOf, rowMade, sameRef, sameValue, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, askedFor, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -55,11 +55,39 @@ import {
   type PanelChoice,
   type HelperItem,
 } from '../shared';
-import { arrange, move } from './line';
+import {
+  FROM_SCREEN,
+  add,
+  addInstruments,
+  answers,
+  changedFrom,
+  chooseEstimator,
+  chosenIn,
+  instrumentsOf,
+  lineOf,
+  modelOf,
+  openInstruments,
+  opening,
+  place,
+  pooled,
+  regressorsOf,
+  remove,
+  removeInstrument,
+  rowOf,
+  settled,
+  startFrom,
+  startingSe,
+  stopInstruments,
+  unlocks,
+  type Draft,
+  type DraftContext,
+  type Grows,
+} from './draft';
 import { Equation } from './Equation';
-import { InstrumentRow, instrumentsNow, type InstrumentDraft } from './InstrumentRow';
+import { InstrumentRow } from './InstrumentRow';
 import { marksOf, Refusal, refusalNow, type Refused, type RefusedInstrument } from './Refusal';
 import { periodSet, usePanelFacts, type PeriodSet } from './panel';
+import { heldDraft, useModelDraft } from './useModelDraft';
 import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
 import { frameOf as currentFrame } from './terms/frame';
 import { variablesOf, type Variable } from './terms/recipes';
@@ -81,20 +109,6 @@ export function Model({ threadId }: { threadId: string }) {
 
 const askedUnderNone = ({ estimator }: ModelSpec) => `Off: this run was asked for under no panel. ${estimator.kind === '2sls' ? 'Choose Pooled OLS, then name its instruments again.' : 'Estimate it with an estimator first.'}`;
 
-/** What the next estimate is of, beside its outcome. */
-type Next = Pick<ModelDraft, 'regressors' | 'estimator' | 'se'>;
-
-/**
- * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
- * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
- * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
- * changed the estimator meanwhile; changes: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
- */
-export type Grows = { from: string | null; chosen: PanelChoice | null; before?: Grows; changes?: LockId | null };
-const FROM_SCREEN: Grows = { from: null, chosen: null };
-/** An estimator without its instruments, which the row under the equation holds. */
-const withoutInstruments = (estimator: Next['estimator']): PanelChoice | null => (estimator?.kind === '2sls' ? 'ols' : (estimator?.kind ?? null));
-const kindOf = (estimator: Next['estimator']) => estimator?.kind ?? null;
 // A drag starts after 4px, so a click still opens the details card. Stable, so dnd-kit keeps one sensor per drag.
 const LIFT = { activationConstraint: { distance: 4 } };
 // Moves are announced in the step's own words (5.5), not dnd-kit's ids.
@@ -153,58 +167,31 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const run = useShownRun(thread.id);
   // The run on screen under today's names, for what is estimated next from it.
   const runNow = run && specNow(project, dataset, run);
-  const { outcome: outcomeRef, focus: focusRef } = thread.estimand;
-  // A line from before the estimand's outcome or variable of interest changed starts again.
-  const current = (line: VariableRef[]) => sameRef(line[0] ?? null, focusRef) && !line.some((ref) => sameRef(ref, outcomeRef));
-  const lineOfRun = run?.spec.regressors.flatMap(
-    (t) => refOf(t, dataset.meta.columns, project.pipelines[run.pipelineHash] ?? dataset.clean, project.recipes[run.recipeHash] ?? dataset.terms) ?? [],
-  );
-  const fresh = lineOfRun && current(lineOfRun) ? lineOfRun : focusRef ? [focusRef] : [];
-  // The instruments row, 'none' while it is closed (P2.3): as the shown run has it until the user changes it here.
-  const rowOf = (spec: Pick<ModelSpec, 'estimator'> | null): InstrumentDraft | 'none' => {
-    const named = (name: string) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
-    const endogenous = spec?.estimator.kind === '2sls' ? named(spec.estimator.endogenous) : null;
-    return spec?.estimator.kind === '2sls' && endogenous ? { endogenous, instruments: spec.estimator.instruments.flatMap((name) => named(name) ?? []) } : 'none';
-  };
-  const [row, setRow] = useDraft<InstrumentDraft | 'none'>(key, 'instruments', lineOfRun && current(lineOfRun) ? rowOf(runNow) : 'none');
-  const [line, setLine] = useDraft<VariableRef[]>(key, 'terms', fresh);
-  const terms = line.flatMap((ref) => variableName(ref, dataset.clean, dataset.terms) ?? []);
-  const setTerms = (names: string[]) => {
-    setLine(names.flatMap((name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms) ?? []));
-  };
-  const [grows, setGrows] = useDraft<Grows>(key, 'grows', FROM_SCREEN);
-  // grows as the last model was asked for, which its Retry goes by.
+  const asked = useEstimating(thread.id);
+  // While what a panel estimator can't take is being asked, so its line is the first the user reads of it.
+  const [explaining, setExplaining] = useState(false);
+  const busy = explaining || (asked !== null && asked.error === null);
+  const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
+  const [draft, setDraft] = useModelDraft(key);
+  // What the next model grew from as the last one was asked for, which its Retry goes by.
   const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
-  const grown = runs.find((r) => r.id === grows.from) ?? run;
-  // Pooled OLS is chosen where the model a row was made under chose it: the row's own panel is no such choice (P2.2).
-  const parent = grown && rowMade(log, grown.id) ? { ...grown, panel: runs.find((r) => r.id === grown.parentId)?.panel ?? null } : grown;
-  const start = startingModel(project, dataset, parent);
+  const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
+  const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
+  const line = lineOf(draft, at);
+  const terms = regressorsOf(draft, at);
+  const iv = instrumentsOf(draft, at);
+  const next = modelOf(draft, at);
+  const { estimator } = next;
   const panel = panelNow(dataset);
-  const base = panel ? (grows.chosen ?? withoutInstruments(start.estimator)) : 'ols';
-  const pooledWith = (names: string[], held: InstrumentDraft | 'none'): Exclude<Next['estimator'], null> => {
-    const now = instrumentsNow(held, names, dataset);
-    return now && now.instruments.length > 0 ? { kind: '2sls', ...now } : { kind: 'ols' };
-  };
-  /** The model's estimator with these terms and this row: 2SLS while the row holds an instrument, and only on a pooled model (P2.3). */
-  const estimatorWith = (names: string[], held: InstrumentDraft | 'none'): Next['estimator'] => (base === 'ols' ? pooledWith(names, held) : base && { kind: base });
-  const iv = base === 'ols' ? instrumentsNow(row, terms, dataset) : null;
-  const estimator = estimatorWith(terms, row);
-  /** The SEs a model starts with: those of the run it grows from under its own estimator, a new model's under another (P2.2). */
-  const startSe = (choice: Next['estimator'], of = parent): SeChoice => (choice === null || !of || kindOf(choice) === of.spec.estimator.kind ? startingModel(project, dataset, of).se : seStart(dataset));
-  const se = startSe(estimator);
-  if (!current(line) && !sameValue(line, fresh)) {
-    setLine(fresh);
-    setRow('none');
-    setGrows(FROM_SCREEN);
+  // A line from before the estimand's outcome or variable of interest changed starts again.
+  if (!answers(line, thread.estimand)) {
+    const { line: fresh } = opening(project, dataset, run, thread.estimand);
+    if (!sameValue(line, fresh)) setDraft({ line: fresh, instruments: 'none', grows: FROM_SCREEN });
   }
   const [classical, setClassical] = useDraft(key, 'classical', false);
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const [helpers, setHelpers] = useState<HelperItem[]>([]);
-  const asked = useEstimating(thread.id);
-  // While what a panel estimator can't take is being asked, so its line is the first the user reads of it.
-  const [explaining, setExplaining] = useState(false);
-  const busy = explaining || (asked !== null && asked.error === null);
   const failure = explaining ? undefined : asked?.error?.failure;
   const refusedByEngine = isRefusal(asked?.error);
   const [refused, setRefused] = useState<Refused | null>(null);
@@ -227,11 +214,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const here = useRef(true);
   const card = useRef<HTMLElement>(null);
   const top = useRef<number | null>(null);
-  // The terms as last set, read by a drop that lands after a keyboard change in the same moment.
-  const latestTerms = useRef(terms);
-  latestTerms.current = terms;
-  const latestRow = useRef(row);
-  latestRow.current = row;
   const search = useRef<HTMLInputElement>(null);
   const rowCard = useRef<HTMLDivElement>(null);
   const drop = useRef<number | undefined>(undefined);
@@ -239,7 +221,6 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const built = useHintDone('model-build');
   const sensors = useSensors(useSensor(PointerSensor, LIFT));
 
-  const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
   // The run's results, tests and helpers name its variables as its own frame does, so they are matched by those names.
   const frame = run && frameOf(project, dataset, run);
   const runFocus = (run && focusIn(project, thread, dataset, run)) ?? focus;
@@ -268,21 +249,10 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     return panel && !of?.dataset.panel ? `It has no Retry, since it was asked for under no panel.${estimator === null ? ' Choose an estimator first.' : ''}` : null;
   };
   const estimated = runs.length > 0 && run !== null;
-  const next: Next = { regressors: terms, estimator, se };
-  /**
-   * A draft that makes no model is another equation than any run's. Until an estimator is chosen on a panel declared since
-   * the run on screen, the draft is still OLS or 2SLS by its own row, under r's SEs, since the next model starts from the panel's (P2.2).
-   */
-  const changedFrom = (r: Run, to: Next) => {
-    const asRun = to.estimator === null && { estimator: pooledWith(to.regressors, row), se: draftOf(specNow(project, dataset, r)).se };
-    const made = specToEstimate(dataset, { outcome, ...to, ...asRun }, 0);
-    if ('spec' in made) return changedSince(project, dataset, r, made.spec);
-    return { equation: true, data: changedSince(project, dataset, r, specNow(project, dataset, r)).data };
-  };
   // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
   const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
   const nowChosen = unchosen && estimator !== null;
-  const from = run && changedFrom(run, next);
+  const from = run && changedFrom(run, draft, at);
   const since = from && { ...from, equation: from.equation || nowChosen };
   const stale = !since || since.equation || since.data;
   const seChip = useRef<HTMLButtonElement>(null);
@@ -361,65 +331,32 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     setSaid(said === words ? `${words}\u00a0` : words);
   };
 
-  /** Changing a locked model unlocks it (4.3); reordering keeps the same model, and so does an instruments row that opens or closes empty (P2.3). */
-  const changed = (to: Next) => {
-    if (sameValue(to.regressors, terms) && sameValue(to.estimator, estimator)) return;
-    if (locked && changedFrom(locked, to).equation) attempt(actions.unlock(thread.id));
-  };
-  const setModel = (regressors: string[]) => {
-    latestTerms.current = regressors;
-    setTerms(regressors);
-    const held = latestRow.current;
-    if (held !== 'none' && !instrumentsNow(held, regressors, dataset)) {
-      setInstruments('none');
-      return;
-    }
-    setRefused((was) => stillRefused(was));
-    actions.equationChanged(thread.id);
-    changed({ ...next, regressors });
-  };
   // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
   const stillRefused = (was: Refused | null, drop = Infinity) => (was && 'message' in was && was.dropped !== undefined && drop > was.dropped ? null : was);
 
-  /** The row as it becomes. A model that gains its first instrument, or loses its last, starts from a new model's SEs. */
-  const setInstruments = (held: InstrumentDraft | 'none', drop?: number) => {
-    latestRow.current = held;
-    setRow(held);
-    setRefused((was) => stillRefused(was, drop));
+  /** The draft becomes another; one that asks for another equation than the locked model's unlocks it (4.3). drop: its number, for a variable dropped among the instruments. */
+  const edit = (to: Draft, drop?: number) => {
+    const was = heldDraft(key);
+    setDraft(to);
+    setRefused((r) => stillRefused(r, drop));
     actions.equationChanged(thread.id);
-    if (held === 'none') setToRow(false);
-    const to = nextWith(held);
-    // Another estimator than the one being estimated: what lands leaves this one as it is, until the row is as it was.
-    if (busy && kindOf(to.estimator) !== kindOf(estimator)) setGrows(grows !== askedAs && grows.before ? grows.before : { ...grows, from: parent?.id ?? null, before: grows });
-    changed(to);
-  };
-  const nextWith = (held: InstrumentDraft | 'none'): Next => {
-    const to = estimatorWith(latestTerms.current, held);
-    return { regressors: latestTerms.current, estimator: to, se: kindOf(to) === kindOf(estimator) ? se : startSe(to) };
+    if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
+    if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id));
   };
   const toSlot = () => rowCard.current?.querySelector<HTMLElement>('.iv-slot')?.focus();
   const openRow = (name: string) => {
-    const endogenous = refOf(name, dataset.meta.columns, dataset.clean, dataset.terms);
-    if (!endogenous) return;
-    setInstruments({ endogenous, instruments: [] });
+    edit(openInstruments(heldDraft(key), name, at));
     setToRow(true);
     announce(`Instruments for ${name}: Enter on a variable adds it here.`);
     // Once the details card has closed and given its focus back.
     requestAnimationFrame(() => requestAnimationFrame(toSlot));
   };
-  /** The row with the item's terms in it that it and the equation lack, or null when there is nothing to add or no row. */
-  const rowWith = (item: TrayItem) => {
-    const held = latestRow.current;
-    const now = instrumentsNow(held, latestTerms.current, dataset);
-    if (held === 'none' || !now) return null;
-    const fresh = item.terms.filter((t) => !now.instruments.includes(t) && !latestTerms.current.includes(t));
-    if (fresh.length === 0) return null;
-    return { fresh, endogenous: now.endogenous, row: { ...held, instruments: [...held.instruments, ...fresh.flatMap((t) => refOf(t, dataset.meta.columns, dataset.clean, dataset.terms) ?? [])] } };
-  };
+  /** The draft with the item's terms among its instruments, or null when there is nothing to add or no row. */
+  const rowWith = (item: TrayItem) => addInstruments(heldDraft(key), item.terms, at);
   /** The model with the item among its instruments and the data it stands on; null when there is none to judge. */
   const modelWith = (item: TrayItem) => {
     const to = rowWith(item);
-    const made = to && specToEstimate(dataset, { outcome, ...nextWith(to.row) }, 0);
+    const made = to && specToEstimate(dataset, modelOf(to.draft, at), 0);
     return made && 'spec' in made ? { spec: made.spec, fresh: to.fresh, clean: dataset.clean, terms: dataset.terms } : null;
   };
   /** Why the item can't be an instrument (P2.3), or null: it can, or the engine couldn't say and Estimate will. */
@@ -449,14 +386,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       announce(why.message);
       return;
     }
-    setInstruments(to.row, drop);
+    edit(to.draft, drop);
     dragged();
     announce(`Added ${item.name} to the instruments for ${to.endogenous}.`);
   };
   // As last drawn, since the model can change while the engine judges.
   const latest = useRef({ modelWith, judge, land });
   latest.current = { modelWith, judge, land };
-  const addInstruments = (item: TrayItem) => {
+  const judgeInstrument = (item: TrayItem) => {
     const to = rowWith(item);
     const mine = (i: { key: string; endogenous: string }) => i.key === item.key && i.endogenous === to?.endogenous;
     if (!to || judging.some(mine)) return;
@@ -474,51 +411,49 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       latest.current.land(item, to.endogenous, drop, why);
     });
   };
-  const removeInstrument = (name: string) => {
-    const held = latestRow.current;
-    if (held === 'none') return;
-    setInstruments({ ...held, instruments: held.instruments.filter((ref) => variableName(ref, dataset.clean, dataset.terms) !== name) });
+  const takeInstrument = (name: string) => {
+    const held = heldDraft(key);
+    const to = removeInstrument(held, name, at);
+    if (to === held) return;
+    edit(to);
     announce(`Took ${name} out of the instruments.`);
   };
-  const stopInstruments = () => {
-    setInstruments('none');
+  const stopRow = () => {
+    edit(stopInstruments(heldDraft(key), at));
     announce(`Stopped using instruments. The model is ${panel ? 'pooled OLS' : 'OLS'}.`);
   };
 
-  const add = (item: TrayItem, at?: number) => {
-    const current = latestTerms.current;
-    const instruments = (base === 'ols' && instrumentsNow(latestRow.current, current, dataset)?.instruments) || [];
-    const fresh = item.terms.filter((t) => !current.includes(t) && !instruments.includes(t));
-    if (fresh.length === 0) return;
-    const where = at ?? current.length;
-    setModel(arrange([...current.slice(0, where), ...fresh, ...current.slice(where)], focusTerms));
+  const addItem = (item: TrayItem, to?: number) => {
+    const held = heldDraft(key);
+    const added = add(held, item.terms, at, to);
+    if (added === held) return;
+    edit(added);
     dragged();
     announce(`Added ${item.name} to the equation.`);
   };
-  const remove = (term: string) => {
+  const removeTerm = (term: string) => {
     if (term === focus) return;
-    setModel(latestTerms.current.filter((t) => t !== term));
+    edit(remove(heldDraft(key), [term], at));
     announce(`Removed ${term} from the equation.`);
   };
-  const place = (term: string, to: number) => {
-    const current = latestTerms.current;
-    // The variable of interest stays first, and the terms built from it before the rest.
-    const next = arrange(move(current, current.indexOf(term), Math.max(1, to)), focusTerms);
-    if (next.join() === current.join()) return;
-    latestTerms.current = next;
-    setTerms(next);
-    announce(`Moved ${term} to place ${String(next.indexOf(term) + 1)} of ${String(next.length)}.`);
+  const moveTerm = (term: string, to: number) => {
+    const held = heldDraft(key);
+    const moved = place(held, term, to, at);
+    if (moved === held) return;
+    setDraft(moved);
+    const now = regressorsOf(moved, at);
+    announce(`Moved ${term} to place ${String(now.indexOf(term) + 1)} of ${String(now.length)}.`);
   };
 
   /** What the refusal line says of a failed estimate (P2.2), or null when a panel estimator's own limits aren't why. */
-  const refusedBy = async (error: unknown, to: Next): Promise<Refused | null> => {
+  const refusedBy = async (error: unknown, to: ModelDraft): Promise<Refused | null> => {
     if (error instanceof DraftRefusedError && error.refusal.refused === 'repeated-periods') return { repeats: error.refusal.rows };
-    if (error instanceof EngineError && kindOf(to.estimator) === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
+    if (error instanceof EngineError && to.estimator?.kind === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
       // The constant can be in a collinear set, but nobody can take it out.
       return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const') };
     }
     if (!(error instanceof EngineError) || to.estimator?.kind !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
-    const made = specToEstimate(dataset, { outcome, ...to }, 0);
+    const made = specToEstimate(dataset, to, 0);
     if (!('spec' in made)) return null;
     try {
       // The failure names the first reason; this names them all.
@@ -534,21 +469,21 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: the lock the user set
    * out to change (4.3), which another equation takes off too, not only changed data (5.5).
    */
-  const estimate = async (to: Next, changes: LockId | null = null, started = grows): Promise<boolean> => {
+  const estimate = async (to: ModelDraft, changes: LockId | null = null, started = draft.grows): Promise<boolean> => {
     if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedAs(started);
-    const heldRow = latestRow.current;
+    const row = rowOf(heldDraft(key), at);
     try {
-      const result = await actions.estimate(thread.id, { outcome, ...to }, { parentId: run?.id, changes });
+      const result = await actions.estimate(thread.id, to, { parentId: run?.id, changes });
       setReopened(result.reopened ? result.run.id : null);
       take(result.run, result.view);
       setWarnings(result.warnings);
       setRefused(null);
       // The next model grows from this run, unless the user has moved on since or another estimator waits for Estimate.
-      if (kindOf(to.estimator) === kindOf(estimator)) setGrows((now) => (now === started ? FROM_SCREEN : now));
-      if (latestRow.current === heldRow) setToRow(false);
+      if (to.estimator?.kind === estimator?.kind) setDraft((now) => settled(now, started, FROM_SCREEN));
+      if (rowOf(heldDraft(key), at) === row) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
       toResults.current = true;
@@ -566,9 +501,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
       toRefusal.current = why !== null && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (panel && (unchosen || kindOf(to.estimator) !== runNow?.estimator.kind)) {
-        const asChosen = { ...started, chosen: withoutInstruments(to.estimator), changes };
-        setGrows((now) => (now === started ? asChosen : now));
+      if (panel && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
+        const asChosen = { ...started, chosen: to.estimator && chosenIn(to.estimator), changes };
+        setDraft((now) => settled(now, started, asChosen));
         setAskedAs(asChosen);
       }
       // Model says what the engine answered while the user was on it, and the store what it answered once they had left.
@@ -583,14 +518,11 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * A row the app made comes back as its equation alone, beside the locked model it was made under, and never shows
    * itself, so it never becomes the main model (5.6, 5.8).
    */
-  const startFrom = (from: Run) => {
+  const restart = (from: Run) => {
     const shown = rowMade(log, from.id) ? from.parentId : from.id;
     if (shown !== undefined) actions.showRun(thread.id, shown);
     setReopened(null);
-    const spec = specNow(project, dataset, from);
-    setTerms(spec.regressors);
-    setRow(rowOf(spec));
-    setGrows({ from: from.id, chosen: null });
+    setDraft(startFrom(from, at));
     setWarnings([]);
     actions.equationChanged(thread.id);
     setRefused(null);
@@ -601,7 +533,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const changeSe = async (to: SeChoice) => {
     if (!runNow) return;
     chipBack.current = seChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread)))) chipBack.current = null;
+    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread)))) chipBack.current = null;
   };
 
   /**
@@ -610,17 +542,15 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
    * equation at once, as an SE type does, and waits only if refused. Chosen by name, it closes the instruments row (P2.3).
    */
   const changeEstimator = async (kind: PanelChoice) => {
-    const to = startSe({ kind }, run);
-    setRow('none');
     setToRow(false);
     if (!runNow || since?.equation) {
-      setGrows({ from: null, chosen: kind, changes: lockInForce(thread) });
+      setDraft((now) => chooseEstimator(now, { from: null, chosen: kind, changes: lockInForce(thread) }));
       actions.equationChanged(thread.id);
       return;
     }
-    setGrows(FROM_SCREEN);
+    setDraft((now) => chooseEstimator(now, FROM_SCREEN));
     chipBack.current = estimatorChip;
-    if (!(await estimate({ regressors: runNow.regressors, estimator: { kind }, se: to }, lockInForce(thread), FROM_SCREEN))) chipBack.current = null;
+    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: { kind }, se: startingSe({ kind }, run, at) }, lockInForce(thread), FROM_SCREEN))) chipBack.current = null;
   };
 
   useEffect(() => {
@@ -640,7 +570,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   }, [shown]);
 
   // The line shows while what was refused is still what the next estimate would ask for.
-  const why = refusalNow(refused, kindOf(estimator), terms, iv && iv.instruments);
+  const why = refusalNow(refused, estimator?.kind ?? null, terms, iv && iv.instruments);
   const marked = marksOf(why, focus);
   useEffect(() => {
     if (!toRefusal.current) return;
@@ -668,14 +598,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   };
   const onDragOver = ({ active, over }: DragOverEvent) => {
     const to = over ? String(over.id) : null;
-    const at = to?.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
+    const spot = to?.startsWith('eq:') ? terms.indexOf(to.slice(3)) : to === 'eq-line' ? terms.length : null;
     const id = String(active.id);
     // An instrument leaves its row for the tray; the equation has no place for it.
     if (id.startsWith('iv:')) return;
     const built = id.startsWith('eq:') ? focusTerms.has(id.slice(3)) : (items.find((i) => `tray:${i.key}` === id)?.terms.some((t) => focusTerms.has(t)) ?? false);
     // A term lands after those built from the variable of interest unless it is one of them.
     const pinned = terms.filter((t) => focusTerms.has(t)).length;
-    setSlot(at === null ? null : built ? Math.min(Math.max(1, at), pinned) : Math.max(pinned, at));
+    setSlot(spot === null ? null : built ? Math.min(Math.max(1, spot), pinned) : Math.max(pinned, spot));
   };
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setDragging(null);
@@ -690,7 +620,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     window.clearTimeout(drop.current);
     drop.current = window.setTimeout(() => {
       if (from.startsWith('iv:')) {
-        if (to === 'tray') removeInstrument(from.slice(3));
+        if (to === 'tray') takeInstrument(from.slice(3));
         return;
       }
       if (to === 'iv-row' && from.startsWith('eq:')) {
@@ -702,17 +632,17 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       if (from.startsWith('tray:')) {
         const item = items.find((i) => `tray:${i.key}` === from);
         if (item && to === 'iv-row') {
-          addInstruments(item);
+          judgeInstrument(item);
           return;
         }
-        const at = target(latestTerms.current);
-        if (item && at !== null) add(item, Math.max(1, at));
+        const spot = target(regressorsOf(heldDraft(key), at));
+        if (item && spot !== null) addItem(item, Math.max(1, spot));
         return;
       }
       const term = from.slice(3);
-      const at = target(latestTerms.current);
-      if (to === 'tray') remove(term);
-      else if (at !== null && to !== from) place(term, at);
+      const spot = target(regressorsOf(heldDraft(key), at));
+      if (to === 'tray') removeTerm(term);
+      else if (spot !== null && to !== from) moveTerm(term, spot);
     }, 100);
   };
 
@@ -728,12 +658,12 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     other: clusterable.filter((c) => !grouping.has(c.kind)).map((c) => c.name),
   };
   const change = runNow && describeChange(next, runNow, panel !== null, nowChosen);
-  const chipFor = (shown: ReturnType<typeof kindOf>, onPanel: boolean) =>
+  const chipFor = (shown: Estimator['kind'] | null, onPanel: boolean) =>
     panel && (
       <EstimatorChip
         ref={estimatorChip}
         shown={shown && estimatorName(shown, onPanel)}
-        chosen={kindOf(estimator)}
+        chosen={estimator?.kind ?? null}
         unit={panel.unit}
         neverChanges={focusNeverChanges ? focus : null}
         endogenous={estimator?.kind === '2sls' ? estimator.endogenous : null}
@@ -754,7 +684,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, grows.changes)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, draft.grows.changes)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -775,15 +705,15 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           instruments={iv?.instruments ?? []}
           onWithoutInstruments={() => {
             toRefusal.current = true;
-            stopInstruments();
+            stopRow();
           }}
           onLeaveOut={(out, name) => {
             toRefusal.current = true;
             if (iv?.instruments.includes(name)) {
-              removeInstrument(name);
+              takeInstrument(name);
               return;
             }
-            setModel(latestTerms.current.filter((t) => !out.includes(t)));
+            edit(remove(heldDraft(key), out, at));
             announce(`Removed ${name} from the equation.`);
           }}
           onRandomEffects={() => {
@@ -795,7 +725,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           }}
         />
       )}
-      {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={remove} />}
+      {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={removeTerm} />}
       <div
         className="eq-line"
         onFocus={(e) => {
@@ -812,14 +742,14 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
           recipes={dataset.terms}
           focusTerms={focusTerms}
           refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
-          onRemove={remove}
+          onRemove={removeTerm}
           slot={slot}
           onStep={(term, step) => {
             // The period dummies are one group on the line, which a term from outside it steps past whole.
             const inSet = (t: string | undefined) => dummies?.dummies.some((d) => d.name === t && !focusTerms.has(d.name)) ?? false;
             let to = terms.indexOf(term) + step;
             while (!inSet(term) && inSet(terms[to]) && inSet(terms[to + step])) to += step;
-            place(term, to);
+            moveTerm(term, to);
           }}
           details={detailsHandlers}
         />
@@ -836,7 +766,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
             judging={judging.filter((i) => i.endogenous === iv.endogenous)}
             open={toRow || (dragging?.startsWith('tray:') ?? false)}
             refOf={(name) => refOf(name, dataset.meta.columns, dataset.clean, dataset.terms)}
-            onRemove={removeInstrument}
+            onRemove={takeInstrument}
             onFocus={() => {
               setToRow(true);
             }}
@@ -858,7 +788,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
         target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
         refused={why && 'message' in why && why.dropped !== undefined ? why.terms : []}
         search={search}
-        onAdd={iv && toRow ? addInstruments : add}
+        onAdd={iv && toRow ? judgeInstrument : addItem}
         onBuild={() => {
           setBuilding(true);
         }}
@@ -866,7 +796,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
       />
       {!estimated && (
         <div className="eq-act">
-          {chipFor(kindOf(estimator), true)}
+          {chipFor(estimator?.kind ?? null, true)}
           {estimator !== null && estimateAction}
         </div>
       )}
@@ -1090,7 +1020,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
                 results
               )}
               <div className="model-side">
-                <History threadId={thread.id} current={run.id} reopened={reopened === run.id} compared={compared} onCompare={setCompared} onStart={startFrom} />
+                <History threadId={thread.id} current={run.id} reopened={reopened === run.id} compared={compared} onCompare={setCompared} onStart={restart} />
                 {shown && run.spec.estimator.kind === '2sls' && (
                   <FirstStageCard run={shown} endogenous={run.spec.estimator.endogenous} instruments={run.spec.estimator.instruments} classical={classical} brief />
                 )}
@@ -1225,7 +1155,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               outcome={outcome}
               own={iv?.endogenous === detailsName}
               off={
-                base !== 'ols'
+                !pooled(draft, at)
                   ? 'Choose Pooled OLS as the estimator first. Instruments with fixed or random effects come later.'
                   : iv
                     ? `${iv.endogenous} has the instruments, and only one regressor can.`
@@ -1237,7 +1167,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
               }}
               onStop={() => {
                 details.close();
-                stopInstruments();
+                stopRow();
               }}
             />
           )}
@@ -1282,8 +1212,8 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
 }
 
 /** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type too, unless the estimator changed. nowChosen: its estimator is a choice the run didn't make. */
-function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
-  const kind = kindOf(estimator);
+function describeChange({ regressors, estimator, se }: ModelDraft, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
+  const kind = estimator?.kind ?? null;
   const then = before.estimator;
   const [now, was] = [estimator?.kind === '2sls' ? estimator : null, then.kind === '2sls' ? then : null];
   const gained = (now?.instruments ?? []).filter((t) => !was?.instruments.includes(t));

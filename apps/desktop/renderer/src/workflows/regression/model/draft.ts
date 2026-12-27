@@ -6,7 +6,7 @@ import type { PanelChoice } from '../shared';
 import { arrange, move } from './line';
 
 /** The instruments row, 'none' while it is closed (P2.3). */
-export type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
+type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
 export type Row = InstrumentDraft | 'none';
 export type Instruments = { endogenous: string; instruments: string[] };
 
@@ -62,8 +62,7 @@ export function opening(project: Project, dataset: Dataset, run: Run | null, est
 
 export const lineOf = (draft: Draft, at: DraftContext): VariableRef[] => draft.line ?? at.opened.line;
 export const regressorsOf = (draft: Draft, at: DraftContext): string[] => namesIn(lineOf(draft, at), at.dataset);
-const rowOf = (draft: Draft, at: DraftContext): Row => draft.instruments ?? at.opened.instruments;
-export const rowOpen = (draft: Draft, at: DraftContext): boolean => rowOf(draft, at) !== 'none';
+export const rowOf = (draft: Draft, at: DraftContext): Row => draft.instruments ?? at.opened.instruments;
 
 /** The row by name: null while it is closed, or once its regressor has left the equation; a deleted variable leaves it. */
 function instrumentsIn(draft: Draft, at: DraftContext): Instruments | null {
@@ -130,7 +129,7 @@ export function unlocks(locked: Run, was: Draft, now: Draft, at: DraftContext): 
 /** The draft with another equation or row, which closes once its regressor has left the equation. */
 function edited(draft: Draft, change: Partial<Opened>, at: DraftContext): Draft {
   const to: Draft = { ...draft, ...change };
-  const next: Draft = rowOpen(to, at) && !instrumentsIn(to, at) ? { ...to, instruments: 'none' } : to;
+  const next: Draft = rowOf(to, at) !== 'none' && !instrumentsIn(to, at) ? { ...to, instruments: 'none' } : to;
   if (!at.estimating || modelOf(next, at).estimator?.kind === modelOf(draft, at).estimator?.kind) return next;
   // Another estimator than the one being estimated: what lands leaves this one as it is, until the row is as it was.
   const { grows } = draft;

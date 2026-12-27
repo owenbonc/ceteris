@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from '@testing-library/user-event';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import type { Draft } from './draft';
 
 const hash = 'a'.repeat(64);
 const WAGE1 = [
@@ -4074,9 +4075,10 @@ describe('instruments (P2.3)', () => {
     await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
   }
   /** Values left on Model by another step or an earlier visit. */
-  async function leave(threadId: string, drafts: Record<string, unknown>) {
-    const { leaveDraft } = await import('../../../ui/place');
-    for (const [name, value] of Object.entries(drafts)) leaveDraft(`project/estimand/${threadId}/model`, name, value);
+  async function leave(threadId: string, change: Partial<Draft>) {
+    const [{ leaveDraft }, { heldDraft }] = await Promise.all([import('../../../ui/place'), import('./useModelDraft')]);
+    const model = `project/estimand/${threadId}/model`;
+    leaveDraft(model, 'draft', { ...heldDraft(model), ...change });
   }
   const stop = async () => {
     await userEvent.click(chip('educ'));
