@@ -2897,6 +2897,40 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
   });
 
+  test.each([
+    ['an untouched equation keeps it', false],
+    ['an edited equation starts again without it', true],
+  ])('once the question changes after an estimator was chosen, %s (P2.2)', async (_what, edited) => {
+    const threadId = await panel();
+    const step = show(threadId);
+    await choose('Fixed effects');
+    if (edited) await add('exper');
+    step.unmount();
+    await store.actions.editEstimand(threadId, { text: 'Does experience raise wages?', outcome: { column: 'lwage' }, focus: { column: 'exper' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' } });
+    show(threadId);
+    expect(line()).toEqual(['exper']);
+    expect(chip().textContent).toBe(edited ? 'Choose estimator' : 'Fixed effects');
+  });
+
+  test('an equation the user hasn’t touched is that of the run on screen at each visit, though an SE type was picked; an edited one stays (5.5)', async () => {
+    const threadId = await ready();
+    const other = await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    const first = show(threadId);
+    await pickSe('HC2');
+    await onScreen('Run 3:');
+    first.unmount();
+    store.actions.showRun(threadId, other.run.id);
+    const second = show(threadId);
+    expect(line()).toEqual(['educ', 'tenure']);
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    await add('exper');
+    second.unmount();
+    store.actions.showRun(threadId, written?.runs[1]?.id ?? '');
+    show(threadId);
+    expect(line()).toEqual(['educ', 'tenure', 'exper']);
+  });
+
   test('a fixed effects refusal takes focus from the control that asked, and from nothing else (P2.2)', async () => {
     show(await panel());
     await add('educ');
