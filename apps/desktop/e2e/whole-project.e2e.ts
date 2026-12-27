@@ -23,8 +23,7 @@ let server: Server;
 let feed: string;
 // What reached the stub release feed, as it arrived on the wire.
 const arrived: { url: string; headers: string; body: string }[] = [];
-// What the window and its engine worker asked for once launch() had returned, as Playwright saw it: requests.log has every
-// request, and by then the engine may have asked for its first files.
+// What Playwright saw the page and its engine worker ask for after launch(), which can miss the engine's first files.
 const requested: string[] = [];
 const errors: string[] = [];
 // The page's text, attributes and accessibility tree on each screen before the lock, checked once the hidden numbers are known.
