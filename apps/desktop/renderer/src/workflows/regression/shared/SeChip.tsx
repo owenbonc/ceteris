@@ -1,12 +1,11 @@
 // The SE type chip (rule 10): HC0 to HC3, classical, or clustered by a column the user picks. The SE type
 // is part of the model, so a change makes a new run.
-import type { SeType } from '@ceteris/contracts';
+import { ESTIMATORS, type Estimator, type SeType } from '@ceteris/contracts';
+import { unitOf, type SeChoice } from '@ceteris/project';
 import { useState, type Ref } from 'react';
 import { Tip } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
-
-export type SeChoice = { se: Exclude<SeType, 'cluster'> } | { se: 'cluster'; clusterBy: string };
 
 const TYPES = [
   { value: 'HC1', label: 'HC1', hint: 'Robust; the same as Stata’s , robust' },
@@ -32,20 +31,16 @@ export type ClusterColumns = { grouping: string[]; other: string[] };
 /** busy: while a change is being estimated; off: why the type can't change. Either way the chip keeps its focus and opens no menu. */
 export function SeChip({
   value,
+  estimator,
   columns,
-  unit = null,
-  instruments = false,
   off = null,
   busy = false,
   ref,
   onChange,
 }: {
   value: SeChoice;
+  estimator: Estimator;
   columns: ClusterColumns;
-  /** The unit of a fixed or random effects model, which takes classical SEs or clustered ones, by it or by a column above it (P2.2). */
-  unit?: string | null;
-  /** 2SLS takes only HC1, classical or clustered SEs (P2.3). */
-  instruments?: boolean;
   off?: string | null;
   busy?: boolean;
   ref?: Ref<HTMLButtonElement>;
@@ -71,6 +66,7 @@ export function SeChip({
     </button>
   );
   if (off !== null) return <Tip label={off}>{chip}</Tip>;
+  const unit = unitOf({ estimator });
   const above = unit !== null && value.se === 'cluster' && value.clusterBy !== unit;
   return (
     <Menu
@@ -88,7 +84,10 @@ export function SeChip({
           if (se !== 'cluster') onChange({ se });
           else if (unit !== null) onChange({ se, clusterBy: unit });
         }}
-        options={unit === null ? TYPES.filter((t) => !instruments || t.value === 'HC1' || t.value === 'classical').map((t) => ({ ...t })) : [{ value: 'cluster', label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }, ...TYPES.filter((t) => t.value === 'classical')]}
+        options={[
+          ...(unit === null ? [] : [{ value: 'cluster' as const, label: `Clustered by ${unit}`, hint: `Allows the errors of one ${unit} to move together` }]),
+          ...TYPES.filter((t) => ESTIMATORS[estimator.kind].se.includes(t.value)),
+        ]}
       />
       {columns.grouping.length + columns.other.length > 0 && (
         <>

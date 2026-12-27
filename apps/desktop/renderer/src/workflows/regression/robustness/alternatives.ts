@@ -3,7 +3,7 @@
 // without the influential points the engine names; on a panel, the other estimators, and for a fixed or random effects
 // model its other SEs and those alone (P2.2); for a 2SLS model, its other SE types and OLS on the same equation (P2.3).
 // Then, the user's own choice, without each control marked debatable in the Bad controls card.
-import type { CoefView, Dataset, Estimator, FixedEffectsTerms, FrameKey, ModelSpec, Panel, PanelShape, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
+import { ESTIMATORS, type CoefView, type Dataset, type Estimator, type FixedEffectsTerms, type FrameKey, type ModelSpec, type Panel, type PanelShape, type Project, type Run, type Thread, type VariableRef } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
 import { builtFrom, datasetColumns, frameOf, panelNow, panelOf, sameSpec, sameValue, termNames, unitOf, variableName } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
@@ -11,9 +11,6 @@ import { debatableControls, groupingColumn } from '../check/answers';
 import { listed } from '../shared/hypothesis';
 
 export type Alternative = { spec: ModelSpec; standard: boolean };
-
-const SE_TYPES = ['classical', 'HC0', 'HC1', 'HC2', 'HC3'] as const;
-const IV_SE_TYPES = ['classical', 'HC1'] as const;
 
 type Inputs = {
   main: ModelSpec;
@@ -109,27 +106,22 @@ export function automaticRows(inputs: Inputs, taken: ModelSpec[]): Alternative[]
 }
 
 function standardRows(inputs: Inputs): Alternative[] {
-  const { main, hc3Shown, grouping, influential } = inputs;
-  const estimators = estimatorRows(inputs).rows;
-  const unit = unitOf(main);
-  if (unit !== null) return [...otherSes(main, unit), ...estimators].map((spec) => ({ spec, standard: true }));
-  const { outcome, regressors, estimator, excludeRows: excluded } = main;
-  const base = { outcome, regressors, estimator, ...(excluded && { excludeRows: excluded }) };
-  const iv = estimator.kind === '2sls';
-  const types: ModelSpec[] = (iv ? IV_SE_TYPES : SE_TYPES).filter((se) => se !== main.se && !(se === 'HC3' && hc3Shown)).map((se) => ({ ...base, se }));
-  if (grouping !== null && !(main.se === 'cluster' && main.clusterBy === grouping)) types.push({ ...base, se: 'cluster', clusterBy: grouping });
+  const { main, influential } = inputs;
   const excludeRows = [...new Set([...(main.excludeRows ?? []), ...influential])].sort((a, b) => a - b);
-  const points = influential.length > 0 ? [{ ...main, excludeRows }] : [];
-  const ols: ModelSpec[] = iv ? [{ ...main, estimator: { kind: 'ols' } }] : [];
-  return [...types, ...points, ...ols, ...estimators].map((spec) => ({ spec, standard: true }));
+  const points = influential.length > 0 && !ESTIMATORS[main.estimator.kind].byUnit ? [{ ...main, excludeRows }] : [];
+  const ols: ModelSpec[] = main.estimator.kind === '2sls' ? [{ ...main, estimator: { kind: 'ols' } }] : [];
+  return [...otherSes(inputs), ...points, ...ols, ...estimatorRows(inputs).rows].map((spec) => ({ spec, standard: true }));
 }
 
-/** Classical SEs and SEs clustered by unit, without the panel model's own. */
-function otherSes(main: ModelSpec, unit: string): ModelSpec[] {
-  const { outcome, regressors, estimator } = main;
-  const base = { outcome, regressors, estimator };
-  const byUnit = main.se === 'cluster' && main.clusterBy === unit;
-  return [...(main.se === 'classical' ? [] : [{ ...base, se: 'classical' as const }]), ...(byUnit ? [] : [{ ...base, se: 'cluster' as const, clusterBy: unit }])];
+/** The model under each other SE type its estimator takes, but HC3 where its column is shown (rule 10), clustered by its own unit or else the grouping column. */
+function otherSes({ main, hc3Shown, grouping }: Inputs): ModelSpec[] {
+  const { outcome, regressors, estimator, excludeRows } = main;
+  const base = { outcome, regressors, estimator, ...(excludeRows && { excludeRows }) };
+  const by = unitOf(main) ?? grouping;
+  return ESTIMATORS[estimator.kind].se.flatMap((se): ModelSpec[] => {
+    if (se === 'cluster') return by === null || (main.se === se && main.clusterBy === by) ? [] : [{ ...base, se, clusterBy: by }];
+    return se === main.se || (se === 'HC3' && hc3Shown) ? [] : [{ ...base, se }];
+  });
 }
 
 /** The locked equation under each other estimator, clustered by unit (P2.2), and those that can't be, with why. */

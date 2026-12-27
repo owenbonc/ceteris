@@ -1,9 +1,9 @@
 // Robustness (5.8): the locked main result, which never changes (rule 2), with its alternatives as rows under it. When
 // it first opens on a locked model the app fills in the standard rows and the rows without each debatable control; the
 // user adds runs from History. Every row comes in through actions.promote, which logs its look, so it shows at once.
-import type { Dataset, ModelSpec, Project, Run, RunView, Thread } from '@ceteris/contracts';
+import { ESTIMATORS, type Dataset, type ModelSpec, type Project, type Run, type RunView, type Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { frameOf, groupedBy, panelNow, panelOf, sameValue, unitOf } from '@ceteris/project';
+import { frameOf, panelNow, panelOf, sameValue } from '@ceteris/project';
 import { useEffect, useId, useRef, useState } from 'react';
 import { actions, engine, onProjectClosed, plainMessage, useSession } from '../../../state';
 import { Button } from '../../../ui/buttons';
@@ -18,7 +18,7 @@ import { Cut, Sentence, isolated } from '../../../ui/name';
 import { Menu, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 import { ExpandView } from '../../../ui/overlays';
 import { Table, Td, Th } from '../../../ui/table';
-import { NoSeMark, SeWarningsCell, SeWarningsNote, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type RowGroups, type ShownCoef } from '../shared';
+import { NoSeMark, SeWarningsCell, SeWarningsNote, against, asTable, formats, judgedIn, listed, namesOf, noSeReasons, robustnessSummary, seCell, seIn, rowName, unread, type Judged, type Precision, type Read, type RobustnessSummary, type ShownCoef } from '../shared';
 import { unmatchedGrouping } from '../check';
 import { LockedBar, NoLockedModel, focusIn, seOf } from '../result/locked';
 import { askPanel, automaticRows, leftOut, leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused, type Alternative, type PanelAnswer } from './alternatives';
@@ -40,7 +40,7 @@ type Props = { project: Project; thread: Thread; dataset: Dataset; locked: Run }
 /** What the bridge and the engine answered of a run; judged: null until its look; failed: no answer came, and judged says why. */
 type Answer = { view?: RunView | undefined; judged: Judged | null; failed?: true };
 const shown = (answer: Answer | undefined) => answer?.view?.visibility === 'revealed' && !answer.failed;
-type Row = { run: Run; label: string; groups: RowGroups; judged: Judged | null; view: RunView | undefined };
+type Row = { run: Run; label: string; judged: Judged | null; view: RunView | undefined };
 type Found<T> = { state: 'finding' } | ({ state: 'found' } & T) | { state: 'failed'; message: string };
 
 /** The rows still being filled in, by locked run, and the work that ends with the last of them. */
@@ -200,7 +200,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const key = { dataset: dataset.meta.hash, pipeline: locked.pipelineHash, recipes: locked.recipeHash };
   const frame = frameOf(project, dataset, locked);
 
-  const rowOf = (run: Run, label: string): Row => ({ run, label, groups: groupedBy(run), judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
+  const rowOf = (run: Run, label: string): Row => ({ run, label, judged: answers[run.id]?.judged ?? null, view: answers[run.id]?.view });
   const names = namesOf(project);
   const main = rowOf(locked, 'Main result (locked)');
   const rows = rowRuns.map((run) => rowOf(run, rowName(project, run, locked)));
@@ -253,7 +253,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
     const taken = [...[locked, ...rowRuns].map((r) => r.spec), ...(refused.get(locked.id) ?? []).map((r) => r.spec)];
     const rows = automaticRows({ ...inputs, influential }, taken);
     // Without the panel's answer, which terms another panel estimator can hold isn't known.
-    const todo = panel.state === 'failed' ? rows.filter(({ spec }) => unitOf(spec) === null || spec.estimator.kind === locked.spec.estimator.kind) : rows;
+    const todo = panel.state === 'failed' ? rows.filter(({ spec }) => !ESTIMATORS[spec.estimator.kind].byUnit || spec.estimator.kind === locked.spec.estimator.kind) : rows;
     if (todo.length > 0) void adding(fill(thread.id, locked.id, todo, stopsBefore.current));
   }, [locked.id, coef !== null, ready, influence.state, panel.state, grouping, JSON.stringify(debatable), retries]);
   const added = rowRuns.map((r) => r.spec);
@@ -525,7 +525,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
         </th>
         <Td>
           <span className="rob-se">{seOf(row.run.spec)}</span>
-          {view && <SeWarningsCell run={view} groups={row.groups} />}
+          {view && <SeWarningsCell run={row.run} view={view} />}
         </Td>
         <Td num aria-describedby={whyOf(why)}>{why ? <NoSeMark /> : effect && f.value(effect.estimate)}</Td>
         <Td num aria-describedby={whyOf(effect ? seIn(effect) : undefined)}>{effect && seCell(seIn(effect), f.value)}</Td>
@@ -619,7 +619,7 @@ function RowsTable({ main: mainRow, rows: rowsUnder, holds, adding, names, preci
           )}
         </tbody>
       </Table>
-      <SeWarningsNote rows={table.map(({ view, groups }) => ({ run: view, groups }))} />
+      <SeWarningsNote rows={table} />
       {reasons}
     </>
   );

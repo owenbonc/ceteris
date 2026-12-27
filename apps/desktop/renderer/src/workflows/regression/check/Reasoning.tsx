@@ -1,7 +1,7 @@
 // The reasoning cards (5.6): MLR.2's sample selection and MLR.4's omitted variables, measurement error, proxy variables
 // and bad controls. Answers are saved with actions.setCard and stay with the estimand; a card is reasoned through only
 // when the user marks it (rule 7).
-import type { CardState, Estimand, RunView, VariableRef } from '@ceteris/contracts';
+import { ESTIMATORS, type CardState, type Estimand, type RunView, type VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
 import { useState, type ReactNode } from 'react';
 import { actions } from '../../../state';
@@ -149,7 +149,7 @@ export function Selection({
   const leaving = pick(saved.answers.leaving, ['no', 'yes', 'unsure'] as const);
   const lost = Object.entries(view?.rowsLost ?? {}).filter(([, n]) => n > 0);
   // A panel estimator clusters by its unit or a column above it, and either answers the unit's grouping (P2.2).
-  const clustered = view?.seType === 'cluster' && groups !== null && (view.clusterBy === groups || view.panel !== undefined) && view.clusterBy;
+  const clustered = view?.seType === 'cluster' && groups !== null && (view.clusterBy === groups || ESTIMATORS[view.estimator].byUnit) && view.clusterBy;
   return (
     <>
       <SelectionDiagram />
