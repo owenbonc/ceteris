@@ -1,8 +1,9 @@
 """The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
 
-The script carries the engine's own least squares (regression/wald.py) and repeats the rest of its semantics in plain
-pandas, scipy and statsmodels, without importing ceteris_engine, so it runs without the app. It holds the project's
-recipes and specs, never a fitted number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
+The script carries the engine's own least squares and the rules on them as source (_RULE) and repeats the rest of its
+semantics in plain pandas, scipy and statsmodels, without importing ceteris_engine, so it runs without the app. It holds
+the project's recipes and specs, never a fitted number: it reaches the file through the renderer, where rule 5 forbids
+hidden numbers.
 
 Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
 checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
@@ -54,85 +55,87 @@ from .io import (
     without_returns,
 )
 from .panel_data import by_date
+from .regression.added_terms import (
+    CELLS,
+    TERMS,
+    clear_powers,
+    exact_sum,
+    exactly_added,
+    explained,
+    lm_statistic,
+    many_valued,
+    pivots,
+    powers_of_fitted,
+    white_regressors,
+    whole,
+    with_powers,
+)
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
     collinear_sets,
     collinear_within,
-    identifying_units,
     independent,
     listed,
     standardized,
 )
+from .regression.identifying_units import identifying_units
+from .regression.inference import (
+    centred,
+    combined,
+    decided_by_one,
+    directions,
+    raised,
+    scored,
+    solved,
+    sound,
+    stated,
+    too_few_clusters,
+    typed,
+    wald_f,
+    weighed,
+)
 from .regression.iv import WEAK
-from .regression.panel import between_units, scaled_frame, within_ols
-from .regression.wald import (
+from .regression.least_squares import (
     ALONE,
     BLOCK_ROWS,
-    CELLS,
     CORRECT,
     FAR,
     LEFT,
     PASSES,
     REFIT,
-    TERMS,
     Ols,
-    almost_a_copy,
-    between_ols,
-    by_term,
-    centred,
-    clear_powers,
     cleared,
-    combined,
     corrected,
-    decided_by_one,
-    directions,
-    exact_sum,
-    exactly_added,
-    explained,
-    fixed_spread,
     in_blocks,
-    lm_statistic,
-    lost_within,
-    many_valued,
     mean,
     missed,
-    no_f,
-    no_se,
     ols,
     orthonormal,
     over,
-    overidentified,
-    panel_ols,
     passes,
-    pivots,
-    powers_of_fitted,
-    r_squareds,
-    raised,
     refined,
     scaled,
-    scored,
-    second_stage,
     settled,
+)
+from .regression.panel import between_units, scaled_frame, within_ols
+from .regression.panel_ols import (
+    between_ols,
+    by_term,
+    fixed_spread,
+    lost_within,
+    panel_ols,
+    r_squareds,
     shares_kept,
-    solved,
-    sound,
     squared_correlation,
-    stated,
-    too_few_clusters,
     two_product,
-    two_stage,
     two_sum,
-    typed,
     unit_averages,
     unit_spread,
-    wald_f,
-    weighed,
-    white_regressors,
-    whole,
-    with_powers,
     within_units,
 )
+from .regression.reasons import almost_a_copy, no_f, no_se
+from .regression.two_stage import overidentified, second_stage, two_stage
 
 _CONSTANTS = {
     "ALONE": ALONE,

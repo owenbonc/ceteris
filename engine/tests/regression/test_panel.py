@@ -30,6 +30,7 @@ from scipy import stats
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as pooled
 from ceteris_engine.regression import iv, panel, refine
+from ceteris_engine.regression.reading import mde_form
 
 WITHIN = [*CHANGING, *YEARS]
 
@@ -1399,7 +1400,7 @@ def test_the_effect_at_the_averages_and_the_detectable_effect_have_the_models_ow
         {"id": "b", "name": "both", "kind": "interaction", "inputs": ["time", "married"], "params": {}},
     ]
     spec, known = panel_spec(kind, terms, se), {"recipes": recipes, "columns": {}}
-    unit, held = pooled.mde_form(spec, "time", **known)
+    unit, held = mde_form(spec, "time", **known)
     run = script["panel_fit"](frame, kind, "nr", "lwage", terms, se)
     of = ("time", unit, [tuple(h) for h in held])
     mde = estimated(frame, spec, "time", recipes)["mde"]

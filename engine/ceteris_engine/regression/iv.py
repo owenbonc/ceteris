@@ -42,8 +42,10 @@ from .estimate import (
     wald,
 )
 from .instruments import refuse_bad_instruments, refuse_unusable
+from .least_squares import ols, scaled, settled
+from .reasons import no_f
 from .refine import nested_test_of, reading_of, test_of
-from .wald import no_f, ols, overidentified, scaled, settled, two_stage
+from .two_stage import overidentified, two_stage
 
 # Under this first-stage F the instruments are weak, by Staiger and Stock's (1997) rule of thumb.
 WEAK = 10
