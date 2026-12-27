@@ -229,7 +229,16 @@ class _Columns:
         self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
         self.by_decimals: _Columns | None = None
         self.decimals_differ = False
-        self.missing_codes = {name: _missing_codes(values[:, i]) for name, i in self.index.items()}
+        codes = {name: _missing_codes(values[:, i]) for name, i in self.index.items()}
+        # Nines that no other column holds on one same row may be a value, as 99 is a year.
+        self.missing_codes = {
+            name: {
+                code: rows
+                for code, rows in own.items()
+                if any((rows & other[code]).any() for z, other in codes.items() if z != name and code in other)
+            }
+            for name, own in codes.items()
+        }
         self.uncoded: _Columns | None = None
 
     def read_decimals(self) -> None:

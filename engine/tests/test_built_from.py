@@ -1109,6 +1109,11 @@ def test_nines_that_are_a_value_of_their_column_are_not_missing():
     assert built(pd.DataFrame({"x": score, "other": other}), ["x"]) == []
 
 
+def test_a_year_of_99_that_no_other_column_shares_is_a_year():
+    year = np.tile([92, 95, 99], ROWS // 3 + 1)[:ROWS]
+    assert built(pd.DataFrame({"y92": (year == 92) * 1, "year": year, "y99": (year == 99) * 1}), ["y92"]) == []
+
+
 def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
     status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
     sex = pd.Series(status).map({1: 1, 2: 1, 99: 1, 3: 2, 4: 2, 5: 99}).to_numpy()
