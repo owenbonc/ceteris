@@ -11,7 +11,8 @@ from typing import Any, NamedTuple
 from . import EngineError
 from .clean import renamed
 from .contracts import CleanBlock, ColumnRecipe, ModelSpec, Project, TermRecipe, TestRequest
-from .regression.estimate import Held, built_by_name, follows_hc3, interaction_by, mde_form, product_of
+from .regression.estimate import follows_hc3
+from .regression.reading import Held, built_by_name, interaction_by, mde_form, product_of
 
 PANEL_ESTIMATORS = {"fe": "fixed effects", "re": "random effects"}
 

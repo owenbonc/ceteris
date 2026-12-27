@@ -29,8 +29,9 @@ from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.io import read_file
-from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS, interaction_by, mde_form
+from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 from ceteris_engine.regression.least_squares import ALONE
+from ceteris_engine.regression.reading import interaction_by, mde_form
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}

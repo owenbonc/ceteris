@@ -15,7 +15,7 @@ from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
 from ceteris_engine.regression import iv
-from ceteris_engine.regression.estimate import mde_form
+from ceteris_engine.regression.reading import mde_form
 
 PARENTS = ["motheduc", "fatheduc"]
 CONTROLS = ["exper", "expersq"]

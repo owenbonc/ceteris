@@ -75,11 +75,11 @@ from .regression.estimate import (
     LAST_DIGITS,
     collinear_sets,
     collinear_within,
-    identifying_units,
     independent,
     listed,
     standardized,
 )
+from .regression.identifying_units import identifying_units
 from .regression.inference import (
     centred,
     combined,
