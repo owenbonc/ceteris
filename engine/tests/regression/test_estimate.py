@@ -322,6 +322,16 @@ def test_rows_missing_a_variable_are_counted_and_left_out_and_excluded_rows_are_
     close(coefs(result)["educ"]["se"], reference.bse["educ"])
 
 
+@pytest.mark.parametrize("rows", [3, 4])
+def test_a_model_with_no_more_rows_than_coefficients_is_refused_with_both_counts(wage, rows):
+    model = spec("HC1", ["educ", "exper", "tenure"])
+    with pytest.raises(EngineError) as raised:
+        estimate(wage.head(rows), model, focus="educ", small_sample=True)
+    assert raised.value.kind == "bad-request"
+    assert f"has 4 coefficients but only {rows} complete rows" in raised.value.message
+    assert estimate(wage.head(12), model, focus="educ", small_sample=True)["df"] == 8
+
+
 def test_perfect_collinearity_stops_estimation_and_names_the_collinear_terms(wage):
     frame = wage.assign(singmale=(1 - wage.female) * (1 - wage.married))
     with pytest.raises(EngineError) as raised:

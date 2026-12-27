@@ -1115,6 +1115,27 @@ def test_a_control_whose_few_repeats_fall_inside_a_rare_outcomes_groups_by_chanc
     assert refused(estimated, scored, spec, "ceoten", {}, []).fields == {"terms": ["salary"]}
 
 
+@pytest.mark.parametrize("built", [False, True])
+def test_a_control_a_rare_mark_bands_is_refused_however_few_its_repeats(built):
+    """The mark is on the two highest scores of 60 people, 24 of whom share theirs with another. It is the outcome or
+    what the outcome is built from, and the same two marks on scores taken at random are chance."""
+    rng = np.random.default_rng(0)
+    own = rng.permutation(60)
+    own[:12] = own[12:24]
+    noise, z, error = rng.normal(size=(3, 60))
+
+    def frame(marked) -> pd.DataFrame:
+        mark = np.isin(own, marked) * 1.0
+        columns = {"mark": mark, "y": 2 * mark + noise} if built else {"y": mark}
+        return pd.DataFrame(columns | {"own": own, "x": z + error, "z": z})
+
+    recorded = [{"name": "y", "inputs": ["mark"]}] if built else []
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    scores = np.unique(own)
+    assert refused(estimated, frame(scores[-2:]), spec, "x", {}, recorded).fields == {"terms": ["own"]}
+    assert allowed(frame(scores[[15, 30]]), spec, "x", {}, recorded)["n"] == 60
+
+
 @pytest.mark.parametrize("nests", [False, True])
 def test_a_nesting_in_what_the_outcome_is_built_from_counts_as_one_in_the_outcome_does(nests):
     """30 pairs, two of which have the outcome, say little of it, but of a tier each pair shares they say all."""
