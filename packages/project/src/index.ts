@@ -1,5 +1,6 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
-// log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history).
+// log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history), and
+// opening applies its looks, runs, locks and rows to the project again (./replay).
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { createProject, datasetOf, estimated, renameProject, sameValue, threadOf, type Change } from './project';
@@ -31,13 +32,10 @@ export {
   copiedFrom,
   countLine,
   estimandMarking,
-  locks,
   modelLabel,
   rowMade,
-  rowsOf,
   sampleChanges,
   threadLog,
-  underLogged,
   type EstimandMarking,
   type ModelLabel,
   type ReportedResult,
@@ -60,7 +58,7 @@ export {
   type ColumnType,
 } from './datasets';
 export { changedSince, findRun, findRunNow, readsTheSame, sameEstimator, sameModel, sameSpec, specNames, specVariables } from './identity';
-export { addRun, addTest, claimRun, lostRuns, nestedTest, nests, noteRun, recordRun, runName, smallSampleIn, termsLine } from './runs';
+export { addRun, addTest, claimRun, lostRuns, nestedTest, nests, noteRun, recordRun, runName, termsLine } from './runs';
 export { changeRecipe, changeTerms, recipeFixed, renameColumn, renameInputs, renameTerm, usedBy } from './terms';
 export {
   askOnAnotherDataset,
@@ -75,4 +73,5 @@ export {
   setCard,
   setReleased,
 } from './estimands';
-export { AppMadeRunError, lastLock, lock, lockedSteps, markLooked, promote, refusedRows, refuseRow, unlock } from './lock';
+export { AppMadeRunError, lastLock, lock, promote, refusedRows, refuseRow, unlock } from './lock';
+export { markLooked, reopened } from './replay';

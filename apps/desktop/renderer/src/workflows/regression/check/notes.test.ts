@@ -46,6 +46,6 @@ describe('testLead', () => {
 test('rule 5: the Hausman and endogeneity cards’ notes say the standard errors can give the size of the gap before the lock', () => {
   const said = (notes: Note[]) => notes.find(([lead]) => lead === 'Before the lock')?.[1];
   const names = { focus: 'educ', outcome: 'lwage' };
-  expect(said(panelNotes('hausman', 'fe4-omitted', { ...names, unit: 'nr', kind: 'fe', clusterBy: 'nr' }))).toMatch(/With the standard errors on screen it can give the size of the gap/);
-  expect(said(ivNotes('endogeneity', { ...names, endogenous: 'educ' }))).toMatch(/With the standard errors on screen it can give the exact size of the gap/);
+  expect(said(panelNotes({ ...names, unit: 'nr', kind: 'fe', clusterBy: 'nr' }).hausman)).toMatch(/With the standard errors on screen it can give the size of the gap/);
+  expect(said(ivNotes({ ...names, endogenous: 'educ' }).endogeneity)).toMatch(/With the standard errors on screen it can give the exact size of the gap/);
 });

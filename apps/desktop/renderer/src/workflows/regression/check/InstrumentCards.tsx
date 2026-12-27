@@ -1,6 +1,6 @@
 // A 2SLS model's own cards (P2.3): the first stage's strength, the instruments' two questions under what the data can say
 // of them, OLS against 2SLS, and the SEs. Everything here shows before the lock: none of it has the result's sign or size.
-import type { CardState, RunView, SeType } from '@ceteris/contracts';
+import type { CardState, RunView } from '@ceteris/contracts';
 import { actions } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { ChoiceGroup } from '../../../ui/fields';
@@ -10,10 +10,10 @@ import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { FewClusters, Weak, formats, listed, oncePerSe, seName, type Precision, type RowGroups } from '../shared';
 import { INSTRUMENT_QUESTIONS, answerFor, answersFor, instrumentAnswers, type InstrumentAnswer, type IvModel } from './answers';
-import { reasonedLine, withoutNumbers } from './cards';
+import { withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
 import { unsure, type Saved } from './Reasoning';
-import { answered, NoView, Said, Waiting, WithoutView, written, type Evidence } from './TestCards';
+import { answered, NoView, Said, spreadFinding, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 /** One instrument's answers, and a save that keeps whatever the change leaves out. */
 export type InstrumentSaved = { name: string; answer: InstrumentAnswer; save: (change: Partial<InstrumentAnswer>) => void };
@@ -143,7 +143,7 @@ function Ask({ id, label, saved, about }: { id: string; label: string; saved: In
 }
 
 /** What the data can say of the instruments together, which is never that they are valid (rule 7). */
-function Overidentification({ evidence: { view, tests }, model: { instruments }, se, precision }: { evidence: Evidence; model: IvModel; se: SeType; precision: Precision }) {
+function Overidentification({ evidence: { view, tests }, model: { instruments }, precision }: { evidence: Evidence; model: IvModel; precision: Precision }) {
   if (instruments.length === 1)
     return (
       <p className="read">
@@ -177,7 +177,7 @@ function Overidentification({ evidence: { view, tests }, model: { instruments },
         </thead>
         <tbody>
           <tr>
-            <Td>{se === 'classical' ? 'Sargan’s test (classical)' : `Wooldridge’s robust score test (${seName(se)})`}</Td>
+            <Td>{view.seType === 'classical' ? 'Sargan’s test (classical)' : `Wooldridge’s robust score test (${seName(view.seType)})`}</Td>
             <Td num>{written(test.test, test, f.stat)}</Td>
             <Td num>{f.p(test.p)}</Td>
           </tr>
@@ -187,13 +187,13 @@ function Overidentification({ evidence: { view, tests }, model: { instruments },
   );
 }
 
-export function Exclusion({ evidence, model, each, se, precision }: { evidence: Evidence; model: IvModel; each: InstrumentSaved[]; se: SeType; precision: Precision }) {
+export function Exclusion({ evidence, model, each, precision }: { evidence: Evidence; model: IvModel; each: InstrumentSaved[]; precision: Precision }) {
   const { endogenous, instruments } = model;
   const wrong = each.filter(({ answer }) => answer.only === 'no' || answer.unrelated === 'no').map((i) => i.name);
   const right = each.every(({ answer }) => answer.only === 'yes' && answer.unrelated === 'yes');
   return (
     <>
-      <Overidentification evidence={evidence} model={model} se={se} precision={precision} />
+      <Overidentification evidence={evidence} model={model} precision={precision} />
       <InstrumentDiagram instruments={instruments.map((i) => i.name)} endogenous={endogenous.name} outcome={evidence.outcome} />
       {/* The expanded view opens over the panel, whose Why? would keep the words it had before one was written there. */}
       {precision === 'display' && (
@@ -225,10 +225,6 @@ export function Exclusion({ evidence, model, each, se, precision }: { evidence: 
   );
 }
 
-/** 2SLS.4's row in Check's list. */
-export const exclusionFinding = (rejects: boolean, reasoned: boolean[]) =>
-  rejects ? 'Rejects: the instruments don’t agree' : reasonedLine(reasoned);
-
 /** 2SLS.5, which no test here checks. */
 export function ErrorSpread({ evidence, groups }: { evidence: Evidence; groups: RowGroups }) {
   const { view } = evidence;
@@ -249,11 +245,6 @@ export function ErrorSpread({ evidence, groups }: { evidence: Evidence; groups: 
     </p>
   );
 }
-
-export const spreadFinding = ({ seType, clusterBy }: RunView) =>
-  seType === 'classical' ? 'Classical SEs assume it' : seType === 'cluster' ? `Handled by the SEs clustered by ${clusterBy ?? ''}` : 'Handled by robust SEs';
-
-export const endogeneityFinding = (rejects: boolean) => (rejects ? 'Consistent with using instruments' : 'No evidence they differ');
 
 export function Endogeneity({ evidence: { view, tests }, model: { endogenous }, precision }: { evidence: Evidence; model: IvModel; precision: Precision }) {
   if (!view) return <WithoutView kinds={['endogeneity']} tests={tests} rest={[]} />;

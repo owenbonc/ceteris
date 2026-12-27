@@ -1,7 +1,7 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest } from '@ceteris/contracts';
+import { channels, type AppEvent, type CeterisApi, type Channel, type CleanBlock, type ColumnMeta, type ColumnRecipe, type FrameKey, type LogEntry, type ModelSpec, type OpenedProject, type Panel, type Project, type ProjectGroup, type ProjectPlace, type RecentProject, type TermRecipe, type TestRequest, type Thread } from '@ceteris/contracts';
 import { EngineError, type Bridge, type Restore, type Waiting } from '@ceteris/engine-bridge';
-import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, locks, modelLabel, startingModel, threadLog, threadOf, type ModelDraft, type SeChoice } from '@ceteris/project';
+import { columnName, confirmCard, datasetOf, draftOf, estimandMarking, lastLock, modelLabel, startingModel, threadLog, threadOf, type ModelDraft, type SeChoice } from '@ceteris/project';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, rmdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,14 @@ const columns = ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric
 const lookTime = '2026-12-12T15:00:00.000Z';
 /** The bridge's clock for each look, lookTime unless a test moves it. */
 let lookNow = lookTime;
+/** The lock and lock log an estimand's entries make, read here and not by the code under test. */
+function locks(log: LogEntry[], threadId: string) {
+  const lockLog = log.flatMap((e): Thread['lockLog'] => {
+    if (e.type === 'lock' && e.threadId === threadId) return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
+    return e.type === 'unlock' && e.threadId === threadId ? [{ at: e.at, runId: null, openCards: [] }] : [];
+  });
+  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
+}
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** The engine's far side: answers by request type, and keeps every request it got. */
@@ -2730,6 +2738,20 @@ describe('log first', () => {
     await crashAndRestore();
     expect(threadOf(session().project, threadId).reached).toEqual(expect.arrayContaining(['result', 'robustness']));
     expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'robustness' });
+  });
+
+  it('a lock taken off again, neither saved, restores after a crash unlocked and adds no step (4.2)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+    const { reached } = threadOf(session().project, threadId);
+    main.writesFail(new Error('disk full'));
+    await store.actions.lock(threadId, a, []);
+    await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
+    main.writesFail(null);
+    await crashAndRestore();
+    expect(types(session().log).slice(-3)).toEqual(['lock', 'look', 'unlock']);
+    expect(lockOf(threadId)).toBeNull();
+    expect(threadOf(session().project, threadId).reached).toEqual(reached);
   });
 
   it('an estimand not locked restores after a crash with the steps it reached and no more', async () => {
