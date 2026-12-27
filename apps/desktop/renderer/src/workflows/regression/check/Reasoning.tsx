@@ -16,8 +16,9 @@ import { Icon } from '../../../ui/icons';
 import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
+import type { useInstrumentsLink } from '../model/instruments';
 import { answersAbout, columnIn, debatableOf, settled, unmatchedIn, withAnswers } from './answers';
-import { reasonedStatus, type IvReasoningId, type PanelReasoningId, type ReasoningId } from './cards';
+import { reasonedStatus, type ReasoningId } from './cards';
 import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
@@ -29,7 +30,7 @@ export type Columns = { value: string; label: string }[];
 const chosenIn = (columns: Columns, answer: unknown) => columns.find((c) => c.value === columnIn(answer)) ?? null;
 
 /** A reasoning card's saved state, and a save that keeps whatever the change leaves out. */
-export function savedCard(threadId: string, cards: CardState[], id: 'mlr2' | ReasoningId | PanelReasoningId | IvReasoningId): Saved {
+export function savedCard(threadId: string, cards: CardState[], id: ReasoningId): Saved {
   const read = (from: CardState[]) => {
     const stored = from.find((c) => c.card === id);
     return { answers: stored?.answers ?? {}, reasoned: reasonedStatus(from, id) === 'reasoned', note: stored?.note ?? '' };
@@ -324,8 +325,8 @@ function Fraction({ top, bottom }: { top: string; bottom: string }) {
   );
 }
 
-/** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). */
-export function Omitted({ saved, focus, outcome, over, onInstrument, instrumentsOff }: { saved: Saved; focus: string; outcome: string; over?: string; onInstrument?: () => void; instrumentsOff: boolean }) {
+/** over: the unit within which the variable must change over time to matter, on a panel model (P2.2). instrument: the way to an instrument for it; off until Model takes one. */
+export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Saved; focus: string; outcome: string; over?: string; instrument?: ReturnType<typeof useInstrumentsLink> }) {
   const candidates = candidatesOf(saved.answers);
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
@@ -467,14 +468,14 @@ export function Omitted({ saved, focus, outcome, over, onInstrument, instruments
         <Icon name="alert" small />
         <span>With other regressors: approximate; the sign can flip.</span>
       </p>
-      {onInstrument && (
+      {instrument && (
         <p className="small check-instrument">
           If you can’t measure it or hold it fixed, a variable that moves {focus} for unrelated reasons can stand in: {' '}
-          <Button aria-disabled={instrumentsOff} aria-describedby={instrumentsOff ? 'check-instrument-off' : undefined} onClick={instrumentsOff ? undefined : onInstrument}>
+          <Button aria-disabled={instrument.off} aria-describedby={instrument.off ? 'check-instrument-off' : undefined} onClick={instrument.off ? undefined : () => { instrument.open(focus); }}>
             Use an instrument
           </Button>
           <InfoLink entry="instruments" />
-          {instrumentsOff && (
+          {instrument.off && (
             <span id="check-instrument-off" className="muted">
               Choose Pooled OLS as the estimator on Model first.
             </span>
