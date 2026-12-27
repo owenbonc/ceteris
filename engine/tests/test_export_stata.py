@@ -799,6 +799,12 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
+def test_a_placeholder_in_the_projects_text_stays_text():
+    text = "@title @file @if names @end @@ @"
+    script = export_stata({"name": text, "threads": [], "runs": []})
+    assert script.startswith(f"* Ceteris do-file for the project {text}.\n*\n")
+
+
 def test_a_column_keeps_the_type_the_file_gives_it_whatever_the_user_calls_it(tmp_path):
     """A user may retype a column of codes as categorical (5.1), which changes no data."""
     frame = synthetic()
