@@ -1660,6 +1660,30 @@ def test_the_do_file_counts_the_same_clusters_whichever_group_of_a_category_is_t
     ] * 2
 
 
+def test_the_search_for_the_scarcest_group_ends_with_the_300th_beyond_the_terms_own(tmp_path):
+    """15 dummies are 1 only among the first 30 firms and 21 among the next 30, so each two across them leave out a
+    group: the firms neither is 1 for, and one more that no dummy is. The search meets the 15 groups of the first of the
+    21, then those of the next. 7 firms make up the 300th, of the 15th dummy and the 20th; 8 the scarcest before it; and
+    6 the 301st."""
+    zeros = {(0, 0): 3, (0, 14): 2, (1, 19): 4, (1, 20): 2}
+    firm = np.repeat(np.arange(61), 3)
+    dummies = {}
+    for half, count in enumerate((15, 21)):
+        for i in range(count):
+            # Evenly apart, or 11 in a row: none of a half's sets holds another, which would make further groups.
+            few = zeros.get((half, i))
+            steps = [30 * k // few for k in range(few)] if few else range(11)
+            out = [(i + step) % 30 for step in steps]
+            dummies[f"d{half}_{i}"] = ((firm // 30 == half) & ~np.isin(firm % 30, out)) * 1
+    x, y = np.random.default_rng(1).normal(size=(2, len(firm)))
+    spec = {"outcome": "y", "regressors": ["x", *dummies], "estimator": {"kind": "ols"}, "se": "cluster"}
+    frame = pd.DataFrame({"firm": firm, "x": x, "y": y, **dummies})
+    f = one_run(tmp_path, frame, spec | {"clusterBy": "firm"}, tests=[{"kind": "joint", "terms": [*dummies]}])
+    _, stata = check(f)
+    said = [entry["says"] for entry in stata.runs[1] if "identify these terms" in entry.get("says", "")]
+    assert [line.partition(" identify")[0] for line in said] == ["Only 7 clusters"]
+
+
 @pytest.mark.parametrize("small", [False, True])
 def test_a_percentage_too_large_for_a_number_is_left_in_log_points(tmp_path, small):
     f = beyond_percent(tmp_path, small=small)
