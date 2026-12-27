@@ -332,6 +332,58 @@ describe('Data', () => {
     expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'lwage', 'log of the wage, 1976 dollars');
   });
 
+  test('the variables are one Tab stop: the arrow keys move between their controls, in a text once the cursor is at its end', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const [first] = store.session?.project.datasets[0]?.meta.columns ?? [];
+    if (first) Object.assign(first, { description: 'pay' });
+    show(<Data dataset={hash} />);
+    const type = (name: string) => screen.getByRole('combobox', { name: `Type of ${name}` });
+    const says = (name: string) => screen.getByRole<HTMLTextAreaElement>('textbox', { name: `Description of ${name}` });
+    await screen.findByRole('combobox', { name: 'Type of wage' });
+    const grid = screen.getByRole('grid', { name: 'Variables' });
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    await user.keyboard('{Escape}');
+    screen.getByRole('button', { name: 'Search columns' }).focus();
+    await user.tab();
+    expect(document.activeElement).toBe(type('wage'));
+    await user.tab();
+    expect(grid.contains(document.activeElement)).toBe(false);
+    await user.tab({ shift: true });
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(type('lwage'));
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowRight}{ArrowRight}');
+    expect(document.activeElement).toBe(says('wage'));
+    expect(says('wage').selectionStart).toBe(0);
+    await user.keyboard('{ArrowDown}');
+    expect(document.activeElement).toBe(says('wage'));
+    says('wage').setSelectionRange(3, 3);
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(document.activeElement).toBe(says('educ'));
+    // Tab comes back to where the keyboard was.
+    await user.tab();
+    await user.tab({ shift: true });
+    expect(document.activeElement).toBe(says('educ'));
+    await user.keyboard('years{Enter}');
+    expect(store.actions.describeColumn).toHaveBeenCalledWith(hash, 'educ', 'years');
+    expect(document.activeElement).toBe(type('educ'));
+  });
+
+  test('a press that takes its own control away in the variables keeps the keyboard in its row, and a search leaves one Tab stop', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Data dataset={hash} />);
+    (await screen.findByRole('combobox', { name: 'Type of lwage' })).focus();
+    await user.keyboard('{ArrowRight}{Enter}');
+    expect(screen.queryByRole('button', { name: 'Name what lwage is built from' })).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('combobox', { name: 'Type of lwage' })); });
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    await user.keyboard('educ');
+    const stops = () => [...screen.getByRole('grid', { name: 'Variables' }).querySelectorAll<HTMLElement>('tbody [tabindex="0"]')].map((stop) => stop.getAttribute('aria-label'));
+    await waitFor(() => { expect(stops()).toEqual(['Type of educ']); });
+  });
+
   test('a field that saves on Enter spends the key, so the key presses nothing that takes focus next', async () => {
     open([]);
     show(<Data dataset={hash} />);

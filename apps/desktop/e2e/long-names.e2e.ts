@@ -716,7 +716,7 @@ test('at 200% zoom Result’s tables stay in their cards, its terms in place, an
   await expect(page.locator('.ds-vartable tbody tr').first()).toBeVisible();
   expect.soft(await beyond('.ds-vars .ds-scroll', 'Width'), 'Data’s variables').toBeLessThanOrEqual(0);
   expect.soft((await page.getByRole('textbox', { name: /^Where is this data from/ }).boundingBox())?.width, 'the source').toBeGreaterThan(250);
-  const description = page.getByRole('group', { name: 'Variables', exact: true }).getByRole('textbox', { name: /^Description of/ }).first();
+  const description = page.getByRole('grid', { name: 'Variables' }).getByRole('textbox', { name: /^Description of/ }).first();
   await description.scrollIntoViewIfNeeded();
   await expect.soft(description).toBeInViewport({ ratio: 1 });
 

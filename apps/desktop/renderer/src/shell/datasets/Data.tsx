@@ -10,6 +10,7 @@ import { Teach } from '../../ui/explain';
 import { attempt } from '../../ui/failure';
 import { Select } from '../../ui/fields';
 import { formatCount, formatPercent } from '../../ui/format';
+import { oneTabStop } from '../../ui/grid';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Table, Td, Th } from '../../ui/table';
@@ -172,9 +173,9 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
   const [search, setSearch] = useState<string | null>(null);
   const columns = dataset.meta.columns.filter((c) => search === null || c.name.toLowerCase().includes(search.toLowerCase()));
   return (
-    <div className="ds-scroll" role="group" aria-label="Variables">
+    <div className="ds-scroll">
       <ReadingNotes dataset={dataset} />
-      <Table className="ds-vartable">
+      <Table className="ds-vartable" role="grid" aria-label="Variables">
         <colgroup>
           <col className="ds-col-var" />
           <col className="ds-col-type" />
@@ -206,7 +207,7 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
             <Th num>Missing</Th>
           </tr>
         </thead>
-        <tbody>
+        <tbody ref={oneTabStop}>
           {columns.map((column) => (
             <tr key={column.name}>
               <Td className="ds-name">
@@ -465,6 +466,7 @@ function Description({ hash, column }: { hash: string; column: ColumnMeta }) {
         event.preventDefault();
         if (event.key === 'Escape') event.currentTarget.value = saved;
         event.currentTarget.blur();
+        event.currentTarget.closest('tr')?.querySelector('button')?.focus();
       }}
     />
   );
