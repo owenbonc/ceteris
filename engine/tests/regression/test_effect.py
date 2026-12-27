@@ -11,7 +11,8 @@ from reference import FEMALE_MARRIED, MODEL_714, close, native, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
-from ceteris_engine.io import Table, column_meta
+from ceteris_engine.column_recipes import column_meta
+from ceteris_engine.contracts import Table
 from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper

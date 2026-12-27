@@ -28,7 +28,7 @@ import statsmodels.api  # noqa: E402  loaded here so init reports what the libra
 
 _LOAD_MS = (time.perf_counter() - _started) * 1000
 
-from . import EngineError, built_from, clean, export, export_stata, io, panel_data, summary, terms  # noqa: E402
+from . import EngineError, built_from, clean, column_recipes, export, export_stata, io, panel_data, summary, terms  # noqa: E402
 from .contracts import BuiltColumn, BuiltFromFocusResult, CleanBlock, ColumnRecipe, Panel, Table, TermRecipe  # noqa: E402
 from .regression import diagnose, estimate, iv, panel, refine  # noqa: E402
 
@@ -244,7 +244,7 @@ def _meta(digest: str, dataset: _Dataset, table: Table) -> dict[str, Any]:
         "format": dataset.format,
         "rows": len(table.frame),
         "hash": digest,
-        "columns": io.column_meta(table),
+        "columns": column_recipes.column_meta(table),
         "reading": table.reading,
     }
 

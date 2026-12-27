@@ -10,8 +10,8 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from .column_recipes import _errors, _matches, _power, _rescale, _screen
 from .contracts import BuiltFromFocusResult
-from .io import _errors, _matches, _power, _rescale, _screen
 from .regression.wald import scaled
 
 type _Rows = np.ndarray | slice
