@@ -16,7 +16,8 @@ import python_calamine
 import wooldridge
 from conftest import COMMAS
 
-from ceteris_engine import EngineError, io, protocol
+from ceteris_engine import EngineError, column_recipes, io, protocol
+from ceteris_engine.column_recipes import _blurred_step, _step, column_meta
 from ceteris_engine.contracts import Table
 
 
@@ -95,7 +96,7 @@ def dta(frame: pd.DataFrame, labels: dict[str, str], **options) -> bytes:
 
 
 def kinds(table: Table) -> dict[str, str]:
-    return {column["name"]: column["kind"] for column in io.column_meta(table)}
+    return {column["name"]: column["kind"] for column in column_meta(table)}
 
 
 MISSING_LIKE = ["None", "NA", "N/A", "null", "."]
@@ -126,19 +127,19 @@ def test_a_column_s_kind_and_recipe_come_from_every_row_not_the_first_ones():
     late = np.r_[np.zeros(2_000), np.arange(1, 1_001)]
     frame = pd.DataFrame({"late": late, "nearly": late >= 999, "flag": late > 0, "code": np.minimum(late, 60)})
     frame = frame.astype(float).assign(nearly=lambda d: d.nearly * 2, is_ten=lambda d: (d.code == 10).astype(float))
-    meta = {column["name"]: column for column in io.column_meta(Table(frame, {}, {}))}
+    meta = {column["name"]: column for column in column_meta(Table(frame, {}, {}))}
     assert [meta[name]["kind"] for name in frame] == ["numeric", "numeric", "binary", "numeric", "binary"]
     # A code of more than 50 values is no category, so none of its values makes a dummy.
     assert "recipe" not in meta["is_ten"]
     few = frame.assign(code=np.minimum(late, 40))
-    meta = {column["name"]: column for column in io.column_meta(Table(few, {}, {}))}
+    meta = {column["name"]: column for column in column_meta(Table(few, {}, {}))}
     assert meta["is_ten"]["recipe"] == {"kind": "dummies", "inputs": ["code"], "params": {"values": [10.0]}}
 
 
 def test_a_dummy_is_named_for_a_code_of_up_to_50_values_on_every_row_and_never_for_a_date():
     def recipe(source: list) -> dict | None:
         frame = pd.DataFrame({"code": source, "hit": [float(value == source[0]) for value in source]})
-        return io.column_meta(Table(frame, {}, {}))[1].get("recipe")
+        return column_meta(Table(frame, {}, {}))[1].get("recipe")
 
     assert recipe([float(i % 50) for i in range(2_000)])["inputs"] == ["code"]
     # The first 1,000 rows hold 50 values and those below one more.
@@ -486,7 +487,7 @@ def test_a_cell_too_long_for_the_separator_check_still_loads():
 @pytest.mark.parametrize("second", ["2020-07-31T10:00:00+02:00", "2020-07-31T10:00:00"])
 def test_times_from_different_zones_load_as_dates(second):
     table = io.read_file(f"at\n2020-01-31T10:00:00+01:00\n{second}\n".encode(), "csv")
-    assert [c["kind"] for c in io.column_meta(table)] == ["date"]
+    assert [c["kind"] for c in column_meta(table)] == ["date"]
 
 
 def test_a_long_csv_s_mixed_column_is_text_on_every_row():
@@ -549,7 +550,7 @@ def test_a_file_that_is_not_that_format_is_refused_by_name_with_the_parsers_deta
         (io.pd, "read_csv", MemoryError("Unable to allocate 288. MiB")),
         # How pandas' C tokenizer reports it.
         (io.pd, "read_csv", pd.errors.ParserError("Error tokenizing data. C error: out of memory")),
-        (io, "column_meta", MemoryError()),
+        (column_recipes, "column_meta", MemoryError()),
     ],
 )
 def test_a_file_too_large_for_the_engines_memory_is_refused_by_name_as_too_large(monkeypatch, module, step, error):
@@ -1221,7 +1222,7 @@ def test_a_dta_file_gives_its_variable_labels_as_descriptions_and_its_value_labe
     assert table.frame["region"].tolist() == ["north", "south", "north"]
     # Stata keeps a missing string as an empty one; it loads as missing, like an empty CSV cell.
     assert table.frame["name"].isna().tolist() == [False, True, False]
-    assert io.column_meta(table) == [
+    assert column_meta(table) == [
         {"name": "wage", "kind": "numeric", "description": "hourly wage"},
         {"name": "region", "kind": "categorical"},
         {"name": "name", "kind": "categorical"},
@@ -1238,7 +1239,7 @@ def test_a_dta_whose_value_labels_repeat_loads_its_codes_as_numbers():
 
 
 def logs(frame: pd.DataFrame) -> dict[str, str]:
-    return {c["name"]: c["recipe"]["inputs"][0] for c in io.column_meta(Table(frame, {}, {})) if c["kind"] == "log"}
+    return {c["name"]: c["recipe"]["inputs"][0] for c in column_meta(Table(frame, {}, {})) if c["kind"] == "log"}
 
 
 CRIME_LOGGED = (
@@ -1262,7 +1263,7 @@ SAMPLE_LOGS = {
 @pytest.mark.parametrize("name", protocol.SAMPLES)
 def test_a_column_equal_to_the_log_of_another_row_by_row_is_a_log_of_it(name):
     _, table = io.read_sample(name)
-    meta = io.column_meta(table)
+    meta = column_meta(table)
     assert {c["name"]: c["recipe"]["inputs"][0] for c in meta if c["kind"] == "log"} == SAMPLE_LOGS[name]
     assert all((c.get("recipe", {}).get("kind") == "log") == (c["kind"] == "log") for c in meta)
 
@@ -1318,7 +1319,7 @@ def test_a_thousand_columns_infer_their_log_within_bounded_memory():
 
 
 def recipes(frame: pd.DataFrame) -> dict[str, tuple]:
-    meta = io.column_meta(Table(frame, {}, {}))
+    meta = column_meta(Table(frame, {}, {}))
     return {
         c["name"]: (c["recipe"]["kind"], c["recipe"]["inputs"], c["recipe"]["params"]) for c in meta if "recipe" in c
     }
@@ -1350,14 +1351,14 @@ def test_forty_nine_mutually_exclusive_dummies_read_every_row_for_no_pair_of_the
         {"female": generator.integers(0, 2, 2000), **{f"occ{i}": (occupation == i).astype(int) for i in range(49)}}
     )
     passes = 0
-    only_where = io._only_where
+    only_where = column_recipes._only_where
 
     def counted(*args):
         nonlocal passes
         passes += 1
         return only_where(*args)
 
-    monkeypatch.setattr(io, "_only_where", counted)
+    monkeypatch.setattr(column_recipes, "_only_where", counted)
     assert recipes(frame) == {}
     assert passes < 49
 
@@ -1455,17 +1456,17 @@ def test_the_step_between_a_columns_values_is_found_in_any_units_and_at_any_leve
         draws = np.random.default_rng([19, seed]).uniform(0, 400, rows)
         for unit in (1, 0.45359237, 1e-300, 1e290):
             for step, level in ((0.01, 0), (0.01, 1e5), (1, 1e7), (1 / 3, 0)):
-                found = io._step((step * np.round(draws / step) + level) * unit)
+                found = _step((step * np.round(draws / step) + level) * unit)
                 assert found == pytest.approx(step * unit, rel=1e-6)
-            assert io._step(draws * unit) == 0
+            assert _step(draws * unit) == 0
 
 
 @pytest.mark.parametrize("unit", [0.01, 1.0837])
 def test_a_million_steps_a_billion_from_zero_are_found_and_numbers_without_steps_have_none(unit):
     for seed in range(10):
         draws = np.random.default_rng([20, seed])
-        assert io._step((draws.uniform(0, 1e6, 200).round() + 1e9) * unit) == pytest.approx(unit, rel=1e-6)
-        assert io._step(draws.normal(size=1000) + 1e9) == 0
+        assert _step((draws.uniform(0, 1e6, 200).round() + 1e9) * unit) == pytest.approx(unit, rel=1e-6)
+        assert _step(draws.normal(size=1000) + 1e9) == 0
 
 
 @pytest.mark.parametrize("rows", [30, 200, 5000])
@@ -1474,11 +1475,9 @@ def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any
         draws = np.random.default_rng([21, seed]).lognormal(0, 1, rows)
         for top in (3, 100, 2000):
             stored = (top / 4 * draws).round(2).astype(np.float32)
-            assert io._blurred_step(stored.astype(float) * 1e-300)[0] == pytest.approx(1e-302, rel=1e-4), (seed, top)
-            assert io._blurred_step((stored * np.float32(0.4536)).astype(float))[0] == pytest.approx(0.004536, rel=1e-4)
-        assert io._blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7)[0] == pytest.approx(
-            0.01, rel=1e-4
-        )
+            assert _blurred_step(stored.astype(float) * 1e-300)[0] == pytest.approx(1e-302, rel=1e-4), (seed, top)
+            assert _blurred_step((stored * np.float32(0.4536)).astype(float))[0] == pytest.approx(0.004536, rel=1e-4)
+        assert _blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7)[0] == pytest.approx(0.01, rel=1e-4)
 
 
 @pytest.mark.parametrize("rows", [15, 30, 60])
@@ -1486,22 +1485,22 @@ def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any
 def test_cents_that_single_precision_blurred_are_found_on_few_rows_and_up_to_16000(rows, middle):
     for seed in range(30):
         cents = np.random.default_rng([23, seed]).normal(middle, middle / 20, rows).round(2)
-        assert io._blurred_step(cents.astype(np.float32).astype(float))[0] == pytest.approx(0.01, rel=1e-4), seed
+        assert _blurred_step(cents.astype(np.float32).astype(float))[0] == pytest.approx(0.01, rel=1e-4), seed
 
 
 def test_most_cents_that_single_precision_blurred_are_found_on_12_rows():
     found = 0
     for seed in range(40):
         cents = np.random.default_rng([24, seed]).uniform(0, 6000, 12).round(2)
-        found += abs(io._blurred_step(cents.astype(np.float32).astype(float))[0] - 0.01) < 1e-6
+        found += abs(_blurred_step(cents.astype(np.float32).astype(float))[0] - 0.01) < 1e-6
     assert found >= 36, found
 
 
 def test_numbers_without_steps_show_none_past_what_single_precision_loses():
     for seed in range(50):
         draws = np.random.default_rng([22, seed]).normal(size=30)
-        assert io._blurred_step(draws)[0] < 1e-5
-        assert io._blurred_step(draws.astype(np.float32).astype(float))[0] < 1e-5
+        assert _blurred_step(draws)[0] < 1e-5
+        assert _blurred_step(draws.astype(np.float32).astype(float))[0] < 1e-5
 
 
 def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():
@@ -1612,7 +1611,7 @@ def test_each_sample_is_the_wooldridge_dataset_as_bundled_bytes(name):
     # wooldridge.data parses with pandas' default float parser, whose last bits vary by CPU.
     expected = pd.read_csv(package, float_precision="round_trip")
     pd.testing.assert_frame_equal(table.frame, expected, check_dtype=False, check_exact=True)
-    described = [column for column in io.column_meta(table) if "description" in column]
+    described = [column for column in column_meta(table) if "description" in column]
     # The package labels only 19 of WAGEPAN's 44 columns.
     assert len(described) >= (19 if name == "wagepan" else len(table.frame.columns) - 2)
     assert data == (io.SAMPLES / f"{name}.csv").read_bytes()

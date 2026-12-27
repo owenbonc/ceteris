@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .. import EngineError
-from ..built_from import _ROWS, both_present, relations
+from ..built_from import BEYOND_CHANCE, both_present, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
 from .estimate import complete_rows, listed
 
@@ -45,8 +45,8 @@ def _built(shown_by: _Relations, sources: set[str], inputs: _Inputs, *, releasab
 def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     """Whether name bands the outcome or turns with it: no value of it is in two groups, and by the outcome each group
     is one stretch of rows, one group is all that lies around the others, the groups take turns in stretches of at
-    least _ROWS values between two changes, or name, a number of three or more values, only rises or only falls over at
-    least _ROWS on each side of every turn."""
+    least BEYOND_CHANCE values between two changes, or name, a number of three or more values, only rises or only falls
+    over at least BEYOND_CHANCE on each side of every turn."""
     rows = both_present(frame, name, outcome).sort_values(outcome)
     groups = rows[name].nunique()
     if groups < 2 or (rows.groupby(outcome)[name].nunique() > 1).any():
@@ -54,19 +54,19 @@ def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     along = rows.drop_duplicates(outcome)[name]
     changes = np.flatnonzero(np.diff(pd.factorize(along)[0]))
     # With fewer rows than this for its groups, a column can look like a band by chance.
-    if len(rows) >= _ROWS + groups and (len(changes) <= groups or np.diff(changes).min() >= _ROWS):
+    if len(rows) >= BEYOND_CHANCE + groups and (len(changes) <= groups or np.diff(changes).min() >= BEYOND_CHANCE):
         return True
     if groups == 2 or not pd.api.types.is_numeric_dtype(along):
         return False
     rises = np.diff(along.to_numpy(float))[changes] > 0
     turns = changes[1:][rises[1:] != rises[:-1]]
-    return len(turns) > 0 and bool(np.diff([0, *turns, len(along) - 1]).min() >= _ROWS)
+    return len(turns) > 0 and bool(np.diff([0, *turns, len(along) - 1]).min() >= BEYOND_CHANCE)
 
 
 def _in_order(rows: pd.DataFrame, name: str, by: str) -> bool:
     """Whether name is a number with one value for each of by's that only rises or only falls with it or, of two values,
-    takes one in a single stretch of it, and shuffling its rows would order it so no more easily than _ROWS tosses of a
-    coin come up heads."""
+    takes one in a single stretch of it, and shuffling its rows would order it so no more easily than BEYOND_CHANCE
+    tosses of a coin come up heads."""
     rows = both_present(rows, name, by).sort_values(by)
     if not all(pd.api.types.is_numeric_dtype(rows[each]) for each in (name, by)):
         return False
@@ -79,7 +79,7 @@ def _in_order(rows: pd.DataFrame, name: str, by: str) -> bool:
     else:
         return False
     orders = math.lgamma(len(rows) + 1) - sum(math.lgamma(size + 1) for size in rows[name].value_counts())
-    return (orders - math.log(ways)) / math.log(2) >= _ROWS
+    return (orders - math.log(ways)) / math.log(2) >= BEYOND_CHANCE
 
 
 def _one_row(rows: pd.DataFrame, name: str) -> bool:
@@ -89,15 +89,16 @@ def _one_row(rows: pd.DataFrame, name: str) -> bool:
 
 
 def _by_chance(frame: pd.DataFrame, name: str, source: str) -> bool | None:
-    """Whether each of name's values could lie inside one of source's groups by chance: as easily as _ROWS tosses of a
-    coin come up heads, were its rows shuffled. None when one doesn't. A source that bands name is no chance."""
+    """Whether each of name's values could lie inside one of source's groups by chance: as easily as BEYOND_CHANCE
+    tosses of a coin come up heads, were its rows shuffled. None when one doesn't. A source that bands name is no
+    chance."""
     rows = both_present(frame, name, source)
     if (rows.groupby(name)[source].nunique() > 1).any():
         return None
     shares = rows[source].value_counts(normalize=True).to_numpy()
     sizes = rows[name].value_counts().value_counts()
     tosses = -sum(many * np.log2((shares**size).sum()) for size, many in sizes.items())
-    return bool(tosses < _ROWS) and not _bands(frame, source, name)
+    return bool(tosses < BEYOND_CHANCE) and not _bands(frame, source, name)
 
 
 def _bad(name: str, why: str) -> EngineError:
