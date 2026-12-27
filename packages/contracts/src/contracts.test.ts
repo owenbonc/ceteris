@@ -1,7 +1,7 @@
 import { READING } from './reading.test-util';
 import { describe, expect, it } from 'vitest';
 import { diagnoseResult, estimateResult, helperResult, requests, responseEnvelope, runResults, testResult } from './engine';
-import { channels, cleanBlock, columnMeta, dataset, datasetMeta, logEntry, modelSpec, project, projectGroup, termRecipe, testRequest } from './index';
+import { ESTIMATORS, channels, cleanBlock, columnMeta, dataset, datasetMeta, logEntry, modelSpec, project, projectGroup, seType, termRecipe, testRequest } from './index';
 
 const hash = (c: string) => c.repeat(64);
 const at = '2026-12-12T14:31:00.000Z';
@@ -191,6 +191,16 @@ describe('the project model', () => {
       expect(modelSpec.safeParse({ ...example144, estimator }).success).toBe(true);
       expect(modelSpec.safeParse({ ...example144, estimator, clusterBy: 'region' }).success).toBe(true);
       for (const se of ['HC0', 'HC1', 'HC2', 'HC3']) expect(modelSpec.safeParse({ ...unclustered, estimator, se }).success).toBe(false);
+    }
+  });
+
+  it('takes a model under exactly the SE types its estimator has in the table, HC3 under OLS alone (rule 10)', () => {
+    const estimators = [{ kind: 'ols' }, { kind: 'fe', unit: 'nr' }, { kind: 're', unit: 'nr' }, { kind: '2sls', endogenous: 'educ', instruments: ['motheduc'] }] as const;
+    for (const estimator of estimators) {
+      const taken = seType.options.filter((se) => modelSpec.safeParse({ outcome: 'lwage', regressors: ['educ'], estimator, se, ...(se === 'cluster' && { clusterBy: 'nr' }) }).success);
+      expect(taken).toEqual(ESTIMATORS[estimator.kind].se);
+      expect(taken.includes('HC3')).toBe(estimator.kind === 'ols');
+      expect(ESTIMATORS[estimator.kind].byUnit).toBe('unit' in estimator);
     }
   });
 
