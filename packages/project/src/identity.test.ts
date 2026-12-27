@@ -6,14 +6,14 @@ import { sameModel, sameSpec, snapshotsSince } from './identity';
 const as = (change: object) => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
 const fe = (unit: string) => as({ estimator: { kind: 'fe', unit }, se: 'classical' });
 const iv = (endogenous: string, ...instruments: string[]) => as({ estimator: { kind: '2sls', endogenous, instruments } });
-const by = (clusterBy: string, change: object = {}) => as({ se: 'cluster', clusterBy, ...change });
+const by = (clusterBy: string) => as({ se: 'cluster', clusterBy });
 
 const seen: Run = { id: 'A', threadId: 't1', createdAt: at(3), spec: as({}), pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] };
 const next: Run = { ...seen, id: 'B', pipelineHash: hash('d'), recipeHash: hash('e') };
 const rename = (from: string, to: string): CleanBlock => ({ id: from, enabled: true, kind: 'rename', params: { from, to } });
 
 const { project } = new Story().dataset().estimand('t1', 2).estimand('t2', 2);
-/** clean and terms are next's and the dataset's as it stands; seen was estimated before them. */
+/** seen was estimated before clean; next and the dataset stand on it. */
 const after = (clean: CleanBlock[] = []): Project => ({
   ...project,
   datasets: [{ ...wage1, clean }],

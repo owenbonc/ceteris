@@ -131,10 +131,9 @@ export function sameModel(project: Project, seen: Run, run: Run): boolean {
   const hash = threadOf(project, run.threadId).dataset;
   if (hash === null || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
   const frame = frameOf(project, datasetOf(project, hash), run);
-  const seenNow = specNow(project, frame, seen);
   const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  const since = snapshotsSince(project, frame, seen, { ...run.spec, ...draftOf(seenNow).se });
-  return cluster(seenNow) === cluster(run.spec) && !since.equation && !since.data;
+  const since = snapshotsSince(project, frame, seen, { ...run.spec, ...draftOf(seen.spec).se });
+  return cluster(seen.spec) === cluster(run.spec) && !since.equation && !since.data;
 }
 
 /**
