@@ -8,30 +8,30 @@ from ..clean import LONG_WHOLE
 from ..described import Run, stored_name
 from ..io import EXACT
 from ..terms import built_columns
-from .syntax import _filled, _note, _number, _text
+from .syntax import filled, literal, note, numeral
 
-_NUMBER_KINDS = {"numeric", "log", "binary"}
+NUMBER_KINDS = {"numeric", "log", "binary"}
 # The formats that give each cell or column a type, where Stata's dates are numbers.
-_TYPED = {"xlsx", "xls", "dta"}
+TYPED = {"xlsx", "xls", "dta"}
 _RESERVED = {"_all", "_b", "byte", "_coef", "_cons", "double", "float", "if", "in", "int", "long", "_n", "_N", "_pi"}
 _RESERVED |= {"_pred", "_rc", "_se", "_skip", "strL", "using", "with", "_r_b", "_r_ci", "_r_cri", "_r_crlb", "_r_crub"}
 _RESERVED |= {"_r_df", "_r_lb", "_r_p", "_r_se", "_r_ub", "_r_z"}
 _RESERVED |= {f"_est_ceteris_{name}" for name in ("model", "xtreg", "random", "fixed", "full")}
 _NAME_LENGTH = 32
 # An Excel cell that holds a number, as load_excel.do has it written: 17 digits hold any double, and no text looks so.
-_NUMBER_CELL = "^ *-?[0-9][.][0-9]{16}e[+-][0-9]+ *$"
-_DATE_FORMAT = "^%-?[td]"
+NUMBER_CELL = "^ *-?[0-9][.][0-9]{16}e[+-][0-9]+ *$"
+DATE_FORMAT = "^%-?[td]"
 # macval keeps a $ or a quote in the file's name from being read as a macro.
 _FILE = "`\"`macval(file)'\"'"
 _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"])
 # Stata's names for the encodings the app reads a CSV file in.
 _ENCODINGS = {"utf-8-sig": "UTF-8", "utf-16": "UTF-16", "cp1252": "windows-1252"}
 # The infinities as the app sends them, and what stands for them in Stata.
-_INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
+INFINITIES = {"inf": "maxdouble()", "-inf": "mindouble()"}
 
 
 @dataclass
-class _Data:
+class Data:
     """A dataset in the do-file. names: every column's and term's name in the app to its name in Stata; kinds: the
     loaded columns' types, by their names as the pipeline has them so far."""
 
@@ -41,14 +41,14 @@ class _Data:
     kinds: dict[str, str]
 
 
-def _variables(spec: dict[str, Any]) -> list[str]:
+def variables(spec: dict[str, Any]) -> list[str]:
     return [spec["outcome"], *spec["regressors"], *spec["estimator"].get("instruments", [])]
 
 
-def _long_numbers(run: Run, described: list[Run]) -> list[str]:
+def long_numbers(run: Run, described: list[Run]) -> list[str]:
     """The loaded columns of a run's model that a CSV file may hold as text for their long whole numbers, less those a
     model on the same frame groups by, which must stay text."""
-    if run.meta["format"] in _TYPED:
+    if run.meta["format"] in TYPED:
         return []
     groups = set()
     for same in described:
@@ -56,10 +56,10 @@ def _long_numbers(run: Run, described: list[Run]) -> list[str]:
             groups |= {same.spec.get("clusterBy"), same.spec["estimator"].get("unit")}
             groups |= {test.get("time") for test in same.tests}
     built = built_columns(run.terms)
-    return [name for name in _variables(run.spec) if name not in groups and name not in built]
+    return [name for name in variables(run.spec) if name not in groups and name not in built]
 
 
-def _names(described: list[Run], meta: dict[str, Any]) -> dict[str, str]:
+def stata_names(described: list[Run], meta: dict[str, Any]) -> dict[str, str]:
     """Every name the dataset's columns and terms have in any run, to its own name in Stata: itself when Stata takes
     it. One map for all the dataset's runs, so a column keeps one name through the file."""
     names = [column["name"] for column in meta["columns"]]
@@ -96,10 +96,10 @@ def _free(name: str, taken: set[str]) -> str:
 
 def _path(meta: dict[str, Any]) -> str:
     """The dataset's path as an expression."""
-    return f'"data/" + {_text(meta["hash"])} + "/" + {_text(stored_name(meta))}'
+    return f'"data/" + {literal(meta["hash"])} + "/" + {literal(stored_name(meta))}'
 
 
-def _uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
+def uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
     """Columns by their loaded names, whatever type each was given since: those that may have loaded as text, since a
     step marks text missing in them or reads them as numbers, and those that loaded as numbers, since a run uses them
     so."""
@@ -116,26 +116,26 @@ def _uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str
                 numbers.add(loaded[params["column"]])
             if block["enabled"] and block["kind"] == "markMissing":
                 # An infinity and a long whole number are text only on their way here.
-                text = any(isinstance(v, str) and v not in _INFINITIES and not _long(v) for v in params["values"])
+                text = any(isinstance(v, str) and v not in INFINITIES and not is_long(v) for v in params["values"])
                 marked |= {loaded[name] for name in params["columns"] if text}
             if block["enabled"] and block["kind"] == "readNumber":
                 marked |= {loaded[name] for name in params["columns"]}
-        used = _variables(run.spec)
+        used = variables(run.spec)
         for recipe in run.terms:
             used += recipe["inputs"] if recipe["kind"] != "dummies" else []
         numbers |= {loaded[name] for name in used if name in loaded}
     return marked, numbers
 
 
-def _long(value: str) -> bool:
+def is_long(value: str) -> bool:
     return LONG_WHOLE.fullmatch(value) is not None and abs(int(value)) > EXACT
 
 
-def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
+def load_lines(meta: dict[str, Any], data: Data, numbers: set[str]) -> list[str]:
     columns = [column["name"] for column in meta["columns"]]
     names = [data.names[name] for name in columns]
-    lines = ["\n" + _note(f"Dataset {data.frame.removeprefix('dataset_')}: {meta['name']}")]
-    lines += [_note(f"{app} is called {stata} here.") for app, stata in data.names.items() if app != stata]
+    lines = ["\n" + note(f"Dataset {data.frame.removeprefix('dataset_')}: {meta['name']}")]
+    lines += [note(f"{app} is called {stata} here.") for app, stata in data.names.items() if app != stata]
     lines += [f"frame create {data.frame}", f"frame change {data.frame}", f"local file = {_path(meta)}"]
     match data.format:
         case "xlsx" | "xls":
@@ -148,11 +148,11 @@ def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
 
 def _size(meta: dict[str, Any]) -> str:
     """The rows and columns the app read, for ceteris_counts, which stops the file when Stata read others."""
-    return f"{_number(meta['rows'])} {len(meta['columns'])}"
+    return f"{numeral(meta['rows'])} {len(meta['columns'])}"
 
 
 def _load_csv(frame: str, meta: dict[str, Any], names: list[str]) -> list[str]:
-    reading, count, rows = meta["reading"], len(names), _number(meta["rows"])
+    reading, count, rows = meta["reading"], len(names), numeral(meta["rows"])
     separator = reading["csv"]["separator"].replace("\t", "\\t")
     encoding = _ENCODINGS[reading["csv"]["encoding"]]
     options = (
@@ -200,11 +200,11 @@ def _named_above(frame: str, meta: dict[str, Any]) -> list[str]:
     return [
         "* A column's name is the nearest filled cell above its data. Stata may keep a byte-order mark.",
         "frame change ceteris_titles",
-        f"drop if _n > _N - {_number(meta['rows'])}",
+        f"drop if _n > _N - {numeral(meta['rows'])}",
         'replace v1 = subinstr(v1, uchar(65279), "", .)',
-        *(f"ceteris_above v{i} {_text(name)}" for i, name in enumerate(found, 1)),
+        *(f"ceteris_above v{i} {literal(name)}" for i, name in enumerate(found, 1)),
         "* More rows than Ceteris counts here would be the data's, pushed up by a blank line under them.",
-        f"assert _N < {_number(meta['reading']['firstRow'])}",
+        f"assert _N < {numeral(meta['reading']['firstRow'])}",
         f"frame change {frame}",
         "frame drop ceteris_titles",
     ]
@@ -212,12 +212,12 @@ def _named_above(frame: str, meta: dict[str, Any]) -> list[str]:
 
 def _load_excel(frame: str, meta: dict[str, Any], kinds: dict[str, str], used: set[str]) -> str:
     """used: the columns some run uses as numbers."""
-    numbers = [name for name in kinds if kinds[name] in _NUMBER_KINDS]
-    return _filled(
+    numbers = [name for name in kinds if kinds[name] in NUMBER_KINDS]
+    return filled(
         "load_excel.do",
         file=_FILE,
         frame=frame,
-        first=f"A{_number(meta['reading']['firstRow'])}",
+        first=f"A{numeral(meta['reading']['firstRow'])}",
         size=_size(meta),
         letters=" ".join(map(_letters, range(len(kinds)))),
         names=" ".join(kinds),
@@ -225,8 +225,8 @@ def _load_excel(frame: str, meta: dict[str, Any], kinds: dict[str, str], used: s
         unused=" ".join(name for name in numbers if name not in used),
         others=" ".join(name for name in kinds if name not in numbers),
         errors=_ERRORS,
-        date_format=_DATE_FORMAT,
-        number_cell=_NUMBER_CELL,
+        date_format=DATE_FORMAT,
+        number_cell=NUMBER_CELL,
     ).removesuffix("\n")
 
 
@@ -241,7 +241,7 @@ def _letters(index: int) -> str:
 
 def _load_dta(meta: dict[str, Any], columns: list[str], names: list[str]) -> str:
     changed = [(old, new) for old, new in zip(columns, names, strict=True) if old != new]
-    return _filled(
+    return filled(
         "load_dta.do",
         file=_FILE,
         size=_size(meta),

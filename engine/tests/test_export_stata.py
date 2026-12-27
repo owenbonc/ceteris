@@ -40,8 +40,8 @@ from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.described import runs
 from ceteris_engine.export_stata import _LIKE_A_DATE, export_stata
 from ceteris_engine.export_stata.frame import _TERMS, _as_stored, _dummies, _filter, _mark_missing
-from ceteris_engine.export_stata.load import _Data, _letters, _load, _names, _valid
-from ceteris_engine.export_stata.syntax import _text
+from ceteris_engine.export_stata.load import Data, _letters, _valid, load_lines, stata_names
+from ceteris_engine.export_stata.syntax import literal
 from ceteris_engine.io import iso_dates, read_file
 from ceteris_engine.terms import build_terms
 
@@ -704,7 +704,7 @@ def test_each_recipe_is_the_same_arithmetic_in_stata_and_in_the_app(recipe, by_h
     stata.frame.data = pd.DataFrame({"x": X, "g": np.array(G, dtype=object), "two": TWO})
     names = {name: name for name in ("x", "g", "two", "made")}
     kinds = {"x": "numeric", "g": "categorical", "two": "binary"}
-    stata.run("\n".join(_TERMS[recipe["kind"]](_Data("dataset_1", "csv", names, kinds), recipe)))
+    stata.run("\n".join(_TERMS[recipe["kind"]](Data("dataset_1", "csv", names, kinds), recipe)))
     assert stata.data.made.tolist() == pytest.approx(by_hand, nan_ok=True)
 
 
@@ -795,8 +795,8 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert not any(line.startswith("!") for line in commands(script))
     for line in script.splitlines():
         assert not line.startswith("*") or not re.search(r"/[/*]|\*/|`|\$\S", line), line
-    assert _text("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
-    assert _text("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
+    assert literal("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
+    assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
 def test_a_column_keeps_the_type_the_file_gives_it_whatever_the_user_calls_it(tmp_path):
@@ -1172,7 +1172,7 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
     # Single precision holds every whole number up to 2^24, and not the next one.
     app = pd.Series([2.0**24], dtype="float32")
     assert (app == 2**24 + 1).all()
-    dta = _Data("dataset_1", "dta", {}, {})
+    dta = Data("dataset_1", "dta", {}, {})
     assert "float(-16777217)" in _as_stored(dta, "x", -(2**24) - 1)
     assert _as_stored(dta, "x", 2**24) == "16777216" and "float(16777217)" in _as_stored(dta, "x", 2**24 + 1)
     assert set(stata.frames["dataset_1"].data.partly) == {"no", "yes", "7"}
@@ -1825,7 +1825,7 @@ def test_a_comparison_with_long_whole_numbers_stops(tmp_path, digits, fmt):
     loaded, copied, _ = export_stata(f.project).partition("frame copy dataset_1 work, replace")
     assert copied
     names = {name: name for name in [*header, "other"]}
-    held = _Data("dataset_1", fmt, names, dict.fromkeys(header, "text"))
+    held = Data("dataset_1", fmt, names, dict.fromkeys(header, "text"))
     base = dummies(["home"], [first], other=[str(10 ** (digits - 1) + 1)])
     for step in [
         _filter(held, {"column": "home", "op": "!=", "value": first}),
@@ -2125,13 +2125,13 @@ with _r_b _r_ci _r_cri _r_crlb _r_crub _r_df _r_lb _r_p _r_se _r_ub _r_z _est_ce
 
 @pytest.mark.parametrize("name", [*REFUSED.split(), "x²", "x\u0301"])
 def test_a_name_stata_keeps_for_itself_is_never_a_variables(name):
-    given = _names([], {"hash": "h", "columns": [{"name": name}]})[name]
+    given = stata_names([], {"hash": "h", "columns": [{"name": name}]})[name]
     assert given != name and _valid(given)
 
 
 def test_a_refused_name_keeps_its_letters_and_stays_within_32():
     names = ["été 1", f"4{'x' * 31}"]
-    given = _names([], {"hash": "h", "columns": [{"name": name} for name in names]})
+    given = stata_names([], {"hash": "h", "columns": [{"name": name} for name in names]})
     assert list(given.values()) == ["été_1", f"_4{'x' * 30}"]
 
 
@@ -2316,7 +2316,7 @@ def test_the_do_file_holds_the_table_the_app_read_whatever_else_could_split_it(
     app = read_file(data, "csv", first_row=first_row, chosen=chosen).frame
     f.dataset("d.csv", "csv", data, first_row, {"csv": chosen, "rows": len(app), "columns": list(app)})
     script, stata = loaded(f)
-    names = _names(runs(f.project), f.project["datasets"][0]["meta"])
+    names = stata_names(runs(f.project), f.project["datasets"][0]["meta"])
     held = stata.data[[names[name] for name in app]].astype(object)
     assert held.where(held.notna() & (held != ""), None).to_numpy().tolist() == (
         app.astype(object).where(app.notna(), None).to_numpy().tolist()
@@ -2329,7 +2329,7 @@ def loaded(f: Fixture) -> tuple[list[str], Stata]:
     """The commands that load a project's one dataset, and Stata once it has run them."""
     meta = f.project["datasets"][0]["meta"]
     kinds = {column["name"]: column["kind"] for column in meta["columns"]}
-    lines = _load(meta, _Data("dataset_1", meta["format"], _names(runs(f.project), meta), kinds), set())
+    lines = load_lines(meta, Data("dataset_1", meta["format"], stata_names(runs(f.project), meta), kinds), set())
     opening = export_stata({"name": "", "threads": [], "runs": []})
     return commands("\n".join(lines)), Stata(f.folder).run(opening + "\n".join(lines))
 
@@ -2467,7 +2467,7 @@ def test_text_that_reads_as_a_number_is_never_compared_with_a_date_or_a_single_p
 def test_a_single_precision_column_is_never_compared_with_a_number_written_as_text(tmp_path):
     names = {"share": "share"}
     lines = _filter(
-        _Data("dataset_1", "dta", names, {"share": "numeric"}), {"column": "share", "op": "==", "value": "0.1"}
+        Data("dataset_1", "dta", names, {"share": "numeric"}), {"column": "share", "op": "==", "value": "0.1"}
     )
     stata = Stata(tmp_path).run(export_stata({"name": "", "threads": [], "runs": []}))
     stata.frame.data = pd.DataFrame({"share": np.array([0.1, 0.2], "float32").astype(float)})

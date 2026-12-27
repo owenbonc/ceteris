@@ -12,13 +12,13 @@ from .. import EngineError
 from ..described import one_line
 
 
-def _note(text: str) -> str:
+def note(text: str) -> str:
     """Text as a one-line comment, with nothing in it that Stata reads inside a comment: a macro, /*, */ or ///."""
     line = one_line(text).replace("`", "'").replace("$", "$ ")
     return "* " + re.sub(r"(?<=[/*])(?=[/*])", " ", line)
 
 
-def _text(value: str) -> str:
+def literal(value: str) -> str:
     """Text as a Stata string expression. What could end the string, name a macro or start a comment is written by its
     code."""
     parts = []
@@ -30,7 +30,7 @@ def _text(value: str) -> str:
     return " + ".join(parts) or '""'
 
 
-def _number(value: Any) -> str:
+def numeral(value: Any) -> str:
     if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
         raise EngineError("bad-request", f"{value!r} isn't a number.")
     return repr(value)
@@ -45,8 +45,8 @@ class _Template(Template):
 _PART = re.compile(r"^@if (\w+)\n(.*?)^@end\n", re.M | re.S)
 
 
-def _filled(file: str, /, **values: Any) -> str:
+def filled(file: str, /, **values: Any) -> str:
     """A .do file of this package with each @name in it replaced by that value, as it is given: text from the project
-    comes through _note or _text."""
+    comes through note or literal."""
     text = (Path(__file__).parent / file).read_text(encoding="utf-8")
     return _Template(_PART.sub(lambda part: part[2] if values[part[1]] else "", text)).substitute(values)

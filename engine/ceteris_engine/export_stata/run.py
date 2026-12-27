@@ -4,9 +4,9 @@ from fractions import Fraction
 from typing import Any
 
 from ..described import PANEL_ESTIMATORS, Run
-from .frame import _known
-from .load import _variables
-from .syntax import _note, _number
+from .frame import known
+from .load import variables
+from .syntax import note, numeral
 
 _VCE = {
     "classical": "",
@@ -19,16 +19,16 @@ _VCE = {
 _ROWS_IN_A_LINE = 200
 
 
-def _heading(run: Run) -> list[str]:
+def heading(run: Run) -> list[str]:
     looked = f"Looked at {run.made['lookedAt']}." if run.made.get("lookedAt") else "Not looked at."
     return [
-        "\n" + _note(f"Run {run.number}: {run.model}{run.note}"),
-        _note(f"Estimand {run.estimand}: {run.thread['estimand']['text']}"),
-        _note(looked),
+        "\n" + note(f"Run {run.number}: {run.model}{run.note}"),
+        note(f"Estimand {run.estimand}: {run.thread['estimand']['text']}"),
+        note(looked),
     ]
 
 
-def _run(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
+def run_lines(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
     spec, kind = run.spec, run.spec["estimator"]["kind"]
     # A model whose own SEs are HC3 needs no second table under them.
     hc3 = run.hc3 and spec["se"] != "HC3"
@@ -45,13 +45,13 @@ def _run(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
             rows = ", ".join(map(str, left_out[start : start + _ROWS_IN_A_LINE]))
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
-    lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
+    lines.append(known([names[x] for x in dict.fromkeys([*variables(spec), unit, group]) if x]))
     if grouped := [names[x] for x in dict.fromkeys([unit, group]) if x]:
         lines.append(f"ceteris_grouped {' '.join(grouped)}")
     above = panel and clustered and group != unit
     if maybe_text:
         lines.append(f"ceteris_doubles {' '.join(names[name] for name in maybe_text)}")
-    lines.append(f"ceteris_sized {' '.join(names[name] for name in _variables(spec))}")
+    lines.append(f"ceteris_sized {' '.join(names[name] for name in variables(spec))}")
     if panel:
         conditions.append("!missing(ceteris_unit)")
         lines += [f"egen long ceteris_unit = group({names[unit]})", "quietly xtset ceteris_unit"]
@@ -151,12 +151,12 @@ def _effect(run: Run, names: dict[str, str], hc3: bool) -> tuple[list[str], list
     at = f"at 0 and at 1 of {names[by]} when it holds no other value, else at its average" if by else "at the averages"
     lines.append(f"{size}, as Ceteris reads it, {at} over the rows the model used.")
     if beside := [names[v] for v in averages if v not in spec["regressors"]]:
-        lines.append(_known(beside))
+        lines.append(known(beside))
     for v, average in averages.items():
         lines += [f"summarize {names[v]} if e(sample)", f"scalar {average} = r(mean)"]
     sums: dict[str, list[str]] = {}
     for h in held:
-        factors = [own[1]] * (unit == "perPercent") + [f"({_number(factor)})" for factor in h.factors if factor != 1]
+        factors = [own[1]] * (unit == "perPercent") + [f"({numeral(factor)})" for factor in h.factors if factor != 1]
         powers = [averages[v] if k == 1 else f"{averages[v]}^({k})" for v, k in h.powers.items()]
         sums.setdefault(names[h.term], []).append(" * ".join([*factors, *powers]) or "1")
     weights = {term: f"ceteris_weight{i}" for i, term in enumerate(sums, 1)}
@@ -196,7 +196,7 @@ def _gap(spec: dict[str, Any], product: tuple[str, str] | None, names: dict[str,
     absent = " ".join(names[name] for name in unheld)
     beside = f", unheld({absent})" if unheld else ""
     return [
-        *([_known(absent.split())] if unheld else []),
+        *([known(absent.split())] if unheld else []),
         f"ceteris_extra {' '.join(names[name] for name in product)}{beside}",
     ]
 
@@ -378,7 +378,7 @@ def _if_enough_clusters(lines: list[str], sums: list[list[tuple[str, float]]], s
     (term, weight) pairs in Stata's names."""
     if spec["se"] != "cluster":
         return lines
-    written = " , ".join(" ".join(f"{term} {_number(weight)}" for term, weight in pairs) for pairs in sums)
+    written = " , ".join(" ".join(f"{term} {numeral(weight)}" for term, weight in pairs) for pairs in sums)
     return [f"ceteris_rests {written}", "if ceteris_rest == 0 {", *(f"    {line}" for line in lines), "}"]
 
 
@@ -398,11 +398,11 @@ def _hypothesis(test: dict[str, Any], run: Run, names: dict[str, str]) -> list[s
         return _if_enough_clusters([*lines, f"if r(drop) != 1 {few}"], sums, spec)
 
     if test["kind"] == "linear":
-        note, *lines = _linear(test, names)
-        return [note, *by_enough(lines, [_pairs(test["combination"], names)])]
+        asked, *lines = _linear(test, names)
+        return [asked, *by_enough(lines, [_pairs(test["combination"], names)])]
     if test["kind"] == "restrictions":
         sums = [_pairs(r["combination"], names) for r in test["restrictions"]]
-        parts = [f"({_sum(r['combination'], names)} = {_number(r['value'])})" for r in test["restrictions"]]
+        parts = [f"({_sum(r['combination'], names)} = {numeral(r['value'])})" for r in test["restrictions"]]
         title, tested = "Several restrictions together.", " ".join(parts)
     elif test["kind"] == "joint":
         title = "Are these coefficients all zero?"
@@ -426,20 +426,20 @@ def _pairs(combination: list[dict[str, Any]], names: dict[str, str]) -> list[tup
         weights.setdefault(_coefficient(part["term"], names), []).append(part["weight"])
     # A term given twice counts once, with its weights summed as they are written: in Stata 0.1 + 0.2 - 0.3 isn't 0.
     return [
-        (term, own[0] if len(own) == 1 else float(sum(Fraction(_number(weight)) for weight in own)))
+        (term, own[0] if len(own) == 1 else float(sum(Fraction(numeral(weight)) for weight in own)))
         for term, own in weights.items()
     ]
 
 
 def _sum(combination: list[dict[str, Any]], names: dict[str, str]) -> str:
-    parts = [f"{_number(weight)}*_b[{term}]" for term, weight in _pairs(combination, names)]
+    parts = [f"{numeral(weight)}*_b[{term}]" for term, weight in _pairs(combination, names)]
     return " + ".join(parts).replace("+ -", "- ")
 
 
 def _linear(test: dict[str, Any], names: dict[str, str]) -> list[str]:
-    t = f"(r(estimate) - ({_number(test['value'])})) / r(se)"
+    t = f"(r(estimate) - ({numeral(test['value'])})) / r(se)"
     lines = [
-        f"* Does this sum of coefficients equal {_number(test['value'])}?",
+        f"* Does this sum of coefficients equal {numeral(test['value'])}?",
         f"lincom {_sum(test['combination'], names)}",
         f'display "t = " %21.0g ({t}) ", p = " %21.0g (2 * ttail(r(df), abs({t})))',
     ]

@@ -2,8 +2,7 @@
 pipeline and terms from the recipes that run used, and estimates and tests every run in the order it was made.
 
 It holds the project's recipes and specs, never a fitted number (rule 5). Text from the project reaches the file only
-through _names, _text and _note, and numbers through _number: Stata expands macros inside quotes and reads /* and ///
-inside comments, so any other way in could run as code.
+through stata_names, literal and note, and numbers through numeral, for the reason syntax.py gives.
 """
 
 from dataclasses import replace
@@ -12,10 +11,10 @@ from ..contracts import Project
 from ..described import runs
 from ..regression.least_squares import ALONE
 from ..regression.panel import POSITIVE
-from .frame import _CannotWrite, _frame
-from .load import _NUMBER_CELL, _NUMBER_KINDS, _Data, _load, _long_numbers, _names, _uses
-from .run import _heading, _run
-from .syntax import _filled, _note
+from .frame import CannotWrite, frame_lines
+from .load import NUMBER_CELL, NUMBER_KINDS, Data, load_lines, long_numbers, stata_names, uses
+from .run import heading, run_lines
+from .syntax import filled, note
 
 # The files of library/, in the order the do-file has them.
 _LIBRARY = ("opening", "columns", "models", "clusters", "effects", "checks", "tables", "panel", "iv")
@@ -32,32 +31,30 @@ _DAY = "^(?!00)[0-9]{4}-[0-9]{2}-[0-9]{2}$"
 def export_stata(project: Project) -> str:
     """A do-file for Stata 17 that rebuilds each run's pipeline and terms from their snapshots and estimates and tests
     every run, in the order they were made."""
-    title = _note(f"Ceteris do-file for the project {project['name']}.")
-    patterns = {"number_cell": _NUMBER_CELL, "infinite": _INFINITE, "like_a_date": _LIKE_A_DATE}
+    title = note(f"Ceteris do-file for the project {project['name']}.")
+    patterns = {"number_cell": NUMBER_CELL, "infinite": _INFINITE, "like_a_date": _LIKE_A_DATE}
     patterns |= {"day": _DAY, "month": _MONTH, "blank": _BLANK}
-    parts = [
-        _filled(f"library/{name}.do", title=title, positive=POSITIVE, alone=ALONE, **patterns) for name in _LIBRARY
-    ]
-    loaded: dict[str, _Data] = {}
+    parts = [filled(f"library/{name}.do", title=title, positive=POSITIVE, alone=ALONE, **patterns) for name in _LIBRARY]
+    loaded: dict[str, Data] = {}
     built = None
     described = runs(project)
     for run in described:
         meta = run.meta
         if meta["hash"] not in loaded:
-            names, (marked, numbers) = _names(described, meta), _uses(described, meta)
+            names, (marked, numbers) = stata_names(described, meta), uses(described, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
-            kinds |= {name: "text" for name in marked if kinds[name] in _NUMBER_KINDS}
-            data = loaded[meta["hash"]] = _Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
-            parts.append("\n".join(_load(meta, data, numbers)))
+            kinds |= {name: "text" for name in marked if kinds[name] in NUMBER_KINDS}
+            data = loaded[meta["hash"]] = Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
+            parts.append("\n".join(load_lines(meta, data, numbers)))
             built = None
-        parts.append("\n".join(_heading(run)))
+        parts.append("\n".join(heading(run)))
         data = replace(loaded[meta["hash"]])
         try:
             if run.frame != built:
-                parts.append("\n".join(_frame(data, run.clean, run.terms)))
+                parts.append("\n".join(frame_lines(data, run.clean, run.terms)))
                 built = run.frame
-        except _CannotWrite as reason:
-            parts.append(_note(f"This run isn't in the do-file: {reason}"))
+        except CannotWrite as reason:
+            parts.append(note(f"This run isn't in the do-file: {reason}"))
             continue
-        parts.append("\n".join(_run(run, data.names, _long_numbers(run, described))))
+        parts.append("\n".join(run_lines(run, data.names, long_numbers(run, described))))
     return "\n".join(parts) + "\n"

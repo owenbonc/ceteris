@@ -9,8 +9,8 @@ from .. import EngineError
 from ..clean import _OPS
 from ..contracts import CleanBlock, TermRecipe
 from ..io import BOOLS, SIGNS, iso_dates
-from .load import _DATE_FORMAT, _INFINITIES, _TYPED, _Data, _long
-from .syntax import _note, _number, _text
+from .load import DATE_FORMAT, INFINITIES, TYPED, Data, is_long
+from .syntax import literal, note, numeral
 
 # Up to here single precision holds every whole number.
 _SINGLE_WHOLE = 2**24
@@ -19,11 +19,11 @@ _MARKS = {".": "[.]", ",": ","}
 _GROUPS = _MARKS | {" ": "[ \\u00a0\\u2009\\u202f]", "'": "['\\u2019]"}
 
 
-class _CannotWrite(Exception):
+class CannotWrite(Exception):
     """Why a run can't be rebuilt in Stata for certain, for the comment in its place."""
 
 
-def _frame(data: _Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> list[str]:
+def frame_lines(data: Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> list[str]:
     lines = [
         "* Its data: the dataset through its Clean steps, then its built terms.",
         f"frame change {data.frame}",
@@ -38,14 +38,14 @@ def _frame(data: _Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> lis
     return lines
 
 
-def _own(data: _Data, name: str, values: list[str | float]) -> str:
+def _own(data: Data, name: str, values: list[str | float]) -> str:
     """The Stata name of a column that a step compares with values from the project."""
-    if data.kinds.get(name) == "date" and data.format in _TYPED and any(isinstance(value, str) for value in values):
-        raise _CannotWrite(f"one of its steps compares {name} with a date, and Stata may hold its dates as numbers.")
+    if data.kinds.get(name) == "date" and data.format in TYPED and any(isinstance(value, str) for value in values):
+        raise CannotWrite(f"one of its steps compares {name} with a date, and Stata may hold its dates as numbers.")
     return data.names[name]
 
 
-def _known(columns: list[str], *, compared: bool = False) -> str:
+def known(columns: list[str], *, compared: bool = False) -> str:
     return f"ceteris_known {' '.join(columns)}{', compared' if compared else ''}"
 
 
@@ -54,43 +54,43 @@ def _number_in(value: str) -> str | None:
     number = float(BOOLS.get(value, pd.to_numeric(value, errors="coerce")))
     if math.isinf(number):
         return "maxdouble()" if number > 0 else "mindouble()"
-    return None if math.isnan(number) else _number(number)
+    return None if math.isnan(number) else numeral(number)
 
 
-def _meant(data: _Data, x: str, value: str | float, place: int = 1) -> tuple[list[str], str]:
+def _meant(data: Data, x: str, value: str | float, place: int = 1) -> tuple[list[str], str]:
     """A value as a column holds it by now, with the lines that find it out: a value picked from text is a number when
     Mark as missing has left the column numbers."""
     if not isinstance(value, str):
         return [], _as_stored(data, x, value)
     if (number := _number_in(value)) is None:
-        return [], _text(value)
+        return [], literal(value)
     lines = [f"capture confirm string variable {x}"]
-    if data.format in _TYPED:
+    if data.format in TYPED:
         lines.append(f'assert _rc == 0 | (!{_is_date(x)} & "`: char {x}[ceteris_stored]\'" != "float")')
-    lines.append(f'local value{place} = cond(_rc == 0, char(34) + {_text(value)} + char(34), "{number}")')
+    lines.append(f'local value{place} = cond(_rc == 0, char(34) + {literal(value)} + char(34), "{number}")')
     return lines, f"`value{place}'"
 
 
 def _is_date(x: str) -> str:
-    return f'ustrregexm("`: format {x}\'", "{_DATE_FORMAT}")'
+    return f'ustrregexm("`: format {x}\'", "{DATE_FORMAT}")'
 
 
-def _drop_missing(data: _Data, params: dict[str, Any]) -> list[str]:
+def _drop_missing(data: Data, params: dict[str, Any]) -> list[str]:
     columns = [data.names[name] for name in params["columns"]]
-    return [_known(columns), f"drop if missing({', '.join(columns)})"]
+    return [known(columns), f"drop if missing({', '.join(columns)})"]
 
 
-def _filter(data: _Data, params: dict[str, Any]) -> list[str]:
+def _filter(data: Data, params: dict[str, Any]) -> list[str]:
     op, value = params["op"], params["value"]
     x = _own(data, params["column"], [value])
     # The comparison is the one value from the project written as code, so it must be one of the engine's own.
     if op not in _OPS:
         raise EngineError("bad-request", f"A filter can't compare with {op!r}.")
-    lines = [_known([x], compared=True)]
+    lines = [known([x], compared=True)]
     date = _date(value)
     if not pd.isna(date):
         if op not in ("==", "!=") and date != date.normalize():
-            raise _CannotWrite(f"one of its steps puts {params['column']} in order around a time of day.")
+            raise CannotWrite(f"one of its steps puts {params['column']} in order around a time of day.")
         lines.append(f"ceteris_dates {x}{'' if _as_day(value) else ', another'}")
     before, compared = _meant(data, x, value)
     return [*lines, *before, f"keep if {x} {op} {_in_form(value, compared)} & !missing({x})"]
@@ -115,34 +115,34 @@ def _in_form(value: str | float, compared: str, form: str = "ceteris_form") -> s
     forms = {1: f"{date:%Y-%m-%d}", 2: f"{date:%Y-%m}" if date.day == 1 else f"{date:%Y-%m-%d}"}
     for number, written in forms.items():
         if written != value:
-            compared = f"cond({form} == {number}, {_text(written)}, {compared})"
+            compared = f"cond({form} == {number}, {literal(written)}, {compared})"
     return compared
 
 
-def _as_stored(data: _Data, x: str, value: float) -> str:
+def _as_stored(data: Data, x: str, value: float) -> str:
     """A number as the app compares it with a loaded column: in single precision when a .dta file stores the column so,
     where 0.1 is another number."""
-    number = _number(value)
+    number = numeral(value)
     if data.format != "dta" or (float(value).is_integer() and abs(value) <= _SINGLE_WHOLE):
         return number
     return f'cond("`: char {x}[ceteris_stored]\'" == "float", float({number}), {number})'
 
 
-def _mark_missing(data: _Data, params: dict[str, Any]) -> list[str]:
+def _mark_missing(data: Data, params: dict[str, Any]) -> list[str]:
     values = params["values"]
     # A text column holds no number, and in a number column only an infinity or a long whole number travels as text.
-    texts = [_text(value) for value in values if isinstance(value, str)]
+    texts = [literal(value) for value in values if isinstance(value, str)]
     lines = []
     for name in params["columns"]:
         x = _own(data, name, values)
         numbers = [_as_stored(data, x, value) for value in values if not isinstance(value, str)]
-        numbers += [_INFINITIES[value] for value in values if value in _INFINITIES]
-        numbers += [_as_stored(data, x, int(v)) for v in values if isinstance(v, str) and _long(v)]
+        numbers += [INFINITIES[value] for value in values if value in INFINITIES]
+        numbers += [_as_stored(data, x, int(v)) for v in values if isinstance(v, str) and is_long(v)]
         numeric = _marked(x, ".", numbers)
-        if data.format in _TYPED:
+        if data.format in TYPED:
             numeric.insert(0, f"assert !{_is_date(x)}")
         lines += [
-            _known([x], compared=True),
+            known([x], compared=True),
             f"capture confirm string variable {x}",
             "if _rc == 0 {",
             *(f"    {line}" for line in _marked(x, '""', texts)),
@@ -158,23 +158,23 @@ def _marked(x: str, missing: str, values: list[str]) -> list[str]:
     return [f"replace {x} = {missing} if {x} == {value} & !missing({x})" for value in values]
 
 
-def _drop_duplicates(data: _Data, _: dict[str, Any]) -> list[str]:
+def _drop_duplicates(data: Data, _: dict[str, Any]) -> list[str]:
     columns = [data.names[name] for name in data.kinds]
     return [
         "* The row's number would make every row unique, so it is left out.",
-        _known(columns),
+        known(columns),
         f"duplicates drop {' '.join(columns)}, force",
         "sort ceteris_row",
     ]
 
 
-def _rename(data: _Data, params: dict[str, Any]) -> list[str]:
+def _rename(data: Data, params: dict[str, Any]) -> list[str]:
     old, new = params["from"], params["to"]
     data.kinds = {new if name == old else name: kind for name, kind in data.kinds.items()}
     return [f"rename {data.names[old]} {data.names[new]}"]
 
 
-def _read_number(data: _Data, params: dict[str, Any]) -> list[str]:
+def _read_number(data: Data, params: dict[str, Any]) -> list[str]:
     decimal, thousands = params["decimal"], params["thousands"]
     if decimal not in _MARKS or thousands not in {None, *_GROUPS} or thousands == decimal:
         raise EngineError("bad-request", f"Numbers can't be written with {decimal!r} and {thousands!r}.")
@@ -188,7 +188,7 @@ def _read_number(data: _Data, params: dict[str, Any]) -> list[str]:
     written = rf"^\s*{sign}\s*{money}{sign}\s*{number}\s*{money}{percent}\z"
     return [
         "* Text read as numbers, in the one way of writing them that Ceteris was told and found in every value.",
-        _known(columns),
+        known(columns),
         f"foreach column in {' '.join(columns)} {{",
         "    capture confirm string variable `column'",
         "    if _rc == 0 {",
@@ -214,33 +214,33 @@ _CLEAN = {
 }
 
 
-def _log(data: _Data, recipe: TermRecipe) -> list[str]:
+def _log(data: Data, recipe: TermRecipe) -> list[str]:
     x = data.names[recipe["inputs"][0]]
     return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = ln({x}) if {x} > 0 & !missing({x})"]
 
 
-def _power(data: _Data, recipe: TermRecipe) -> list[str]:
-    x, power = data.names[recipe["inputs"][0]], _number(recipe["params"]["power"])
+def _power(data: Data, recipe: TermRecipe) -> list[str]:
+    x, power = data.names[recipe["inputs"][0]], numeral(recipe["params"]["power"])
     return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = {x}^{power}"]
 
 
-def _interaction(data: _Data, recipe: TermRecipe) -> list[str]:
+def _interaction(data: Data, recipe: TermRecipe) -> list[str]:
     first, second = (data.names[name] for name in recipe["inputs"])
     made = f"generate double {data.names[recipe['name']]} = {first} * {second}"
     return [f"ceteris_finite {first} {second}", made]
 
 
-def _rescale(data: _Data, recipe: TermRecipe) -> list[str]:
-    x, factor = data.names[recipe["inputs"][0]], _number(recipe["params"]["factor"])
+def _rescale(data: Data, recipe: TermRecipe) -> list[str]:
+    x, factor = data.names[recipe["inputs"][0]], numeral(recipe["params"]["factor"])
     return [f"ceteris_finite {x}", f"generate double {data.names[recipe['name']]} = {x} * {factor}"]
 
 
-def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
+def _dummies(data: Data, recipe: TermRecipe) -> list[str]:
     inputs, base, dummies = recipe["inputs"], recipe["params"]["base"], recipe["params"]["dummies"]
     groups = zip(*(dummy["values"] for dummy in dummies), strict=True)
     columns = [_own(data, name, list(values)) for name, values in zip(inputs, groups, strict=True)]
-    lines = [_note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
-    lines.append(_known(columns, compared=True))
+    lines = [note(f"Dummies from {', '.join(inputs)}; the base group, left out, is {', '.join(map(str, base))}.")]
+    lines.append(known(columns, compared=True))
     for place, x in enumerate(columns, 1):
         dates = [value for dummy in dummies if not pd.isna(_date(value := dummy["values"][place - 1]))]
         if dates:
