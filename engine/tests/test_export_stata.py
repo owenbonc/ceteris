@@ -1271,6 +1271,38 @@ def test_a_smaller_model_stata_would_fit_to_the_end_stops_at_the_regressor_it_le
     assert "Stata left out a regressor as collinear" in stata.runs[1][-1]["error"]
 
 
+@pytest.mark.parametrize("se", ["classical", "cluster"])
+@pytest.mark.parametrize("stage", ["x", "y"])
+def test_a_smaller_first_stage_or_reduced_form_stops_at_the_regressor_stata_leaves_out(tmp_path, stage, se):
+    """Stata would leave out w, which neither the instrument's test nor anything after it needs back."""
+    frame = small_panel(5)
+    frame["w"] = np.random.default_rng(6).normal(size=len(frame))
+    estimator = {"kind": "2sls", "endogenous": "x", "instruments": ["trend"]}
+    spec = {"outcome": "y", "regressors": ["x", "z", "w"], "estimator": estimator, "se": se}
+    spec |= {"clusterBy": "nr"} if se == "cluster" else {}
+    f = one_run(tmp_path, frame, spec)
+    script, _ = check(f)
+    quietly, options = ("quietly ", ", vce(cluster nr)") if se == "cluster" else ("", "")
+    model = f"\n{quietly}regress {stage} z w trend if e(sample){options}\n"
+    restored = "quietly estimates restore ceteris_model\n"
+    before, found, after = script.partition(model)
+    assert found
+    # Collinear in this one regression alone, so the other's own stop can't be the one that ends the file.
+    before += "\ngenerate double held = w\nreplace w = 2 * z"
+    stata = Stata(f.folder)
+    # Past a stop that is gone, clustered SEs meet a matrix with no inverse.
+    with pytest.raises((StataError, np.linalg.LinAlgError)):
+        stata.run(before + model + after.replace(restored, restored + "replace w = held\n", 1))
+    assert "Stata left out a regressor as collinear" in stata.runs[1][-1].get("error", "")
+
+
+def test_a_hausman_test_asked_of_a_model_with_no_units_is_refused(tmp_path):
+    f = hausman_run(tmp_path, small_panel(4), ["x", "z"], kind="fe")
+    f.project["runs"][0]["spec"]["estimator"] = {"kind": "ols"}
+    with pytest.raises(EngineError, match="Hausman"):
+        export_stata(f.project)
+
+
 def retype(f: Fixture, **kinds: str) -> None:
     """The types the user gave the columns: any may become categorical, text or a date, and no data changes (5.1)."""
     for data in f.project["datasets"]:
