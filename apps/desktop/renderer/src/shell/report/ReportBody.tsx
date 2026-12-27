@@ -4,7 +4,7 @@
 // and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
 // looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
-import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, panelOf, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
+import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
 import { Teach } from '../../ui/explain';
 import { dateAndTime, formatCount, formatPercent } from '../../ui/format';
@@ -12,9 +12,10 @@ import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Name, Sentence } from '../../ui/name';
 import { Table, Td, Th } from '../../ui/table';
-import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel, unmatchedGrouping } from '../../workflows/regression/check';
-import { leftOutLines, panelUnread, rowInputs, rowsLeftOut, stillRefused } from '../../workflows/regression/robustness/alternatives';
-import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, asTable, judgingHc3, namesOf, noSeReasons, readsIn, robustnessSummary, rowName, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read, type ShownCoef } from '../../workflows/regression/shared';
+import { INSTRUMENT_QUESTIONS, answersFor, cardName, ivModel } from '../../workflows/regression/check';
+import { panelUnread } from '../../workflows/regression/robustness/alternatives';
+import { robustnessTable, type Line } from '../../workflows/regression/robustness/table';
+import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
@@ -252,23 +253,25 @@ function Stages({ data: { project }, estimand: { thread, runs }, precision }: { 
 
 function Robustness({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const id = useId();
+  const { project, log } = data;
   const { thread, runs, judged } = estimand;
-  const locked = runs.find((r) => r.run.id === thread.lockedRunId);
-  if (!locked?.view) return null;
-  const names = namesOf(data.project);
-  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId));
-  const main = judged.get(locked.run.id);
-  const judgedRows = rows.flatMap((row) => judged.get(row.run.id) ?? []);
-  const focus = focusName(data.project, thread, locked.run);
-  const coef = locked.view.coefs.find((c): c is ShownCoef => c.state === 'shown' && c.term === focus);
-  const dataset = data.project.datasets.find((d) => d.meta.hash === thread.dataset);
-  const inputs = dataset && { ...rowInputs(data.project, thread, dataset, locked.run, focus ?? '', coef ?? null), panel: estimand.panel.answer };
-  const standsOn = dataset && panelOf(frameOf(data.project, dataset, locked.run), locked.run.spec);
-  const cannotExist = inputs?.panel && standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [];
-  const refused = inputs ? stillRefused(inputs, refusedRows(data.log, thread.id, locked.run.id), rows.map((row) => row.run.spec)) : [];
-  const summary = main && judgedRows.length === rows.length ? robustnessSummary(main, judgedRows) : null;
-  // On a panel the unit is the grouping, and no card asks for a column.
-  const unmatched = standsOn ? null : unmatchedGrouping(thread.cards, locked.run.spec.estimator.kind);
+  const reported = runs.find((r) => r.run.id === thread.lockedRunId);
+  const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
+  if (!reported?.view || !dataset) return null;
+  const names = namesOf(project);
+  const rowOf = (row: RunData) => ({ ...row, judged: judged.get(row.run.id) ?? null });
+  const locked = rowOf(reported);
+  const rows = (thread.robustness[locked.run.id] ?? []).flatMap(({ runId }) => runs.filter((r) => r.run.id === runId)).map(rowOf);
+  const { lines, summary, cannotExist, unmatched, refused } = robustnessTable({
+    project,
+    thread,
+    dataset,
+    locked,
+    focus: focusName(project, thread, locked.run) ?? '',
+    rows,
+    panel: estimand.panel.answer,
+    refusals: refusedRows(log, thread.id, locked.run.id),
+  });
   const f = formats(precision);
   // The row's own SE type, whose name the SE column gives (5.8).
   const cells = (effect: Read['effect'] | undefined) => {
@@ -277,33 +280,20 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
     const rest = 'unavailable' in effect ? ['', '', ''] : [<Num x={effect.p} format={f.p} />, ...effect.ci.map(value)];
     return [value(effect.estimate), seCell(seIn(effect), value), ...rest];
   };
-  const named = [{ row: locked, label: 'Main result (locked)' }, ...rows.map((row) => ({ row, label: `Run ${String(row.number)}: ${rowName(data.project, row.run, locked.run)}` }))];
-  const { models, whereOf } = asTable(named.map(({ row }) => judged.get(row.run.id) ?? null));
-  type Line = { row: RunData; label: string; effect: Read['effect'] | undefined; refused: string | undefined; holds: boolean | null | undefined };
-  const labelled = named.flatMap(({ row, label }, i): Line[] => {
-    const reads = models[i]?.reads ?? [];
-    const holds = i === 0 ? undefined : summary?.holds?.[i - 1];
-    if (reads.length === 0) return [{ row, label, effect: undefined, refused: models[i]?.why, holds: holds?.[0] }];
-    return reads.map((read, at) => ({ row, label: whereOf(read) ? `${label}, ${whereOf(read)}` : label, effect: read.effect, refused: undefined, holds: holds?.[at] }));
-  });
-  const hc3Of = ({ row, effect }: Line) => effect && judgingHc3(effect, row.run.spec.se, locked.run.spec.se);
-  const withHc3 = labelled.some(hc3Of);
+  const nameOf = ({ row, label, where }: Line<typeof locked>) => `${row === locked ? '' : `Run ${String(row.number)}: `}${label}${where && `, ${where}`}`;
+  const drawn = lines.map((line) => ({ ...line, name: nameOf(line), effect: line.read?.effect, hc3: line.read && judgingHc3(line.read.effect, line.row.run.spec.se, locked.run.spec.se) }));
+  const withHc3 = drawn.some(({ hc3 }) => hc3);
   const { reasons, whyOf } = noSeReasons(
     id,
-    labelled.map((line) => {
-      const hc3 = hc3Of(line);
-      return { name: line.label, ses: [line.effect && seIn(line.effect), hc3 && seIn(hc3), line.refused === undefined ? undefined : { unavailable: line.refused }] };
-    }),
+    drawn.map(({ name, effect, hc3, why }) => ({ name, ses: [effect && seIn(effect), hc3 && seIn(hc3), why === undefined ? undefined : { unavailable: why }] })),
     names,
   );
-  const draw = (line: Line, i: number) => {
-    const { row, label, effect, refused: why, holds } = line;
-    const hc3 = hc3Of(line);
+  const draw = ({ row, name, effect, hc3, why, holds }: (typeof drawn)[number], i: number) => {
     const refusal = why === undefined ? undefined : { unavailable: why };
     return (
       <tr key={i}>
         <th scope="row">
-          <Sentence text={label} names={names} />
+          <Sentence text={name} names={names} />
         </th>
         <Td className="rep-names">
           {runSe(row)}
@@ -370,11 +360,11 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
                 </tr>
               </thead>
               <tbody>
-                {labelled.map(draw)}
+                {drawn.map(draw)}
               </tbody>
             </Table>
           </div>
-          <SeWarningsNote rows={named.map(({ row }) => row)} />
+          <SeWarningsNote rows={[locked, ...rows]} />
           {withHc3 && <p className="small muted">HC3 p judges each line that has one. Every other line is judged by its own p.</p>}
           {reasons}
         </>
@@ -390,9 +380,9 @@ function Robustness({ data, estimand, precision }: { data: ReportData; estimand:
         </p>
       ))}
       {unmatched && <p className="small">{unmatched}</p>}
-      {refused.map(({ spec, reason }, i) => (
+      {refused.map(({ label, reason }, i) => (
         <p key={i} className="small">
-          Couldn’t add <Sentence text={rowName(data.project, { ...locked.run, id: '', spec }, locked.run)} names={names} />: <Sentence text={reason} names={names} />
+          Couldn’t add <Sentence text={label} names={names} />: <Sentence text={reason} names={names} />
         </p>
       ))}
     </section>
