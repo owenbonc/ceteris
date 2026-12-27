@@ -73,5 +73,5 @@ export {
   setCard,
   setReleased,
 } from './estimands';
-export { AppMadeRunError, lastLock, lock, promote, refusedRows, refuseRow, unlock } from './lock';
+export { AppMadeRunError, landing, lastLock, lock, lockInForce, lockReplaced, promote, refusedRows, refuseRow, unlock, type LockId } from './lock';
 export { markLooked, reopened } from './replay';
