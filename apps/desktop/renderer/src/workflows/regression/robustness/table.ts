@@ -47,17 +47,13 @@ export function robustnessTable<R extends Row>({ project, thread, dataset, locke
 
   const added = rows.map((row) => row.run.spec);
   return {
-    /** What the rows the app fills in are made from. */
     inputs,
-    /** The locked model's own coefficient on the variable of interest, once it shows. */
     coef,
     lines,
     summary,
-    /** The estimator rows that can't be, each with why. */
     cannotExist: standsOn ? leftOutLines(rowsLeftOut(inputs), standsOn) : [],
     /** On a panel the unit is the grouping, and no card asks for a column. */
     unmatched: standsOn ? null : unmatchedGrouping(thread.cards, run.spec.estimator.kind),
-    /** The rows still to name as not added, by what differs in each. */
     refused: refusals
       .filter((refusal) => (refusal.run ? rows.every((row) => row.run.id !== refusal.run?.id) : stillRefused(inputs, [refusal], added).length > 0))
       .map((refusal) => ({ ...refusal, label: rowName(project, refusal.run ?? { ...run, id: '', spec: refusal.spec }, run) })),
