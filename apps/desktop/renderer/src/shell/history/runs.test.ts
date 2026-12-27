@@ -9,6 +9,7 @@ const project = {
   datasets: [{ meta: { hash: 'a', columns: ['lwage', 'educ', 'exper'].map((name) => ({ name, kind: 'numeric' })) }, clean: [], terms: [], panel: null }],
   pipelines: { [PIPELINE]: [], [FILTERED]: [{ id: 'f', enabled: true, kind: 'filter', params: { column: 'exper', op: '<', value: 20 } }] },
   recipes: { ['c'.repeat(64)]: [] },
+  runs: [],
 } as unknown as Project;
 
 const run = (id: string, regressors: string[], extra: Partial<ModelSpec> = {}): Run => ({
@@ -59,7 +60,7 @@ describe('Test the difference (5.5)', () => {
     expect(difference(here, filtered({ se: 'cluster', clusterBy: 'tenure' }))).toEqual(why('the data and the SE type differ'));
   });
 
-  test('runs either side of a Rename of their cluster column differ in the data, not in the SE type (5.5)', () => {
+  test('runs either side of a Rename of their cluster column have one SE type, and another column’s name is another (5.5)', () => {
     const [before, after] = ['nr', 'person'].map((clusterBy, i) => ({ ...run('ab'[i] ?? '', ['educ'], { se: 'cluster', clusterBy }), ...(i === 1 && { pipelineHash: FILTERED }) })) as [Run, Run];
     const clean = [{ id: 'n', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }];
     const renamed = {
@@ -68,10 +69,12 @@ describe('Test the difference (5.5)', () => {
       pipelines: { [PIPELINE]: [], [FILTERED]: clean },
     } as unknown as Project;
     const why = (what: string) => ({ why: `The runs have the same terms: only ${what}.` });
-    expect(compare(renamed, before, after)).toEqual(why('the data differs, so there are no extra terms to test'));
-    expect(compare(renamed, after, before)).toEqual(why('the data differs, so there are no extra terms to test'));
+    const same = { why: 'The runs are the same model under different names, so there is no difference to test.' };
+    expect(compare(renamed, before, after)).toEqual(same);
+    expect(compare(renamed, after, before)).toEqual(same);
     const byFirm = { ...before, spec: { ...before.spec, clusterBy: 'firm' } } as Run;
     expect(compare(renamed, before, byFirm)).toEqual(why('the SE type differs, so there is no difference to test'));
+    expect(compare(renamed, byFirm, after)).toEqual(why('the SE type differs, so there is no difference to test'));
     expect(compare(project, byFirm, { ...before, pipelineHash: FILTERED })).toEqual(why('the data and the SE type differ, so there are no extra terms to test'));
   });
 

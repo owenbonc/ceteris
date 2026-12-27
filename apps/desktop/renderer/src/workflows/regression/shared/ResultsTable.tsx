@@ -54,6 +54,8 @@ export type ResultsTableProps = {
   groups: RowGroups[];
   /** Several runs: whether each was asked for on a panel, where OLS is pooled OLS (P2.2). */
   pooled?: boolean[];
+  /** Several runs: what tells the variable a run calls by a name from every other, so each has one row whatever a Rename made of its name (5.10). */
+  variables?: ((term: string) => string)[];
   /** Several runs: each 2SLS run's instruments and what they are for (P2.3). */
   instruments?: ReactNode[];
   /** Column headings for runs side by side, such as "Run 2" with its looked-at mark: with them, one run is a column too. */
@@ -458,11 +460,16 @@ function CompareCell({ coef, precision }: { coef: CoefView | undefined; precisio
   );
 }
 
-function Compared({ runs, focus, groups, pooled = [], instruments = [], titles, precision }: ResultsTableProps) {
-  const others = constLast([...new Set(runs.flatMap((run, i) => run.coefs.map((c) => c.term).filter((t) => t !== focus[i])))], (t) => t);
-  const focuses = [...new Set(focus.filter((name) => name !== null))];
-  const focusLabel = focuses.length > 1 ? isolated(focuses.join(' / '), focuses) : (focuses[0] ?? '');
-  const names = [focusLabel, ...others.map(termLabel)];
+function Compared({ runs, focus, groups, pooled = [], variables = [], instruments = [], titles, precision }: ResultsTableProps) {
+  // The intercept is no variable, and a column can be called const once no model reads it by that name.
+  const variable = (term: string, i: number) => (term === 'const' ? '' : (variables[i]?.(term) ?? term));
+  const called = new Map<string, Set<string>>();
+  for (const [i, run] of runs.entries())
+    for (const { term } of run.coefs) if (term !== focus[i]) called.set(variable(term, i), (called.get(variable(term, i)) ?? new Set()).add(term));
+  const labelled = (each: string[]) => isolated(each.join(' / '), each.length > 1 ? each : []);
+  const others = constLast([...called].map(([key, terms]) => ({ key, label: labelled([...terms].map(termLabel)) })), ({ key }) => key || 'const');
+  const focusLabel = labelled([...new Set(focus.filter((name) => name !== null))]);
+  const names = [focusLabel, ...others.map(({ label }) => label)];
   const termRow = (key: string, title: string, coefOf: (run: RunView, i: number) => CoefView | undefined, className?: string) => (
     <tr key={key} className={className}>
       <th scope="row" className="nm" title={title} aria-label={title}>
@@ -510,9 +517,7 @@ function Compared({ runs, focus, groups, pooled = [], instruments = [], titles, 
               )}
           </thead>
           <tbody>
-            {others.map((term) =>
-              termRow(term, termLabel(term), (run, i) => (term === focus[i] ? undefined : run.coefs.find((c) => c.term === term))),
-            )}
+            {others.map(({ key, label }) => termRow(key, label, (run, i) => run.coefs.find((c) => c.term !== focus[i] && variable(c.term, i) === key)))}
           </tbody>
           <tfoot>
             {summaryRow('Observations', (run) => formatCount(run.n))}

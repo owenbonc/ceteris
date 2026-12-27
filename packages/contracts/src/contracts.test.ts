@@ -247,6 +247,7 @@ describe('the project model', () => {
         ],
       },
       { kind: 'nested', against: { runId: 'run0', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c') } },
+      { kind: 'nested', against: { runId: 'run0', spec: example86, pipelineHash: hash('b'), recipeHash: hash('c'), renamed: [{ name: 'schooling', was: 'educ' }] } },
       { kind: 'hausman' },
       { kind: 'hausman', time: 'year' },
     ];

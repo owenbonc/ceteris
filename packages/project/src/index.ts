@@ -646,6 +646,8 @@ export const sameEstimator = (a: ModelSpec, b: ModelSpec): boolean => {
 };
 /** What a model reads as a variable: its outcome, its terms and its instruments. */
 export const specVariables = ({ outcome, regressors, estimator }: ModelSpec) => [outcome, ...regressors, ...(estimator.kind === '2sls' ? estimator.instruments : [])];
+/** Every name a model reads: its variables, then its cluster and unit columns. */
+export const specNames = (spec: ModelSpec) => [...specVariables(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
 
 type ModelKey = Pick<Run, 'threadId' | 'spec' | 'pipelineHash' | 'recipeHash' | 'columnRecipes'>;
 
@@ -771,9 +773,8 @@ export function runName(project: Project, run: Run): string {
   const removed = then.regressors.filter((r) => !now.regressors.includes(r));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
-  const read = (spec: ModelSpec) => [...specVariables(spec), ...(spec.se === 'cluster' ? [spec.clusterBy] : []), ...('unit' in spec.estimator ? [spec.estimator.unit] : [])];
-  const readNow = read(then);
-  const renames = read(parent.spec).flatMap((from, i) => {
+  const readNow = specNames(then);
+  const renames = specNames(parent.spec).flatMap((from, i) => {
     const to = readNow[i] ?? from;
     return from === to ? [] : [`${from} → ${to}`];
   });
@@ -936,6 +937,20 @@ export function nests(smaller: ModelSpec, larger: ModelSpec): boolean {
     smaller.regressors.every((r) => extra.delete(r)) &&
     extra.size > 0
   );
+}
+
+/** The spec run would have under other's names, other being a run on the same dataset: what differs between two runs' models is read off these, so a Rename between them is no difference (5.5). */
+export const specAs = (project: Project, run: Run, other: Run): ModelSpec =>
+  specNow(project, frameOf(project, datasetOf(project, threadOf(project, other.threadId).dataset ?? ''), other), run);
+
+/** Test the difference on bigger, which nests smaller (5.5). */
+export function nestedTest(project: Project, bigger: Run, smaller: Run): TestRequest {
+  const spec = specAs(project, smaller, bigger);
+  const own = specNames(smaller.spec);
+  const was = new Map(specNames(spec).map((name, i) => [name, own[i] ?? name]));
+  const renamed = [...was].flatMap(([name, before]) => (name === before ? [] : [{ name, was: before }]));
+  const { id: runId, pipelineHash, recipeHash } = smaller;
+  return { kind: 'nested', against: { runId, spec, pipelineHash, recipeHash, ...(renamed.length > 0 && { renamed }) } };
 }
 
 /** Lock refused: the app made the run for a robustness row, so it is never the main model (rule 3, 5.6, 5.8). */
