@@ -1118,6 +1118,9 @@ def test_a_year_of_99_that_no_other_column_shares_is_a_year():
     assert built(frame, ["y92"]) == []
     answer = np.where((year == 95) & (np.arange(ROWS) % 2 == 0), 99, rng(79).integers(1, 6, ROWS))
     assert built(frame.assign(answer=answer), ["y92"]) == []
+    blank = np.arange(ROWS) % 50 == 0
+    unasked = np.where(blank, 9, np.where(year == 99, np.nan, rng(89).integers(1, 5, ROWS)))
+    assert built(frame.assign(year=frame.year.mask(blank), unasked=unasked), ["y92"]) == []
 
 
 @pytest.mark.parametrize("codes", [(99999, 9999), (99999, -999), (9999, 999), (99999, 99)])
