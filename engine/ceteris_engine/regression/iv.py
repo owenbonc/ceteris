@@ -1,6 +1,6 @@
 """Two-stage least squares of one endogenous regressor (P2.3): the estimate with its first stage and reduced form, the
-tests and plots on the model. A spec's estimator names the endogenous
-regressor and the instruments; its SEs are classical, HC1 or clustered."""
+tests and plots on the model. A spec's estimator names the endogenous regressor and the instruments; its SEs are
+classical, HC1 or clustered."""
 
 from typing import NamedTuple
 
@@ -9,18 +9,7 @@ import pandas as pd
 from scipy import stats
 
 from .. import EngineError
-from ..contracts import (
-    BuiltColumn,
-    ColumnRecipe,
-    DiagnoseResult,
-    EstimateResult,
-    HelperRequest,
-    HelperResult,
-    ModelSpec,
-    TermRecipe,
-    TestRequest,
-    TestResult,
-)
+from ..contracts import DiagnoseResult, EstimateResult, ModelSpec, TestResult
 from ..summary import of_centered
 from .diagnose import closest_pairs, inflation, residual_plots, vif_table
 from .estimate import (
@@ -41,10 +30,10 @@ from .estimate import (
     terms_f,
     wald,
 )
-from .instruments import refuse_bad_instruments, refuse_unusable
+from .instruments import Recipes, refuse_bad_instruments, refuse_unusable
 from .least_squares import ols, scaled, settled
+from .reading import Built
 from .reasons import no_f
-from .refine import nested_test_of, reading_of, test_of
 from .two_stage import overidentified, two_stage
 
 # Under this first-stage F the instruments are weak, by Staiger and Stock's (1997) rule of thumb.
@@ -69,22 +58,14 @@ def _designs(frame: pd.DataFrame, spec: ModelSpec) -> tuple[pd.DataFrame, dict[s
     return rows, lost, exog, on
 
 
-def judge_instrument(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    name: str,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-    recorded: list[BuiltColumn] | None,
-) -> None:
+def judge_instrument(frame: pd.DataFrame, spec: ModelSpec, name: str, judged_by: Recipes | None) -> None:
     """Refuses name, one of spec's instruments, as estimate would for its own sake: as refuse_bad_instruments does, or
-    as collinear with the other instruments and regressors (2SLS.3). recipes, columns and recorded: as estimate reads
-    them. Whether the model can be estimated isn't judged, so nothing here says how the outcome moves."""
-    if recorded is None:
+    as collinear with the other instruments and regressors (2SLS.3). judged_by: as estimate reads it. Whether the model
+    can be estimated isn't judged, so nothing here says how the outcome moves."""
+    if judged_by is None:
         refuse_unusable(spec, name)
     else:
-        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded, only=name)
+        refuse_bad_instruments(frame, spec, judged_by, only=name)
     # Another instrument already in the equation, or named twice, is no fault of this one.
     instruments = [each for each in dict.fromkeys(spec["estimator"]["instruments"]) if each not in spec["regressors"]]
     *_, on = _designs(frame, spec | {"estimator": spec["estimator"] | {"instruments": instruments}})
@@ -93,7 +74,7 @@ def judge_instrument(
         raise collinear_error(sets, assumption="2SLS.3")
 
 
-def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
+def fitted(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     """Refuses what OLS refuses, of the equation and of its two regressions on the instruments, instruments that don't
     move the endogenous regressor or that fit it exactly, and what refuse_unusable refuses."""
     refuse_unusable(spec)
@@ -153,33 +134,22 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     return _Model(Fit(Sample(y, exog, groups, lost), model, classical, None), first, reduced)
 
 
-def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
-    return _model(frame, spec).fit
-
-
 def estimate(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    *,
-    focus: str,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-    recorded: list[BuiltColumn] | None,
+    frame: pd.DataFrame, spec: ModelSpec, *, focus: str, built: Built, judged_by: Recipes | None
 ) -> EstimateResult:
     """2SLS of spec's outcome on its regressors, with t and F tests on n - k degrees of freedom, or clusters - 1.
 
     The result carries no r2 or adjR2, and firstStage and reducedForm, each the results table (coefs) and the F of the
     instruments together (f: {stat, p, df, classical}) of its regression on the instruments and the other regressors
     under spec's SE type; and in firstStage partialR2, the instruments' own share of the endogenous regressor, and
-    weak, whether f is under 10, when the data give f. No hc3 column: rule 10 gives it to OLS alone. focus, recipes and
-    columns: as estimate.estimate reads them. recorded: every recipe the loaded columns have or had,
-    or None for a model already looked at, whose instruments aren't judged again.
+    weak, whether f is under 10, when the data give f. No hc3 column: rule 10 gives it to OLS alone. focus and built: as
+    estimate.estimate reads them. judged_by: None for a model already looked at, whose instruments aren't judged again.
     Raises EngineError("bad-instrument", terms=[...]) as refuse_bad_instruments does, and EngineError("collinear",
     terms=[...]) for collinear regressors or instruments (2SLS.3).
     """
-    if recorded is not None:
-        refuse_bad_instruments(frame, spec, recipes=recipes, columns=columns, recorded=recorded)
-    model = _model(frame, spec)
+    if judged_by is not None:
+        refuse_bad_instruments(frame, spec, judged_by)
+    model = fitted(frame, spec)
     count, stage = len(spec["estimator"]["instruments"]), model.first.classical
 
     def on_instruments(f: Fit) -> dict:
@@ -190,7 +160,7 @@ def estimate(
     moved = float(stage.effects[-count:] @ stage.effects[-count:])
     return {
         "estimator": "2sls",
-        **results_table(model.fit, frame, spec, focus=focus, recipes=recipes, columns=columns),
+        **results_table(model.fit, frame, spec, focus=focus, built=built),
         "firstStage": {
             **first,
             "partialR2": moved / (moved + float(stage.residuals @ stage.residuals)),
@@ -200,42 +170,15 @@ def estimate(
     }
 
 
-def run_test(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    test: TestRequest,
-    *,
-    smaller: pd.DataFrame | None,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> TestResult:
-    """A joint, linear, restrictions, nested, overid or endogeneity test on a 2SLS model, shaped as refine's are,
-    without hc3; endogeneity has its classical F beside it. smaller: the frame of a nested test's other run, whose spec
-    is in test["against"] and has spec's estimator and instruments; None for every other kind.
-    recipes and columns: as helper reads them.
-    Raises EngineError("no-test"), saying why, when the data or the SE type can't give the test, and
-    EngineError("bad-request") for a diagnostic P2.3 gives 2SLS no card for."""
-    kind, read = test["kind"], {"recipes": recipes, "columns": columns}
-    if kind == "nested":
-        against = test["against"]
-        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"], **read)
-    if kind in ("joint", "linear", "restrictions"):
-        return test_of(_fitted(frame, spec), frame, spec, test, **read)
-    if kind == "overid":
-        return _overid(frame, spec)
-    if kind == "endogeneity":
-        return _endogeneity(frame, spec)
-    raise EngineError("bad-request", "This test isn't established for 2SLS models.")
-
-
-def _overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
-    """Stata's estat overid: Sargan's test under classical SEs, Wooldridge's robust score test under HC1."""
+def overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+    """Stata's estat overid: Sargan's test under classical SEs, Wooldridge's robust score test under HC1.
+    Raises EngineError("no-test"), saying why, when the data or the SE type can't give it."""
     count = len(spec["estimator"]["instruments"])
     if count == 1:
         raise EngineError("no-test", "One instrument: nothing in the data can test it. It rests on your reasoning.")
     if spec["se"] == "cluster":
         raise EngineError("no-test", "No overidentification test is defined here for clustered SEs.")
-    model = _model(frame, spec)
+    model = fitted(frame, spec)
     statistic = overidentified(model.fit.model, model.first.classical, count)
     if statistic is None:
         raise EngineError("no-test", no_f("overid", model.fit.model))
@@ -253,9 +196,9 @@ def _overid(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     }
 
 
-def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+def endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     """Stata's estat endogenous in its regression form: the F of the first stage's residual added to OLS."""
-    model = _model(frame, spec)
+    model = fitted(frame, spec)
     s = model.fit.sample
     # In the first stage's units of the regressor, on which no F depends.
     x = np.column_stack([s.exog, model.first.classical.residuals])
@@ -284,23 +227,11 @@ def _endogeneity(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     }
 
 
-def helper(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    request: HelperRequest,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> HelperResult:
-    """refine.helper's readings on a 2SLS model, without hc3."""
-    return reading_of(_fitted(frame, spec), frame, spec, request, recipes=recipes, columns=columns)
-
-
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """The equation's own fitted values and residuals, on the regressors as they are, as Stata's predict gives them, and
     what panel.diagnose gives beside them; the VIFs and pairs are of the regressors with what the first stage fits in
     the endogenous one's place."""
-    f = _fitted(frame, spec)
+    f = fitted(frame, spec).fit
     residuals = np.ldexp(f.model.residuals, f.model.unit)
     second = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     slopes = second.drop(columns="const")

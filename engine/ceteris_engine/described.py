@@ -1,4 +1,4 @@
-"""A project's runs as both exported scripts write them: export.py and export_stata.py render these.
+"""A project's runs as both exported scripts write them: export.py and export_stata render these.
 
 Nothing here is a fitted number (rule 5)."""
 
@@ -85,10 +85,10 @@ class Run:
     @property
     def reading(self) -> Reading:
         """Refuses a run that lacks its variable of interest, so an export asks only for a run it can write."""
-        focus, known = self._focus(), {"recipes": self.terms, "columns": self._column_recipes()}
-        unit, held = mde_form(self.spec, focus, **known)
-        level = built_by_name(**known)[focus]["inputs"][0] if unit == "perPercent" else None
-        return Reading(focus, unit, held, interaction_by(self.spec, focus, **known), product_of(focus, **known), level)
+        focus, built = self._focus(), built_by_name(self.terms, self._column_recipes())
+        unit, held = mde_form(self.spec, focus, built)
+        level = built[focus]["inputs"][0] if unit == "perPercent" else None
+        return Reading(focus, unit, held, interaction_by(self.spec, focus, built), product_of(focus, built), level)
 
     def added(self, test: TestRequest) -> list[str]:
         """The terms the run adds to the smaller one a nested test holds it against."""

@@ -8,9 +8,9 @@ import pandas as pd
 import pytest
 from conftest import COMMAS
 
-from ceteris_engine import built_from, clean, column_recipes, io, panel_data, protocol, summary, terms
+from ceteris_engine import clean, column_recipes, io, panel_data, protocol, terms
 from ceteris_engine.contracts import Table
-from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
+from ceteris_engine.regression import estimate
 
 CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
 SPEC = {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
@@ -248,17 +248,15 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
     def unreachable(*_, **__):
         raise AssertionError("a module got a malformed request")
 
-    targets = [(clean, "apply_pipeline"), (terms, "build_terms"), (refine, "restriction_test"), (refine, "helper")]
-    targets += [(built_from, "built_from"), (diagnose, "diagnose"), (clean, "health_check"), (summary, "summarize")]
-    targets += [
-        (iv, "diagnose"),
-        (iv, "estimate"),
-        (panel, "diagnose"),
-        (panel_data, "panel_shape"),
-        (panel, "fixed_effects_terms"),
-    ]
-    for module, name in targets:
+    class Unread:
+        """A frame no module may ask anything of."""
+
+        __getattr__ = __getitem__ = __len__ = unreachable
+
+    for module, name in [(clean, "apply_pipeline"), (terms, "build_terms"), (clean, "health_check")]:
         monkeypatch.setattr(module, name, unreachable)
+    for kept, frame in protocol._frames.items():
+        protocol._frames[kept] = frame._replace(frame=Unread())
     response = ask(
         type_,
         payload | ({"dataset": dataset, "firstRow": 2, "csv": COMMAS} if type_ == "applyPipeline" else {"key": key}),
@@ -282,7 +280,7 @@ def test_a_malformed_block_recipe_test_or_helper_is_refused_before_any_module_se
 def test_a_result_holding_a_non_finite_number_is_refused_naming_its_term_in_words(
     data_modules, monkeypatch, number, result, said
 ):
-    monkeypatch.setattr(estimate, "estimate", lambda *_, **__: result(number))
+    monkeypatch.setitem(protocol._HANDLERS, "estimate", lambda _: result(number))
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
@@ -307,7 +305,7 @@ def test_an_unexpected_failure_keeps_the_id_and_says_what_failed_and_where_but_n
         coefficient = 61.25
         raise ZeroDivisionError(f"can't divide by {coefficient}")
 
-    monkeypatch.setattr(estimate, "estimate", broken)
+    monkeypatch.setattr(estimate, "complete_rows", broken)
     dataset = load()
     held = pipeline(dataset)
     key = {"dataset": dataset, "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
@@ -369,45 +367,6 @@ def held_key() -> dict:
 
 
 JOINT = {"kind": "joint", "terms": ["educ"]}
-LOGS = {"kind": "logs", "term": "educ"}
-
-
-@pytest.mark.parametrize("estimator", ["fe", "re"])
-@pytest.mark.parametrize(
-    ("type_", "payload", "answers"),
-    [
-        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}}, "estimate"),
-        ("runTest", {"smallSample": True, "test": JOINT, "recipes": {}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}, "recipes": {}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "hausman"}, "recipes": {}}, "hausman"),
-        ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
-        ("diagnose", {}, "diagnose"),
-    ],
-)
-def test_a_fixed_or_random_effects_model_is_never_answered_with_ols_numbers(
-    data_modules, monkeypatch, estimator, type_, payload, answers
-):
-    monkeypatch.setattr(panel, answers, lambda *_, **__: {"from": answers})
-    spec = FE | {"estimator": {"kind": estimator, "unit": "nr"}}
-    assert ask(type_, payload | {"key": held_key(), "spec": spec})["result"] == {"from": answers}
-
-
-@pytest.mark.parametrize(
-    ("type_", "payload", "answers"),
-    [
-        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": []}, "estimate"),
-        ("estimate", {"smallSample": True, "focus": "educ", "recipes": {}, "recorded": None}, "estimate"),
-        ("runTest", {"smallSample": True, "test": JOINT, "recipes": {}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "overid"}, "recipes": {}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "endogeneity"}, "recipes": {}}, "run_test"),
-        ("runTest", {"smallSample": True, "test": {"kind": "jarqueBera"}, "recipes": {}}, "run_test"),
-        ("helper", {"smallSample": True, "helper": LOGS, "recipes": {}}, "helper"),
-        ("diagnose", {}, "diagnose"),
-    ],
-)
-def test_a_2sls_model_is_never_answered_with_ols_numbers(data_modules, monkeypatch, type_, payload, answers):
-    monkeypatch.setattr(iv, answers, lambda *_, **__: {"from": answers})
-    assert ask(type_, payload | {"key": held_key(), "spec": IV})["result"] == {"from": answers}
 
 
 @pytest.mark.parametrize(
@@ -442,32 +401,56 @@ def test_a_test_of_the_instruments_is_refused_on_a_model_without_them(data_modul
     assert response["error"]["kind"] == "bad-request" and says in response["error"]["message"]
 
 
-def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(data_modules, monkeypatch):
-    monkeypatch.setattr(iv, "judge_instrument", lambda frame, *asked, **read: seen.append((len(frame), *asked, read)))
-    seen, recipes = [], {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
-    recorded = [{"name": "lwage", "inputs": ["wage"]}]
-    asked = {"key": held_key(), "spec": IV, "instrument": "fatheduc", "recipes": recipes, "recorded": recorded}
-    assert ask("judgeInstrument", asked) == {"id": "r1", "ok": True, "result": None}
-    assert ask("judgeInstrument", asked | {"recorded": None})["ok"]
+def test_an_instrument_is_judged_on_the_models_frame_by_every_recorded_recipe(wage1):
+    """Nothing in the data ties numdep to wage: a recipe on record alone does. educsq is in the model's frame alone."""
+    data = wage1[["wage", "educ", "exper", "numdep"]].to_csv(index=False).encode()
+    dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, data=data)["result"]["hash"]
     square = {"id": "s", "name": "educsq", "kind": "power", "inputs": ["educ"], "params": {"power": 2}}
-    key = asked["key"]
-    built = ask(
-        "applyPipeline", {"dataset": key["dataset"], "firstRow": 2, "csv": COMMAS, "clean": [], "terms": [square]}
-    )["result"]
-    assert ask("judgeInstrument", asked | {"key": key | {"recipes": built["recipeHash"]}})["ok"]
-    read = [{"recorded": recorded}, {"recorded": None}, {"recorded": recorded, "recipes": [square]}]
-    assert seen == [(3, IV, "fatheduc", {"recipes": [], "columns": recipes} | each) for each in read]
+    applied = {"dataset": dataset, "firstRow": 2, "csv": COMMAS, "clean": []}
+    plain, squared = (ask("applyPipeline", applied | {"terms": terms})["result"] for terms in ([], [square]))
+    key = {"dataset": dataset, "pipeline": plain["pipelineHash"], "recipes": plain["recipeHash"]}
+    spec = IV | {"estimator": IV["estimator"] | {"instruments": ["numdep"]}}
+    asked = {"key": key, "spec": spec, "instrument": "numdep", "recipes": {}, "recorded": []}
+    assert ask("judgeInstrument", asked) == {"id": "r1", "ok": True, "result": None}
+
+    recorded = [{"name": "numdep", "inputs": ["wage"]}]
+    logged = {"numdep": {"kind": "log", "inputs": ["wage"], "params": {}}}
+    for recipes, how in (({}, "built from"), (logged, "the log of")):
+        error = ask("judgeInstrument", asked | {"recorded": recorded, "recipes": recipes})["error"]
+        assert (error["kind"], error["terms"]) == ("bad-instrument", ["numdep"])
+        assert error["message"].startswith(f"numdep can't be an instrument. numdep is {how} wage")
+    assert ask("judgeInstrument", asked | {"recorded": None, "recipes": logged})["ok"]
+
+    own = spec | {"estimator": spec["estimator"] | {"instruments": ["educsq"]}}
+    judged = asked | {"key": key | {"recipes": squared["recipeHash"]}, "spec": own, "instrument": "educsq"}
+    message = ask("judgeInstrument", judged).get("error", {}).get("message", "")
+    assert message.startswith("educsq can't be an instrument. educsq is built from educ")
+    assert ask("judgeInstrument", judged | {"recorded": None})["ok"]
+    error = ask("judgeInstrument", judged | {"key": key})["error"]
+    assert error["message"] == "The data has no variable called educsq."
+
     for wrong in ({"instrument": "huseduc"}, {"instrument": ""}, {"spec": SPEC}, {"recorded": [{}]}, {"recipes": None}):
         assert ask("judgeInstrument", asked | wrong).get("error", {}).get("kind") == "bad-request"
     del asked["recorded"]
     assert ask("judgeInstrument", asked)["error"]["kind"] == "bad-request"
 
 
-def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(data_modules, monkeypatch):
-    monkeypatch.setattr(panel, "fixed_effects_terms", lambda frame, spec, time: {"asked": [len(frame), spec, time]})
-    for time in ("year", None):
-        asked = ask("fixedEffectsTerms", {"key": held_key(), "spec": FE, "time": time})
-        assert asked["result"] == {"asked": [3, FE, time]}
+def wagepan_key(wooldridge_data) -> dict:
+    """The key of WAGEPAN's first 60 workers as the engine holds them."""
+    data = wooldridge_data("wagepan").head(480).to_csv(index=False).encode()
+    held = pipeline(ask("loadDataset", {"name": "w.csv", "format": "csv"}, data=data)["result"]["hash"])
+    return {"dataset": held["meta"]["hash"], "pipeline": held["pipelineHash"], "recipes": held["recipeHash"]}
+
+
+def test_fixed_effects_terms_are_asked_of_the_models_frame_with_the_panels_time(wooldridge_data):
+    """Only the time column tells which of experience and the year dummies are the periods', and stay."""
+    terms = ["exper", *(f"d{year}" for year in range(81, 88))]
+    spec = FE | {"outcome": "lwage", "regressors": [*terms, "educ"]}
+    key = wagepan_key(wooldridge_data)
+    for time, leave_out in (("year", ["exper"]), (None, None)):
+        asked = ask("fixedEffectsTerms", {"key": key, "spec": spec, "time": time})["result"]
+        assert asked["neverChange"] == ["educ"]
+        assert [(set(held["terms"]), held["leaveOut"]) for held in asked["collinear"]] == [(set(terms), leave_out)]
 
 
 def nested_on(key: dict, spec: dict, against: dict) -> dict:
@@ -476,13 +459,14 @@ def nested_on(key: dict, spec: dict, against: dict) -> dict:
     return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": test, "recipes": {}})
 
 
-def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatch):
-    key = held_key()
-    monkeypatch.setattr(panel, "run_test", lambda *_, smaller, **__: {"rows": len(smaller)})
-    assert nested_on(key, FE, FE)["result"] == {"rows": 3}
-    monkeypatch.setattr(iv, "run_test", lambda *_, smaller, **__: {"rows": len(smaller)})
-    turned = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc", "motheduc"]}}
-    assert nested_on(key, IV, turned)["result"] == {"rows": 3}
+def test_a_nested_test_needs_one_estimator_in_both_runs(wooldridge_data):
+    """Instruments are a set, so their order is no difference."""
+    key = wagepan_key(wooldridge_data)
+    turned = {"kind": "2sls", "endogenous": "union", "instruments": ["south", "manuf"]}
+    for ran, against in ((FE["estimator"], FE["estimator"]), (turned, turned | {"instruments": ["manuf", "south"]})):
+        smaller = {"outcome": "lwage", "regressors": ["union"], "estimator": against, "se": "classical"}
+        bigger = smaller | {"regressors": ["union", "married"], "estimator": ran}
+        assert nested_on(key, bigger, smaller)["result"]["terms"] == ["married"]
     fewer = IV | {"estimator": IV["estimator"] | {"instruments": ["fatheduc"]}}
     both = IV | {"regressors": ["educ", "exper"]}
     other = both | {"estimator": IV["estimator"] | {"endogenous": "exper"}}

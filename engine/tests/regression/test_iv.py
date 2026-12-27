@@ -14,8 +14,9 @@ from reference import PLAIN, close, detectable, native, printed, refused, unrefu
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
-from ceteris_engine.regression import iv
-from ceteris_engine.regression.reading import mde_form
+from ceteris_engine.regression import iv, refine
+from ceteris_engine.regression.instruments import Recipes
+from ceteris_engine.regression.reading import built_by_name, mde_form
 
 PARENTS = ["motheduc", "fatheduc"]
 CONTROLS = ["exper", "expersq"]
@@ -65,7 +66,8 @@ def model(request, wooldridge_data):
 
 
 def estimated(frame, spec, focus="educ", columns=LWAGE, recorded=RECORDED, recipes=()) -> dict:
-    result = iv.estimate(frame, spec, focus=focus, recipes=list(recipes), columns=columns, recorded=recorded)
+    judged_by = None if recorded is None else Recipes(list(recipes), columns, recorded)
+    result = iv.estimate(frame, spec, focus=focus, built=built_by_name(list(recipes), columns), judged_by=judged_by)
     return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
 
 
@@ -74,7 +76,7 @@ def allowed(*arguments, **keywords) -> dict:
 
 
 def ran(frame, spec, kind, **test) -> dict:
-    return iv.run_test(frame, spec, {"kind": kind, **test}, smaller=None, **PLAIN)
+    return refine.run_test(frame, spec, {"kind": kind, **test}, small_sample=False, **PLAIN)
 
 
 def by(frame) -> str:
@@ -365,9 +367,7 @@ def test_wald_tests_run_under_the_models_ses(mroz, se):
     close(linear["statistic"], t)
     close(linear["oneSidedP"], stats.t.sf(t, df))
     smaller = iv_spec(["educ"], PARENTS[::-1], se)
-    nested = iv.run_test(
-        mroz, spec, {"kind": "nested", "against": {"runId": "r1", "spec": smaller}}, smaller=mroz, **PLAIN
-    )
+    nested = refine.nested_test(mroz, spec, mroz, smaller, against="r1", small_sample=False, **PLAIN)
     assert (nested["statistic"], nested["against"]) == (joint["statistic"], "r1")
 
 
@@ -391,10 +391,10 @@ def test_a_coefficient_one_cluster_alone_identifies_keeps_its_estimate_and_has_n
 
 
 def test_a_nested_test_refuses_an_instrument_whose_values_changed(mroz):
-    against = {"runId": "r1", "spec": iv_spec(["educ"], PARENTS)}
+    smaller = iv_spec(["educ"], PARENTS)
     changed = mroz.assign(motheduc=mroz.motheduc + 1)
     spec = iv_spec(["educ", *CONTROLS], PARENTS)
-    error = refused(iv.run_test, mroz, spec, {"kind": "nested", "against": against}, smaller=changed, **PLAIN)
+    error = refused(refine.nested_test, mroz, spec, changed, smaller, against="r1", small_sample=False, **PLAIN)
     assert "motheduc has different values in the two runs" in error.message
 
 
@@ -406,7 +406,7 @@ def test_a_check_with_no_2sls_version_is_refused(mroz, kind):
 def test_a_helper_reads_the_2sls_estimate(mroz):
     _, theirs = reference(mroz, ["educ", *CONTROLS], PARENTS, "HC1")
     request = {"kind": "logs", "term": "educ"}
-    reading = iv.helper(mroz, iv_spec(["educ", *CONTROLS], PARENTS), request, recipes=[], columns=LWAGE)
+    reading = refine.helper(mroz, iv_spec(["educ", *CONTROLS], PARENTS), request, small_sample=False, built=LWAGE)
     close(reading["effect"]["estimate"], 100 * theirs.params["educ"])
     close(reading["effect"]["se"], 100 * theirs.std_errors["educ"])
 
@@ -420,14 +420,14 @@ def test_a_controls_effect_at_its_average_has_the_2sls_se_and_degrees_of_freedom
     weights["exper"], weights["expersq"] = 1, 2 * rows.exper.mean()
     estimate, error = theirs.params @ weights, np.sqrt(weights @ theirs.cov @ weights)
     square = {"id": "s", "name": "expersq", "kind": "power", "inputs": ["exper"], "params": {"power": 2}}
-    spec, known = iv_spec(regressors, PARENTS, se), {"recipes": [square], "columns": {}}
+    spec, known = iv_spec(regressors, PARENTS, se), {"built": built_by_name([square], {})}
     unit, held = mde_form(spec, "exper", **known)
     run = script["iv_fit"](mroz, "educ", PARENTS, "lwage", regressors, se, spec.get("clusterBy"))
     of = ("exper", unit, [tuple(h) for h in held])
     for found in (estimated(mroz, spec, "exper", {}, [], [square])["mde"], script["estimate"](run, *of)["mde"]):
         assert (found["se"], found["value"]) == pytest.approx((error, detectable(df) * error), rel=1e-6)
         assert found["at"] == pytest.approx({"exper": rows.exper.mean()})
-    effect = iv.helper(mroz, spec, {"kind": "average", "term": "exper"}, **known)["effect"]
+    effect = refine.helper(mroz, spec, {"kind": "average", "term": "exper"}, small_sample=False, **known)["effect"]
     for found in (effect, *script["effects"](run, *of)):
         assert (found["estimate"], found["se"], found["t"]) == pytest.approx(
             (estimate, error, estimate / error), rel=1e-6
@@ -594,7 +594,7 @@ def test_an_se_beside_a_first_stage_next_to_nothing_is_the_exact_one_or_left_out
                     spec = iv_spec(["x"], ["z"], se, endogenous="x", outcome="y")
                     left_out.append(refused(ran, frame, spec, "linear", **weighed).message)
                     logs = {"kind": "logs", "term": "x"}
-                    reading = iv.helper(frame, spec, logs, recipes=[], columns={"y": LWAGE["lwage"]})
+                    reading = refine.helper(frame, spec, logs, small_sample=False, built={"y": LWAGE["lwage"]})
                     left_out.append(reading["effect"]["unavailable"])
                     assert all("the instruments hardly move the regressor they are for" in why for why in left_out)
                 else:
@@ -648,7 +648,8 @@ def test_a_variable_that_cannot_be_an_instrument_or_stay_beside_one_is_refused_w
 
 
 def judged(frame, spec, name, columns=LWAGE, recorded=RECORDED, recipes=()) -> None:
-    return iv.judge_instrument(frame, spec, name, recipes=list(recipes), columns=columns, recorded=recorded)
+    judged_by = None if recorded is None else Recipes(list(recipes), columns, recorded)
+    return iv.judge_instrument(frame, spec, name, judged_by)
 
 
 @pytest.mark.parametrize(

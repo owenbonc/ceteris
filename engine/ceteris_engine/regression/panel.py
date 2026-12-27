@@ -11,18 +11,7 @@ from statsmodels.stats.stattools import jarque_bera
 
 from .. import EngineError
 from ..clean import column
-from ..contracts import (
-    ColumnRecipe,
-    DiagnoseResult,
-    EstimateResult,
-    FixedEffectsTerms,
-    HelperRequest,
-    HelperResult,
-    ModelSpec,
-    TermRecipe,
-    TestRequest,
-    TestResult,
-)
+from ..contracts import DiagnoseResult, EstimateResult, FixedEffectsTerms, ModelSpec, TestResult
 from ..panel_data import by_date, changes_within
 from ..summary import of_centered
 from .diagnose import closest_pairs, diagnostic_reading, inflation, residual_plots, vif_table
@@ -46,7 +35,7 @@ from .estimate import (
 from .inference import directions
 from .least_squares import ALONE, Ols, mean, scaled
 from .panel_ols import between_ols, fixed_spread, panel_ols, r_squareds, shares_kept, unit_averages, unit_spread
-from .refine import nested_test_of, reading_of, test_of
+from .reading import Built
 
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10
@@ -303,7 +292,8 @@ def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     )
 
 
-def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
+def fitted(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
+    """Fixed or random effects, by spec's estimator."""
     s = _sample(frame, spec)
     unit = spec["estimator"]["unit"]
     classical = _within_fit(s, spec)
@@ -317,31 +307,19 @@ def _model(frame: pd.DataFrame, spec: ModelSpec) -> _Model:
     return _Model(Fit(s, model, classical, None), spread)
 
 
-def _fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
-    return _model(frame, spec).fit
-
-
-def estimate(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    *,
-    focus: str,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> EstimateResult:
+def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, built: Built) -> EstimateResult:
     """Fixed effects (the within estimator) or random effects (GLS as Stata's xtreg, re) of spec's outcome on its
     regressors, by spec's estimator. Rows missing the unit are left out and counted in rowsLost.
 
     The result carries estimator, panel (units, rowsPerUnit, belowMost, singletons and unitShare; absorbed for fe; the
     three R-squareds in panel's r2 for re), r2 (within for fe, overall for re), no adjR2, and no const among an fe
     model's coefs. No hc3 column: rule 10 gives it to OLS alone, so a conclusion follows spec's SE type and is never
-    borderline. focus, recipes and columns: as estimate.estimate reads them. t and F tests have units - 1 degrees of
-    freedom, clusters - 1 under SEs clustered by a column above the unit, and n - units - slopes under fe's classical
-    SEs.
+    borderline. focus and built: as estimate.estimate reads them. t and F tests have units - 1 degrees of freedom,
+    clusters - 1 under SEs clustered by a column above the unit, and n - units - slopes under fe's classical SEs.
     Raises EngineError("never-changes", terms=[...]) for regressors that never change within a unit (fe), and
     EngineError("collinear", terms=[...]) for those the unit effects make collinear.
     """
-    model = _model(frame, spec)
+    model = fitted(frame, spec)
     f, kind = model.fit, spec["estimator"]["kind"]
     s, counts = f.sample, np.bincount(f.sample.units)
     if kind == "fe":
@@ -351,7 +329,7 @@ def estimate(
         r2, own = three["overall"], {"r2": three}
     return {
         "estimator": kind,
-        **results_table(f, frame, spec, focus=focus, recipes=recipes, columns=columns),
+        **results_table(f, frame, spec, focus=focus, built=built),
         "r2": r2,
         "panel": {
             "units": len(counts),
@@ -364,41 +342,17 @@ def estimate(
     }
 
 
-def run_test(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    test: TestRequest,
-    *,
-    smaller: pd.DataFrame | None,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> TestResult:
-    """A joint, linear, restrictions, nested or diagnostic test on a fixed or random effects model, shaped as refine's
-    and diagnose's are, without hc3. smaller: the frame of a nested test's other run, whose spec is in
-    test["against"] and has spec's estimator; None for every other kind. recipes and columns: as helper reads them.
-    Raises EngineError("bad-request") for a diagnostic P2.2 gives these models no card for."""
-    kind, read = test["kind"], {"recipes": recipes, "columns": columns}
-    if kind == "nested":
-        against = test["against"]
-        return nested_test_of(_fitted, frame, spec, smaller, against["spec"], against=against["runId"], **read)
-    if kind in ("joint", "linear", "restrictions"):
-        return test_of(_fitted(frame, spec), frame, spec, test, **read)
-    if kind != "jarqueBera" or spec["estimator"]["kind"] != "fe":
-        raise EngineError(
-            "bad-request",
-            "Random effects tests rest on large-sample results, so its residuals need no normality test."
-            if kind == "jarqueBera"
-            else "This test isn't established for fixed and random effects models.",
-        )
-    residuals = _fitted(frame, spec).model.residuals
+def normality(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
+    """Jarque-Bera on a fixed effects model's residuals, shaped as diagnose.diagnostic_test's."""
+    residuals = fitted(frame, spec).fit.model.residuals
     statistic, p, _, _ = jarque_bera(residuals)
     verdict = conclusion(float(p), None, spec["se"])
     return {
-        "test": kind,
+        "test": "jarqueBera",
         "statistic": float(statistic),
         "df": [2],
         "p": float(p),
-        "reading": diagnostic_reading(kind, verdict, len(residuals), spec["se"], False),
+        "reading": diagnostic_reading("jarqueBera", verdict, len(residuals), spec["se"], False),
         "conclusion": verdict.verdict(),
     }
 
@@ -413,7 +367,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     Raises EngineError("nothing-to-compare") when there is no coefficient to compare."""
     unit = spec["estimator"]["unit"]
     by = spec.get("clusterBy", unit)
-    model = _model(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
+    model = fitted(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
@@ -522,22 +476,10 @@ def _hausman_reading(kind: str, rejects: bool, terms: str, unit: str) -> str:
     )
 
 
-def helper(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    request: HelperRequest,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> HelperResult:
-    """refine.helper's readings on a fixed or random effects model, without hc3."""
-    return reading_of(_fitted(frame, spec), frame, spec, request, recipes=recipes, columns=columns)
-
-
 def diagnose(frame: pd.DataFrame, spec: ModelSpec) -> DiagnoseResult:
     """Fitted values, residuals with their skewness and kurtosis, Q-Q points of the residuals in standard deviations,
     VIFs and the most correlated pairs, on the transformed model; no leverage, cooks, studentized or influential."""
-    f = _fitted(frame, spec)
+    f = fitted(frame, spec).fit
     exog = pd.DataFrame(scaled(f.model.x)[0], columns=f.sample.exog.columns)
     # The columns as they were, in the units of what the transform left of them.
     before = _slopes(np.ldexp(f.sample.exog, -f.model.powers))

@@ -14,7 +14,7 @@ EXAMPLE_76 = ["marrmale", "marrfem", "singfem", "educ", "exper", "expersq", "ten
 SE_TYPES = ["classical", "HC0", "HC1", "HC2", "HC3"]
 PANEL = ["educ", "exper", "union", "married"]
 # What an answer reads of the recipes behind a model of plain columns.
-PLAIN = {"recipes": [], "columns": {}}
+PLAIN = {"built": {}}
 
 
 def refused(call, *arguments, **keywords) -> EngineError:

@@ -11,6 +11,7 @@ from regression.reference import PLAIN
 
 from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
 from ceteris_engine.regression.identifying_units import identifying_units
+from ceteris_engine.regression.instruments import Recipes
 
 UNITS, ROWS = 60, 6
 ESTIMATORS = ["ols", "fe", "re", "2sls"]
@@ -47,15 +48,10 @@ def spec(kind: str, regressors: list[str], se: str = "cluster", by: str = "firm"
 
 
 def ran(frame: pd.DataFrame, model: dict, **test) -> dict:
-    kind = model["estimator"]["kind"]
-    if kind in ("fe", "re"):
-        return panel.run_test(frame, model, test, smaller=frame, **PLAIN)
-    if kind == "2sls":
-        return iv.run_test(frame, model, test, smaller=frame, **PLAIN)
     if test["kind"] == "nested":
         smaller = test["against"]["spec"]
         return refine.nested_test(frame, model, frame, smaller, against="run", small_sample=False, **PLAIN)
-    return refine.restriction_test(frame, model, test, small_sample=False, **PLAIN)
+    return refine.run_test(frame, model, test, small_sample=False, **PLAIN)
 
 
 def joint(frame: pd.DataFrame, kind: str, *terms: str, **more) -> int | None:
@@ -315,7 +311,7 @@ def test_the_other_tests_under_clustered_ses_have_no_dummy_to_count():
 def estimated(frame: pd.DataFrame, model: dict) -> dict:
     kind = model["estimator"]["kind"]
     if kind == "2sls":
-        return iv.estimate(frame, model, focus="s", recorded=[], **PLAIN)
+        return iv.estimate(frame, model, focus="s", judged_by=Recipes([], {}, []), **PLAIN)
     if kind in ("fe", "re"):
         return panel.estimate(frame, model, focus="s", **PLAIN)
     return estimate.estimate(frame, model, focus="s", small_sample=False, **PLAIN)

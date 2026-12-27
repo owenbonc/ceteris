@@ -8,7 +8,7 @@ import pandas as pd
 from scipy import stats
 
 from .. import EngineError
-from ..contracts import ColumnRecipe, HelperRequest, HelperResult, ModelSpec, TermRecipe, TestRequest, TestResult
+from ..contracts import HelperRequest, HelperResult, ModelSpec, TestRequest, TestResult
 from .estimate import (
     Conclusion,
     Fit,
@@ -17,17 +17,17 @@ from .estimate import (
     conclusion,
     divided_by_zero,
     extra_gap,
-    fit,
     interval,
     listed,
     two_sided,
     verdicts,
     wald,
 )
+from .estimators import estimator_of
 from .identifying_units import identifying_units
 from .inference import combined, solved, typed
 from .least_squares import Ols
-from .reading import built_by_name, mde_form, parts_moving_with
+from .reading import Built, mde_form, parts_moving_with
 from .reasons import no_se
 
 
@@ -71,14 +71,12 @@ def _written(restriction: Restriction) -> str:
     return f"{text} = {restriction['value']:g}"
 
 
-def _gap_null(
-    f: Fit, frame: pd.DataFrame, spec: ModelSpec, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
-) -> GapNull:
+def _gap_null(f: Fit, frame: pd.DataFrame, spec: ModelSpec, built: Built) -> GapNull:
     def words(restriction: Restriction) -> str | None:
         (part, *others), value = restriction["combination"], restriction["value"]
         if others or part["weight"] != 1:
             return None
-        gap = extra_gap(f, frame, spec, part["term"], recipes=recipes, columns=columns)
+        gap = extra_gap(f, frame, spec, part["term"], built)
         if gap is None:
             return None
         of, at = gap["of"], gap["at"]
@@ -202,36 +200,25 @@ def _t_test(f: Fit, se: str, restriction: Restriction, direction: str | None, ga
     }
 
 
-def restriction_test(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    test: TestRequest,
-    *,
-    small_sample: bool,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
+def run_test(
+    frame: pd.DataFrame, spec: ModelSpec, test: TestRequest, *, small_sample: bool, built: Built
 ) -> TestResult:
-    """A joint Wald F, a t test of a linear combination (with the one-sided p in test's direction) or several
-    restrictions together, under spec's SE type with the classical version beside it and HC3 when follows_hc3. Raises
-    EngineError("no-test"), saying why, when the data can't give one of these. recipes and columns: as helper reads
-    them, for an extra gap's null."""
-    return test_of(fit(frame, spec, small_sample=small_sample), frame, spec, test, recipes=recipes, columns=columns)
-
-
-def test_of(
-    f: Fit,
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    test: TestRequest,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> TestResult:
-    """restriction_test on a fitted model, whichever estimator fitted it."""
-    se, gap_null = spec["se"], _gap_null(f, frame, spec, recipes, columns)
-    if test["kind"] == "linear":
+    """Any test but a nested one: one of the estimator's own, or on its fit a joint Wald F, a t test of a linear
+    combination (with the one-sided p in test's direction) or several restrictions together, under spec's SE type with
+    the classical version beside it and, for OLS, HC3 when follows_hc3. built: as helper reads it, for an extra
+    gap's null. Raises EngineError("no-test"), saying why, when the data can't give one of these, and
+    EngineError("bad-request") for a test the estimator doesn't have, never another's in its place (rule 2)."""
+    estimator, kind = estimator_of(spec), test["kind"]
+    if kind in estimator.tests:
+        return estimator.tests[kind](frame, spec, test, small_sample)
+    if kind not in ("joint", "linear", "restrictions"):
+        why = estimator.refused.get(kind, f"This test isn't established for {estimator.models} models.")
+        raise EngineError("bad-request", why)
+    f = estimator.fit(frame, spec, small_sample)
+    se, gap_null = spec["se"], _gap_null(f, frame, spec, built)
+    if kind == "linear":
         return _t_test(f, se, test, test.get("direction"), gap_null)
-    if test["kind"] == "restrictions":
+    if kind == "restrictions":
         says = _Says(
             "The data reject these restrictions together at the 5 percent level.",
             "No evidence at the 5 percent level against these restrictions together.",
@@ -256,30 +243,10 @@ def nested_test(
     *,
     against: str,
     small_sample: bool,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
+    built: Built,
 ) -> TestResult:
-    """F test of spec's extra terms over smaller_spec, on spec's sample; the reading says when the smaller run used
-    more rows. Raises EngineError("bad-request") when the runs don't nest, saying why."""
-
-    def fitted(frame: pd.DataFrame, spec: ModelSpec) -> Fit:
-        return fit(frame, spec, small_sample=small_sample)
-
-    return nested_test_of(fitted, frame, spec, smaller, smaller_spec, against=against, recipes=recipes, columns=columns)
-
-
-def nested_test_of(
-    fitted: Callable[[pd.DataFrame, ModelSpec], Fit],
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    smaller: pd.DataFrame,
-    smaller_spec: ModelSpec,
-    *,
-    against: str,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> TestResult:
-    """nested_test on runs that fitted estimates."""
+    """F test of spec's extra terms over smaller_spec, of spec's estimator too, on spec's sample; the reading says when
+    the smaller run used more rows. Raises EngineError("bad-request") when the runs don't nest, saying why."""
     if smaller_spec["outcome"] != spec["outcome"]:
         raise EngineError("bad-request", "The runs explain different outcomes, so an F test can't compare them.")
     lacking = [term for term in smaller_spec["regressors"] if term not in spec["regressors"]]
@@ -298,8 +265,9 @@ def nested_test_of(
         )
     if not extra:
         raise EngineError("bad-request", "The runs have the same terms, so there is no difference to test.")
-    small_n = len(fitted(smaller, smaller_spec).sample.endog)
-    f = fitted(frame, spec)
+    fit = estimator_of(spec).fit
+    small_n = len(fit(smaller, smaller_spec, small_sample).sample.endog)
+    f = fit(frame, spec, small_sample)
     rows = f.sample.exog.index.intersection(smaller.index)
     for name in [spec["outcome"], *smaller_spec["regressors"], *smaller_spec["estimator"].get("instruments", [])]:
         here, there = frame.loc[rows, name], smaller.loc[rows, name]
@@ -321,7 +289,7 @@ def nested_test_of(
         f"{_matter(extra)} at the 5 percent level.{rows_note}",
         f"No evidence at the 5 percent level that {_matter(extra)}.{rows_note}",
     )
-    tested = _f_test(f, spec["se"], _zero(extra), says, _gap_null(f, frame, spec, recipes, columns))
+    tested = _f_test(f, spec["se"], _zero(extra), says, _gap_null(f, frame, spec, built))
     return {"test": "nested", **tested, "against": against}
 
 
@@ -414,13 +382,7 @@ _LOG_FORMS = {
 
 
 def helper(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    request: HelperRequest,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-    small_sample: bool,
+    frame: pd.DataFrame, spec: ModelSpec, request: HelperRequest, *, small_sample: bool, built: Built
 ) -> HelperResult:
     """Log readings, a quadratic's marginal effect and turning point (delta method), an interaction's effect at values
     of by (its sample mean unless values are given), or term's effect at the averages of what the terms built from it
@@ -429,29 +391,14 @@ def helper(
     as in the turning point's place when the square's coefficient is 0. With a logged outcome and term in levels, a
     combination also comes as its exact percentage change, and with only term logged, per 1 percent of term. One that
     would leave out another term built from its own (5.5) is refused. An extra gap (extra_gap) is term's coefficient in
-    the outcome's own units, never a percentage, at a value of by or at the averages too. A term reads by its recipe,
-    built in Model (recipes) or a loaded column's (columns, by frame name, 5.1)."""
-    f = fit(frame, spec, small_sample=small_sample)
-    return reading_of(f, frame, spec, request, recipes=recipes, columns=columns)
-
-
-def reading_of(
-    f: Fit,
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    request: HelperRequest,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> HelperResult:
-    """helper on a fitted model, whichever estimator fitted it."""
+    the outcome's own units, never a percentage, at a value of by or at the averages too. A term reads by its recipe in
+    built."""
+    f = estimator_of(spec).fit(frame, spec, small_sample)
     exog = f.sample.exog
     absent = [request[key] for key in ("term", "square", "interaction") if key in request and request[key] not in exog]
     if absent:
         raise EngineError("bad-request", f"The model has no term called {listed(absent)}.")
     term = request["term"]
-    known = {"recipes": recipes, "columns": columns}
-    built = built_by_name(recipes, columns)
 
     def says(name: str, kind: str, inputs: set[str]) -> bool:
         recipe = built.get(name)
@@ -459,7 +406,7 @@ def reading_of(
 
     logs = {name for name, recipe in built.items() if recipe["kind"] == "log"}
     form = _LOG_FORMS.get((spec["outcome"] in logs, term in logs))
-    gap = extra_gap(f, frame, spec, term, **known)
+    gap = extra_gap(f, frame, spec, term, built)
 
     def reading(weights: dict[str, float]) -> dict:
         """The combination; with a logged outcome and term in levels, also its exact percentage change; with only
@@ -476,7 +423,7 @@ def reading_of(
 
     shape = form.form if form is not None else "level"
     if request["kind"] == "average":
-        _, held = mde_form(spec, term, **known)
+        _, held = mde_form(spec, term, built)
         if not held:
             raise EngineError(
                 "bad-request", f"No other term in the model is built from {term}, so its coefficient is its effect."
