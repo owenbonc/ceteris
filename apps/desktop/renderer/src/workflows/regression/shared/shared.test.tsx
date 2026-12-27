@@ -9,6 +9,7 @@ import { TipProvider } from '../../../ui/buttons';
 import { Helpers, type HelperItem } from './helpers';
 import { noSeReasons } from './noSe';
 import { CoefTable, ResultsTable, testsUnderWideTable, type Column, type ResultsTableProps, type RowGroups } from './ResultsTable';
+import { Division } from './Stages';
 import { TestBuilder, TestList } from './tests';
 
 // The store behind Teach asks the main process for the settings once.
@@ -431,6 +432,17 @@ describe('ResultsTable, several runs', () => {
     expect(cells(/^Estimator/)).toEqual(['Pooled OLS', '2SLS']);
   });
 
+  test('a panel run’s within R-squared stands in its own row alone, never in the plain one beside OLS’s, nor OLS’s in the within row (P2.2)', () => {
+    const panel = { units: 545, rowsPerUnit: [8, 8, 8] as [number, number, number], belowMost: 0, singletons: 0 };
+    const f = { stat: 46.59, p: 0.00001, df: [10, 544] as [number, number], robust: true };
+    const fe: RunView = { ...revealed('r2', 'educ'), estimator: 'fe', panel, fit: { state: 'shown', r2: 0.1806, f, panel: { unitShare: 0.5547 } } };
+    const re: RunView = { ...fe, runId: 'r3', estimator: 're', fit: { state: 'shown', r2: 0.1828, f, panel: { unitShare: 0.4694, r2: { within: 0.1799, between: 0.186, overall: 0.1828 } } } };
+    table({ runs: [revealed('r1', 'educ'), fe, re], focus: ['educ', 'educ', 'educ'] });
+    const named = (name: string) => within(screen.getByRole('rowheader', { name }).closest('tr') as HTMLElement).getAllByRole('cell').map((c) => c.textContent);
+    expect(named('R-squared')).toEqual(['0.6543', '', '']);
+    expect(named('R-squared (within)')).toEqual(['', '0.1806', '0.1799']);
+  });
+
   test('a run not looked at stays masked cell by cell beside a revealed one, with no placeholder and no digits to copy', () => {
     table({ runs: [revealed('r1', 'schooling'), hidden('r2')], focus: ['schooling', 'educ'], titles: ['Run 1', 'Run 2'], classical: true });
     expect(cells(/^schooling \/ educ/)).toEqual(['0.432(0.005)', '(0.007)']);
@@ -467,6 +479,30 @@ describe('ResultsTable, several runs', () => {
     cleanup();
     show([revealed('r1', 'educ'), clustered('r3', 40)], ['clusters', 'units']);
     expect(document.body.textContent).not.toContain('too small');
+  });
+});
+
+describe('Division (P2.3)', () => {
+  const only = [{ ...shownCoef('fatheduc', 0.2684) }];
+  const f = { stat: 88.84, p: 0.00001, df: [1, 426] as [number, number], classical: { statistic: 88.84, df: [1, 426], p: 0.00001 } };
+  const iv = (educ: CoefView): RunView => ({
+    ...revealed('r1', 'educ'),
+    estimator: '2sls',
+    coefs: [educ],
+    firstStage: { coefs: only, f, partialR2: 0.17, weak: false },
+    reducedForm: { coefs: [{ ...shownCoef('fatheduc', 0.0159) }], f },
+  });
+  const said = (educ: CoefView) => {
+    cleanup();
+    render(<Division run={iv(educ)} endogenous="educ" instruments={['fatheduc']} precision="display" />);
+    return document.body.textContent;
+  };
+
+  test('says the estimate as the reduced form over the first stage only where the estimate shows, even handed a reduced form before the look (rule 5)', () => {
+    expect(said(shownCoef('educ', 0.0592))).toContain('0.016 ÷ 0.268 = 0.059');
+    const errors = { term: 'educ', se: 0.0351, classicalSe: 0.0351 };
+    expect(said({ state: 'hidden', ...errors })).toBe('');
+    expect(said({ state: 'estimate', ...errors, estimate: 0.0592 })).toBe('');
   });
 });
 

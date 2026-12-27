@@ -6,7 +6,6 @@ import type {
   FrameKey,
   HelperRequest,
   HelperView,
-  LogEntry,
   LookEntry,
   Project,
   Run,
@@ -113,8 +112,8 @@ export class Bridge {
     this.#options.engine.cancel();
   }
 
-  /** Starts a project's session: a run with lookedAt or a look in the log was looked at before and stays visible. */
-  open(project: Project, log: LogEntry[]): void {
+  /** Starts a project's session: a run with lookedAt, which the store takes from the log, was looked at before and stays visible. */
+  open(project: Project): void {
     this.#session++;
     this.#held.clear();
     this.#revealed.clear();
@@ -122,8 +121,7 @@ export class Bridge {
     this.#builtFromFocus.clear();
     // A replaced engine holds no frames either, and any other failure meets the next request too.
     this.#options.engine.request('forgetFrames', {}).catch(() => undefined);
-    const looked = new Set(log.flatMap((entry) => (entry.type === 'look' ? [entry.runId] : [])));
-    for (const run of project.runs) if (run.lookedAt !== undefined || looked.has(run.id)) this.#revealed.set(run.id, run);
+    for (const run of project.runs) if (run.lookedAt !== undefined) this.#revealed.set(run.id, run);
   }
 
   #visibility({ project, run }: RunContext): Visibility {

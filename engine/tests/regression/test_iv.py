@@ -10,11 +10,10 @@ import pytest
 import statsmodels.api as sm
 import statsmodels.formula.api as smf
 from linearmodels.iv import IV2SLS
-from reference import PLAIN, close, detectable, native, printed
+from reference import PLAIN, close, detectable, native, printed, refused, unrefused
 from scipy import stats
 from statsmodels.sandbox.regression.gmm import IV2SLS as ClassicalIV
 
-from ceteris_engine import EngineError
 from ceteris_engine.regression import iv
 from ceteris_engine.regression.estimate import mde_form
 
@@ -71,11 +70,7 @@ def estimated(frame, spec, focus="educ", columns=LWAGE, recorded=RECORDED, recip
 
 
 def allowed(*arguments, **keywords) -> dict:
-    """estimated, for a model whose refusal is the fault a test looks for."""
-    try:
-        return estimated(*arguments, **keywords)
-    except EngineError as error:
-        pytest.fail(f"refused: {error.message}")
+    return unrefused(estimated, *arguments, **keywords)
 
 
 def ran(frame, spec, kind, **test) -> dict:
@@ -85,12 +80,6 @@ def ran(frame, spec, kind, **test) -> dict:
 def by(frame) -> str:
     """The column to cluster by, with more groups than the model has slopes; KWW is missing on some of CARD's rows."""
     return "KWW" if "KWW" in frame else "age"
-
-
-def refused(call, *arguments, **keywords) -> EngineError:
-    with pytest.raises(EngineError) as error:
-        call(*arguments, **keywords)
-    return error.value
 
 
 def complete(frame, regressors, instruments, se="classical") -> pd.DataFrame:
@@ -1113,6 +1102,27 @@ def test_a_control_whose_few_repeats_fall_inside_a_rare_outcomes_groups_by_chanc
     scored = firms.assign(top=(firms.salary >= firms.salary.nlargest(5).min()) * 1.0)
     spec = iv_spec(["ceoten", "age"], ["salary"], endogenous="ceoten", outcome="top")
     assert refused(estimated, scored, spec, "ceoten", {}, []).fields == {"terms": ["salary"]}
+
+
+@pytest.mark.parametrize("built", [False, True])
+def test_a_control_a_rare_mark_bands_is_refused_however_few_its_repeats(built):
+    """The mark is on the two highest scores of 60 people, 24 of whom share theirs with another. It is the outcome or
+    what the outcome is built from, and the same two marks on scores taken at random are chance."""
+    rng = np.random.default_rng(0)
+    own = rng.permutation(60)
+    own[:12] = own[12:24]
+    noise, z, error = rng.normal(size=(3, 60))
+
+    def frame(marked) -> pd.DataFrame:
+        mark = np.isin(own, marked) * 1.0
+        columns = {"mark": mark, "y": 2 * mark + noise} if built else {"y": mark}
+        return pd.DataFrame(columns | {"own": own, "x": z + error, "z": z})
+
+    recorded = [{"name": "y", "inputs": ["mark"]}] if built else []
+    spec = iv_spec(["x", "own"], ["z"], endogenous="x", outcome="y")
+    scores = np.unique(own)
+    assert refused(estimated, frame(scores[-2:]), spec, "x", {}, recorded).fields == {"terms": ["own"]}
+    assert allowed(frame(scores[[15, 30]]), spec, "x", {}, recorded)["n"] == 60
 
 
 @pytest.mark.parametrize("nests", [False, True])
