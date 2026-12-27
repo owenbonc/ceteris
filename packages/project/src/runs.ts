@@ -83,9 +83,9 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
 }
 
 /**
- * The model asked, estimated on dataset with n observations, as the estimand's run: recorded, or the run it already is by
- * then, claimed when that one lacks the user's own choice of it: a robustness row's model, or pooled OLS on a panel declared since
- * (P2.2). reopened: it was the user's to lock before.
+ * Lands the model asked, estimated on dataset with n observations: recorded, or the run it already is by then, claimed
+ * when that has yet to be the user's own choice, as a robustness row's model or pooled OLS on a panel declared since
+ * (P2.2). reopened: the user could have locked that run before.
  */
 export function landRun(
   project: Project,
