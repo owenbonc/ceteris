@@ -20,7 +20,8 @@ type _Kind = Literal["exact", "nested"] | None
 _ALL = slice(None)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
 _QUICK = 16
-# Rows a relation must hold on beyond those that fix it, before it can't be chance.
+# Rows a relation must hold on beyond those that fix it, before it can't be chance. The instrument rules (P2.3) ask as
+# many rows in a stretch, or tosses of a coin that all come up heads.
 BEYOND_CHANCE = 10
 # A whole-number column needs this many values where it is compared before matching a rounded multiple can't be chance.
 _ROUNDED_VALUES = 10
