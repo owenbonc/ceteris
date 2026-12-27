@@ -41,7 +41,12 @@ class _Template(Template):
     delimiter = "@"
 
 
-def _filled(file: str, **values: Any) -> str:
+# Lines of a .do file that stand between @if name and @end, for when name has a value.
+_PART = re.compile(r"^@if (\w+)\n(.*?)^@end\n", re.M | re.S)
+
+
+def _filled(file: str, /, **values: Any) -> str:
     """A .do file of this package with each @name in it replaced by that value, as it is given: text from the project
     comes through _note or _text."""
-    return _Template((Path(__file__).parent / file).read_text(encoding="utf-8")).substitute(values)
+    text = (Path(__file__).parent / file).read_text(encoding="utf-8")
+    return _Template(_PART.sub(lambda part: part[2] if values[part[1]] else "", text)).substitute(values)

@@ -8,7 +8,7 @@ from ..clean import LONG_WHOLE
 from ..described import Run, stored_name
 from ..io import EXACT
 from ..terms import built_columns
-from .syntax import _note, _number, _text
+from .syntax import _filled, _note, _number, _text
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}
 # The formats that give each cell or column a type, where Stata's dates are numbers.
@@ -18,14 +18,11 @@ _RESERVED |= {"_pred", "_rc", "_se", "_skip", "strL", "using", "with", "_r_b", "
 _RESERVED |= {"_r_df", "_r_lb", "_r_p", "_r_se", "_r_ub", "_r_z"}
 _RESERVED |= {f"_est_ceteris_{name}" for name in ("model", "xtreg", "random", "fixed", "full")}
 _NAME_LENGTH = 32
-# An Excel cell that holds a number, as the load has Stata write it: 17 digits hold any double, and no text looks so.
-_CELL = "%24.16e"
+# An Excel cell that holds a number, as load_excel.do has it written: 17 digits hold any double, and no text looks so.
 _NUMBER_CELL = "^ *-?[0-9][.][0-9]{16}e[+-][0-9]+ *$"
 _DATE_FORMAT = "^%-?[td]"
 # macval keeps a $ or a quote in the file's name from being read as a macro.
 _FILE = "`\"`macval(file)'\"'"
-# How a .dta file whose text is UTF-8 starts, before its version.
-_UNICODE_DTA = "<stata_dta><header><release>"
 _ERRORS = ", ".join(f'"{e}"' for e in ["#N/A", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#NULL!"])
 # Stata's names for the encodings the app reads a CSV file in.
 _ENCODINGS = {"utf-8-sig": "UTF-8", "utf-16": "UTF-16", "cp1252": "windows-1252"}
@@ -143,16 +140,15 @@ def _load(meta: dict[str, Any], data: _Data, numbers: set[str]) -> list[str]:
     match data.format:
         case "xlsx" | "xls":
             kinds = {data.names[x]: kind for x, kind in data.kinds.items()}
-            first = f"A{_number(meta['reading']['firstRow'])}"
-            return lines + _load_excel(data.frame, first, _shape(meta), kinds, {data.names[x] for x in numbers})
+            return [*lines, _load_excel(data.frame, meta, kinds, {data.names[x] for x in numbers})]
         case "dta":
-            return lines + _load_dta(data.frame, _shape(meta), columns, names)
+            return [*lines, _load_dta(meta, columns, names)]
     return lines + _load_csv(data.frame, meta, names)
 
 
-def _shape(meta: dict[str, Any]) -> str:
-    """Stops the file when Stata read other rows or columns than the app did."""
-    return f"ceteris_counts {_number(meta['rows'])} {len(meta['columns'])}"
+def _size(meta: dict[str, Any]) -> str:
+    """The rows and columns the app read, for ceteris_counts, which stops the file when Stata read others."""
+    return f"{_number(meta['rows'])} {len(meta['columns'])}"
 
 
 def _load_csv(frame: str, meta: dict[str, Any], names: list[str]) -> list[str]:
@@ -176,7 +172,7 @@ def _load_csv(frame: str, meta: dict[str, Any], names: list[str]) -> list[str]:
         ]
     else:
         lines += ["* The first row holds the column names.", "drop in 1"]
-    lines += [f"ceteris_spare {count + 1}", _shape(meta)]
+    lines += [f"ceteris_spare {count + 1}", f"ceteris_counts {_size(meta)}"]
     if titled:
         lines += _named_above(frame, meta)
     text = f"fileread({_FILE})"
@@ -214,102 +210,24 @@ def _named_above(frame: str, meta: dict[str, Any]) -> list[str]:
     ]
 
 
-def _load_excel(frame: str, first: str, shape: str, kinds: dict[str, str], used: set[str]) -> list[str]:
+def _load_excel(frame: str, meta: dict[str, Any], kinds: dict[str, str], used: set[str]) -> str:
     """used: the columns some run uses as numbers."""
-    names = list(kinds)
-    numbers = [name for name in names if kinds[name] in _NUMBER_KINDS]
-    others = [name for name in names if name not in numbers]
-    renamed = f"rename ({' '.join(map(_letters, range(len(names))))}) ({' '.join(names)})"
-    lines = [
-        "* Read twice: as typed, which tells the dates, and as text, which tells the number 5 from the text 5.",
-        f"import excel using {_FILE}, cellrange({first}) clear",
-        shape,
-        renamed,
-        "generate long ceteris_row = _n",
-        f"frame copy {frame} ceteris_typed, replace",
-        f'import excel using {_FILE}, cellrange({first}) allstring("{_CELL}") clear',
-        shape,
-        renamed,
-        "generate long ceteris_row = _n",
-        "frlink 1:1 ceteris_row, frame(ceteris_typed)",
-    ]
-    if retyped := [name for name in numbers if name not in used]:
-        lines += [
-            "* No run uses these as numbers, so an error value in one may be the same text, typed in, in Ceteris.",
-            'local doubted ""',
-            f"foreach column in {' '.join(retyped)} {{",
-            f"    quietly count if inlist(`column', {_ERRORS})",
-            "    if r(N) > 0 {",
-            "        local doubted \"`doubted' `column'\"",
-            "    }",
-            "}",
-        ]
-    if numbers:
-        lines += [
-            "* In a column of numbers an error value is missing, but true or false among them may be text in Ceteris.",
-            f"foreach column in {' '.join(numbers)} {{",
-            f"    replace `column' = \"\" if inlist(`column', {_ERRORS})",
-            '    quietly count if inlist(`column\', "TRUE", "FALSE")',
-            "    local truth = r(N)",
-            '    quietly count if `column\' != "" & !inlist(`column\', "TRUE", "FALSE")',
-            "    if r(N) > 0 & `truth' > 0 {",
-            "        char `column'[ceteris_unsure] any",
-            "    }",
-            "}",
-        ]
-    if others:
-        lines += [
-            "* In any other column, Stata can't tell an error value, true or false from the same text.",
-            f"foreach column in {' '.join(others)} {{",
-            f'    quietly count if inlist(`column\', {_ERRORS}, "TRUE", "FALSE")',
-            "    if r(N) > 0 {",
-            "        char `column'[ceteris_unsure] any",
-            "    }",
-            "}",
-        ]
-    lines.append(f"ceteris_booleans {' '.join(names)}")
-    lines += [
-        f"foreach column in {' '.join(names)} {{",
-        "    frame change ceteris_typed",
-        "    local format : format `column'",
-        "    capture confirm string variable `column'",
-        "    local typed = _rc == 0",
-        f"    frame change {frame}",
-        f'    if ustrregexm("`format\'", "{_DATE_FORMAT}") {{',
-        "        drop `column'",
-        "        generate double `column' = frval(ceteris_typed, `column')",
-        "        format `column' `format'",
-        "    }",
-        "    else {",
-        "        * A date among other values is a number in the text read and words in the typed one.",
-        "        local dates = 0",
-        "        if `typed' {",
-        f'            quietly count if ustrregexm(`column\', "{_NUMBER_CELL}") & ///',
-        "                missing(real(strtrim(frval(ceteris_typed, `column'))))",
-        "            local dates = r(N)",
-        "        }",
-        "        ceteris_numbers `column'",
-        "        if `dates' > 0 {",
-        "            char `column'[ceteris_unsure] any",
-        "        }",
-        "        capture confirm string variable `column'",
-        '        if _rc == 0 & "`: char `column\'[ceteris_unsure]\'" == "" {',
-        "            * A number among text is written as Ceteris writes it.",
-        "            generate double ceteris_value = real(strtrim(`column')) "
-        f'if ustrregexm(`column\', "{_NUMBER_CELL}")',
-        "            ceteris_written `column' ceteris_value",
-        "            drop ceteris_value",
-        "        }",
-        "    }",
-        "}",
-    ]
-    if retyped:
-        lines += ["foreach column of local doubted {", "    char `column'[ceteris_unsure] any", "}"]
-    return [
-        *lines,
-        "drop ceteris_typed",
-        "frame drop ceteris_typed",
-    ]
+    numbers = [name for name in kinds if kinds[name] in _NUMBER_KINDS]
+    return _filled(
+        "load_excel.do",
+        file=_FILE,
+        frame=frame,
+        first=f"A{_number(meta['reading']['firstRow'])}",
+        size=_size(meta),
+        letters=" ".join(map(_letters, range(len(kinds)))),
+        names=" ".join(kinds),
+        numbers=" ".join(numbers),
+        unused=" ".join(name for name in numbers if name not in used),
+        others=" ".join(name for name in kinds if name not in numbers),
+        errors=_ERRORS,
+        date_format=_DATE_FORMAT,
+        number_cell=_NUMBER_CELL,
+    ).removesuffix("\n")
 
 
 def _letters(index: int) -> str:
@@ -321,75 +239,13 @@ def _letters(index: int) -> str:
     return letters
 
 
-def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> list[str]:
+def _load_dta(meta: dict[str, Any], columns: list[str], names: list[str]) -> str:
     changed = [(old, new) for old, new in zip(columns, names, strict=True) if old != new]
-    lines = [f"use {_FILE}, clear", shape]
-    if changed:
-        old, new = zip(*changed, strict=True)
-        lines.append(f"rename ({' '.join(old)}) ({' '.join(new)})")
-    every = f"foreach column in {' '.join(names)} {{"
-    return [
-        *lines,
-        "generate long ceteris_row = _n",
-        "* Files older than Stata 14's hold text in Latin-1, which is how Ceteris reads it.",
-        f'local old = !inlist(substr(fileread({_FILE}), 1, 31), "{_UNICODE_DTA}118", "{_UNICODE_DTA}119")',
-        "* Every number a double and every missing one alike. A filter needs to know which were single precision.",
-        every,
-        "    capture confirm numeric variable `column'",
-        "    if _rc == 0 {",
-        "        char `column'[ceteris_stored] `: type `column''",
-        "        recast double `column'",
-        "        replace `column' = . if missing(`column')",
-        "    }",
-        "    else if `old' {",
-        "        replace `column' = ustrfrom(`column', \"latin1\", 1)",
-        "    }",
-        "}",
-        "* Ceteris reads the codes of the whole file when two codes that a column uses share a label.",
-        "local codes = 0",
-        every,
-        "    capture decode `column', generate(ceteris_text)",
-        "    if _rc == 0 {",
-        "        bysort ceteris_text (`column'): generate byte ceteris_same = `column' == `column'[1]",
-        '        quietly count if ceteris_same == 0 & ceteris_text != ""',
-        "        if r(N) > 0 {",
-        "            local codes = 1",
-        "        }",
-        "        * Without a label, a code shows as itself; Ceteris reads an empty label as missing. Only whole",
-        "        * numbers under 2^31 have labels.",
-        "        quietly levelsof `column' if ceteris_text == \"\" & `column' == floor(`column') & "
-        "abs(`column') < 2^31, local(bare)",
-        "        foreach code of local bare {",
-        "            local shown : label (`column') `code'",
-        '            assert "`shown\'" != ""',
-        "        }",
-        "        drop ceteris_text ceteris_same",
-        "    }",
-        "}",
-        "* Otherwise a labelled column is its labels, and a value without a label is its number as text.",
-        "if `codes' == 0 {",
-        f"    {every}",
-        "        capture decode `column', generate(ceteris_text)",
-        "        if _rc == 0 {",
-        '            quietly count if ceteris_text != ""',
-        "            if r(N) > 0 {",
-        "                if `old' {",
-        '                    replace ceteris_text = ustrfrom(ceteris_text, "latin1", 1)',
-        "                }",
-        '                generate double ceteris_value = `column\' if ceteris_text == ""',
-        "                quietly count if missing(`column')",
-        "                local whole = cond(r(N) == 0 & "
-        'inlist("`: char `column\'[ceteris_stored]\'", "byte", "int", "long"), "", ".0")',
-        "                drop `column'",
-        "                rename ceteris_text `column'",
-        "                ceteris_written `column' ceteris_value `whole'",
-        "                drop ceteris_value",
-        "            }",
-        "            else {",
-        "                drop ceteris_text",
-        "            }",
-        "        }",
-        "    }",
-        "}",
-        "sort ceteris_row",
-    ]
+    return _filled(
+        "load_dta.do",
+        file=_FILE,
+        size=_size(meta),
+        names=" ".join(names),
+        changed=" ".join(old for old, _ in changed),
+        renamed=" ".join(new for _, new in changed),
+    ).removesuffix("\n")
