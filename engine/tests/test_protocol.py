@@ -493,6 +493,50 @@ def test_a_nested_test_needs_one_estimator_in_both_runs(data_modules, monkeypatc
         }
 
 
+@pytest.mark.parametrize(
+    ("spec", "read"),
+    [
+        (SPEC | {"regressors": ["educ", "exper"]}, {"wage", "educ", "exper"}),
+        (FE | {"clusterBy": "exper"}, {"exper", FE["estimator"]["unit"], FE["outcome"], *FE["regressors"]}),
+        (IV, {IV["outcome"], *IV["regressors"], *IV["estimator"]["instruments"]}),
+    ],
+)
+def test_the_smaller_runs_frame_is_read_under_the_bigger_runs_names(spec, read):
+    names = sorted(read)
+    frame = pd.DataFrame({name: [i] for i, name in enumerate([*names, "unread"])})
+    assert protocol._as_named(frame, spec, []) is frame
+    first, last = names[0], names[-1]
+    was = [{"name": first, "was": "unread"}, {"name": last, "was": first}]
+    named = protocol._as_named(frame, spec, was)
+    values = {name: i for i, name in enumerate(names)} | {first: len(names), last: 0}
+    assert named.iloc[0].to_dict() == values
+
+
+def test_a_test_of_two_runs_either_side_of_a_rename_is_the_test_without_it(wooldridge_data):
+    """The smaller run called educ x and tenure educ, so by name alone the bigger one would add other terms."""
+    frame = wooldridge_data("wage1")[["lwage", "educ", "exper", "tenure", "numdep"]].rename(columns={"numdep": "x"})
+    data = frame.to_csv(index=False).encode()
+    dataset = ask("loadDataset", {"name": "w.csv", "format": "csv"}, data=data)["result"]["hash"]
+    blocks = [("x", "numdep"), ("educ", "x"), ("tenure", "educ")]
+    clean = [{"id": old, "enabled": True, "kind": "rename", "params": {"from": old, "to": new}} for old, new in blocks]
+    plain, renamed = pipeline(dataset), pipeline(dataset, clean)
+    spec = {"outcome": "lwage", "regressors": ["educ", "exper", "tenure"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    key = {"dataset": dataset, "pipeline": plain["pipelineHash"], "recipes": plain["recipeHash"]}
+
+    def tested(held: dict, **extra) -> dict:
+        against = {"runId": "A", "spec": spec | {"regressors": ["educ"]}, **extra}
+        against |= {"pipelineHash": held["pipelineHash"], "recipeHash": held["recipeHash"]}
+        test = {"kind": "nested", "against": against}
+        return ask("runTest", {"key": key, "smallSample": False, "spec": spec, "test": test, "recipes": {}})
+
+    without = tested(plain)["result"]
+    assert without["terms"] == ["exper", "tenure"]
+    assert tested(renamed, renamed=[{"name": "educ", "was": "x"}])["result"] == without
+    assert "educ has different values" in tested(renamed)["error"]["message"]
+    for malformed in ([], [{"name": "educ"}], [{"name": "educ", "was": 1}]):
+        assert "malformed request" in tested(renamed, renamed=malformed)["error"]["message"]
+
+
 def test_the_hausman_test_is_refused_on_an_ols_model(data_modules):
     response = ask("runTest", ASKED | {"key": held_key(), "test": {"kind": "hausman"}, "recipes": {}})
     assert response["error"]["kind"] == "bad-request"

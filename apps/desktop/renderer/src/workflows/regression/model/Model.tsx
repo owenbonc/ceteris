@@ -4,7 +4,7 @@
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
 import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
-import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNow, specToEstimate, specVariables, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
+import { DraftRefusedError, builtFrom, changedSince, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, groupedBy, lastLock, panelNow, refOf, rowMade, sameRef, sameValue, seStart, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type ModelDraft } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { actions, askedFor, engine, lockOf, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
@@ -262,9 +262,9 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   const variableIn = (name: string, { meta, clean, terms }: Dataset) => refOf(name, meta.columns, clean, terms);
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
-    const gone = namesIn(spec).find((name) => variableIn(name, dataset) === null);
+    const gone = specNames(spec).find((name) => variableIn(name, dataset) === null);
     if (gone !== undefined) return `It has no Retry, since ${gone} is no longer a variable’s name.`;
-    const other = of && namesIn(spec).find((name) => !sameRef(variableIn(name, of.dataset), variableIn(name, dataset)));
+    const other = of && specNames(spec).find((name) => !sameRef(variableIn(name, of.dataset), variableIn(name, dataset)));
     if (other) return `It has no Retry, since ${other} is another variable’s name now.`;
     if (spec.outcome !== outcome || !spec.regressors.includes(focus)) return 'It has no Retry, since the question has changed.';
     const unit = unitGone(spec);
@@ -1288,7 +1288,7 @@ function ModelStep({ project, log, thread, dataset, outcome, focus }: Props) {
   );
 }
 
-/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type named only where nothing else does. nowChosen: its estimator is a choice the run didn't make. */
+/** "+ nonwhite; without tenure; estimator: 2SLS; + instruments: motheduc": how the next model differs from the run shown, its SE type too, unless the estimator changed. nowChosen: its estimator is a choice the run didn't make. */
 function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, onPanel: boolean, nowChosen: boolean): { what: 'Equation' | 'Estimator' | 'SE type'; how: string } {
   const kind = kindOf(estimator);
   const then = before.estimator;
@@ -1307,7 +1307,10 @@ function describeChange({ regressors, estimator, se }: Next, before: ModelSpec, 
     gained.length > 0 && `+ ${instruments(gained)}`,
     lost.length > 0 && `without ${instruments(lost)}`,
   ].filter(Boolean);
-  if (kind && parts.length === 0 && !sameValue(se, draftOf(before).se)) return { what: 'SE type', how: seChoiceLabel(se) };
+  if (kind && !other && !sameValue(se, draftOf(before).se)) {
+    if (parts.length === 0) return { what: 'SE type', how: seChoiceLabel(se) };
+    parts.push(`SE: ${seChoiceLabel(se)}`);
+  }
   return other && parts.length === 1 ? { what: 'Estimator', how: other } : { what: 'Equation', how: parts.join('; ') };
 }
 
@@ -1340,14 +1343,11 @@ function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: stri
 
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
 
-/** Every variable a model names. */
-const namesIn = (spec: ModelSpec) => [...specVariables(spec), unitOf(spec), spec.se === 'cluster' ? spec.clusterBy : null].filter((name) => name !== null);
-
 /** The model an estimate gave no answer for, and why (5.5). why: the reason it has no Retry, when it has none. */
 function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {
   return (
     <CardNote tone="warn" actions={onRetry && <Retry onRetry={onRetry} />}>
-      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={namesIn(spec)} />
+      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={specNames(spec)} />
     </CardNote>
   );
 }
