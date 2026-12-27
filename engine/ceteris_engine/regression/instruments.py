@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .. import EngineError
-from ..built_from import _ROWS, relations
+from ..built_from import _ROWS, both_present, relations
 from ..contracts import BuiltColumn, BuiltFromFocusResult, ColumnRecipe, ModelSpec, TermRecipe
 from .estimate import complete_rows, listed
 
@@ -47,7 +47,7 @@ def _bands(frame: pd.DataFrame, name: str, outcome: str) -> bool:
     is one stretch of rows, one group is all that lies around the others, the groups take turns in stretches of at
     least _ROWS values between two changes, or name, a number of three or more values, only rises or only falls over at
     least _ROWS on each side of every turn."""
-    rows = frame[[name, outcome]].dropna().sort_values(outcome)
+    rows = both_present(frame, name, outcome).sort_values(outcome)
     groups = rows[name].nunique()
     if groups < 2 or (rows.groupby(outcome)[name].nunique() > 1).any():
         return False
@@ -67,7 +67,7 @@ def _in_order(rows: pd.DataFrame, name: str, by: str) -> bool:
     """Whether name is a number with one value for each of by's that only rises or only falls with it or, of two values,
     takes one in a single stretch of it, and shuffling its rows would order it so no more easily than _ROWS tosses of a
     coin come up heads."""
-    rows = rows[[name, by]].dropna().sort_values(by)
+    rows = both_present(rows, name, by).sort_values(by)
     if not all(pd.api.types.is_numeric_dtype(rows[each]) for each in (name, by)):
         return False
     if (rows.groupby(by)[name].nunique() > 1).any():
@@ -91,7 +91,7 @@ def _one_row(rows: pd.DataFrame, name: str) -> bool:
 def _by_chance(frame: pd.DataFrame, name: str, source: str) -> bool | None:
     """Whether each of name's values could lie inside one of source's groups by chance: as easily as _ROWS tosses of a
     coin come up heads, were its rows shuffled. None when one doesn't. A source that bands name is no chance."""
-    rows = frame[[name, source]].dropna()
+    rows = both_present(frame, name, source)
     if (rows.groupby(name)[source].nunique() > 1).any():
         return None
     shares = rows[source].value_counts(normalize=True).to_numpy()
@@ -136,7 +136,7 @@ def refuse_bad_instruments(
     rows, _ = complete_rows(frame, spec | {"regressors": [*regressors, *instruments]})
     # Estimate names the row such a dummy marks, which says more than what the dummy seems to be built from.
     one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
-    shown_by = relations(frame.drop(columns=list(one_row)), steps_only=True)
+    shown_by = relations(frame.drop(columns=list(one_row)))
     inputs: _Inputs = {}
     for recipe in [*recorded, *recipes]:
         names = [recipe["name"]]

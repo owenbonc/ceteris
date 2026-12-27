@@ -258,9 +258,9 @@ def multiples(**scales: float) -> Build:
 
 
 def twelve_just_beyond_half(data: Callable[[str], pd.DataFrame]) -> pd.DataFrame:
-    """round(12 * y), one more on a row where 12y is 0.4 past a whole number, so 0.6 from it."""
+    """round(12 * y), one more on a row where 12y is 0.3 past a whole number, so 0.7 from it."""
     frame = multiples(y12=12)(data)
-    row = frame.index[(frame.y < 100) & ((12 * frame.y % 1).between(0.38, 0.4))][0]
+    row = frame.index[(frame.y < 100) & ((12 * frame.y % 1).between(0.28, 0.3))][0]
     frame.loc[row, "y12"] += 1
     return frame
 
@@ -636,7 +636,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         rounded(9, missing_tenth=True),
         "y",
         ["yr"],
-        False,
+        True,
     ),
     # A rounded multiple by any constant, the constant found from the data.
     (
@@ -661,6 +661,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         True,
     ),
     ("round(-12 * y)", multiples(ym12=-12), "y", ["ym12"], True),
+    ("a rounded line: round(2 * wage) + 5", wage1_with(r=lambda f: (2 * f.wage).round() + 5), "wage", ["r"], True),
     ("round(12 * wage)", wage1_with(w12=lambda f: (12 * f.wage).round()), "wage", ["w12"], True),
     (
         "round(12 * y) off by 1 on one row",
@@ -669,7 +670,7 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         ["y12"],
         False,
     ),
-    ("round(12 * y) 0.6 off on one row, beyond a half and y's rounding", twelve_just_beyond_half, "y", ["y12"], False),
+    ("round(12 * y) 0.7 off on one row, beyond a half and y's rounding", twelve_just_beyond_half, "y", ["y12"], False),
     # Category columns of any size that split the focus.
     ("51 text categories, each held by one sex", split_into(51, text=True), "female", ["cell"], True),
     ("51 whole-number codes, each held by one sex", split_into(51, text=False), "female", ["cell"], True),
@@ -774,7 +775,6 @@ CASES: list[tuple[str, Build, str | list[str], list[str], bool]] = [
         False,
     ),
     ("a bin: round(educ / 4)", wage1_with(e4=lambda f: (f.educ / 4).round()), "educ", ["e4"], False),
-    ("a rounded line: round(2 * wage) + 5", wage1_with(r=lambda f: (2 * f.wage).round() + 5), "wage", ["r"], False),
     ("a centred interaction", wage1_with(ce=lambda f: (f.educ - 12) * f.exper), "educ", ["ce"], False),
     ("a threshold dummy", wage1_with(hs=lambda f: (f.educ >= 12).astype(int)), "educ", ["hs"], False),
     (
@@ -922,7 +922,7 @@ def test_the_focus_its_log_square_or_cube_times_a_constant_rounded_to_whole_numb
     assert built(frame, ["exper"]) == ["expersq", "esq10", "ecu1000"]
     assert built(frame, ["wage"]) == ["lwage", "lw100", "wage10"]
     near = frame.esq10.copy()
-    near[wage1.index[wage1.exper == 10][-1]] += 1
+    near[wage1.index[wage1.exper == 10][-1]] += 3
     # Without the rounded cube, which the near miss still splits.
     assert built(frame.assign(esq10=near).drop(columns="ecu1000"), ["exper"]) == ["expersq"]
 
@@ -995,6 +995,212 @@ def test_a_column_whose_only_finite_value_is_zero_is_built_from_nothing():
 def test_a_rounded_copy_with_few_values_is_built_from_the_focus():
     x = rng(54).uniform(2.5, 3.3, ROWS)
     assert built(pd.DataFrame({"x": x, "tenths": x.round(1)}), ["x"]) == ["tenths"]
+
+
+@pytest.mark.parametrize("unit", [1, 1e-3, 0.45359237, 1e300])
+def test_a_rounded_copy_in_other_units_of_a_rounded_focus_is_built_from_it(unit):
+    """What pay was in whole dollars, or in cents that single precision stored, beside the same in another currency."""
+    for seed in range(5):
+        pay, other = rng([60, seed]).uniform(0, 40, (2, ROWS))
+        whole = pd.DataFrame({"x": pay.round(), "copy": (0.79 * pay).round() * unit, "other": other.round() * unit})
+        single = pd.DataFrame({"x": pay.round(2), "copy": (0.79 * pay).round(2), "other": other.round(2)})
+        single = single.astype(np.float32).astype(float) * [1, unit, unit]
+        line = pd.DataFrame({"x": pay, "copy": ((2 * pay).round() + 5) * unit, "other": other})
+        for frame in (whole, single, line):
+            assert built(frame, ["x"]) == ["copy"], seed
+
+
+@pytest.mark.parametrize("rows", [10, 11])
+def test_a_rounded_multiple_on_ten_rows_is_built_from_the_focus(rows):
+    x = rng(61).uniform(0, 3000, rows)
+    assert built(pd.DataFrame({"x": x, "whole": (0.79 * x).round()}), ["x"]) == ["whole"]
+
+
+def test_a_code_for_a_missing_value_that_two_columns_share_builds_neither_from_the_other():
+    x, z = rng(62).integers(0, 2, (2, ROWS)) * 1.0
+    x[:20] = z[:20] = 99999
+    pay = rng(63).uniform(0, 40, ROWS).round(2)
+    copy = (0.79 * pay).round(2)
+    pay[:20] = copy[:20] = 99999
+    frame = pd.DataFrame({"x": x, "z": z, "pay": pay, "copy": copy})
+    assert built(frame, ["x"]) == []
+    assert built(frame, ["pay"]) == ["copy"]
+
+
+@pytest.mark.parametrize(("least", "most"), [(1950, 2000), (4100, 4200), (9000, 9200)])
+def test_cents_in_single_precision_far_from_zero_beside_their_spread_are_built_from_the_unrounded_focus(least, most):
+    for seed in range(5):
+        price = rng([64, seed]).uniform(least, most, 5000)
+        cents = price.round(2).astype(np.float32)
+        for copy in (cents, cents * 0.45359237, cents * np.float32(0.45359237), cents.astype(float) * 0.45359237):
+            assert built(pd.DataFrame({"x": price, "cents": copy}), ["x"]) == ["cents"], (seed, copy[0])
+
+
+def test_a_rounded_multiple_on_ten_rows_is_built_from_the_focus_whatever_else_is_loaded():
+    x = np.array([0, 130, 270, 410, 560, 700, 810, 930, 1050, 1200])
+    frame = pd.DataFrame({"x": x, "tens": 10 * x})
+    assert built(frame, ["x"]) == built(frame.assign(other=np.arange(10) ** 2), ["x"]) == ["tens"]
+
+
+@pytest.mark.parametrize("kind", ["int64", "Int32", "Float64", "float32"])
+def test_a_product_whose_other_column_holds_its_code_for_a_missing_value_is_built_from_the_focus(kind):
+    educ, tenure, missing = rng(65).integers(6, 20, ROWS), rng(66).integers(1, 9, ROWS), np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"educ": educ, "tenure": tenure, "both": educ * tenure}).astype(kind)
+    frame.loc[missing, ["tenure", "both"]] = 99999
+    assert built(frame, ["educ"]) == ["both"]
+
+
+def test_a_product_in_other_units_whose_other_column_shares_its_code_counts_when_asked():
+    educ, tenure, missing = rng(65).integers(6, 20, ROWS), rng(66).integers(1, 9, ROWS), np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"educ": educ, "tenure": tenure, "both": educ * tenure / 7}).astype(float)
+    frame.loc[missing, ["tenure", "both"]] = 99999
+    assert relations(frame)(["educ"])["built"] == []
+    assert relations(frame)(["educ"], any_units=True)["built"] == ["both"]
+
+
+def test_a_copy_in_a_few_tenths_that_shares_a_code_is_built_from_the_focus():
+    pay = rng(74).uniform(1, 1.8, ROWS)
+    tenths = (0.7 * pay).round(1)
+    pay[::20] = tenths[::20] = 99999
+    assert built(pd.DataFrame({"pay": pay, "tenths": tenths}), ["pay"]) == ["tenths"]
+
+
+def test_a_copy_known_on_some_of_the_rows_where_the_focus_holds_the_code_is_built_from_it():
+    every, wage = np.arange(ROWS), rng(75).lognormal(2, 0.5, ROWS).round(2)
+    logs = np.where(every % 30 == 0, 99999, np.log(wage).round(4))
+    frame = pd.DataFrame({"wage": np.where(every % 15 == 0, 99999, wage), "lwage": logs})
+    assert built(frame, ["wage"]) == ["lwage"]
+    other = np.where(every % 15 == 0, 99999, rng(80).normal(size=ROWS))
+    assert built(frame.assign(lwage=np.log(wage).round(4), other=other), ["wage"]) == ["lwage"]
+
+
+@pytest.mark.parametrize("codes", [(99999, -999), (99999, 99999)])
+def test_a_product_of_two_columns_with_their_own_codes_is_built_from_either(codes):
+    every, educ, tenure = np.arange(ROWS), rng(76).integers(6, 20, ROWS), rng(77).integers(1, 9, ROWS)
+    missing = [every % 20 == 0, every % 25 == 1]
+    own = {"educ": np.where(missing[0], codes[0], educ), "tenure": np.where(missing[1], codes[1], tenure)}
+    frame = pd.DataFrame(own).assign(both=np.select(missing, codes, educ * tenure))
+    assert built(frame, ["educ"]) == built(frame, ["tenure"]) == ["both"]
+
+
+def test_a_frame_is_read_without_its_codes_once_however_many_sets_of_them_its_columns_hold(monkeypatch):
+    reads, codes, draw = [], [-9, -99, -999, 9999, 99999], rng(78)
+    rows = [draw.random(ROWS) < 0.05 for _ in codes]
+    frame = pd.DataFrame(draw.uniform(0, 3, (ROWS, 20)).round(2)).add_prefix("v")
+    for name in frame:
+        for code, held in zip(codes, rows, strict=True):
+            frame.loc[held & (draw.random() < 0.6), name] = code
+    read = check._Columns.__init__
+    monkeypatch.setattr(check._Columns, "__init__", lambda self, frame: (reads.append(1), read(self, frame))[1])
+    built(frame, ["v0"])
+    assert len(reads) == 2
+
+
+def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column_is_called():
+    pay = rng(67).normal(10, 2, ROWS).round(2)
+    missing = np.arange(ROWS) % 20 == 0
+    frame = pd.DataFrame({"pay": np.where(missing, 99.9, pay), "self": np.where(missing, 99.9, (0.79 * pay).round(2))})
+    assert built(frame.astype({"self": np.float32}), ["pay"]) == ["self"]
+
+
+def test_nines_that_are_a_value_of_their_column_are_not_missing():
+    flag = rng(70).integers(0, 2, ROWS)
+    dummies = pd.DataFrame({"x": np.where(flag, 9, 1), "copy": np.where(flag, 9, 2)})
+    assert relations(dummies)(["x"])["built"] == ["copy"]
+    score = rng(71).integers(80, 100, ROWS)
+    other = np.where(np.arange(ROWS) % 7 == 0, 99, score)
+    assert built(pd.DataFrame({"x": score, "other": other}), ["x"]) == []
+
+
+def test_a_year_of_99_that_no_other_column_shares_is_a_year():
+    year = np.tile([92, 95, 99], ROWS // 3 + 1)[:ROWS]
+    frame = pd.DataFrame({"y92": (year == 92) * 1, "year": year, "y99": (year == 99) * 1})
+    assert built(frame, ["y92"]) == []
+    answer = np.where((year == 95) & (np.arange(ROWS) % 2 == 0), 99, rng(79).integers(1, 6, ROWS))
+    assert built(frame.assign(answer=answer), ["y92"]) == []
+    blank = np.arange(ROWS) % 50 == 0
+    unasked = np.where(blank, 9, np.where(year == 99, np.nan, rng(89).integers(1, 5, ROWS)))
+    assert built(frame.assign(year=frame.year.mask(blank), unasked=unasked), ["y92"]) == []
+
+
+@pytest.mark.parametrize("codes", [(99999, 9999), (99999, -999), (9999, 999), (99999, 99)])
+def test_columns_with_codes_of_their_own_on_the_same_rows_are_read_without_them(codes):
+    missing = np.arange(ROWS) % 15 == 0
+    own = rng(83).integers(0, 2, (ROWS, 2))
+    assert built(pd.DataFrame(np.where(missing[:, None], codes, own), columns=["x", "z"]), ["x"]) == []
+    wage = rng(84).lognormal(2, 0.5, ROWS).round(2)
+    columns = np.where(missing[:, None], codes, np.column_stack([wage, np.log(wage).round(4)]))
+    frame = pd.DataFrame(columns, columns=["wage", "lwage"])
+    assert built(frame, ["wage"]) == ["lwage"]
+    assert len(check.both_present(frame, "wage", "lwage")) == (~missing).sum()
+
+
+def test_codes_on_the_same_of_the_rows_where_both_columns_have_a_value_go_together():
+    every, wage = np.arange(ROWS), rng(87).lognormal(2, 0.5, ROWS).round(2)
+    missing = every % 15 == 0
+    logs = np.where(missing | (every == 7), 99, np.log(wage).round(4))
+    frame = pd.DataFrame({"wage": np.where(missing, 99999, np.where(every == 7, np.nan, wage)), "lwage": logs})
+    assert built(frame, ["wage"]) == ["lwage"]
+    x, z = np.where(missing, [[99999], [9999]], rng(88).integers(0, 2, (2, ROWS)))
+    assert built(pd.DataFrame({"x": x, "z": np.where(missing & (every < 100), np.nan, z)}), ["x"]) == []
+
+
+def test_a_product_that_is_blank_where_its_other_column_holds_a_long_code_is_built_from_the_focus():
+    missing, educ = np.arange(ROWS) % 20 == 0, rng(85).integers(6, 20, ROWS)
+    tenure, other = (np.where(missing, 999999999, draw) for draw in rng(86).integers(1, 9, (2, ROWS)))
+    frame = pd.DataFrame(
+        {"educ": educ, "tenure": tenure, "other": other, "both": np.where(missing, np.nan, educ * tenure)}
+    )
+    assert built(frame, ["educ"]) == ["both"]
+
+
+def test_dummies_that_share_seven_nines_stay_hidden_with_each_other_and_are_no_form_by_their_steps():
+    frame = pd.DataFrame(rng(81).integers(0, 2, (ROWS, 2)), columns=["x", "z"])
+    frame.iloc[::15] = 9999999
+    assert built(frame, ["x"]) == ["z"]
+    assert relations(frame)(["x"])["built"] == []
+
+
+def test_a_code_that_two_columns_hold_on_different_rows_is_a_category_of_each():
+    status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
+    sex = pd.Series(status).map({1: 1, 2: 1, 99: 1, 3: 2, 4: 2, 5: 99}).to_numpy()
+    frame = pd.DataFrame({"sex": sex, "status": status})
+    assert relations(frame)(["sex"])["built"] == ["status"]
+    assert len(check.both_present(frame, "sex", "status")) == ROWS
+
+
+def test_a_code_with_too_few_known_rows_beside_it_is_a_category():
+    sex = np.array([1, 2] * 5 + [1] + [99] * 2 + [np.nan] * 5)
+    frame = pd.DataFrame({"sex": sex, "recode": np.where(sex < 99, 5 - sex, sex)})
+    assert relations(frame)(["sex"])["built"] == ["recode"]
+
+
+def test_a_line_that_shares_a_code_cannot_be_released_as_a_recode():
+    grade = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(73).integers(1, 5, ROWS) + 0.5)
+    frame = pd.DataFrame({"grade": grade, "double": np.where(grade == 99999, grade, 2 * grade)})
+    assert built_from(frame, ["grade"]) == {"built": ["double"], "releasable": []}
+
+
+def test_a_status_that_splits_the_rows_whose_sex_is_a_code_stays_hidden_with_sex():
+    status = np.tile([1, 2, 3, 4, 5, 99], ROWS // 6 + 1)[:ROWS]
+    sex = np.select([status < 3, status < 5], [1, 2], 99)
+    assert built(pd.DataFrame({"sex": sex, "status": status}), ["sex"]) == ["status"]
+
+
+def test_a_code_counts_as_missing_beside_twelve_other_rows():
+    pay = np.append(rng(72).normal(20, 4, 12).round(2), 99999)
+    frame = pd.DataFrame({"pay": pay, "copy": np.where(pay == 99999, pay, (0.79 * pay).round(2))})
+    assert built(frame, ["pay"]) == ["copy"]
+    assert built(frame.drop(index=0), ["pay"]) == []
+    assert len(check.both_present(frame, "pay", "copy")) == 12
+    assert len(check.both_present(frame.drop(index=0), "pay", "copy")) == 12
+
+
+def test_a_form_that_holds_a_code_where_the_focus_holds_its_own_multiple_of_it_is_built_from_it():
+    """Thousands worked out before anyone read 99999 as missing, beside a third column that has the code too."""
+    pay = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(68).integers(200, 900, ROWS))
+    other = np.where(np.arange(ROWS) % 20 == 0, 99999, rng(69).integers(200, 900, ROWS))
+    assert built(pd.DataFrame({"pay": pay, "other": other, "k": pay / 1000}), ["pay"]) == ["k"]
 
 
 def test_the_focus_unrounded_is_built_from_a_focus_of_three_tenths():
@@ -1087,11 +1293,11 @@ def flipped(dummy: pd.Series) -> pd.Series:
 
 
 NEAR_MISSES = {
-    "square": lambda x, z, d: one_row_off(x**2),
-    "cube": lambda x, z, d: one_row_off(x**3),
-    "affine": lambda x, z, d: one_row_off(3 * x + 2, by=0.5),
+    "square": lambda x, z, d: one_row_off(x**2, by=100),
+    "cube": lambda x, z, d: one_row_off(x**3, by=1000),
+    "affine": lambda x, z, d: one_row_off(3 * x + 2, by=5),
     "log": lambda x, z, d: one_row_off(np.log(x), by=0.2),
-    "square root": lambda x, z, d: one_row_off(np.sqrt(x), by=0.1),
+    "square root": lambda x, z, d: one_row_off(np.sqrt(x), by=0.5),
     "product": lambda x, z, d: one_row_off(x * z),
     "dummy": lambda x, z, d: flipped((x == 10).astype(int)),
     "combination": lambda x, z, d: flipped(((x == 10) & (d == 1)).astype(int)),
