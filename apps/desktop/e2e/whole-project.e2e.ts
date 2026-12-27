@@ -23,7 +23,7 @@ let server: Server;
 let feed: string;
 // What reached the stub release feed, as it arrived on the wire.
 const arrived: { url: string; headers: string; body: string }[] = [];
-// Every request the window and its engine worker made, as Playwright saw them.
+// What Playwright saw the page and its engine worker ask for after launch(), which can miss the engine's first files.
 const requested: string[] = [];
 const errors: string[] = [];
 // The page's text, attributes and accessibility tree on each screen before the lock, checked once the hidden numbers are known.
@@ -303,9 +303,9 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
 
 test('the network log of that whole project: every request stays in the app but the one update check, which carries nothing of it', async () => {
   const { project, results } = await saved();
-  expect(requested.some((url) => url.endsWith('/pyodide/pyodide.asm.wasm'))).toBe(true);
   expect(requested.filter((url) => !url.startsWith('app://ceteris/'))).toEqual([]);
   const log = (await readFile(path.join(dir, 'requests.log'), 'utf8')).split('\n').filter(Boolean);
+  expect(log).toContain('app://ceteris/pyodide/pyodide.asm.wasm');
   expect(log.filter((line) => !/^(main |answered |app:\/\/ceteris\/)/.test(line))).toEqual([]);
   expect(log.filter((line) => line.startsWith('main ')).map((line) => (JSON.parse(line.slice(5)) as { url: string }).url)).toEqual([feed]);
   expect(arrived).toHaveLength(1);
