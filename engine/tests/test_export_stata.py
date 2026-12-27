@@ -38,21 +38,10 @@ from test_io import XLS, xlsx
 from ceteris_engine import EngineError
 from ceteris_engine.clean import apply_pipeline
 from ceteris_engine.described import runs
-from ceteris_engine.export_stata import (
-    _LIKE_A_DATE,
-    _TERMS,
-    _as_stored,
-    _Data,
-    _dummies,
-    _filter,
-    _letters,
-    _load,
-    _mark_missing,
-    _names,
-    _text,
-    _valid,
-    export_stata,
-)
+from ceteris_engine.export_stata import _LIKE_A_DATE, export_stata
+from ceteris_engine.export_stata.frame import _TERMS, _as_stored, _dummies, _filter, _mark_missing
+from ceteris_engine.export_stata.load import _Data, _letters, _load, _names, _valid
+from ceteris_engine.export_stata.syntax import _text
 from ceteris_engine.io import iso_dates, read_file
 from ceteris_engine.terms import build_terms
 
