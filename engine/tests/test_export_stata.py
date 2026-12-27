@@ -1639,7 +1639,9 @@ def test_the_do_file_counts_the_same_clusters_whichever_group_of_a_category_is_t
     said = [
         entry["says"] for printed in stata.runs.values() for entry in printed if "identify" in entry.get("says", "")
     ]
-    assert [line.partition(" identify")[0] for line in said] == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4
+    assert [line.partition(" identify")[0] for line in said] == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4 + [
+        "Only 8 clusters"
+    ] * 2
 
 
 @pytest.mark.parametrize("small", [False, True])

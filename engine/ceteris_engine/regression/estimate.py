@@ -611,8 +611,8 @@ def identifying_units(
     x: pd.DataFrame, weights: np.ndarray, groups: np.ndarray, units: np.ndarray | None = None
 ) -> int | None:
     """How many of groups, each row's cluster, identify the 0/1 terms of x that the tested weights, a row a restriction,
-    weigh, or None when none is 0/1: the fewest behind any set of rows those terms set apart between them, so the same
-    whichever group of a category is its base. units: each row's, under fixed effects, whose effects leave a term only
+    weigh, or None when none is 0/1: the fewest behind any set of rows those terms set apart between them, by the rule
+    below, a category's base among them. units: each row's, under fixed effects, whose effects leave a term only
     what changes within them."""
     dummies = zero_one(x.loc[:, weights.any(axis=0)])
     if not dummies:
@@ -629,40 +629,53 @@ def identifying_units(
             rows = ((ones > 0) & (ones < np.bincount(unit)))[unit]
         return len(np.unique(cluster[rows]))
 
-    # Each set's rows, what they weigh in each restriction and their clusters.
-    sets = list(own.to_numpy().T)
-    totals, counts, known = list(weighed.T), [count(rows) for rows in sets], {rows.tobytes() for rows in sets}
+    # Each set's rows, their weight in each restriction, their clusters and, as bits, the sets they share no row with.
+    sets, totals, counts, apart = [], [], [], []
 
     def add(rows: np.ndarray, total: np.ndarray) -> None:
-        if rows.any() and not rows.all() and rows.tobytes() not in known and len(known) < len(dummies) + 300:
-            known.add(rows.tobytes())
-            sets.append(rows)
-            totals.append(total)
-            counts.append(count(rows))
+        if not rows.any() or rows.all() or len(sets) >= most or any(np.array_equal(rows, known) for known in sets):
+            return
+        new, others = 1 << len(sets), [not (rows & known).any() for known in sets]
+        for k in np.flatnonzero(others):
+            apart[k] |= new
+        sets.append(rows)
+        totals.append(total)
+        counts.append(count(rows))
+        apart.append(sum(1 << k for k, clear in enumerate(others) if clear))
 
+    most = np.inf
+    for rows, total in zip(own.to_numpy().T, weighed.T, strict=True):
+        add(rows, total)
+    # Dozens of dummies that hardly overlap would never end.
+    most, few = len(sets) + 300, len(sets) <= 20
     # Sets that share no row leave out a set of their own, as a category's dummies do their base. Each two such sets
-    # start a family of them, unless an earlier family has both, and take in every other that fits.
-    # shortcut: a family takes the first that fits, and dozens of dummies that hardly overlap, whose sets would never
-    # end, stop at 300 more, so the fewest is missed in about 1 of 20,000 small designs with empty cells. Start a family
-    # from every pair if a real one is.
-    together = set()
+    # start a family of them, which takes in every other that fits.
+    families = []
     for i, first in enumerate(sets):
-        for j, second in enumerate(sets[: i + 1]):
-            if i != j and (first & second).any():
+        for j in range(i + 1):
+            if i != j and not apart[i] >> j & 1:
                 continue
-            family = {i, j}
-            rest = ~(first | second)
             # Under fixed effects fewer clusters may change between two sets and the rest than between the two.
-            if units is not None and i != j and count(rest) < min(counts[i], counts[j]):
-                add(~rest, totals[i] + totals[j])
-            if (i, j) in together:
-                continue
-            for k, other in enumerate(sets):
-                if not (other & ~rest).any():
-                    family.add(k)
-                    rest = rest & ~other
-            together |= {(a, b) for a in family for b in family}
-            add(rest, -sum(totals[k] for k in family))
+            if units is not None and i != j and count(both := first | sets[j]) < min(counts[i], counts[j]):
+                add(both, totals[i] + totals[j])
+            pair, fits = 1 << i | 1 << j, apart[i] & apart[j]
+            had = [family for family in families if family & pair == pair]
+            # Each set that fits the two is in some family with them. shortcut: past 20 terms only the first family is
+            # tried, which can miss the scarcest set of crossed categories; try them all once that is fast enough.
+            left = fits if few else 0
+            for family in had:
+                left &= ~family
+            while left or not had:
+                family, room, turn = pair, fits, left
+                while room:
+                    at = turn & room or room
+                    k = (at & -at).bit_length() - 1
+                    family, room, turn = family | 1 << k, room & apart[k], 0
+                had.append(family)
+                families.append(family)
+                left &= ~family
+                members = [k for k in range(len(sets)) if family >> k & 1]
+                add(~np.any([sets[k] for k in members], axis=0), -sum(totals[k] for k in members))
     # A set the test puts no weight on isn't tested, as the base when it weighs a category's dummies against others.
     nothing = 1e-8 * np.abs(weighed).sum(axis=1)
     return min(n for n, total in zip(counts, totals, strict=True) if (np.abs(total) > nothing).any())

@@ -1,7 +1,8 @@
 """How many units a model has under clustered SEs, and how many identify a test's 0/1 terms (P2.2), on seeded designs
 whose counts are known by construction."""
 
-from itertools import product
+from itertools import combinations, product
+from time import perf_counter
 
 import numpy as np
 import pandas as pd
@@ -228,6 +229,37 @@ def test_no_choice_of_bases_changes_the_count_which_is_the_fewest_there_are(with
         tried += 1
         counts = {estimate.identifying_units(pd.DataFrame(x), np.eye(x.shape[1]), regions, units) for x in models}
         assert counts == {least}, (tried, counts)
+
+
+def crossed(sizes: list[int], traits: int, base: tuple[int, ...]) -> np.ndarray:
+    """Each 0/1 trait and each product of two, for clusters of one row, sizes of them in each cell of the traits."""
+    cells = np.repeat(np.arange(len(sizes)), sizes)
+    own = [(cells >> (traits - 1 - i) & 1) != of for i, of in enumerate(base)]
+    return np.array([*own, *(a & b for a, b in combinations(own, 2))]).T * 1.0
+
+
+@pytest.mark.parametrize(
+    ("traits", "sizes", "count"),
+    # The pairs can't set one cell apart, only groups of them: with three traits, the two scarce cells together.
+    [(3, {2: 4, 5: 4}, 8), (4, {7: 4, 8: 4}, 32)],
+)
+def test_traits_crossed_in_pairs_have_one_count_whichever_way_each_is_coded(traits, sizes, count):
+    sizes = [sizes.get(cell, 12) for cell in range(2**traits)]
+    for base in product([0, 1], repeat=traits):
+        for order in (1, -1):
+            tested = crossed(sizes, traits, base)[:, ::order]
+            rows, weights = np.arange(len(tested)), np.eye(tested.shape[1])
+            assert estimate.identifying_units(pd.DataFrame(tested), weights, rows) == count, (base, order)
+    assert fewest(tested, rows, None) == count
+
+
+def test_the_count_ends_in_time_with_dozens_of_dummies_that_hardly_overlap():
+    # A search without a bound takes minutes here.
+    flags = np.random.default_rng(0).random((150, 60)) < 0.03
+    started = perf_counter()
+    count = estimate.identifying_units(pd.DataFrame(flags * 1.0), np.eye(60), np.arange(150))
+    assert count == flags.sum(axis=0).min()
+    assert perf_counter() - started < 10
 
 
 def test_dummies_that_overlap_have_no_group_they_leave_out():

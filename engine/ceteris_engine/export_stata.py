@@ -526,8 +526,8 @@ program ceteris_rests
 end
 
 * Warns when under 10 clusters identify the 0/1 terms of the test above it, whose sums ceteris_rests read last: such a
-* test tends to reject too often. They are the fewest behind any set of rows those terms set apart between them, so the
-* same whichever group of a category is its base. Its arguments are what to call the terms and the clusters, the
+* test tends to reject too often. They are the fewest behind any set of rows those terms set apart between them, by the
+* rule below, a category's base among them. Its arguments are what to call the terms and the clusters, the
 * clusters' column and, under fixed effects, which leave a term only what changes within a unit, the units' column.
 program ceteris_few_identify
     args tested groups by unit
@@ -561,46 +561,82 @@ program ceteris_few_identify
     local terms = `sets'
     local most = `sets' + 300
     * Sets that share no row leave out a set of their own, as a category's dummies do their base. Each two such sets
-    * start a family of them, unless an earlier family has both, and take in every other that fits.
+    * start a family of them, which takes in every other that fits. Where the terms are 20 or fewer, each set that fits
+    * the two is in some family with them; with more that would take too long.
+    local listed = 0
+    local families = 0
     local i = 1
     while `i' <= `sets' {
         forvalues j = 1/`i' {
-            quietly count if ceteris_set`i' == 1 & ceteris_set`j' == 1
-            if `i' == `j' | r(N) == 0 {
+            * The sets each new one shares no row with.
+            while `listed' < `sets' {
+                local listed = `listed' + 1
+                local apart`listed' ""
+                forvalues k = 1/`listed' {
+                    quietly count if ceteris_set`listed' == 1 & ceteris_set`k' == 1
+                    if r(N) == 0 {
+                        local apart`listed' "`apart`listed'' `k'"
+                        local apart`k' "`apart`k'' `listed'"
+                    }
+                }
+            }
+            local pair "`i' `j'"
+            local start : list j in apart`i'
+            if `i' == `j' {
+                local pair "`i'"
+                local start = 1
+            }
+            * Under fixed effects fewer clusters may change between two sets and the rest than between the two.
+            if `start' & "`unit'" != "" & `i' != `j' {
                 quietly generate double ceteris_new = max(ceteris_set`i', ceteris_set`j') if e(sample)
-                matrix ceteris_total = ceteris_totals[1..., `i']
-                if `i' != `j' {
-                    matrix ceteris_total = ceteris_total + ceteris_totals[1..., `j']
-                }
-                * Under fixed effects fewer clusters may change between two sets and the rest than between the two.
-                if "`unit'" != "" & `i' != `j' {
-                    ceteris_identified ceteris_new `by' `unit'
-                    if ceteris_identify < min(ceteris_counts[1, `i'], ceteris_counts[1, `j']) {
-                        ceteris_add_set `sets' `most' `by' `unit'
-                        local sets = colsof(ceteris_totals)
-                    }
-                }
-                if "`together`i'_`j''" == "" {
-                    local family "`i' `j'"
-                    forvalues k = 1/`sets' {
-                        quietly count if ceteris_new == 1 & ceteris_set`k' == 1
-                        if r(N) == 0 {
-                            quietly replace ceteris_new = 1 if ceteris_set`k' == 1
-                            matrix ceteris_total = ceteris_total + ceteris_totals[1..., `k']
-                            local family "`family' `k'"
-                        }
-                    }
-                    foreach a of local family {
-                        foreach b of local family {
-                            local together`a'_`b' "1"
-                        }
-                    }
-                    quietly replace ceteris_new = 1 - ceteris_new
-                    matrix ceteris_total = J(`sums', 1, 0) - ceteris_total
+                ceteris_identified ceteris_new `by' `unit'
+                if ceteris_identify < min(ceteris_counts[1, `i'], ceteris_counts[1, `j']) {
+                    matrix ceteris_total = ceteris_totals[1..., `i'] + ceteris_totals[1..., `j']
                     ceteris_add_set `sets' `most' `by' `unit'
                     local sets = colsof(ceteris_totals)
                 }
                 drop ceteris_new
+            }
+            if `start' {
+                local fits : list apart`i' & apart`j'
+                local left ""
+                if `terms' <= 20 {
+                    local left "`fits'"
+                }
+                local had = 0
+                forvalues f = 1/`families' {
+                    local holds : list pair in family`f'
+                    if `holds' {
+                        local had = 1
+                        local left : list left - family`f'
+                    }
+                }
+                while `had' == 0 | "`left'" != "" {
+                    local had = 1
+                    local family "`pair'"
+                    local room "`fits'"
+                    local next : word 1 of `left'
+                    while "`room'" != "" {
+                        if "`next'" == "" {
+                            local next : word 1 of `room'
+                        }
+                        local family "`family' `next'"
+                        local room : list room & apart`next'
+                        local next ""
+                    }
+                    local left : list left - family
+                    local families = `families' + 1
+                    local family`families' "`family'"
+                    quietly generate double ceteris_new = 1 if e(sample)
+                    matrix ceteris_total = J(`sums', 1, 0)
+                    foreach k of local family {
+                        quietly replace ceteris_new = 0 if ceteris_set`k' == 1
+                        matrix ceteris_total = ceteris_total - ceteris_totals[1..., `k']
+                    }
+                    ceteris_add_set `sets' `most' `by' `unit'
+                    local sets = colsof(ceteris_totals)
+                    drop ceteris_new
+                }
             }
         }
         local i = `i' + 1
@@ -639,17 +675,16 @@ program ceteris_add_set
         quietly count if ceteris_new != ceteris_set`k'
         local kept = `kept' & r(N) > 0
     }
-    * Dozens of dummies that hardly overlap would never end, so the engine stops at 300 sets beyond the terms' own.
+    * Dozens of dummies that hardly overlap would never end, so it stops at 300 sets beyond the terms' own.
     if `kept' & `sets' < `most' {
         ceteris_identified ceteris_new `by' `unit'
-        matrix ceteris_count = J(1, 1, ceteris_identify)
         if `sets' == 0 {
             matrix ceteris_totals = ceteris_total
-            matrix ceteris_counts = ceteris_count
+            matrix ceteris_counts = J(1, 1, ceteris_identify)
         }
         else {
             matrix ceteris_totals = ceteris_totals, ceteris_total
-            matrix ceteris_counts = ceteris_counts, ceteris_count
+            matrix ceteris_counts = ceteris_counts, J(1, 1, ceteris_identify)
         }
         local next = `sets' + 1
         quietly generate double ceteris_set`next' = ceteris_new
