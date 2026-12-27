@@ -14,9 +14,10 @@ from ceteris_engine import EngineError
 from ceteris_engine.column_recipes import column_meta
 from ceteris_engine.contracts import Table
 from ceteris_engine.regression import iv, panel
-from ceteris_engine.regression.estimate import estimate, interaction_by, mde_form, product_of
+from ceteris_engine.regression.estimate import estimate
+from ceteris_engine.regression.inference import raised
+from ceteris_engine.regression.reading import interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper
-from ceteris_engine.regression.wald import raised
 from ceteris_engine.terms import build_terms
 
 SES = ["classical", "HC1", "HC3", "cluster"]

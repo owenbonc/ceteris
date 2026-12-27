@@ -51,7 +51,7 @@ function mayMove(name: string, term: string, recipes: TermRecipe[], loaded: Reco
   return [term, ...reach(term, kinds, recipes, loaded, name)].some((column) => !own.includes(column) && tangled(column)) && [name, ...reach(name, kinds, recipes, loaded)].some((column) => from.has(column));
 }
 
-/** The model's other terms that move with name, as the engine's built_from finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. Those that mayMove count too. */
+/** The model's other terms that move with name, as the engine's parts_moving_with finds them (5.5): those that hold all it is made of, a log of that, or its level when name is a log. Those that mayMove count too. */
 function builtOn(name: string, regressors: string[], recipes: TermRecipe[], loaded: Record<string, ColumnRecipe>): string[] {
   const level = insideLog(name, recipes, loaded);
   const made = factorsOf(level ?? name, recipes, loaded);

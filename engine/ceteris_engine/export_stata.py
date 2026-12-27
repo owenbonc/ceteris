@@ -21,8 +21,8 @@ from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, Project, TermRecipe
 from .described import PANEL_ESTIMATORS, Run, one_line, runs, stored_name
 from .io import BOOLS, EXACT, SIGNS, iso_dates
+from .regression.least_squares import ALONE
 from .regression.panel import POSITIVE
-from .regression.wald import ALONE
 from .terms import built_columns
 
 _NUMBER_KINDS = {"numeric", "log", "binary"}

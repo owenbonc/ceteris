@@ -12,8 +12,9 @@ from statsmodels.stats.stattools import jarque_bera
 from .. import EngineError
 from ..contracts import DiagnoseResult, DiagnosticTest, ModelSpec, TestResult
 from ..summary import correlations
+from .added_terms import lm_statistic, white_regressors, with_powers
 from .estimate import Conclusion, Sample, conclusion, follows_hc3, listed_rows, sample, standardized, wald
-from .wald import CORRECT, REFIT, Ols, corrected, lm_statistic, ols, over, passes, scaled, white_regressors, with_powers
+from .least_squares import CORRECT, REFIT, Ols, corrected, ols, over, passes, scaled
 
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000

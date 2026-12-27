@@ -12,7 +12,7 @@ import pandas as pd
 
 from .column_recipes import matches, power_of, rescale, rounding_errors, screened_rows
 from .contracts import BuiltFromFocusResult
-from .regression.wald import scaled
+from .regression.least_squares import scaled
 
 type _Rows = np.ndarray | slice
 type _Form = Callable[[np.ndarray, np.ndarray], tuple[np.ndarray, np.ndarray]]
