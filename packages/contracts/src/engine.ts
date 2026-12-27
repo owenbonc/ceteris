@@ -1,6 +1,7 @@
 // Engine messages (SPEC §8). This module carries the full results rule 5 hides, so renderer code imports it only through the bridge.
 import { z } from 'zod';
 import {
+  ESTIMATORS,
   cell,
   cleanBlock,
   columnKind,
@@ -254,7 +255,7 @@ export const estimateResult = z.strictObject({
   // In its place when the SE it is made from can't be given, why (section 8).
   mde: z.union([z.strictObject({ value: z.number(), se: z.number(), unit: z.enum(['level', 'percent', 'elasticity', 'perPercent']), at: z.record(name, z.number()).optional(), percentTooLarge }), noSe]),
 })
-  .refine((r) => ['fe', 're'].includes(r.estimator) === (r.panel !== undefined), 'panel comes with fixed and random effects, and only them')
+  .refine((r) => ESTIMATORS[r.estimator].byUnit === (r.panel !== undefined), 'panel comes with fixed and random effects, and only them')
   .refine((r) => (r.seType === 'cluster') === (r.clusters !== undefined), 'clusters comes with clustered SEs, and only them')
   .refine((r) => (r.estimator === 'ols') === (r.adjR2 !== undefined), 'adjR2 comes with OLS, and only it')
   .refine((r) => r.estimator !== 'ols' || r.r2 !== undefined, 'r2 comes with every OLS result')
