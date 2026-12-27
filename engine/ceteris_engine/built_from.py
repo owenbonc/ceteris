@@ -29,14 +29,19 @@ _ROUNDED_VALUES = 10
 def built_from(frame: pd.DataFrame, focus: list[str], released: Iterable[str] = ()) -> BuiltFromFocusResult:
     """built: the frame's other columns, in its order, built from focus or from a column found built from it, after the
     releases; releasable: those only the releasable rule hides with nothing released (5.1)."""
-    return relations(frame)(focus, released)
+    return relations(frame, decimals=True)(focus, released)
 
 
-def relations(frame: pd.DataFrame, *, steps_only: bool = False) -> Callable[..., BuiltFromFocusResult]:
-    """built_from on one frame, whose columns are read once however many times it is asked. steps_only: whether
-    a column's rounding comes from its steps alone (P2.3), whole numbers too. any_units, of an answer: whether a product
-    counts whatever units its columns are in."""
-    read = _Columns(frame, steps_only)
+def relations(frame: pd.DataFrame, *, decimals: bool = False) -> Callable[..., BuiltFromFocusResult]:
+    """built_from on one frame, whose columns are read once however many times it is asked. A column's rounding comes
+    from its steps (P2.3); decimals: a relation that shows only by its decimals counts too, as for what rule 5 hides.
+    any_units, of an answer: whether a product counts whatever units its columns are in."""
+    read = _Columns(frame)
+    if any(read.missing_codes.values()):
+        read.uncoded = _Columns(read.without_codes())
+    if decimals:
+        for columns in filter(None, (read, read.uncoded)):
+            columns.read_decimals()
     return lambda focus, released=(), any_units=False: _found(read, focus, released, any_units)
 
 
@@ -56,6 +61,53 @@ def _found(read: _Columns, focus: list[str], released: Iterable[str], any_units:
         "built": [name for name in frame.columns if name in after and name not in focus],
         "releasable": [name for name in frame.columns if name in hidden and name not in exact],
     }
+
+
+def both_present(frame: pd.DataFrame, a: str, b: str) -> pd.DataFrame:
+    """a and b on the rows where both have a value; a code for a missing value that both share is none."""
+    rows = frame[[a, b]].dropna()
+    if not all(pd.api.types.is_numeric_dtype(rows[name]) for name in (a, b)):
+        return rows
+    x, y = (_missing_codes(column) for column in rows.to_numpy(float).T)
+    return rows[~_shared_codes(x, y, np.ones(len(rows), dtype=bool))]
+
+
+def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
+    """The rows of each code for a missing value in x: nines alone, as 99999, -9 or 99.9, farther from every other value
+    than those lie from each other. A code is keyed as single precision stores it, so it is one in either precision."""
+    found: dict[float, np.ndarray] = {}
+    left = np.where(np.isfinite(x), x, np.nan)
+    while True:
+        for end in {least_or_most(left, initial=np.nan) for least_or_most in (np.fmin.reduce, np.fmax.reduce)}:
+            if not any(set(f"{abs(end):.{digits}g}".replace(".", "")) == {"9"} for digits in (7, 15)):
+                continue
+            others = left[np.isfinite(left) & (left != end)]
+            if others.size and np.abs(others - end).min() > np.ptp(others) > 0:
+                found[float(np.float32(end))] = left == end
+                left[left == end] = np.nan
+                break
+        else:
+            return found
+
+
+def _go_together(code: float, rows: np.ndarray, others: dict[float, np.ndarray], both: np.ndarray) -> list[np.ndarray]:
+    """The rows of each code of another column that is the same one, on a common row, or that is on exactly the same of
+    the rows where both columns have a value."""
+    on = rows & both
+    return [
+        held
+        for other, held in others.items()
+        if on.any() and (np.array_equal(on, held & both) or (other == code and (on & held).any()))
+    ]
+
+
+def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: np.ndarray) -> np.ndarray:
+    """The rows of the codes that go together in two columns; none when too few of the rows in both would be left."""
+    coded = np.zeros(both.size, dtype=bool)
+    for code, rows in x.items():
+        for held in _go_together(code, rows, y, both):
+            coded |= rows | held
+    return coded if (both & ~coded).sum() >= _ROWS + 2 else np.zeros(both.size, dtype=bool)
 
 
 def _same(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -162,8 +214,8 @@ def _enough(*codes: np.ndarray) -> bool:
 
 
 class _Columns:
-    def __init__(self, frame: pd.DataFrame, steps_only: bool) -> None:
-        self.frame, self.steps_only = frame, steps_only
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self.frame, self.steps_only = frame, True
         self.counts = frame.nunique()
         self.varying = [name for name in frame.columns if self.counts[name] > 1]
         numbers = [name for name in frame.columns if pd.api.types.is_numeric_dtype(frame[name])]
@@ -172,7 +224,7 @@ class _Columns:
         # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
         # double's range.
         self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
-        self.errors = _errors(self.values, steps=True, steps_only=steps_only)
+        self.errors = _errors(self.values, steps=True, steps_only=True)
         self.probe = _screen(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
@@ -184,11 +236,42 @@ class _Columns:
         self.codes: dict[str, np.ndarray] = {}
         self.support: dict[str, np.ndarray] = {}
         self.one_sided: dict[str, tuple[list[str], np.ndarray, np.ndarray]] = {}
+        self.by_decimals: _Columns | None = None
+        self.decimals_differ = False
+        codes = {name: _missing_codes(values[:, i]) for name, i in self.index.items()}
+        # Nines that go together with no other column's may be a value, as 99 is a year.
+        self.missing_codes = {
+            name: {
+                code: rows
+                for code, rows in own.items()
+                if any(
+                    _go_together(code, rows, other, self._present(name) & self._present(z))
+                    for z, other in codes.items()
+                    if z != name and other
+                )
+            }
+            for name, own in codes.items()
+        }
+        self.uncoded: _Columns | None = None
+
+    def read_decimals(self) -> None:
+        self.by_decimals = columns = copy(self)
+        columns.steps_only, columns.support = False, {}
+        columns.errors = _errors(self.values, steps=True)
+        self.decimals_differ = not np.array_equal(self.errors, columns.errors, equal_nan=True)
 
     @staticmethod
     def _flag(values: np.ndarray) -> np.ndarray:
         """1 where a column of two values takes the larger, 0 where it takes the other and missing where it is."""
         return np.where(np.isfinite(values), values == np.fmax.reduce(values), np.nan)
+
+    def without_codes(self) -> pd.DataFrame:
+        """The frame, with each column missing where it holds a code for a missing value."""
+        frame = self.frame.copy(deep=False)
+        for name, codes in self.missing_codes.items():
+            if codes:
+                frame[name] = frame[name].mask(np.logical_or.reduce(list(codes.values())))
+        return frame
 
     def asked(self, seeds: list[str], any_units: bool) -> _Columns:
         """These columns, with what they read of the frame, about seeds: a relation depends on the rows seeds reach."""
@@ -197,6 +280,8 @@ class _Columns:
         for name in seeds:
             columns.seen |= self._present(name)
         columns.kinds, columns.any_units = {}, any_units
+        columns.by_decimals = self.by_decimals and self.by_decimals.asked(seeds, any_units)
+        columns.uncoded = self.uncoded and self.uncoded.asked(seeds, any_units)
         return columns
 
     def grow(self, start: set[str], joins: Callable[[str, str], object]) -> set[str]:
@@ -208,18 +293,32 @@ class _Columns:
 
     def kind(self, c: str, h: str) -> _Kind:
         if (c, h) not in self.kinds:
-            self.kinds[c, h] = self.built(c, h)
+            x, y = (self.missing_codes.get(name, {}) for name in (c, h))
+            # As numbers, codes that go together would make the two look alike.
+            shared = _shared_codes(x, y, self._present(c) & self._present(h)).any()
+            reads = [self.uncoded, self.by_decimals if shared else self]
+            kinds = {read.built(c, h) for read in reads if read}
+            self.kinds[c, h] = "exact" if "exact" in kinds else "nested" if "nested" in kinds else None
         return self.kinds[c, h]
 
     def built(self, c: str, h: str) -> _Kind:
         if (self._present(c) & self.seen & ~self._present(h)).any():
             return None
         numbers = c in self.index and h in self.index
-        if numbers and (self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)):
+        if numbers and (self._made_from(c, h) or self._made_from_by_decimals(c, h)):
             return "exact"
         if c in self.binary:
             return self._dummy(c, h)
         return self._splits(c, h) if c in self.groups else None
+
+    def _made_from(self, c: str, h: str) -> bool:
+        return self._one_input(c, h) or self._rounded(c, h) or self._product(c, h)
+
+    def _made_from_by_decimals(self, c: str, h: str) -> bool:
+        if not self.by_decimals:
+            return False
+        # Where both readings give one rounding, only the rounded multiple is left to try.
+        return self.by_decimals._made_from(c, h) if self.decimals_differ else self.by_decimals._rounded(c, h)
 
     def _present(self, name: str) -> np.ndarray:
         if name not in self.present:
