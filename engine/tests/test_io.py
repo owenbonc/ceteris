@@ -1474,16 +1474,34 @@ def test_the_step_that_single_precision_blurred_is_found_in_any_units_and_at_any
         draws = np.random.default_rng([21, seed]).lognormal(0, 1, rows)
         for top in (3, 100, 2000):
             stored = (top / 4 * draws).round(2).astype(np.float32)
-            assert io._blurred_step(stored.astype(float) * 1e-300) == pytest.approx(1e-302, rel=1e-4), (seed, top)
-            assert io._blurred_step((stored * np.float32(0.4536)).astype(float)) == pytest.approx(0.004536, rel=1e-4)
-        assert io._blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7) == pytest.approx(0.01, rel=1e-4)
+            assert io._blurred_step(stored.astype(float) * 1e-300)[0] == pytest.approx(1e-302, rel=1e-4), (seed, top)
+            assert io._blurred_step((stored * np.float32(0.4536)).astype(float))[0] == pytest.approx(0.004536, rel=1e-4)
+        assert io._blurred_step(draws.round(2).astype(np.float32).astype(float) + 1e7)[0] == pytest.approx(
+            0.01, rel=1e-4
+        )
+
+
+@pytest.mark.parametrize("rows", [15, 30, 60])
+@pytest.mark.parametrize("middle", [400, 6000, 12_000])
+def test_cents_that_single_precision_blurred_are_found_on_few_rows_and_up_to_16000(rows, middle):
+    for seed in range(30):
+        cents = np.random.default_rng([23, seed]).normal(middle, middle / 20, rows).round(2)
+        assert io._blurred_step(cents.astype(np.float32).astype(float))[0] == pytest.approx(0.01, rel=1e-4), seed
+
+
+def test_most_cents_that_single_precision_blurred_are_found_on_12_rows():
+    found = 0
+    for seed in range(40):
+        cents = np.random.default_rng([24, seed]).uniform(0, 6000, 12).round(2)
+        found += abs(io._blurred_step(cents.astype(np.float32).astype(float))[0] - 0.01) < 1e-6
+    assert found >= 36, found
 
 
 def test_numbers_without_steps_show_none_past_what_single_precision_loses():
     for seed in range(50):
         draws = np.random.default_rng([22, seed]).normal(size=30)
-        assert io._blurred_step(draws) < 1e-5
-        assert io._blurred_step(draws.astype(np.float32).astype(float)) < 1e-5
+        assert io._blurred_step(draws)[0] < 1e-5
+        assert io._blurred_step(draws.astype(np.float32).astype(float))[0] < 1e-5
 
 
 def test_numbers_stored_in_single_precision_carry_their_recipes_past_a_power_of_two():

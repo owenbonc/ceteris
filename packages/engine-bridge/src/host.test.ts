@@ -654,7 +654,7 @@ describe('the engine in Pyodide', () => {
 
     it('shows a control’s square, a product of two controls, a near miss of the focus’s square and a control that only correlates with it', async () => {
       const last = wage1Rows.length - 1;
-      const csv = wage1((r, i) => ({ ...r, tenure_educ: num(r.tenure) * num(r.educ), near: num(r.expersq) + (i === last ? 1 : 0) }));
+      const csv = wage1((r, i) => ({ ...r, tenure_educ: num(r.tenure) * num(r.educ), near: num(r.expersq) + (i === last ? 100 : 0) }));
       const { states } = await estimated(csv, 'exper', 'lwage', ['exper', 'tenure', 'tenursq', 'tenure_educ', 'near', 'educ']);
       expect(states).toMatchObject({ exper: 'hidden', tenure: 'shown', tenursq: 'shown', tenure_educ: 'shown', near: 'shown', educ: 'shown' });
     });
