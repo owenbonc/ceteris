@@ -19,7 +19,7 @@ import pandas as pd
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE
 from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, stored_name
+from .export import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, grouped_by, stored_name
 from .io import BOOLS, EXACT, SIGNS, iso_dates
 from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.panel import POSITIVE
@@ -274,10 +274,12 @@ program ceteris_complete
     }
 end
 
-* Under 40 clusters, clustered standard errors tend to be too small.
+* Under 40 clusters, clustered standard errors tend to be too small. Its argument is what to call them: units when they
+* are the panel's.
 program ceteris_few_clusters
+    args groups
     if e(N_clust) < 40 {
-        display "Only " e(N_clust) " clusters: clustered SEs tend to be too small with under 40."
+        display "Only " e(N_clust) " `groups': clustered SEs tend to be too small with under 40."
     }
 end
 
@@ -524,10 +526,10 @@ program ceteris_rests
 end
 
 * Warns when under 10 clusters identify the 0/1 terms of the test above it, whose sums ceteris_rests read last: such a
-* test tends to reject too often. Its arguments are what to call the terms, the clusters' column and, under fixed
-* effects, which leave a term only what changes within a unit, the units' column.
+* test tends to reject too often. Its arguments are what to call the terms and the clusters, the clusters' column and,
+* under fixed effects, which leave a term only what changes within a unit, the units' column.
 program ceteris_few_identify
-    args tested by unit
+    args tested groups by unit
     local so "so this clustered test tends to reject too often."
     local names : rownames ceteris_ways
     local sums = rowsof(ceteris_tested)
@@ -592,7 +594,7 @@ program ceteris_few_identify
     }
     * At least 2, since what one cluster alone identifies has no test.
     if ceteris_identify < 10 {
-        display "Only " ceteris_identify " clusters identify `tested', `so'"
+        display "Only " ceteris_identify " `groups' identify `tested', `so'"
     }
 end
 
@@ -1946,7 +1948,7 @@ def _run(
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
     if clustered:
         # Before the tables, which post estimates that no longer hold the number of clusters.
-        lines.insert(lines.index("ceteris_complete") + 1, "ceteris_few_clusters")
+        lines.insert(lines.index("ceteris_complete") + 1, f"ceteris_few_clusters {grouped_by(run)}")
     lines += [
         *averages,
         *reading,
@@ -1967,7 +1969,7 @@ def _run(
         elif test["kind"] in _DIAGNOSTICS:
             lines += _DIAGNOSTICS[test["kind"]](model)
         else:
-            lines += _hypothesis(test, spec, names)
+            lines += _hypothesis(test, run, names)
     if hc3:
         lines += [
             "* A model of this estimand has under 250 observations, so Ceteris's conclusions follow HC3.",
@@ -1976,7 +1978,7 @@ def _run(
             *detectable,
         ]
         for test in run["tests"]:
-            lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, spec, names)
+            lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, run, names)
     if excluded:
         lines.append("drop ceteris_kept")
     if panel:
@@ -2248,7 +2250,9 @@ def _if_enough_clusters(lines: list[str], sums: list[list[tuple[str, float]]], s
     return [f"ceteris_rests {written}", "if ceteris_rest == 0 {", *(f"    {line}" for line in lines), "}"]
 
 
-def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str]) -> list[str]:
+def _hypothesis(test: dict[str, Any], run: dict[str, Any], names: dict[str, str]) -> list[str]:
+    spec = run["spec"]
+
     def by_enough(lines: list[str], sums: list[list[tuple[str, float]]]) -> list[str]:
         if spec["se"] != "cluster":
             return lines
@@ -2257,7 +2261,7 @@ def _hypothesis(test: dict[str, Any], spec: dict[str, Any], names: dict[str, str
         by = names[spec["clusterBy"]]
         if kind in _PANEL_ESTIMATORS:
             by = "ceteris_unit" if spec["clusterBy"] == unit else "ceteris_cluster"
-        few = f'ceteris_few_identify "{tested}" {by}{" ceteris_unit" if kind == "fe" else ""}'
+        few = f'ceteris_few_identify "{tested}" {grouped_by(run)} {by}{" ceteris_unit" if kind == "fe" else ""}'
         # After lincom, which leaves no r(drop), it is missing and so isn't 1.
         return _if_enough_clusters([*lines, f"if r(drop) != 1 {few}"], sums, spec)
 

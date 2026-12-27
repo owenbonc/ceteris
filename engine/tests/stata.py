@@ -343,7 +343,7 @@ class Stata:
             return self.print(error=rest)
         if rest == '"Number of obs = " e(N)':
             return self.print(says=f"Number of obs = {self.e['N']:g}")
-        if few := re.fullmatch(r'"Only " (e\(N_clust\)|\w+) "( clusters[^"]*)"', rest):
+        if few := re.fullmatch(r'"Only " (e\(N_clust\)|\w+) "( (?:clusters|units)[^"]*)"', rest):
             return self.print(says=f"Only {self.value(few[1]):g}{few[2]}")
         if rest.startswith('"FAIL') or rest.startswith('"PASS'):
             return self.print(says=rest)

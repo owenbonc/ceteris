@@ -53,6 +53,39 @@ test('under clustered SEs the runs’ own few units show under their SE type, an
   await waitFor(() => { expect(document.querySelector('.tl-few')?.textContent.trim()).toBe('Only 4 units identify this term, so this clustered test tends to reject too often.'); });
 });
 
+test('an OLS run asked for under no panel and a pooled OLS one are told apart (P2.2)', async () => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  const { run: alone } = await actions.estimate(threadId, draftOf(MAIN));
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const { run: pooled } = await actions.estimate(threadId, draftOf({ ...MAIN, se: 'cluster', clusterBy: 'female' }));
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[alone.id, pooled.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  expect([...(screen.queryByRole('row', { name: /^Estimator/ })?.querySelectorAll('td') ?? [])].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS']);
+});
+
+test.each(['fe', 're'] as const)('rule 5: a hidden %s run beside one looked at shows no estimate of the variable of interest and no R-squared (P2-8)', async (kind) => {
+  const { actions } = kit.store;
+  const threadId = await ready(kit);
+  await actions.setPanel(hash, { unit: 'female', time: null });
+  const model = (regressors: string[]) => draftOf({ ...MAIN, regressors, estimator: { kind, unit: 'female' }, se: 'cluster', clusterBy: 'female' });
+  const { run: looked } = await actions.estimate(threadId, model(['educ', 'exper']));
+  await actions.lock(threadId, looked.id, []);
+  const { run: hidden } = await actions.estimate(threadId, model(['educ', 'exper', 'tenure']));
+  const { Compare } = await import('./Compare');
+  show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={[looked.id, hidden.id]} onClose={() => undefined} />);
+  await screen.findByRole('row', { name: /^SE type/ });
+  const row = (name: RegExp) => [...screen.getByRole('row', { name }).querySelectorAll('td')].map((td) => td.textContent);
+  const [shownFit, hiddenFit] = row(/^R-squared \(within\)/);
+  expect(shownFit).toMatch(/^0\.\d{4}$/);
+  expect(hiddenFit).toBe('');
+  const [shownEstimate, hiddenEstimate] = row(/^educ/);
+  expect(shownEstimate).toMatch(/^\S+ ?\(\S+\)$/);
+  // The standard error alone, as before any look.
+  expect(hiddenEstimate).toMatch(/^\(\S+\)$/);
+});
+
 /** A project opened again, so the engine has yet to give any of its runs: these, or three made here. */
 async function reopened(made?: string) {
   const { actions } = kit.store;
@@ -137,25 +170,6 @@ test('a fixed effects run that gets no answer costs its own column alone: the po
   expect(row(/^Estimator/)).toEqual(['Fixed effects', 'Pooled OLS', '2SLS']);
   expect(row(/^SE type/)).toEqual(['clustered by female only 25 units', 'clustered by numdep only 25 clusters', 'clustered by female only 25 units']);
   expect(row(/^R-squared \(within\)/)[2]).toBe('none for 2SLS');
-});
-
-test('OLS beside pooled OLS has an Estimator row, and runs all pooled have none (5.10, P2.2)', async () => {
-  const { actions } = kit.store;
-  const threadId = await ready(kit);
-  const regressors = ['educ', 'exper'];
-  const ran = async (terms: string[]) => (await actions.estimate(threadId, draftOf({ ...MAIN, regressors: terms }))).run.id;
-  const under = await ran(regressors);
-  await actions.setPanel(hash, { unit: 'female', time: null });
-  const pooled = [await ran(['educ']), await ran([...regressors, 'tenure'])];
-  const { Compare } = await import('./Compare');
-  const compare = (runIds: string[]) => show(kit, `${threadId}/model`, <Compare threadId={threadId} runIds={runIds} onClose={() => undefined} />);
-  const shown = compare([under, ...pooled]);
-  await waitFor(() => { expect(columns()).toHaveLength(4); });
-  expect([...screen.getByRole('row', { name: /^Estimator/ }).querySelectorAll('td')].map((td) => td.textContent)).toEqual(['OLS', 'Pooled OLS', 'Pooled OLS']);
-  shown.unmount();
-  compare(pooled);
-  await waitFor(() => { expect(columns()).toHaveLength(3); });
-  expect(screen.queryByRole('row', { name: /^Estimator/ })).toBeNull();
 });
 
 test('2SLS runs each name their instruments and what they stand in for, and have no R-squared row to leave empty (5.10, P2.3)', async () => {
