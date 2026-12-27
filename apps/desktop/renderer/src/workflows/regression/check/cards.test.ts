@@ -2,7 +2,7 @@
 // cards (criterion 8) and when Why switch is asked (4.3).
 import type { CardState, Estimator, LogEntry, Run, RunView, SeType, TestKind, TestView, Thread } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, hausmanVerdict, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type PanelKind, type Tests, type Verdicts } from './cards';
+import { asksWhySwitch, CARDS, cardWithoutNumbers, firstLook, labelIfLocked, testsOf, verdictsOf, type CardId, type Diagnosed, type Failed, type PanelKind, type Tests, type Verdicts } from './cards';
 import { cardsIn, openIn, type CardContext, type Checklist, type Shown } from './checklist';
 import { ivChecklist } from './iv';
 import { olsChecklist } from './ols';
@@ -168,6 +168,8 @@ describe("criterion 10: a testable card's status follows its tests at 5 percent"
     expect(status(false)).toBe('looks-fine');
     // Still waiting for the test: not checked, so the lock lists it as open.
     expect(status()).toBe('not-checked');
+    // Nor does its row say anything yet.
+    expect(cardsIn(ols({ cards: [], verdicts: {}, diagnose: null, estimated: true })).find(({ id }) => id === 'mlr6')?.finding('display')).toBe('');
     expect(openCards({ cards: [], verdicts: { jarqueBera: true }, diagnose: null, estimated: true })).not.toContain('mlr6');
     // MLR.1 and MLR.5 still follow their tests.
     expect(cardStatus('mlr1', { cards: [], verdicts: { reset: true }, diagnose: null, estimated: true })).toBe('violated');
@@ -295,14 +297,20 @@ describe('the cards the estimate and the SE type decide', () => {
 });
 
 test('FE.7’s row says why the test isn’t needed or didn’t answer, and only a violated one leads to Model', () => {
-  const fe7 = (change: Partial<PanelContext>, tests?: Tests) => {
+  const fe7 = (change: Partial<PanelContext>, tests?: Tests, clusterBy = 'nr') => {
     const c = panelContext({ se: 'classical', ...change });
-    const at = contextOf({ kind: 'fe', unit: 'nr' }, c.se, [], tests ?? answers({ jarqueBera: c.jarqueBera }), DIAGNOSE, { n: c.n, ...(c.se === 'cluster' ? { clusterBy: 'nr' } : {}) });
+    const at = contextOf({ kind: 'fe', unit: 'nr' }, c.se, [], tests ?? answers({ jarqueBera: c.jarqueBera }), DIAGNOSE, { n: c.n, ...(c.se === 'cluster' ? { clusterBy } : {}) });
     const card = cardsIn(panelChecklist({ ...at, panel: { unit: 'nr', time: 'year', kind: 'fe' }, left: null })).find(({ id }) => id === 'fe7');
     return { row: card?.finding('display'), missing: card?.missing?.lead, fixable: card?.fixable };
   };
-  expect(fe7({ n: 4360, jarqueBera: true })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
-  expect(fe7({ se: 'cluster', n: 100, jarqueBera: true }).row).toBe('Not needed: SEs clustered by nr');
+  for (const jarqueBera of [true, false]) {
+    expect(fe7({ n: 4360, jarqueBera })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
+    expect(fe7({ n: 250, jarqueBera }).row).toBe('Not needed: 250 rows');
+    expect(fe7({ se: 'cluster', n: 100, jarqueBera }).row).toBe('Not needed: SEs clustered by nr');
+    expect(fe7({ n: 249, jarqueBera }).row).toBe(`Jarque-Bera p ${jarqueBera ? '= 0.900' : '= 0.001'}`);
+  }
+  expect(fe7({ se: 'cluster', jarqueBera: false }, undefined, 'region').row).toBe('Not needed: SEs clustered by region');
+  expect(fe7({}).row).toBe('');
   expect(fe7({ n: 100, jarqueBera: true }).fixable).toBe(true);
   expect(fe7({ jarqueBera: 'cant-test' }).missing).toBe("Jarque-Bera can't be run on this model");
   expect(fe7({}, { jarqueBera: { state: 'failed', message: 'The engine stopped.' } }).missing).toBe("Jarque-Bera didn't finish");
@@ -328,14 +336,15 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
 
   test('a refused test is told apart by the engine’s kind, never by its words', () => {
     const words = 'There is nothing to compare: too few clusters.';
-    expect(hausmanVerdict({ state: 'failed', kind: 'nothing-to-compare', message: words })).toBe('nothing-to-compare');
-    expect(hausmanVerdict({ state: 'failed', kind: 'internal', message: words })).toBeUndefined();
-    expect(hausmanVerdict({ state: 'failed', kind: 'bad-request', message: words })).toBeUndefined();
+    const verdict = (kind: Failed['kind']) => verdictsOf({ hausman: { state: 'failed', kind, message: words } }).hausman;
+    expect(verdict('nothing-to-compare')).toBe('cant-test');
+    expect(verdict('internal')).toBeUndefined();
+    expect(verdict('bad-request')).toBeUndefined();
   });
 
   test('one the data can’t give can’t be tested, and the lock lists it as open', () => {
     const view: TestView = { state: 'shown', test: 'hausman', unavailable: 'These terms vary in too few clusters.', terms: [] };
-    expect(hausmanVerdict(view)).toBe('cant-test');
+    expect(verdictsOf({ hausman: view }).hausman).toBe('cant-test');
     for (const estimator of KINDS) {
       const context = panelContext({ estimator, jarqueBera: false, hausman: view });
       expect(panelCardStatus('hausman', context)).toBe('cant-test');
@@ -355,9 +364,11 @@ describe('the cards a lock leaves open', () => {
     expect(openPanelCards(panelContext({ estimator: 're', se: 'classical', hausman: true }))).toEqual(['fe1', 'fe2', 're4', 're5', 'fe6']);
   });
 
-  test('a Hausman card with nothing to compare is not left open: no reasoning could close it', () => {
-    expect(openPanelCards(panelContext({ jarqueBera: false, hausman: 'nothing-to-compare' }))).not.toContain('hausman');
+  test('a Hausman card with nothing to compare is left open, as any test the data can’t give, whatever is stored for it', () => {
+    for (const estimator of KINDS)
+      for (const cards of [[], reasoned(['hausman'])]) expect(openPanelCards(panelContext({ estimator, cards, jarqueBera: false, hausman: 'nothing-to-compare' }))).toContain('hausman');
     expect(openPanelCards(panelContext({ jarqueBera: false }))).toContain('hausman');
+    expect(openPanelCards(panelContext({ jarqueBera: false, hausman: false }))).not.toContain('hausman');
   });
 });
 

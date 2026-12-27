@@ -210,11 +210,11 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
     case 'mlr6': {
       const jb = verdicts.jarqueBera;
       if (typeof jb !== 'boolean') return null;
-      if (!jb) return { verdict: 'No evidence against normal residuals.', then: '' };
+      const verdict = jb ? 'Jarque-Bera rejects normal residuals.' : 'No evidence against normal residuals.';
       // Fixed effects with classical SEs has no HC3 to fall back on (rule 10), so its small samples rest on normality.
-      if (ses === 'classical' && n < 250) return { verdict: 'Jarque-Bera rejects normal residuals.', then: `With classical SEs and ${formatCount(n)} rows, the t and F tests rest on it.` };
+      if (ses === 'classical' && n < 250) return { verdict, then: jb ? `With classical SEs and ${formatCount(n)} rows, the t and F tests rest on it.` : '' };
       const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: `Not needed: with ${formatCount(n)} rows the tests rest on large-sample results.` }[ses];
-      return { verdict: 'Jarque-Bera rejects normal residuals.', then };
+      return { verdict, then };
     }
   }
 }

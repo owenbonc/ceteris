@@ -30,7 +30,8 @@ describe('testLead', () => {
     // From 250 rows on (P2-1).
     expect(testLead('mlr6', { jarqueBera: true }, 'classical', 250)?.then).toBe('Not needed: with 250 rows the tests rest on large-sample results.');
     expect(testLead('mlr6', { jarqueBera: true }, 'classical', 249)?.then).toBe('With classical SEs and 249 rows, the t and F tests rest on it.');
-    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 526)?.verdict).toBe('No evidence against normal residuals.');
+    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 250)).toEqual({ verdict: 'No evidence against normal residuals.', then: 'Not needed: with 250 rows the tests rest on large-sample results.' });
+    expect(testLead('mlr6', { jarqueBera: false }, 'classical', 249)).toEqual({ verdict: 'No evidence against normal residuals.', then: '' });
     expect(testLead('mlr1', { reset: true }, 'robust', 526)?.verdict).toBe('RESET rejects the functional form.');
   });
 
