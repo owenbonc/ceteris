@@ -234,7 +234,7 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
               className="result-table"
               title="Full table"
               actions={
-                locked.spec.se !== 'classical' && (
+                shown && locked.spec.se !== 'classical' && (
                   <IconButton
                     icon="cols"
                     label={classical ? 'Hide classical SEs' : 'Show classical SEs for comparison'}

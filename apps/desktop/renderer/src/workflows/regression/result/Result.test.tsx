@@ -555,6 +555,17 @@ describe('Result', () => {
     expect(page()).not.toContain('disagree');
   });
 
+  test('the button for the classical SEs waits for results that got no answer (5.5, section 8)', async () => {
+    const { threadId } = await locked();
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    showResult(threadId);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    expect(screen.queryByRole('button', { name: /classical SEs/ })).toBeNull();
+    await userEvent.setup().click(retry);
+    expect(await screen.findByRole('button', { name: 'Show classical SEs for comparison' })).toBeTruthy();
+  });
+
   test('a test about the variable of interest with no answer has the reason and its own Retry there, the others show, and one of the other terms stays on Model (5.7, section 8)', async () => {
     const { threadId, runId } = await locked();
     const { actions } = kit.store;
