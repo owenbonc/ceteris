@@ -69,7 +69,7 @@ export function specToEstimate(dataset: Pick<Dataset, 'panel' | 'clean'>, { esti
   // A cross-section has no estimator to choose.
   if (estimator === 'ols' || (!panel && estimator === null)) return { spec: { ...equation, estimator: { kind: 'ols' }, ...se } };
   if (estimator === null) return { refused: 'no-estimator' };
-  if (typeof estimator === 'object') return ESTIMATORS['2sls'].se.includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
+  if (typeof estimator === 'object') return ESTIMATORS[estimator.kind].se.includes(se.se) ? { spec: { ...equation, estimator, ...se } } : { refused: 'iv-se-type' };
   if (!panel) return { refused: 'no-panel' };
   if (!ESTIMATORS[estimator].se.includes(se.se)) return { refused: 'se-type' };
   if (repeats > 0) return { refused: 'repeated-periods', rows: repeats };
