@@ -722,7 +722,7 @@ function enter(saved: OpenedProject, route?: Route): void {
     ...project.threads.flatMap(unmatchedWarning),
   ];
   const opened = { ...saved, project, warnings };
-  theBridge().open(project, opened.log);
+  theBridge().open(project);
   set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }

@@ -1305,6 +1305,18 @@ describe('Robustness', () => {
     expect(asked.mock.calls.filter(([type]) => type === 'diagnose')).toHaveLength(1);
   });
 
+  test('adds no row beside a main result that got no answer, and all of them once it has one (5.8, rule 5)', async () => {
+    const { threadId } = await locked();
+    const alternatives = vi.spyOn(kit.store.actions, 'estimateAlternative');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(await failure('internal'));
+    showRobustness(threadId);
+    await screen.findByText(/No answer came/);
+    for (let turn = 0; turn < 5; turn++) await settle();
+    expect(alternatives).not.toHaveBeenCalled();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Retry/ }));
+    await rowsIn(5);
+  });
+
   test('a run picked while the rows there are being read again waits for the one being read (5.8, section 8)', async () => {
     const { threadId } = await locked();
     await filled(threadId, 5);
