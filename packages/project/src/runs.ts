@@ -1,9 +1,9 @@
-import type { CleanBlock, LogEntry, ModelSpec, Panel, Project, Run, TermRecipe, TestRequest } from '@ceteris/contracts';
-import { appMade } from './history';
-import { findRun, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
+import type { CleanBlock, Dataset, LogEntry, ModelSpec, Panel, Project, Run, TermRecipe, TestRequest } from '@ceteris/contracts';
+import { appMade, rowMade } from './history';
+import { findRun, findRunNow, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
 import { estimatorName, panelNow, unitOf } from './panel';
 import { datasetOf, sameValue, threadOf, unchanged, updateRun, type Change } from './project';
-import { logged, underRule } from './replay';
+import { logged } from './replay';
 import { frameOf, specNow } from './variables';
 
 /**
@@ -54,7 +54,7 @@ export function addRun(
     pipelines: { ...project.pipelines, [run.pipelineHash]: project.pipelines[run.pipelineHash] ?? clean },
     recipes: { ...project.recipes, [run.recipeHash]: project.recipes[run.recipeHash] ?? terms },
   };
-  return { project: next, entries: [runEntry(run, now, made)], run };
+  return { ...logged(next, runEntry(run, now, made)), run };
 }
 
 const switchesOn = (project: Project, threadId: string, n: number) => n < 250 && !threadOf(project, threadId).smallSample;
@@ -67,9 +67,7 @@ export function recordRun(
   project: Project,
   { n, ...added }: { run: Run; clean: CleanBlock[]; terms: TermRecipe[]; n: number; now: string },
 ): Change & { run: Run } {
-  const smallSample = switchesOn(project, added.run.threadId, n);
-  const change = addRun(project, { ...added, smallSample });
-  return smallSample ? { ...change, project: underRule(change.project, added.run.threadId) } : change;
+  return addRun(project, { ...added, smallSample: switchesOn(project, added.run.threadId, n) });
 }
 
 /**
@@ -82,6 +80,21 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
   if (!held) throw new Error(`The project has no run ${runId}.`);
   const run = { ...held, panel: panelNow({ panel, clean: project.pipelines[held.pipelineHash] ?? [] }) };
   return { ...logged(project, runEntry(run, now, { smallSample: switchesOn(project, run.threadId, n) })), run };
+}
+
+/**
+ * The model asked, estimated on dataset with n observations, as the estimand's run: recorded, or the run it already is by
+ * then, claimed when that one lacks the user's own choice of it: a robustness row's model, or pooled OLS on a panel declared since
+ * (P2.2). reopened: it was the user's to lock before.
+ */
+export function landRun(
+  project: Project,
+  { asked, dataset, n, now, log }: { asked: Run; dataset: Dataset; n: number; now: string; log: LogEntry[] },
+): Change & { run: Run; reopened: boolean } {
+  const held = findRunNow(project, dataset, asked.threadId, asked.spec);
+  if (!held) return { ...recordRun(project, { run: asked, clean: dataset.clean, terms: dataset.terms, n, now: asked.createdAt }), reopened: false };
+  const claims = rowMade(log, held.id) || (dataset.panel !== null && !held.panel);
+  return { ...(claims ? claimRun(project, { runId: held.id, n, panel: dataset.panel, now }) : { ...unchanged(project), run: held }), reopened: !appMade(log, held.id) };
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;

@@ -1679,6 +1679,18 @@ describe('the lock and the model on screen (rules 2, 5)', () => {
     for (const id of [run.id, other.id]) expect((await store.actions.runView(id)).coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
   });
 
+  it('a run reopened that switches the small-sample rule on is answered under it, and every other model is fitted again before that (rule 10)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));
+    await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    await store.actions.setPanel(file, { unit: 'exper', time: null });
+    await crash();
+    engine.observations(200);
+    const { view } = await store.actions.estimate(threadId, draftOf(spec(['educ'])));
+    expect(view.coefs.find((c) => c.term === 'const')).toMatchObject({ hc3: { se: 0.03 } });
+    expect(engine.requests.filter((r) => isRefit(r.type, r.payload))).toHaveLength(2);
+  });
+
   it('a standard row’s model is newly estimated when it becomes the user’s, and a row without a control reopens (5.8, 5.10)', async () => {
     const threadId = await ready();
     const { run } = await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])));

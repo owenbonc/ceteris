@@ -1279,17 +1279,7 @@ export const actions = {
       const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
       const own = domain.datasetOf(current().project, dataset);
-      const numberOf = ({ id }: Run) => current().project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === id) + 1;
       const replaced = domain.lockReplaced(current().project, own, thread, wanted(threadId, draft), changes);
-      /** Saves the change with the lock this estimate replaces taken off in the same write; one made since stays (5.5). */
-      const land = async (change: domain.Change): Promise<Project> => {
-        // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
-        const before = shownOf(state, threadId);
-        if (before) pin(threadId, before.id);
-        const landed = domain.landing(change, { threadId, replaced, now: now() });
-        await saveShown(landed);
-        return landed.project;
-      };
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
       stillOpen(opened);
@@ -1307,44 +1297,36 @@ export const actions = {
       const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
       stillOpen(opened);
       stillAsked();
-      // As they stood when it was asked: a recipe may be named again before the answer comes.
-      const key = { threadId, spec, pipelineHash, recipeHash, panel: domain.panelNow(own), columnRecipes: domain.recipesOf(own.meta.columns) };
-      const existing = domain.findRunNow(current().project, own, threadId, spec);
-      if (existing && !domain.appMade(current().log, existing.id)) {
-        const view = await theBridge().estimate(current().project, existing.id);
-        const run = await queuedHere(async () => {
-          stillAsked();
-          const { project } = current();
-          const held = project.runs.find((r) => r.id === existing.id) ?? existing;
-          // Logged again, so the choice of pooled OLS on the panel, or of a row's model, is on record (P2.2).
-          const chosen = (own.panel !== null && !held.panel) || domain.rowMade(current().log, held.id);
-          if (!chosen && replaced === null) return held;
-          const { run, ...change } = chosen ? domain.claimRun(project, { runId: held.id, n: view.n, panel: own.panel, now: now() }) : { project, entries: [], run: held };
-          await land(change);
-          return run;
-        }, { opened });
-        answered(threadId, run.id);
-        return { run, number: numberOf(run), view, warnings, reopened: true };
-      }
-
-      const fresh: Run = { id: newId(), createdAt: now(), ...key, ...(parentId !== undefined && { parentId }), tests: [] };
-      const asked = existing ?? fresh;
+      const asked: Run = domain.findRunNow(current().project, own, threadId, spec) ?? {
+        id: newId(),
+        createdAt: now(),
+        threadId,
+        spec,
+        pipelineHash,
+        recipeHash,
+        panel: domain.panelNow(own),
+        // As they stood when it was asked: a recipe may be named again before the answer comes.
+        columnRecipes: domain.recipesOf(own.meta.columns),
+        ...(parentId !== undefined && { parentId }),
+        tests: [],
+      };
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
-      const { n } = await theBridge().estimate(existing ? current().project : domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
+      const { n } = await theBridge().estimate(domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
       return queuedHere(async () => {
         stillAsked();
-        const latest = current().project;
-        // The same model asked for meanwhile, by the user or for a standard row, may have been recorded first: this is its run.
-        const held = domain.findRunNow(latest, own, threadId, spec);
-        const { run, ...change } = !held
-          ? domain.recordRun(latest, { run: asked, clean, terms, n, now: asked.createdAt })
-          : domain.rowMade(current().log, held.id) || (own.panel && !held.panel)
-            ? domain.claimRun(latest, { runId: held.id, n, panel: own.panel, now: now() })
-            : { project: latest, entries: [], run: held };
-        const project = await land(change);
+        const { project: before, log } = current();
+        const { run, reopened, ...change } = domain.landRun(before, { asked, dataset: own, n, now: now(), log });
+        // A run reopened as it was, with no lock to take off, leaves nothing to save.
+        if (change.entries.length > 0 || replaced !== null) {
+          // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
+          const shown = shownOf(state, threadId);
+          if (shown) pin(threadId, shown.id);
+          await saveShown(domain.landing(change, { threadId, replaced, now: now() }));
+        }
+        const { project } = current();
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
         // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
-        if (!domain.threadOf(latest, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
+        if (!domain.threadOf(before, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
           const failed: unknown[] = [];
           for (const other of project.runs.filter((r) => r.threadId === threadId)) {
             await theBridge().estimate(project, other.id).catch((error: unknown) => failed.push(error));
@@ -1360,7 +1342,8 @@ export const actions = {
           }
         }
         answered(threadId, run.id);
-        return { run, number: numberOf(run), view: await theBridge().estimate(project, run.id), warnings, reopened: change.entries.length === 0 };
+        const number = project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === run.id) + 1;
+        return { run, number, view: await theBridge().estimate(project, run.id), warnings, reopened };
       }, { opened });
     })),
 
