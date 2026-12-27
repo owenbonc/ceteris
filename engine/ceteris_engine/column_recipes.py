@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from .contracts import ColumnKind, ColumnMeta, ColumnRecipe, Table
-from .io import _FEW_CATEGORIES, inferred_kind
+from .io import FEW_CATEGORIES, inferred_kind
 
 # shortcut: the Data step's labels miss a recipe whose columns are present together on none of the screened rows, so
 # the user names it (5.1); rule 5's own check (built_from) reads every row. Screen more rows if real files miss one.
@@ -65,14 +65,14 @@ def _recipes(frame: pd.DataFrame, kinds: dict[str, ColumnKind]) -> dict[str, Col
 
 
 def _distinct(values: pd.Series) -> int:
-    """How many different values a column holds, or only its first rows when that is past _FEW_CATEGORIES."""
+    """How many different values a column holds, or only its first rows when that is past FEW_CATEGORIES."""
     first = values.head(1000).nunique()
-    return first if first > _FEW_CATEGORIES else values.nunique()
+    return first if first > FEW_CATEGORIES else values.nunique()
 
 
 def _logs(numeric: pd.DataFrame) -> dict[str, str]:
     values = numeric.to_numpy(dtype=float, na_value=np.nan)
-    screen = values[_screen(len(values))]
+    screen = values[screened_rows(len(values))]
     places = _decimal_places(screen)
     found: dict[str, str] = {}
     for x in range(values.shape[1]):
@@ -108,7 +108,7 @@ def _dummies(
     """Each binary target that is 1 exactly where one column takes one category, or two categorical or binary columns
     one combination, among the rows where they and it are present. One column may also be a numeric one with few
     values, such as a code."""
-    sources = [name for name, count in distinct.items() if 1 < count <= _FEW_CATEGORIES]
+    sources = [name for name, count in distinct.items() if 1 < count <= FEW_CATEGORIES]
     if not sources:
         return {}
     codes = {name: pd.factorize(frame[name]) for name in sources}
@@ -128,7 +128,7 @@ def _dummies(
             continue
         names = list(held)
         zeros = np.flatnonzero(y == 0)
-        rows = zeros[_screen(zeros.size)]
+        rows = zeros[screened_rows(zeros.size)]
         hits = (matrix[np.ix_(rows, [position[name] for name in names])] == [held[name] for name in names]).astype(
             np.float32
         )
@@ -170,8 +170,8 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
     order and then in file order, but for a form of its own multiple, which comes last: tried on a handful of rows,
     then on the screened rows, then on every row. None is built from itself through a power."""
     values = frame[inputs].to_numpy(dtype=float, na_value=np.nan)
-    rows = _screen(len(values))
-    screen, errors = values[rows], _errors(values[rows])
+    rows = screened_rows(len(values))
+    screen, errors = values[rows], rounding_errors(values[rows])
     quick = slice(None, None, max(1, -(-len(rows) // _QUICK_ROWS)))
     columns = np.array([inputs.index(name) for name in targets], dtype=int)
     width = min(len(inputs), _PRODUCT_INPUTS)
@@ -192,7 +192,7 @@ def _arithmetic(frame: pd.DataFrame, targets: list[str], inputs: list[str]) -> d
         # A column of two values equals its multiple's square too, and the multiple is what holds for any others.
         for _, used, kind in sorted(ranked, key=lambda f: (f[2] != "rescale" and not multiples.isdisjoint(f[1]), f)):
             needed = [column, *used]
-            full[:, needed] = _errors(values[:, needed])
+            full[:, needed] = rounding_errors(values[:, needed])
             present = np.isfinite(values[:, needed]).all(axis=1)
             # Each input takes two values where all are present, so the data can tell the recipe apart.
             if (
@@ -245,14 +245,14 @@ def _fitting(
     y, y_error = sample[:, columns], errors[:, columns]
     xs = [(sample[:, i], errors[:, i]) for i in used]
     if kind == "rescale":
-        f, spread, multiple = _rescale(y, y_error, *xs[0])
-        fits = _matches(y, y_error, f, spread, evidence=evidence) & multiple
+        f, spread, multiple = rescale(y, y_error, *xs[0])
+        fits = matches(y, y_error, f, spread, evidence=evidence) & multiple
     elif kind == "product":
-        fits = _matches(y, y_error, *_product(*xs[0], *xs[1]), evidence=evidence)
+        fits = matches(y, y_error, *_product(*xs[0], *xs[1]), evidence=evidence)
     else:
-        fits = _matches(y, y_error, *_power(*xs[0], int(kind.removeprefix("power"))), evidence=evidence)
+        fits = matches(y, y_error, *power_of(*xs[0], int(kind.removeprefix("power"))), evidence=evidence)
     for x, error in xs if distinct else ():
-        fits &= ~_matches(y, y_error, x[:, None], error[:, None])
+        fits &= ~matches(y, y_error, x[:, None], error[:, None])
     return np.flatnonzero(fits)
 
 
@@ -266,11 +266,11 @@ def _recipe(kind: str, names: list[str], pair: np.ndarray, errors: np.ndarray) -
     return {"kind": "power", "inputs": names, "params": {"power": int(kind.removeprefix("power"))}}
 
 
-def _screen(rows: int) -> np.ndarray:
+def screened_rows(rows: int) -> np.ndarray:
     return np.unique(np.linspace(0, rows - 1, min(rows, _SCREEN_ROWS)).astype(int))
 
 
-def _errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False) -> np.ndarray:
+def rounding_errors(values: np.ndarray, *, steps: bool = False, steps_only: bool = False) -> np.ndarray:
     """How far each stored value can be from the one computed (5.1), read from the digits its column holds and not from
     how far from zero they lie. steps: read from the step between a column's values too, but for whole numbers in steps
     of 1. steps_only: read from that step alone, whole numbers too, so that it is the same in any units (P2.3)."""
@@ -405,7 +405,7 @@ def _step(here: np.ndarray) -> float:
     return float(step) if (np.abs(apart - step * np.round(apart / step)) <= rounding).all() else 0.0
 
 
-def _matches(
+def matches(
     y: np.ndarray, y_error: np.ndarray, f: np.ndarray, spread: np.ndarray, *, evidence: bool = True
 ) -> np.ndarray:
     """Per column of y, whether it is f to within both roundings on every row where both are present, and, given
@@ -417,7 +417,7 @@ def _matches(
     return fits & both.any(axis=0) if evidence else fits
 
 
-def _power(x: np.ndarray, error: np.ndarray, power: int) -> tuple[np.ndarray, np.ndarray]:
+def power_of(x: np.ndarray, error: np.ndarray, power: int) -> tuple[np.ndarray, np.ndarray]:
     size = np.abs(x)
     return (x**power)[:, None], ((size + error) ** power - size**power)[:, None]
 
@@ -439,7 +439,7 @@ def _multiple(y: np.ndarray, y_error: np.ndarray, x: np.ndarray, error: np.ndarr
     return c, dc, both.any(axis=0)
 
 
-def _rescale(y: np.ndarray, y_error: np.ndarray, x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, ...]:
+def rescale(y: np.ndarray, y_error: np.ndarray, x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, ...]:
     """Per column of y, c times x, the spread c's error allows, and, where the two are present together, whether c is
     a multiple other than 0 and 1."""
     c, dc, together = _multiple(y, y_error, x, error)

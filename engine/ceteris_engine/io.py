@@ -32,7 +32,7 @@ TOO_LONG = re.compile(r"(Expected \d+ fields in line )(\d+)(, saw (\d+))")
 SEPARATORS = "\t;|,"
 ENCODINGS = ("utf-8-sig", "utf-16", "cp1252")
 _CALLED = {"\t": "tabs", ";": "semicolons", "|": "vertical bars", ",": "commas"}
-_FEW_CATEGORIES = 50
+FEW_CATEGORIES = 50
 _REPEATS_PER_CATEGORY = 20
 # JavaScript's largest safe integer: past it, the app's numbers merge neighbouring whole numbers.
 EXACT = 2**53 - 1
@@ -553,7 +553,7 @@ def inferred_kind(column: pd.Series) -> ColumnKind:
     sample = pd.Series(distinct[:100]).astype(str)
     if len(distinct) and iso_dates(sample).notna().all():
         return "date"
-    return "categorical" if len(distinct) <= max(_FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
+    return "categorical" if len(distinct) <= max(FEW_CATEGORIES, len(values) / _REPEATS_PER_CATEGORY) else "text"
 
 
 def iso_dates(values: Any) -> Any:

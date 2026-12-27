@@ -1358,7 +1358,7 @@ def test_a_column_never_present_with_the_focus_and_an_empty_frame_have_nothing_b
 def costs(monkeypatch: pytest.MonkeyPatch, rows: int) -> Counter[str]:
     """Counts the pairs of columns the check compares and the passes it makes over every row, which set its cost."""
     counts: Counter[str] = Counter()
-    for name in ("_affine", "_matches"):
+    for name in ("_affine", "matches"):
         original = getattr(check, name)
 
         def counted(y: np.ndarray, *args, original=original, **kwargs):

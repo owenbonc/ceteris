@@ -10,7 +10,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
-from .column_recipes import _errors, _matches, _power, _rescale, _screen
+from .column_recipes import matches, power_of, rescale, rounding_errors, screened_rows
 from .contracts import BuiltFromFocusResult
 from .regression.wald import scaled
 
@@ -21,7 +21,7 @@ _ALL = slice(None)
 # A product's first pass reads every this-many-th row of its support, which rules out most columns at little cost.
 _QUICK = 16
 # Rows a relation must hold on beyond those that fix it, before it can't be chance.
-_ROWS = 10
+BEYOND_CHANCE = 10
 # A whole-number column needs this many values where it is compared before matching a rounded multiple can't be chance.
 _ROUNDED_VALUES = 10
 
@@ -107,7 +107,7 @@ def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: 
     for code, rows in x.items():
         for held in _go_together(code, rows, y, both):
             coded |= rows | held
-    return coded if (both & ~coded).sum() >= _ROWS + 2 else np.zeros(both.size, dtype=bool)
+    return coded if (both & ~coded).sum() >= BEYOND_CHANCE + 2 else np.zeros(both.size, dtype=bool)
 
 
 def _same(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -122,11 +122,11 @@ def _log(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
 
 
 def _square(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    return tuple(part.ravel() for part in _power(x, error, 2))
+    return tuple(part.ravel() for part in power_of(x, error, 2))
 
 
 def _cube(x: np.ndarray, error: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    return tuple(part.ravel() for part in _power(x, error, 3))
+    return tuple(part.ravel() for part in power_of(x, error, 3))
 
 
 _FORMS: list[_Form] = [_same, _log, _square, _cube]
@@ -137,7 +137,7 @@ def _affine(y: np.ndarray, y_error: np.ndarray, u: np.ndarray, u_error: np.ndarr
     can't tell. The rows where u is least and most bound b."""
     both = np.isfinite(y) & np.isfinite(u) & np.isfinite(u_error)
     y, y_error, u, u_error = y[both], y_error[both], u[both], u_error[both]
-    if y.size < _ROWS + 2:
+    if y.size < BEYOND_CHANCE + 2:
         return None
     i, j = u.argmin(), u.argmax()
     span, span_error = u[j] - u[i], u_error[i] + u_error[j]
@@ -206,11 +206,11 @@ def _bits(flags: np.ndarray) -> np.ndarray:
 
 
 def _enough(*codes: np.ndarray) -> bool:
-    """Whether the rows outnumber the combinations of the codes' categories on them by _ROWS."""
+    """Whether the rows outnumber the combinations of the codes' categories on them by BEYOND_CHANCE."""
     combined = np.zeros(codes[0].size, dtype=np.int64)
     for code in codes:
         combined = combined * (int(code.max(initial=0)) + 1) + code
-    return combined.size >= _ROWS + np.unique(combined).size
+    return combined.size >= BEYOND_CHANCE + np.unique(combined).size
 
 
 class _Columns:
@@ -224,8 +224,8 @@ class _Columns:
         # An infinity is no value a recipe could have made, so it counts as missing. Far from 1, a square would leave a
         # double's range.
         self.values, _ = scaled(np.where(np.isfinite(values), values, np.nan))
-        self.errors = _errors(self.values, steps=True, steps_only=True)
-        self.probe = _screen(len(frame))
+        self.errors = rounding_errors(self.values, steps=True, steps_only=True)
+        self.probe = screened_rows(len(frame))
         self.present: dict[str, np.ndarray] = {}
         present = {name: self.values[:, i][np.isfinite(self.values[:, i])] for name, i in self.index.items()}
         self.whole = {name: _whole(values) for name, values in present.items()}
@@ -257,7 +257,7 @@ class _Columns:
     def read_decimals(self) -> None:
         self.by_decimals = columns = copy(self)
         columns.steps_only, columns.support = False, {}
-        columns.errors = _errors(self.values, steps=True)
+        columns.errors = rounding_errors(self.values, steps=True)
         self.decimals_differ = not np.array_equal(self.errors, columns.errors, equal_nan=True)
 
     @staticmethod
@@ -385,7 +385,7 @@ class _Columns:
             z, z_error = self.values[rows][:, others], self.errors[rows][:, others]
             xz = x[:, None] * z
             spread = (np.abs(x) + x_error)[:, None] * (np.abs(z) + z_error) - np.abs(xz)
-            fits = _matches(y[:, None], y_error[:, None], xz, spread, evidence=False)
+            fits = matches(y[:, None], y_error[:, None], xz, spread, evidence=False)
             other = np.flatnonzero(~fits & (two_valued[others] | self.any_units))
             if other.size:
                 fits[other] = self._multiples(c, rows, xz[:, other], spread[:, other])
@@ -394,9 +394,9 @@ class _Columns:
                 both = np.isfinite(y)[:, None] & defined
                 # A product that rounding can't tell from 0 fits any column of numbers small enough.
                 told, nonzero = both & (np.abs(xz) > spread), both & (np.abs(y) > y_error)[:, None]
-                fits &= (both.sum(axis=0) >= _ROWS) & (told.any(axis=0) | ~nonzero.any(axis=0))
+                fits &= (both.sum(axis=0) >= BEYOND_CHANCE) & (told.any(axis=0) | ~nonzero.any(axis=0))
                 fits &= ~(np.isfinite(y)[:, None] & self.seen[:, None] & ~defined).any(axis=0)
-                fits &= ~_matches(y[:, None], y_error[:, None], z, z_error)
+                fits &= ~matches(y[:, None], y_error[:, None], z, z_error)
                 if other.size:
                     fits[other] &= ~self._multiples(c, rows, z[:, other], z_error[:, other])
             others = others[fits]
@@ -406,8 +406,8 @@ class _Columns:
 
     def _multiples(self, c: str, rows: _Rows, f: np.ndarray, f_error: np.ndarray) -> np.ndarray:
         """Per column of f, whether it is c in other units on these rows."""
-        scaled_c, spread, multiple = _rescale(f, f_error, *self._column(c, rows))
-        return _matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
+        scaled_c, spread, multiple = rescale(f, f_error, *self._column(c, rows))
+        return matches(f, f_error, scaled_c, spread, evidence=rows is _ALL) & multiple
 
     def _support(self, c: str) -> np.ndarray:
         """Some of the rows where c isn't 0, the only rows that tell its product's other column apart. The row where c
@@ -415,7 +415,7 @@ class _Columns:
         if c not in self.support:
             y, y_error = self._column(c, _ALL)
             rows = np.flatnonzero(np.abs(y) > y_error)
-            some = rows[_screen(rows.size)]
+            some = rows[screened_rows(rows.size)]
             self.support[c] = np.append(rows[np.abs(y[rows]).argmax()], some) if rows.size else some
         return self.support[c]
 
