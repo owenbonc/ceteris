@@ -9,7 +9,8 @@ from scipy import stats
 
 from ceteris_engine import EngineError, protocol
 from ceteris_engine.regression.estimate import estimate
-from ceteris_engine.regression.refine import helper, nested_test, restriction_test
+from ceteris_engine.regression.reading import built_by_name
+from ceteris_engine.regression.refine import helper, nested_test, run_test
 from ceteris_engine.terms import build_terms
 
 
@@ -29,7 +30,7 @@ def combination(*parts: tuple[str, float]) -> list[dict]:
 @pytest.mark.parametrize("se", ["classical", "HC1"])
 def test_a_joint_test_is_a_wald_f_under_the_models_se_type_with_the_classical_f_beside_it(wage, se):
     test = {"kind": "joint", "terms": ["tenure", "tenursq"]}
-    result = restriction_test(wage, spec(se), test, small_sample=False, **PLAIN)
+    result = run_test(wage, spec(se), test, small_sample=False, **PLAIN)
     model = native(wage, "lwage", EXAMPLE_76, se).f_test("tenure = 0, tenursq = 0")
     classical = native(wage, "lwage", EXAMPLE_76, "classical").f_test("tenure = 0, tenursq = 0")
     assert (result["test"], result["terms"], result["hypothesis"]) == (
@@ -53,9 +54,7 @@ def test_a_joint_test_can_hold_the_intercept_to_a_value(wage):
         {"combination": combination(("const", 1)), "value": 0.5},
         {"combination": combination(("const", 1), ("educ", 12)), "value": 1.2},
     ]
-    result = restriction_test(
-        wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False, **PLAIN
-    )
+    result = run_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False, **PLAIN)
     reference = native(wage, "lwage", EXAMPLE_76, "HC1").f_test("Intercept = 0.5, Intercept + 12 * educ = 1.2")
     close([result["statistic"], result["p"]], [float(np.squeeze(reference.fvalue)), float(reference.pvalue)])
 
@@ -74,9 +73,9 @@ def pay(unit: float) -> pd.DataFrame:
 def test_the_units_a_regressor_is_measured_in_never_change_a_joint_f(se, unit):
     regressors = ["salary", "salarysq", "manager"]
     model = spec(se, regressors, "score") | ({"clusterBy": "firm"} if se == "cluster" else {})
-    result = estimate(pay(unit), model, focus="manager", small_sample=False, recipes=[], columns={})["f"]
+    result = estimate(pay(unit), model, focus="manager", small_sample=False, built={})["f"]
     test = {"kind": "joint", "terms": ["salarysq", "manager"]}
-    joint = restriction_test(pay(unit), model, test, small_sample=False, **PLAIN)
+    joint = run_test(pay(unit), model, test, small_sample=False, **PLAIN)
     # At this scale statsmodels inverts the coefficients' covariance without loss.
     reference = native(pay(1), "score", regressors, se, groups=pay(1).firm.to_numpy())
     overall, expected = (
@@ -93,7 +92,7 @@ def test_a_joint_f_of_the_year_and_its_square_is_the_one_of_the_centred_year(woo
     middle = panel.assign(year=panel.year - 1983.5, yearsq=(panel.year - 1983.5) ** 2)
     model = spec(se, ["year", "yearsq"]) | ({"clusterBy": "nr"} if se == "cluster" else {})
     test = {"kind": "joint", "terms": ["year", "yearsq"]}
-    result = restriction_test(panel, model, test, small_sample=False, **PLAIN)
+    result = run_test(panel, model, test, small_sample=False, **PLAIN)
     reference = native(middle, "lwage", test["terms"], se, groups=panel.nr.to_numpy()).f_test("year = 0, yearsq = 0")
     assert result["statistic"] == pytest.approx(float(np.squeeze(reference.fvalue)), rel=1e-6)
 
@@ -106,7 +105,7 @@ def test_a_joint_f_the_clusters_cannot_give_is_refused_rather_than_shortened(woo
     model = spec("cluster", ["union", *events]) | {"clusterBy": "nr"}
     test = {"kind": "joint", "terms": list(events)}
     with pytest.raises(EngineError, match="These terms vary in too few of the clusters for clustered SEs"):
-        restriction_test(panel.assign(**events), model, test, small_sample=False, **PLAIN)
+        run_test(panel.assign(**events), model, test, small_sample=False, **PLAIN)
 
 
 @pytest.mark.parametrize(("se", "small_sample"), [("HC1", False), ("classical", True)])
@@ -117,22 +116,19 @@ def test_a_joint_f_the_outcome_cannot_give_is_refused_by_its_cause(se, small_sam
     frame["union"] = np.where(region < 2, rng.random(200) < 0.4, 0) * 1.0
     test = {"kind": "joint", "terms": ["r1", "r2", "r3"]}
     with pytest.raises(EngineError, match=r"These terms or the outcome vary too little for HC[13] SEs") as raised:
-        restriction_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample, **PLAIN)
+        run_test(frame, spec(se, test["terms"], "union"), test, small_sample=small_sample, **PLAIN)
     assert raised.value.kind == "no-test"
     # No SE type beside HC3's column can help a classical model here, so the reason suggests none.
     assert "pick another" not in raised.value.message
     two = {"kind": "joint", "terms": ["r1", "r2"]}
-    assert (
-        restriction_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample, **PLAIN)["statistic"]
-        > 0
-    )
+    assert run_test(frame, spec(se, test["terms"], "union"), two, small_sample=small_sample, **PLAIN)["statistic"] > 0
 
 
 def test_a_joint_test_of_one_term_reads_in_the_singular_and_a_pass_recalls_confounders(wage):
-    one = restriction_test(wage, spec(), {"kind": "joint", "terms": ["marrmale"]}, small_sample=False, **PLAIN)
+    one = run_test(wage, spec(), {"kind": "joint", "terms": ["marrmale"]}, small_sample=False, **PLAIN)
     assert one["reading"] == "marrmale matters at the 5 percent level."
     # singfem's HC1 p value is .054.
-    other = restriction_test(wage, spec(), {"kind": "joint", "terms": ["singfem"]}, small_sample=False, **PLAIN)
+    other = run_test(wage, spec(), {"kind": "joint", "terms": ["singfem"]}, small_sample=False, **PLAIN)
     assert other["reading"] == (
         "No evidence at the 5 percent level that singfem matters. For a causal question, a confounder belongs in the "
         "model whatever its significance."
@@ -149,7 +145,7 @@ def twice_singfem_is(value: float) -> dict:
 
 @pytest.mark.parametrize("test", [singfem_is, twice_singfem_is])
 def test_every_pass_on_terms_being_zero_recalls_confounders_and_no_other_pass_does(wage, test):
-    zero, moved = (restriction_test(wage, spec(), test(value), small_sample=False, **PLAIN) for value in (0, -0.01))
+    zero, moved = (run_test(wage, spec(), test(value), small_sample=False, **PLAIN) for value in (0, -0.01))
     assert zero["p"] >= 0.05 and moved["p"] >= 0.05
     assert zero["reading"].endswith(
         " For a causal question, a confounder belongs in the model whatever its significance."
@@ -162,7 +158,7 @@ def test_two_coefficients_equal_is_a_t_test_on_their_difference_with_the_one_sid
     wage, direction
 ):
     test = {"kind": "linear", "combination": combination(("marrfem", 1), ("singfem", -1)), "value": 0}
-    result = restriction_test(wage, spec(), test | {"direction": direction}, small_sample=False, **PLAIN)
+    result = run_test(wage, spec(), test | {"direction": direction}, small_sample=False, **PLAIN)
     model = native(wage, "lwage", EXAMPLE_76, "HC1").t_test("marrfem - singfem = 0")
     classical = native(wage, "lwage", EXAMPLE_76, "classical").t_test("marrfem - singfem = 0")
     t = float(np.squeeze(model.tvalue))
@@ -180,7 +176,7 @@ def test_two_coefficients_equal_is_a_t_test_on_their_difference_with_the_one_sid
 
 def test_a_coefficient_against_a_value_is_a_t_test_and_reads_its_hypothesis(wage):
     test = {"kind": "linear", "combination": combination(("educ", 1)), "value": 0.08}
-    result = restriction_test(wage, spec(), test, small_sample=False, **PLAIN)
+    result = run_test(wage, spec(), test, small_sample=False, **PLAIN)
     model = native(wage, "lwage", EXAMPLE_76, "HC1").t_test("educ = 0.08")
     close(result["statistic"], float(np.squeeze(model.tvalue)))
     close(result["p"], float(model.pvalue))
@@ -195,9 +191,7 @@ def test_several_restrictions_together_are_one_wald_f(wage):
         {"combination": combination(("exper", 1), ("tenure", -1)), "value": 0},
         {"combination": combination(("marrmale", 2), ("marrfem", 1)), "value": 0.25},
     ]
-    result = restriction_test(
-        wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False, **PLAIN
-    )
+    result = run_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=False, **PLAIN)
     hypothesis = "educ = 0.08, exper - tenure = 0, 2 * marrmale + marrfem = 0.25"
     model = native(wage, "lwage", EXAMPLE_76, "HC1").f_test(hypothesis)
     classical = native(wage, "lwage", EXAMPLE_76, "classical").f_test(hypothesis)
@@ -221,11 +215,9 @@ def test_under_cluster_ses_tests_use_the_number_of_clusters_less_one(wooldridge_
         "clusterBy": "nr",
     }
     fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
-    joint = restriction_test(
-        panel, model, {"kind": "joint", "terms": ["union", "married"]}, small_sample=False, **PLAIN
-    )
+    joint = run_test(panel, model, {"kind": "joint", "terms": ["union", "married"]}, small_sample=False, **PLAIN)
     linear = {"kind": "linear", "combination": combination(("union", 1)), "value": 0, "direction": "+"}
-    one = restriction_test(panel, model, linear, small_sample=False, **PLAIN)
+    one = run_test(panel, model, linear, small_sample=False, **PLAIN)
     reference = fit.f_test("union = 0, married = 0")
     # The classical F and t keep rows less coefficients: 545 men over 8 years, and 6 coefficients.
     assert (joint["df"], joint["classical"]["df"]) == ([2, 544], [2, 4354])
@@ -240,7 +232,7 @@ def test_a_small_sample_test_carries_hc3_and_follows_it(wooldridge_data):
     gpa = wooldridge_data("gpa1")
     regressors = ["hsGPA", "ACT", "skipped", "PC"]
     model = spec("HC1", regressors, "colGPA")
-    result = restriction_test(gpa, model, {"kind": "joint", "terms": ["ACT", "PC"]}, small_sample=True, **PLAIN)
+    result = run_test(gpa, model, {"kind": "joint", "terms": ["ACT", "PC"]}, small_sample=True, **PLAIN)
     hc3 = native(gpa, "colGPA", regressors, "HC3").f_test("ACT = 0, PC = 0")
     close(result["hc3"]["statistic"], float(np.squeeze(hc3.fvalue)))
     close(result["hc3"]["p"], float(hc3.pvalue))
@@ -249,7 +241,7 @@ def test_a_small_sample_test_carries_hc3_and_follows_it(wooldridge_data):
 @pytest.mark.parametrize("direction", ["+", "-"])
 def test_a_small_sample_linear_test_carries_hc3_with_its_own_one_sided_p(wage, direction):
     test = {"kind": "linear", "combination": combination(("marrfem", 1), ("singfem", -1)), "value": 0}
-    result = restriction_test(wage, spec(), test | {"direction": direction}, small_sample=True, **PLAIN)
+    result = run_test(wage, spec(), test | {"direction": direction}, small_sample=True, **PLAIN)
     hc3 = native(wage, "lwage", EXAMPLE_76, "HC3").t_test("marrfem - singfem = 0")
     t = float(np.squeeze(hc3.tvalue))
     close(result["hc3"]["statistic"], t)
@@ -264,9 +256,7 @@ def test_small_sample_restrictions_carry_hc3(wage):
         {"combination": combination(("educ", 1)), "value": 0.08},
         {"combination": combination(("exper", 1), ("tenure", -1)), "value": 0},
     ]
-    result = restriction_test(
-        wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=True, **PLAIN
-    )
+    result = run_test(wage, spec(), {"kind": "restrictions", "restrictions": restrictions}, small_sample=True, **PLAIN)
     hc3 = native(wage, "lwage", EXAMPLE_76, "HC3").f_test("educ = 0.08, exper - tenure = 0")
     close(result["hc3"]["statistic"], float(np.squeeze(hc3.fvalue)))
     close(result["hc3"]["p"], float(hc3.pvalue))
@@ -280,7 +270,7 @@ def test_when_hc1_and_hc3_disagree_at_5_percent_the_reading_is_borderline_and_fo
     # A value whose t statistic clears the 5 percent critical value under HC1 but not under HC3.
     value = hc1.params["PC"] - stats.t.ppf(0.975, 136) * (hc1.bse["PC"] + hc3.bse["PC"]) / 2
     test = {"kind": "linear", "combination": combination(("PC", 1)), "value": value}
-    result = restriction_test(gpa, spec("HC1", regressors, "colGPA"), test, small_sample=True, **PLAIN)
+    result = run_test(gpa, spec("HC1", regressors, "colGPA"), test, small_sample=True, **PLAIN)
     assert result["p"] < 0.05 <= result["hc3"]["p"]
     assert result["conclusion"] == {"significant": False, "borderline": True}
     assert result["reading"].startswith("No evidence at the 5 percent level against PC = ")
@@ -294,7 +284,7 @@ CONFOUNDER = " For a causal question, a confounder belongs in the model whatever
 def test_in_a_small_sample_estimand_a_clustered_t_test_follows_its_cluster_p_with_no_hc3_column(wooldridge_data):
     panel = workers(wooldridge_data)
     test = {"kind": "linear", "combination": combination(("educ", 1)), "value": 0, "direction": "+"}
-    result = restriction_test(panel, CLUSTERED, test, small_sample=True, **PLAIN)
+    result = run_test(panel, CLUSTERED, test, small_sample=True, **PLAIN)
     fit = native(panel, "lwage", PANEL, "cluster", groups=panel["nr"].to_numpy())
     assert result["df"] == [29]
     close(result["statistic"], fit.tvalues["educ"])
@@ -307,7 +297,7 @@ def test_in_a_small_sample_estimand_a_clustered_t_test_follows_its_cluster_p_wit
 def test_in_the_same_small_sample_estimand_an_unclustered_t_test_carries_hc3_and_follows_it(wooldridge_data):
     panel = workers(wooldridge_data)
     test = {"kind": "linear", "combination": combination(("educ", 1)), "value": 0}
-    result = restriction_test(panel, spec("HC1", PANEL), test, small_sample=True, **PLAIN)
+    result = run_test(panel, spec("HC1", PANEL), test, small_sample=True, **PLAIN)
     hc3 = native(panel, "lwage", PANEL, "HC3")
     close(result["hc3"]["statistic"], hc3.tvalues["educ"])
     close(result["hc3"]["p"], hc3.pvalues["educ"])
@@ -316,9 +306,7 @@ def test_in_the_same_small_sample_estimand_an_unclustered_t_test_carries_hc3_and
 
 def test_in_a_small_sample_estimand_a_clustered_joint_test_follows_its_cluster_p_with_no_hc3_column(wooldridge_data):
     panel = workers(wooldridge_data)
-    result = restriction_test(
-        panel, CLUSTERED, {"kind": "joint", "terms": ["educ", "union"]}, small_sample=True, **PLAIN
-    )
+    result = run_test(panel, CLUSTERED, {"kind": "joint", "terms": ["educ", "union"]}, small_sample=True, **PLAIN)
     reference, hc3 = (
         native(panel, "lwage", PANEL, se, groups=panel["nr"].to_numpy()).f_test("educ = 0, union = 0")
         for se in ("cluster", "HC3")
@@ -333,20 +321,18 @@ def test_in_a_small_sample_estimand_a_clustered_joint_test_follows_its_cluster_p
 
 def test_a_test_on_a_term_outside_the_model_or_with_repeated_restrictions_is_refused(wage):
     with pytest.raises(EngineError, match="no term called female"):
-        restriction_test(wage, spec(), {"kind": "joint", "terms": ["educ", "female"]}, small_sample=False, **PLAIN)
+        run_test(wage, spec(), {"kind": "joint", "terms": ["educ", "female"]}, small_sample=False, **PLAIN)
     twice = [{"combination": combination(("educ", 1)), "value": 0}] * 2
     with pytest.raises(EngineError, match="can't be tested together"):
-        restriction_test(wage, spec(), {"kind": "restrictions", "restrictions": twice}, small_sample=False, **PLAIN)
+        run_test(wage, spec(), {"kind": "restrictions", "restrictions": twice}, small_sample=False, **PLAIN)
 
 
 def together(frame: pd.DataFrame, *restrictions: tuple[list[tuple[str, float]], float]) -> float | str:
     """The F of these restrictions on y's model of a and b, or why there is none."""
     test = [{"combination": combination(*parts), "value": value} for parts, value in restrictions]
-    model = {"outcome": "y", "regressors": ["a", "b"], "se": "HC1"}
+    model = {"outcome": "y", "regressors": ["a", "b"], "estimator": {"kind": "ols"}, "se": "HC1"}
     try:
-        answer = restriction_test(
-            frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False, **PLAIN
-        )
+        answer = run_test(frame, model, {"kind": "restrictions", "restrictions": test}, small_sample=False, **PLAIN)
     except EngineError as refused:
         return f"{refused.kind}: {refused.message}"
     except Exception as error:
@@ -506,15 +492,15 @@ def loaded(**logs: str) -> dict[str, dict]:
 
 WAGE_LOGS = pytest.mark.parametrize(
     "logs",
-    [{"recipes": built(lwage="wage"), "columns": {}}, {"recipes": [], "columns": loaded(lwage="wage")}],
+    [{"built": built_by_name(built(lwage="wage"), {})}, {"built": loaded(lwage="wage")}],
     ids=["recipe", "column"],
 )
 CEO_LOGS = pytest.mark.parametrize(
     "logs",
     [
-        {"recipes": built(lsalary="salary", lsales="sales"), "columns": {}},
-        {"recipes": [], "columns": loaded(lsalary="salary", lsales="sales")},
-        {"recipes": built(lsales="sales"), "columns": loaded(lsalary="salary")},
+        {"built": built_by_name(built(lsalary="salary", lsales="sales"), {})},
+        {"built": loaded(lsalary="salary", lsales="sales")},
+        {"built": built_by_name(built(lsales="sales"), loaded(lsalary="salary"))},
     ],
     ids=["recipes", "columns", "both"],
 )
@@ -611,7 +597,7 @@ def test_example_76_reads_the_lwage_column_as_the_log_of_wage_with_no_log_built(
 
 def test_a_term_with_no_log_has_no_log_reading(wage):
     with pytest.raises(EngineError, match="Neither educ nor the outcome is a log"):
-        helper(wage, spec(), {"kind": "logs", "term": "educ"}, recipes=[], columns={}, small_sample=False)
+        helper(wage, spec(), {"kind": "logs", "term": "educ"}, built={}, small_sample=False)
 
 
 def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it(wage1):
@@ -620,8 +606,7 @@ def test_the_quadratic_gives_the_marginal_effect_turning_point_and_share_past_it
         wage1,
         model,
         {"kind": "quadratic", "term": "exper", "square": "expersq"},
-        recipes=[],
-        columns={},
+        built={},
         small_sample=False,
     )
     fit = native(wage1, "wage", ["exper", "expersq"], "HC1")
@@ -699,16 +684,14 @@ def test_a_loaded_column_named_a_square_or_product_reads_by_its_recipe_within_th
     interaction = {"kind": "interaction", "term": "educ", "by": "exper", "interaction": "educexper"}
     for request, built in ((quadratic, "expersq"), (interaction, "educexper")):
         model = spec("HC1", ["educ", "exper", built], "wage")
-        helper(rounded, model, request, recipes=[], columns=columns, small_sample=False)
+        helper(rounded, model, request, built=columns, small_sample=False)
         with pytest.raises(EngineError, match="isn't"):
-            helper(rounded, model, request, recipes=[], columns={}, small_sample=False)
+            helper(rounded, model, request, built={}, small_sample=False)
 
 
 def test_the_quadratic_reads_at_a_chosen_value_and_carries_hc3_in_a_small_sample(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "expersq", "at": 10}
-    result = helper(
-        wage1, spec("HC1", ["exper", "expersq"], "wage"), request, recipes=[], columns={}, small_sample=True
-    )
+    result = helper(wage1, spec("HC1", ["exper", "expersq"], "wage"), request, built={}, small_sample=True)
     hc3 = native(wage1, "wage", ["exper", "expersq"], "HC3")
     marginal = hc3.t_test("exper + 20 * expersq = 0")
     assert result["at"] == 10
@@ -731,7 +714,7 @@ def test_a_square_with_a_coefficient_of_zero_has_no_turning_point_says_why_and_k
             frame["xsq"] = frame.x**2
             request = {"kind": "quadratic", "term": "x", "square": "xsq", "at": 0.5}
             model = spec(regressors=["x", "xsq"], outcome="y")
-            result = helper(frame, model, request, recipes=[], columns={}, small_sample=small_sample)
+            result = helper(frame, model, request, built={}, small_sample=small_sample)
             marginal = result.pop("marginal")
             assert result == {
                 "kind": "quadratic",
@@ -765,7 +748,7 @@ def test_a_reading_that_would_leave_a_term_of_its_variable_out_is_refused_naming
     square = {"kind": "quadratic", "term": "x", "square": "xsq"}
 
     def asked(regressors: list[str], request: dict) -> str | None:
-        known = {"recipes": recipes, "columns": {}, "small_sample": False}
+        known = {"built": built_by_name(recipes, {}), "small_sample": False}
         try:
             helper(frame, spec("HC1", regressors, "ly"), request, **known)
         except EngineError as refused:
@@ -794,14 +777,14 @@ def test_a_reading_that_would_leave_a_term_of_its_variable_out_is_refused_naming
 def test_a_square_that_isnt_the_terms_square_is_refused(wage1):
     request = {"kind": "quadratic", "term": "exper", "square": "tenursq"}
     with pytest.raises(EngineError, match="tenursq isn't the square of exper"):
-        helper(wage1, spec("HC1", ["exper", "tenursq"], "wage"), request, recipes=[], columns={}, small_sample=False)
+        helper(wage1, spec("HC1", ["exper", "tenursq"], "wage"), request, built={}, small_sample=False)
 
 
 def test_an_interaction_gives_the_effect_at_each_chosen_value(wage1):
     frame = wage1.assign(femeduc=wage1.female * wage1.educ)
     regressors = ["female", "educ", "femeduc", "exper", "expersq", "tenure", "tenursq"]
     request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc", "at": [0, 1]}
-    result = helper(frame, spec("HC1", regressors), request, recipes=[], columns={}, small_sample=False)
+    result = helper(frame, spec("HC1", regressors), request, built={}, small_sample=False)
     fit = native(frame, "lwage", regressors, "HC1")
     for effect, hypothesis in zip(result["effects"], ["educ = 0", "educ + femeduc = 0"], strict=True):
         test = fit.t_test(hypothesis)
@@ -811,14 +794,14 @@ def test_an_interaction_gives_the_effect_at_each_chosen_value(wage1):
     assert [effect["at"] for effect in result["effects"]] == [0, 1]
     bad = request | {"interaction": "exper"}
     with pytest.raises(EngineError, match="exper isn't educ times female"):
-        helper(frame, spec("HC1", regressors), bad, recipes=[], columns={}, small_sample=False)
+        helper(frame, spec("HC1", regressors), bad, built={}, small_sample=False)
 
 
 def test_an_interaction_reads_at_the_sample_mean_by_default_and_carries_hc3_in_a_small_sample(wage1):
     frame = wage1.assign(femeduc=wage1.female * wage1.educ)
     regressors = ["female", "educ", "femeduc", "exper", "expersq", "tenure", "tenursq"]
     request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc"}
-    result = helper(frame, spec("HC1", regressors), request, recipes=[], columns={}, small_sample=True)
+    result = helper(frame, spec("HC1", regressors), request, built={}, small_sample=True)
     mean = float(frame.female.mean())
     fit, hc3 = (native(frame, "lwage", regressors, se) for se in ("HC1", "HC3"))
     [effect] = result["effects"]
@@ -840,7 +823,7 @@ def test_in_a_small_sample_estimand_a_clustered_helper_follows_its_cluster_se_wi
         "clusterBy": "nr",
     }
     request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
-    result = helper(panel, model, request, recipes=[], columns={}, small_sample=True)
+    result = helper(panel, model, request, built={}, small_sample=True)
     fit = native(panel, "lwage", regressors, "cluster", groups=panel["nr"].to_numpy())
     marginal = fit.t_test(f"exper + {2 * float(panel.exper.mean())!r} * expersq = 0")
     close(result["marginal"]["estimate"], float(np.squeeze(marginal.effect)))
@@ -877,10 +860,8 @@ def test_with_a_logged_outcome_each_interaction_effect_carries_its_exact_percent
     frame = wage1.assign(femeduc=wage1.female * wage1.educ)
     regressors = ["educ", "female", "femeduc", "exper", "tenure"]
     request = {"kind": "interaction", "term": "educ", "by": "female", "interaction": "femeduc", "at": [0, 1]}
-    recipes = [*logs["recipes"], FEMEDUC]
-    result = helper(
-        frame, spec("HC1", regressors), request, recipes=recipes, columns=logs["columns"], small_sample=True
-    )
+    built = logs["built"] | built_by_name([FEMEDUC], {})
+    result = helper(frame, spec("HC1", regressors), request, built=built, small_sample=True)
     fit, hc3 = (native(frame, "lwage", regressors, se) for se in ("HC1", "HC3"))
     assert result["form"] == "log-level"
     for effect, hypothesis in zip(result["effects"], ["educ = 0", "educ + femeduc = 0"], strict=True):
@@ -896,10 +877,8 @@ def test_with_a_logged_outcome_the_quadratic_marginal_effect_carries_its_exact_p
     frame = wage1.assign(educsq=wage1.educ**2)
     regressors = ["educ", "educsq", "exper", "tenure"]
     request = {"kind": "quadratic", "term": "educ", "square": "educsq"}
-    recipes = [*logs["recipes"], EDUCSQ]
-    result = helper(
-        frame, spec("HC1", regressors), request, recipes=recipes, columns=logs["columns"], small_sample=False
-    )
+    built = logs["built"] | built_by_name([EDUCSQ], {})
+    result = helper(frame, spec("HC1", regressors), request, built=built, small_sample=False)
     fit = native(frame, "lwage", regressors, "HC1")
     mean = float(frame.educ.mean())
     marginal = fit.t_test(f"educ + {2 * mean!r} * educsq = 0")
@@ -931,8 +910,7 @@ def test_level_log_reads_a_squares_combination_per_1_percent_of_x(wooldridge_dat
         ceo,
         spec("HC1", regressors, "salary"),
         request,
-        recipes=[LSALESSQ],
-        columns=loaded(lsales="sales"),
+        built=built_by_name([LSALESSQ], loaded(lsales="sales")),
         small_sample=True,
     )
     value = float(ceo.lsales.mean()) if at is None else at
@@ -951,8 +929,7 @@ def test_level_log_reads_an_interactions_combination_per_1_percent_of_x(wooldrid
         ceo,
         spec("HC1", regressors, "salary"),
         request,
-        recipes=[LSALES_ROE],
-        columns=loaded(lsales="sales"),
+        built=built_by_name([LSALES_ROE], loaded(lsales="sales")),
         small_sample=True,
     )
     fit, hc3 = (native(ceo, "salary", regressors, se) for se in ("HC1", "HC3"))
@@ -971,15 +948,14 @@ def test_a_square_or_an_interaction_reads_in_levels_or_as_an_elasticity_with_no_
         frame,
         spec("HC1", ["educ", "female", "femeduc"], "wage"),
         request,
-        recipes=[FEMEDUC],
-        columns={},
+        built=built_by_name([FEMEDUC], {}),
         small_sample=False,
     )
     assert level["form"] == "level"
     assert "exact" not in level["effects"][0]
     square = {"kind": "quadratic", "term": "educ", "square": "educsq"}
     level = helper(
-        frame, spec("HC1", ["educ", "educsq"], "wage"), square, recipes=[EDUCSQ], columns={}, small_sample=False
+        frame, spec("HC1", ["educ", "educsq"], "wage"), square, built=built_by_name([EDUCSQ], {}), small_sample=False
     )
     assert (level["form"], "exact" in level["marginal"]) == ("level", False)
     ceo = wooldridge_data("ceosal1").assign(lsales_roe=lambda d: d.lsales * d.roe)
@@ -987,7 +963,7 @@ def test_a_square_or_an_interaction_reads_in_levels_or_as_an_elasticity_with_no_
     model = spec("HC1", ["lsales", "roe", "lsales_roe"], "lsalary")
     request = {"kind": "interaction", "term": "lsales", "by": "roe", "interaction": "lsales_roe"}
     columns = loaded(lsalary="salary", lsales="sales")
-    elasticity = helper(ceo, model, request, recipes=[product], columns=columns, small_sample=False)
+    elasticity = helper(ceo, model, request, built=built_by_name([product], columns), small_sample=False)
     assert elasticity["form"] == "log-log"
     assert "exact" not in elasticity["effects"][0]
     at = float(ceo.roe.mean())
@@ -1008,7 +984,7 @@ def test_an_exact_percentage_too_large_for_a_number_is_left_out_beside_its_log_p
         {"rate": rng.uniform(1e-6, 5e-6, 400), "z": rng.normal(size=400), "lwage": rng.normal(size=400)}
     )
     frame["rate_z"] = frame.rate * frame.z
-    logs = {"recipes": [], "columns": {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}}
+    logs = {"built": {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}}
     model = spec("HC1", ["rate", "z", "rate_z"])
     fit = native(frame, "lwage", ["rate", "z", "rate_z"], "HC1")
     assert np.abs(fit.conf_int().loc["rate"]).max() > np.log(np.finfo(float).max)
@@ -1026,7 +1002,7 @@ def test_an_exact_percentage_too_large_for_a_number_is_left_out_beside_its_log_p
 def test_the_extra_gap_is_the_products_coefficient_in_the_outcomes_own_units(wage1, small_sample):
     """Wooldridge (7.14): -.301 log points on female·married, never a percentage."""
     frame, _ = build_terms(wage1, [FEMALE_MARRIED])
-    known = {"recipes": [FEMALE_MARRIED], "columns": loaded(lwage="wage"), "small_sample": small_sample}
+    known = {"built": built_by_name([FEMALE_MARRIED], loaded(lwage="wage")), "small_sample": small_sample}
     result = helper(frame, spec("HC1", MODEL_714), {"kind": "gap", "term": "female_married"}, **known)
     fit = native(frame, "lwage", MODEL_714, "HC1")
     assert (result["kind"], result["of"], result["at"]) == ("gap", "married", "female")
@@ -1041,7 +1017,7 @@ def test_the_extra_gap_is_the_products_coefficient_in_the_outcomes_own_units(wag
 def test_an_extra_gap_read_at_a_third_variable_has_no_percentage_either(wage1):
     crossed = FEMALE_MARRIED | {"id": "r-fme", "name": "fm_educ", "inputs": ["female_married", "educ"]}
     frame, _ = build_terms(wage1, [FEMALE_MARRIED, crossed])
-    known = {"recipes": [FEMALE_MARRIED, crossed], "columns": loaded(lwage="wage"), "small_sample": False}
+    known = {"built": built_by_name([FEMALE_MARRIED, crossed], loaded(lwage="wage")), "small_sample": False}
     request = {"kind": "interaction", "term": "female_married", "by": "educ", "interaction": "fm_educ"}
     [effect] = helper(frame, spec("HC1", [*MODEL_714, "fm_educ"]), request, **known)["effects"]
     assert not {"exact", "percentTooLarge"} & set(effect)
@@ -1057,7 +1033,7 @@ def test_an_extra_gaps_null_is_written_as_the_gap_being_the_same_or_differing_by
 
     def tested(test: dict, regressors: list[str] = MODEL_714) -> tuple[str, str]:
         model = spec(regressors=regressors)
-        result = restriction_test(frame, model, test, small_sample=False, recipes=[FEMALE_MARRIED], columns={})
+        result = run_test(frame, model, test, small_sample=False, built=built_by_name([FEMALE_MARRIED], {}))
         return result["hypothesis"], result["reading"]
 
     def linear(*parts: tuple[str, float], value: float = 0) -> dict:
@@ -1088,5 +1064,5 @@ def test_an_extra_gaps_null_is_written_as_the_gap_being_the_same_or_differing_by
 def test_a_nested_tests_null_words_an_extra_gap_too(wage1):
     frame, _ = build_terms(wage1, [FEMALE_MARRIED])
     smaller = spec(regressors=MODEL_714[1:])
-    known = {"against": "A", "small_sample": False, "recipes": [FEMALE_MARRIED], "columns": {}}
+    known = {"against": "A", "small_sample": False, "built": built_by_name([FEMALE_MARRIED], {})}
     assert nested_test(frame, spec(regressors=MODEL_714), frame, smaller, **known)["hypothesis"] == SAME

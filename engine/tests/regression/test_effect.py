@@ -16,7 +16,8 @@ from ceteris_engine.contracts import Table
 from ceteris_engine.regression import iv, panel
 from ceteris_engine.regression.estimate import estimate
 from ceteris_engine.regression.inference import raised
-from ceteris_engine.regression.reading import interaction_by, mde_form, product_of
+from ceteris_engine.regression.instruments import Recipes
+from ceteris_engine.regression.reading import built_by_name, interaction_by, mde_form, product_of
 from ceteris_engine.regression.refine import helper
 from ceteris_engine.terms import build_terms
 
@@ -42,12 +43,12 @@ def model(regressors: list[str], outcome: str, se: str = "HC1", by: str | None =
 
 
 def read(frame, spec, request, recipes, *, small_sample=False) -> dict:
-    return helper(frame, spec, request, recipes=recipes, columns={}, small_sample=small_sample)
+    return helper(frame, spec, request, built=built_by_name(recipes, {}), small_sample=small_sample)
 
 
 def scripted(script: dict, frame, spec, focus: str, recipes, *, small_sample=False) -> tuple[list[dict], dict]:
     """The exported script's effects of focus and its detectable effect."""
-    known = {"recipes": recipes, "columns": {}}
+    known = {"built": built_by_name(recipes, {})}
     unit, held = mde_form(spec, focus, **known)
     arguments = (focus, unit, [tuple(h) for h in held])
     run = script["fit"](
@@ -80,7 +81,7 @@ def test_the_detectable_effect_is_its_se_times_the_two_t_quantiles_at_its_own_de
     for spec, rows in ((model(["x", "z"], "y"), df + 3), (model(["x"], "y", "cluster", "firm"), len(frame))):
         some = frame.head(rows)
         if name == "engine":
-            mde = estimate(some, spec, focus="x", small_sample=False, recipes=[], columns={})["mde"]
+            mde = estimate(some, spec, focus="x", small_sample=False, built={})["mde"]
         else:
             mde = scripted(script, some, spec, "x", [])[1]
         times = mde["value"] / mde["se"]
@@ -91,7 +92,7 @@ def test_the_detectable_effect_is_its_se_times_the_two_t_quantiles_at_its_own_de
 def test_in_a_large_sample_the_multiplier_is_the_normals_2_80():
     x, y = np.random.default_rng(1).normal(size=(2, 200_000))
     frame = pd.DataFrame({"x": x, "y": y})
-    mde = estimate(frame, model(["x"], "y"), focus="x", small_sample=False, recipes=[], columns={})["mde"]
+    mde = estimate(frame, model(["x"], "y"), focus="x", small_sample=False, built={})["mde"]
     assert mde["value"] / mde["se"] == pytest.approx(2.8016, abs=1e-4)
 
 
@@ -188,7 +189,7 @@ def test_on_seeded_designs_the_effect_at_the_averages_is_the_exact_one(script, s
 def test_a_verdict_at_the_mean_is_not_the_coefficients_at_zero(wage1):
     """WAGE1: exper's coefficient is its effect at 0 and far from zero; past the turn of its square it is not."""
     spec = model(["exper", "expersq"], "wage")
-    known = {"recipes": [], "columns": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}}}
+    known = {"built": {"expersq": {"kind": "power", "inputs": ["exper"], "params": {"power": 2}}}}
     request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
     turn = helper(wage1, spec, request, **known, small_sample=False)["turningPoint"]["estimate"]
     near = helper(wage1, spec, request | {"at": round(turn)}, **known, small_sample=False)["marginal"]
@@ -265,7 +266,7 @@ def test_the_effect_at_the_averages_takes_every_power_product_and_multiple_the_v
         result = read(frame, spec, {"kind": "average", "term": focus}, recipes)
         matches(result["effect"], native(frame, "y", regressors, "HC1"), {focus: 1} | weights)
         assert result["form"] == "level" and result["at"] == pytest.approx(at, rel=1e-12)
-        mde = estimate(frame, spec, focus=focus, small_sample=False, recipes=recipes, columns={})["mde"]
+        mde = estimate(frame, spec, focus=focus, small_sample=False, built=built_by_name(recipes, {}))["mde"]
         close(mde["se"], result["effect"]["se"])
         assert mde["at"] == result["at"]
     assert read(frame, model(["x", "z", "w", "xz", "xw"], "y"), {"kind": "average", "term": "x"}, recipes)["effect"][
@@ -350,7 +351,7 @@ def test_an_average_with_nothing_built_from_the_variable_or_no_mean_to_read_at_i
         columns = {"both": {"kind": "interaction", "inputs": ["educ", other], "params": {}}}
         with pytest.raises(EngineError, match=f"{other} has no numbers in the rows the model uses, so it has no mean"):
             request = {"kind": "average", "term": "educ"}
-            helper(frame, model(["educ", "both"], "wage"), request, recipes=[], columns=columns, small_sample=False)
+            helper(frame, model(["educ", "both"], "wage"), request, built=columns, small_sample=False)
     with pytest.raises(EngineError, match="only 0 complete rows"):
         request = {"kind": "quadratic", "term": "educ", "square": "gone"}
         read(frame, model(["educ", "gone"], "wage"), request, [])
@@ -395,7 +396,7 @@ def test_the_readings_a_script_prints_are_told_from_the_model_alone(wage1):
     recipes += [recipe("fk", "interaction", ["female", "k"]), recipe("me", "interaction", ["married", "educ"])]
     recipes += [recipe("fm", "interaction", ["female", "married"]), recipe("fme", "interaction", ["female", "me"])]
     recipes += [log("leduc", "educ")]
-    known = {"recipes": recipes, "columns": {}}
+    known = {"built": built_by_name(recipes, {})}
     assert interaction_by(model(["educ", "female", "fe"], "wage"), "educ", **known) == "female"
     assert interaction_by(model(["female", "k", "fk"], "wage"), "female", **known) == "k"
     for focus, regressors in (
@@ -416,7 +417,7 @@ def test_columns_said_to_be_built_from_each_others_log_end_the_search():
         "a": {"kind": "log", "inputs": ["b"], "params": {}},
         "b": {"kind": "rescale", "inputs": ["a"], "params": {"factor": 2}},
     }
-    assert mde_form(model(["x", "a"], "y"), "x", recipes=[], columns=columns)[1] == []
+    assert mde_form(model(["x", "a"], "y"), "x", built=columns)[1] == []
 
 
 def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is_built_from_either():
@@ -434,7 +435,7 @@ def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is
     for spec, ask in ((model(["m", "square", "mz", "z"], "y"), "m"), (model(["square", "mz", "z"], "y"), "square")):
         read_with = [columns for columns in (both, {n: r for n, r in both.items() if n != "m"})]
         found = [
-            unrefused(estimate, frame, spec, focus=ask, small_sample=False, recipes=[], columns=columns)["mde"]
+            unrefused(estimate, frame, spec, focus=ask, small_sample=False, built=columns)["mde"]
             for columns in read_with
         ]
         for key in ("value", "se"):
@@ -445,7 +446,8 @@ def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is
     for of, columns in (("m", {}), ("cm", {name: both[name] for name in ("m", "cm")})):
         recipes = [recipe("m2", "power", ["m"], power=2), log("lcm", of)]
         asked = model(["lcm", "m2", "z"], "y")
-        mdes.append(estimate(frame, asked, focus="lcm", small_sample=False, recipes=recipes, columns=columns)["mde"])
+        built = built_by_name(recipes, columns)
+        mdes.append(estimate(frame, asked, focus="lcm", small_sample=False, built=built)["mde"])
     for key in ("value", "se"):
         close(mdes[1][key], mdes[0][key])
 
@@ -473,10 +475,10 @@ def in_units(name: str) -> tuple[pd.DataFrame, dict[str, dict]]:
     return frame, loaded
 
 
-def reads_as(frame, spec, focus: str, weights: dict[str, float], at: dict[str, float], recipes, columns) -> None:
+def reads_as(frame, spec, focus: str, weights: dict[str, float], at: dict[str, float], built: dict) -> None:
     """The detectable effect and the effect at the averages are the combination's, at those means."""
     expected = native(frame, spec["outcome"], spec["regressors"], "HC1")
-    known = {"small_sample": False, "recipes": recipes, "columns": columns}
+    known = {"small_sample": False, "built": built}
     mde = estimate(frame, spec, focus=focus, **known)["mde"]
     close(mde["se"], float(np.squeeze(expected.t_test([weights.get(n, 0) for n in expected.model.exog_names]).sd)))
     assert mde["at"] == pytest.approx(at)
@@ -487,7 +489,7 @@ def reads_as(frame, spec, focus: str, weights: dict[str, float], at: dict[str, f
 def test_a_column_a_file_holds_in_other_units_leaves_an_effect_as_it_is_without_them(name):
     frame, loaded = in_units(name)
     x, z = frame.x.mean(), frame.z.mean()
-    spec, known = model(["x", "z", "xz"], "y"), {"recipes": [], "columns": loaded}
+    spec, known = model(["x", "z", "xz"], "y"), {"built": loaded}
     reads_as(frame, spec, "x", {"x": 1, "xz": z}, {"z": z}, **known)
     # In three units x is beside the loop, a multiple of a column on it, and is read by that one.
     means = {"tenths": 10 * x} if name == "three units" else {"x": x}
@@ -498,8 +500,8 @@ def test_a_column_a_file_holds_in_other_units_leaves_an_effect_as_it_is_without_
 def test_an_effect_is_read_at_the_mean_of_the_unit_its_terms_are_built_from_whatever_rows_another_misses():
     frame, _ = in_units("its half, 0 or 2")
     frame["half"] = frame["half"].where(frame["z"] > 3)
-    known = {"recipes": [], "columns": recipes_of(frame)}
-    assert known["columns"]["x"]["inputs"] == ["half"]
+    known = {"built": recipes_of(frame)}
+    assert known["built"]["x"]["inputs"] == ["half"]
     reads_as(frame, model(["z", "xz"], "y"), "z", {"z": 1, "xz": frame.x.mean()}, {"x": frame.x.mean()}, **known)
 
 
@@ -512,7 +514,7 @@ def test_the_unit_in_the_model_gives_the_mean_though_a_term_is_built_from_the_ot
     columns = {"m": recipe("m", "rescale", ["cm"], factor=0.01), "cm": recipe("cm", "rescale", ["m"], factor=100)}
     columns["cmz"] = recipe("cmz", "interaction", ["cm", "z"])
     weights, at = {"z": 1, "cmz": 100 * metres.mean()}, {"m": metres.mean()}
-    reads_as(frame, model(["z", "cmz", "m"], "y"), "z", weights, at, [], columns)
+    reads_as(frame, model(["z", "cmz", "m"], "y"), "z", weights, at, columns)
 
 
 def currencies() -> tuple[pd.DataFrame, dict[str, dict]]:
@@ -548,14 +550,15 @@ MADE += [log("lshifted", "shifted")]
 def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refused_until_that_is_known(terms):
     frame, loaded = currencies()
     frame, _ = build_terms(frame, MADE)
-    spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False, "recipes": MADE}
+    spec, known = model(terms, "y"), {"focus": terms[0], "small_sample": False}
     with pytest.raises(
         EngineError, match="it can't be told which column was made from which, and the effect may depend on it"
     ) as raised:
-        estimate(frame, spec, columns=loaded, **known)
+        estimate(frame, spec, built=built_by_name(MADE, loaded), **known)
     assert raised.value.kind == "bad-request"
     for cleared in ("euros", "dollars"):
-        estimate(frame, spec, columns={n: r for n, r in loaded.items() if n != cleared}, **known)
+        left = {n: r for n, r in loaded.items() if n != cleared}
+        estimate(frame, spec, built=built_by_name(MADE, left), **known)
 
 
 @pytest.mark.parametrize(
@@ -572,7 +575,7 @@ def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refuse
 )
 def test_a_variable_of_interest_made_with_the_others_is_read_at_its_own_mean_and_beside_no_term_of_theirs(terms, held):
     _, loaded = currencies()
-    assert unrefused(mde_form, model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
+    assert unrefused(mde_form, model(terms, "y"), terms[0], built=built_by_name(MADE, loaded))[1] == held
 
 
 def test_two_groups_coded_minus_1_and_1_beside_their_product_are_refused_until_the_product_is_known():
@@ -581,9 +584,9 @@ def test_two_groups_coded_minus_1_and_1_beside_their_product_are_refused_until_t
     assert loaded.keys() == {"a", "ab", "b"}
     for order in (["a", "b", "ab"], ["a", "ab", "b"]):
         with pytest.raises(EngineError, match=r"built from (b|ab) itself"):
-            mde_form(model(order, "y"), "a", recipes=[], columns=loaded)
+            mde_form(model(order, "y"), "a", built=loaded)
     one = {"ab": loaded["ab"]}
-    assert mde_form(model(["a", "b", "ab"], "y"), "a", recipes=[], columns=one)[1] == [("ab", [1], {"b": 1})]
+    assert mde_form(model(["a", "b", "ab"], "y"), "a", built=one)[1] == [("ab", [1], {"b": 1})]
 
 
 UNITS = {"tenths": 10, "fifths": 5, "x": 1}
@@ -600,7 +603,7 @@ def test_a_term_built_from_a_column_in_one_unit_moves_with_it_in_any_other(focus
     chain = {n: {"kind": "rescale", "inputs": [of], "params": {"factor": f}} for n, (of, f) in ROUND.items()}
     mean, share = frame[focus].mean(), UNITS[unit] / UNITS[focus]
     for columns in (loaded, chain):
-        known = {"recipes": recipes, "columns": columns}
+        known = {"built": built_by_name(recipes, columns)}
         spec = model([focus, "square", "log", "z"], "y")
         weights = {focus: 1, "square": 2 * share**2 * mean, "log": 1 / mean}
         reads_as(frame, spec, focus, weights, {focus: mean}, **known)
@@ -628,11 +631,11 @@ def phase_2(kind: str, frame: pd.DataFrame, terms: list[str]) -> tuple[pd.DataFr
 
 def detectable(kind: str, frame: pd.DataFrame, spec: dict, recipes: list[dict], columns: dict) -> dict:
     """The detectable effect of spec's first term under its estimator."""
-    known = {"focus": spec["regressors"][0], "recipes": recipes, "columns": columns}
+    known = {"focus": spec["regressors"][0], "built": built_by_name(recipes, columns)}
     if kind != "2sls":
         return panel.estimate(frame, spec, **known)["mde"]
     recorded = [{"name": name, "inputs": r["inputs"]} for name, r in columns.items()]
-    return iv.estimate(frame, spec, **known, recorded=recorded)["mde"]
+    return iv.estimate(frame, spec, **known, judged_by=Recipes(recipes, columns, recorded))["mde"]
 
 
 @pytest.mark.parametrize("kind", PHASE_2)
@@ -643,9 +646,9 @@ def test_a_phase_2_model_reads_a_column_held_in_other_units_as_it_does_without_t
     for focus, other in (("x", "z"), ("z", "x")):
         frame, spec = phase_2(kind, units, [focus, other, "xz"])
         mde, alone = detectable(kind, frame, spec, [], loaded), detectable(kind, frame, spec, product, {})
-        average, module = {"kind": "average", "term": focus}, iv if kind == "2sls" else panel
-        effect = module.helper(frame, spec, average, recipes=[], columns=loaded)["effect"]
-        expected = module.helper(frame, spec, average, recipes=product, columns={})["effect"]
+        average = {"kind": "average", "term": focus}
+        effect = helper(frame, spec, average, small_sample=False, built=loaded)["effect"]
+        expected = helper(frame, spec, average, small_sample=False, built=built_by_name(product, {}))["effect"]
         for key in ("value", "se"):
             close(mde[key], alone[key])
         for key in ("estimate", "se", "p"):
@@ -668,7 +671,7 @@ def test_a_zero_one_variable_in_a_product_alone_is_reported_as_one(wage1, script
     """female and south are in no term of their own; educ's effect is read at the share of each (5.7)."""
     recipes = [recipe("fe", "interaction", ["educ", "female"]), recipe("te", "interaction", ["educ", "tenure"])]
     frame, _ = build_terms(wage1, recipes)
-    known = {"recipes": recipes, "columns": {}}
+    known = {"built": built_by_name(recipes, {})}
     spec = model(["educ", "married", "fe", "te"], "wage")
     result = estimate(frame, spec, focus="educ", small_sample=False, **known)
     assert result["binary"] == ["married", "female"]
@@ -741,7 +744,7 @@ def test_an_effect_that_divides_by_a_mean_of_zero_is_left_out_with_why_and_the_m
     frame = pd.DataFrame({"x": x, "z": z, "lxz": np.log(x * z), "y": rng.normal(size=120)})
     built, spec = [recipe("xz", "interaction", ["x", "z"]), log("lxz", "xz")], model(["x", "lxz"], "y")
     why = "The mean of x is 0, and x's effect at the averages divides by it, so there is no such effect."
-    result = estimate(frame, spec, focus="x", small_sample=False, recipes=built, columns={})
+    result = estimate(frame, spec, focus="x", small_sample=False, built=built_by_name(built, {}))
     assert result["mde"] == {"unavailable": why} and result["coefs"][1]["se"] > 0
     with pytest.raises(EngineError, match=why):
         read(frame, spec, {"kind": "average", "term": "x"}, built)

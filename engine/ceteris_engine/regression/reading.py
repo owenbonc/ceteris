@@ -12,6 +12,8 @@ _UNITS = {(False, False): "level", (True, False): "percent", (True, True): "elas
 # The recipes a variable is opened by into what it multiplies together; a log is opened for its own derivative.
 _OPENED = {"power", "interaction", "rescale"}
 
+type Built = dict[str, ColumnRecipe | TermRecipe]  # the recipes variables are built by, by frame name
+
 
 class Held(NamedTuple):
     """A term whose coefficient joins the focus's effect with weight prod(factors) * prod(mean(v) ** k): more than one
@@ -23,7 +25,7 @@ class Held(NamedTuple):
 
 
 def opened(
-    name: str, built: dict[str, ColumnRecipe | TermRecipe], ends: Collection[str], tangled: Collection[str]
+    name: str, built: Built, ends: Collection[str], tangled: Collection[str]
 ) -> tuple[list[float], dict[str, int]]:
     """name as prod(factors) * prod(v ** k): powers, products and rescales opened down to ends and other variables.
     Raises EngineError("bad-request") at one of tangled."""
@@ -47,12 +49,12 @@ def opened(
     return a + b, {v: first.get(v, 0) + second.get(v, 0) for v in first | second}
 
 
-def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> dict[str, ColumnRecipe | TermRecipe]:
+def built_by_name(recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> Built:
     """The recipes built in Model and the loaded columns' (5.1), by frame name; a set of dummies has no one name."""
     return columns | {recipe["name"]: recipe for recipe in recipes if recipe["kind"] != "dummies"}
 
 
-def reach(name: str, built: dict[str, ColumnRecipe | TermRecipe], kinds: set[str], ends: Collection[str]) -> set[str]:
+def reach(name: str, built: Built, kinds: set[str], ends: Collection[str]) -> set[str]:
     """What name is built from, however indirectly, by recipes of kinds down to ends: itself where they lead back."""
     reached, left = set(), [name]
     while left:
@@ -63,7 +65,7 @@ def reach(name: str, built: dict[str, ColumnRecipe | TermRecipe], kinds: set[str
     return reached
 
 
-def loops(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> tuple[set[str], set[str]]:
+def loops(focus: str, regressors: list[str], built: Built) -> tuple[set[str], set[str]]:
     """The columns built from themselves (5.1). ends: one of each column a file holds in two units, each a multiple of
     the other, that stands for both. It is the first met from focus and the regressors down through what they are built
     from, since the other can miss values on the model's rows. tangled: the rest, as an amount in two currencies beside
@@ -77,7 +79,7 @@ def loops(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | Ter
     return ends, {name for name in met if name in reach(name, built, _OPENED, ends)}
 
 
-def parts_moving_with(focus: str, regressors: list[str], built: dict[str, ColumnRecipe | TermRecipe]) -> list[Held]:
+def parts_moving_with(focus: str, regressors: list[str], built: Built) -> list[Held]:
     """The derivative in focus of every other regressor built from it (5.5), by the product rule: one Held for each
     part of a term that moves with focus. Those are focus itself with all that it is made of, a log of either, a log of
     that, and for a focus that is a log its level, since one more of the log moves the level by itself.
@@ -134,23 +136,17 @@ def parts_moving_with(focus: str, regressors: list[str], built: dict[str, Column
     return held
 
 
-def mde_form(
-    spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
-) -> tuple[str, list[Held]]:
+def mde_form(spec: ModelSpec, focus: str, built: Built) -> tuple[str, list[Held]]:
     """The minimum detectable effect's unit, and what every term built from focus adds to focus's effect, read from the
-    recipes built in Model and the loaded columns' (by frame name, 5.1), never from the data or a fit."""
-    built = built_by_name(recipes, columns)
+    recipes, never from the data or a fit."""
     logged = [name in built and built[name]["kind"] == "log" for name in (spec["outcome"], focus)]
     return _UNITS[(logged[0], logged[1])], parts_moving_with(focus, spec["regressors"], built)
 
 
-def interaction_by(
-    spec: ModelSpec, focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]
-) -> str | None:
+def interaction_by(spec: ModelSpec, focus: str, built: Built) -> str | None:
     """The other variable, in the model too, where one product with it is all that moves with focus: the effect is read
     at that variable's values (5.7). None when focus's effect is read at the averages alone, as beside a product with a
     power or a product, whose mean isn't the one that what it is made of gives."""
-    built = built_by_name(recipes, columns)
     terms = {h.term for h in parts_moving_with(focus, spec["regressors"], built)}
     recipe = built.get(terms.pop()) if len(terms) == 1 else None
     if recipe is None or recipe["kind"] != "interaction" or focus not in recipe["inputs"]:
@@ -160,7 +156,7 @@ def interaction_by(
     return by if by is not None and sum(opened(by, built, ends, tangled)[1].values()) == 1 else None
 
 
-def product_of(focus: str, *, recipes: list[TermRecipe], columns: dict[str, ColumnRecipe]) -> tuple[str, str] | None:
+def product_of(focus: str, built: Built) -> tuple[str, str] | None:
     """The two variables focus is the product of, by its recipe built in Model or a loaded column's; else None."""
-    recipe = built_by_name(recipes, columns).get(focus)
+    recipe = built.get(focus)
     return tuple(recipe["inputs"]) if recipe is not None and recipe["kind"] == "interaction" else None

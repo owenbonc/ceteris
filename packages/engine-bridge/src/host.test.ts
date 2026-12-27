@@ -1239,16 +1239,16 @@ describe('the engine in Pyodide', () => {
 
     py.runPython(`
 from ceteris_engine.regression import refine
-answered = refine.restriction_test
+answered = refine.run_test
 def broken(*args, **kwargs):
     raise ValueError(f"no root near {answered(*args, **kwargs)}")
-refine.restriction_test = broken
+refine.run_test = broken
 `);
     try {
       end = (_, answer) => { answer(); };
       expect(await failure()).toEqual({ kind: 'internal', message: 'The engine couldn’t finish this, so there is no answer. The fault is in the app, not in your data, and your work is kept.' });
     } finally {
-      py.runPython('refine.restriction_test = answered');
+      py.runPython('refine.run_test = answered');
     }
     const detail = JSON.stringify(logged.mock.calls);
     expect(detail).toContain('ValueError');

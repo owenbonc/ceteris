@@ -82,7 +82,7 @@ def refusal(x: np.ndarray, *, check: bool = False) -> EngineError | None:
         if check:
             diagnose(frame, model)
         else:
-            estimate(frame, model, focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, model, focus="x0", small_sample=False, built={})
     except EngineError as error:
         assert error.kind == "collinear", error.message
         return error

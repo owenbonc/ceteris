@@ -11,13 +11,17 @@ from conftest import COMMAS
 
 from ceteris_engine import protocol
 from ceteris_engine.regression import estimate
+from ceteris_engine.regression.estimators import SE_TYPES
 
 X = ["a", "b", "copy", "year", "d"]
 OLS = {"estimator": {"kind": "ols"}}
 KINDS = [
     {"type": "diagnose", "se": "HC1"},  # first, as it alone names each row
-    *({"type": "estimate", "se": se} for se in protocol.SE_TYPES),
-    *({"type": "runTest", "se": "HC1", "test": {"kind": kind}} for kind in protocol.DIAGNOSTICS),
+    *({"type": "estimate", "se": se} for se in SE_TYPES),
+    *(
+        {"type": "runTest", "se": "HC1", "test": {"kind": kind}}
+        for kind in ("reset", "breuschPagan", "white", "jarqueBera")
+    ),
     {"type": "runTest", "se": "cluster", "test": {"kind": "reset"}},
     {"type": "runTest", "se": "HC3", "test": {"kind": "joint", "terms": ["a", "year"]}},
     {"type": "helper", "se": "HC2", "helper": {"kind": "quadratic", "term": "a", "square": "power"}},

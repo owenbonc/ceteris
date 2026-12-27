@@ -30,7 +30,7 @@ from scipy import stats
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as pooled
 from ceteris_engine.regression import iv, panel, refine
-from ceteris_engine.regression.reading import mde_form
+from ceteris_engine.regression.reading import built_by_name, mde_form
 
 WITHIN = [*CHANGING, *YEARS]
 
@@ -46,7 +46,7 @@ def workers(request, wagepan) -> pd.DataFrame:
 
 
 def estimated(frame, spec, focus="union", recipes=(), columns=None) -> dict:
-    result = panel.estimate(frame, spec, focus=focus, recipes=list(recipes), columns=columns or {})
+    result = panel.estimate(frame, spec, focus=focus, built=built_by_name(list(recipes), columns or {}))
     return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
 
 
@@ -348,8 +348,7 @@ def test_rows_with_no_unit_are_left_out_and_counted_by_every_estimator(wagepan):
         panel_spec("fe", WITHIN) | {"estimator": {"kind": "ols"}},
         focus="union",
         small_sample=False,
-        recipes=[],
-        columns={},
+        built={},
     )
     for result in [*results, ols]:
         assert (result["n"], result["rowsLost"]["nr"]) == (len(frame) - missing, missing)
@@ -388,7 +387,7 @@ def answers(kind: str, frame: pd.DataFrame, spec: dict, focus: str) -> dict:
     if kind != "ols":
         return estimated(frame, spec, focus)
     spec = spec | {"estimator": {"kind": "ols"}}
-    result = pooled.estimate(frame, spec, focus=focus, small_sample=False, recipes=[], columns={})
+    result = pooled.estimate(frame, spec, focus=focus, small_sample=False, built={})
     return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
 
 
@@ -528,7 +527,7 @@ def test_ses_clustered_above_the_unit_are_the_exact_ones(kind, by, request):
             spec = panel_spec(kind, regressors) | {"outcome": "y", "clusterBy": "region"}
             spec["estimator"] = {"kind": kind, "unit": "firm"}
             result = estimated(frame, spec, "x0")
-            tested = panel.run_test(frame, spec, joint, smaller=None, **PLAIN)
+            tested = refine.run_test(frame, spec, joint, small_sample=False, **PLAIN)
         else:
             script = request.getfixturevalue("script")
             run = script["panel_fit"](frame, kind, "firm", "y", regressors, "cluster", cluster="region")
@@ -639,9 +638,7 @@ def with_constant(frame, regressors=EXAMPLE_144) -> pd.DataFrame:
 def test_pooled_ols_and_random_effects_print_table_14_2(wagepan):
     """Wooldridge Table 14.2, columns 1 and 2, their values recalled from the book, not read from it."""
     spec = panel_spec("re", EXAMPLE_144, "classical")
-    ols = pooled.estimate(
-        wagepan, spec | {"estimator": {"kind": "ols"}}, focus="educ", small_sample=False, recipes=[], columns={}
-    )
+    ols = pooled.estimate(wagepan, spec | {"estimator": {"kind": "ols"}}, focus="educ", small_sample=False, built={})
     for result, rows in [
         (ols, [("educ", ".091", ".005"), ("married", ".108", ".016"), ("union", ".182", ".017")]),
         (
@@ -1020,7 +1017,7 @@ def test_a_date_written_two_ways_is_one_unit_and_one_cluster_to_a_model(wagepan,
             return pooled.estimate(frame, spec, focus="union", small_sample=False, **PLAIN)
         if kind == "2sls":
             spec["estimator"] = {"kind": "2sls", "endogenous": "union", "instruments": ["educ"]}
-            return iv.estimate(frame, spec, focus="union", recorded=None, **PLAIN)
+            return iv.estimate(frame, spec, focus="union", judged_by=None, **PLAIN)
         spec["estimator"] = {"kind": kind, "unit": unit}
         return panel.estimate(frame, spec, focus="union", **PLAIN)
 
@@ -1128,7 +1125,7 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
         v = classical if se == "classical" else clustered.cov_params()
     spec = panel_spec(kind, regressors, se)
 
-    joint = panel.run_test(few, spec, {"kind": "joint", "terms": YEARS}, smaller=None, **PLAIN)
+    joint = refine.run_test(few, spec, {"kind": "joint", "terms": YEARS}, small_sample=False, **PLAIN)
     f = restricted(params, v, [{year: 1} for year in YEARS], [0] * 7)
     close(joint["statistic"], f)
     close(joint["p"], stats.f.sf(f, 7, df))
@@ -1136,8 +1133,12 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
     assert joint["df"] == [7, df] and "hc3" not in joint
 
     equal = [{"term": "union", "weight": 1}, {"term": "married", "weight": -1}]
-    linear = panel.run_test(
-        few, spec, {"kind": "linear", "combination": equal, "value": 0.05, "direction": "+"}, smaller=None, **PLAIN
+    linear = refine.run_test(
+        few,
+        spec,
+        {"kind": "linear", "combination": equal, "value": 0.05, "direction": "+"},
+        small_sample=False,
+        **PLAIN,
     )
     t = (params["union"] - params["married"] - 0.05) / np.sqrt(
         v.loc["union", "union"] + v.loc["married", "married"] - 2 * v.loc["union", "married"]
@@ -1146,14 +1147,15 @@ def test_every_hypothesis_test_is_a_wald_test_under_the_models_ses(few, kind, se
     close(linear["oneSidedP"], stats.t.sf(t, df))
 
     both = [{"combination": equal, "value": 0}, {"combination": [{"term": "union", "weight": 2}], "value": 0.1}]
-    restrictions = panel.run_test(few, spec, {"kind": "restrictions", "restrictions": both}, smaller=None, **PLAIN)
+    together = {"kind": "restrictions", "restrictions": both}
+    restrictions = refine.run_test(few, spec, together, small_sample=False, **PLAIN)
     close(
         restrictions["statistic"],
         restricted(params, v, [{"union": 1, "married": -1}, {"union": 2}], [0, 0.1]),
     )
 
-    against = {"runId": "A", "spec": spec | {"regressors": [r for r in regressors if r not in YEARS]}}
-    nested = panel.run_test(few, spec, {"kind": "nested", "against": against}, smaller=few, **PLAIN)
+    smaller = spec | {"regressors": [r for r in regressors if r not in YEARS]}
+    nested = refine.nested_test(few, spec, few, smaller, against="A", small_sample=False, **PLAIN)
     close(nested["statistic"], f)
     assert (nested["against"], nested["df"], nested["terms"]) == ("A", [7, df], YEARS)
 
@@ -1170,13 +1172,13 @@ def with_events(frame: pd.DataFrame, units: int) -> pd.DataFrame:
 
 def pooled_estimate(frame: pd.DataFrame, spec: dict) -> dict:
     spec = spec | {"estimator": {"kind": "ols"}}
-    return pooled.estimate(frame, spec, focus="union", small_sample=False, recipes=[], columns={})
+    return pooled.estimate(frame, spec, focus="union", small_sample=False, built={})
 
 
 def answered(kind: str, frame: pd.DataFrame, spec: dict, test: dict) -> dict:
     if kind == "ols":
-        return refine.restriction_test(frame, spec | {"estimator": {"kind": "ols"}}, test, small_sample=False, **PLAIN)
-    return panel.run_test(frame, spec, test, smaller=None, **PLAIN)
+        spec = spec | {"estimator": {"kind": "ols"}}
+    return refine.run_test(frame, spec, test, small_sample=False, **PLAIN)
 
 
 @pytest.mark.parametrize("kind", ["ols", "fe", "re"])
@@ -1314,7 +1316,7 @@ def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
     frame = with_events(wagepan, 4).assign(yearsq=(wagepan.year - 1980) ** 2)
     spec = panel_spec(kind, ["union", "year", "yearsq", *EVENTS])
     ols = spec | {"estimator": {"kind": "ols"}}
-    f = pooled.fit(frame, ols, small_sample=False) if kind == "ols" else panel._fitted(frame, spec)
+    f = pooled.fit(frame, ols, small_sample=False) if kind == "ols" else panel.fitted(frame, spec).fit
     names = [*([] if kind == "fe" else ["const"]), *spec["regressors"]]
     x, y = pd.DataFrame(f.model.x, columns=names), f.model.fitted + f.model.residuals
     native = sm.OLS(y, x).fit(cov_type="cluster", cov_kwds={"groups": f.model.groups})
@@ -1334,13 +1336,12 @@ def test_a_clustered_test_the_units_can_make_is_the_wald_f(wagepan, kind):
 
 def test_a_fixed_effects_model_has_no_constant_to_test(wagepan):
     test = {"kind": "joint", "terms": ["const"]}
-    assert (
-        refused(panel.run_test, wagepan, panel_spec("fe", CHANGING), test, smaller=None, **PLAIN).kind == "bad-request"
-    )
+    error = refused(refine.run_test, wagepan, panel_spec("fe", CHANGING), test, small_sample=False, **PLAIN)
+    assert error.kind == "bad-request"
 
 
 def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
-    result = panel.run_test(few, panel_spec("fe", WITHIN), {"kind": "jarqueBera"}, smaller=None, **PLAIN)
+    result = refine.run_test(few, panel_spec("fe", WITHIN), {"kind": "jarqueBera"}, small_sample=False, **PLAIN)
     residuals = dummies(few).fit().resid
     z = residuals / residuals.std(ddof=0)
     statistic = len(z) / 6 * ((z**3).mean() ** 2 + ((z**4).mean() - 3) ** 2 / 4)
@@ -1348,7 +1349,7 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
     assert result["df"] == [2] and "With robust SEs" in result["reading"]
     for kind, test in [("re", "jarqueBera"), ("fe", "reset"), ("re", "breuschPagan"), ("fe", "white")]:
         assert (
-            refused(panel.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, smaller=None, **PLAIN).kind
+            refused(refine.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, small_sample=False, **PLAIN).kind
             == "bad-request"
         )
 
@@ -1360,7 +1361,7 @@ def test_the_helpers_read_the_models_coefficients_at_the_datas_own_values(few):
     native = dummies(few, ["exper", "expersq", "union"]).fit()
     _, v = dummies_covariance(few, ["exper", "expersq", "union"])
     request = {"kind": "quadratic", "term": "exper", "square": "expersq"}
-    result = panel.helper(few, spec, request, recipes=[], columns={})
+    result = refine.helper(few, spec, request, small_sample=False, built={})
     b1, b2 = native.params["exper"], native.params["expersq"]
     close(result["at"], exper.mean())
     close(result["marginal"]["estimate"], b1 + 2 * b2 * exper.mean())
@@ -1370,7 +1371,7 @@ def test_the_helpers_read_the_models_coefficients_at_the_datas_own_values(few):
     close(result["sharePast"], (exper > -b1 / (2 * b2)).mean())
 
     logged = {"lwage": {"kind": "log", "inputs": ["wage"], "params": {}}}
-    logs = panel.helper(few, spec, {"kind": "logs", "term": "union"}, recipes=[], columns=logged)
+    logs = refine.helper(few, spec, {"kind": "logs", "term": "union"}, small_sample=False, built=logged)
     close(logs["exact"]["estimate"], 100 * np.expm1(native.params["union"]))
 
 
@@ -1399,7 +1400,7 @@ def test_the_effect_at_the_averages_and_the_detectable_effect_have_the_models_ow
         {"id": "s", "name": "square", "kind": "power", "inputs": ["time"], "params": {"power": 2}},
         {"id": "b", "name": "both", "kind": "interaction", "inputs": ["time", "married"], "params": {}},
     ]
-    spec, known = panel_spec(kind, terms, se), {"recipes": recipes, "columns": {}}
+    spec, known = panel_spec(kind, terms, se), {"built": built_by_name(recipes, {})}
     unit, held = mde_form(spec, "time", **known)
     run = script["panel_fit"](frame, kind, "nr", "lwage", terms, se)
     of = ("time", unit, [tuple(h) for h in held])
@@ -1407,7 +1408,7 @@ def test_the_effect_at_the_averages_and_the_detectable_effect_have_the_models_ow
     for found in (mde, script["estimate"](run, *of)["mde"]):
         assert (found["se"], found["value"]) == pytest.approx((error, detectable(df) * error), rel=1e-6)
         assert found["at"] == pytest.approx({"time": frame.time.mean(), "married": frame.married.mean()})
-    effect = panel.helper(frame, spec, {"kind": "average", "term": "time"}, **known)["effect"]
+    effect = refine.helper(frame, spec, {"kind": "average", "term": "time"}, small_sample=False, **known)["effect"]
     half = stats.t.ppf(0.975, df) * error
     for found in (effect, *script["effects"](run, *of)):
         assert (found["estimate"], found["se"], found["t"]) == pytest.approx(
@@ -1425,14 +1426,14 @@ def test_a_product_of_two_0_1_variables_is_the_extra_gap_though_fixed_effects_le
     """black never changes within a worker, so the unit effects hold it, and black·union's coefficient is still how much
     the union gap differs between black workers and the others: log points, never a percentage (P2.1)."""
     product = {"kind": "interaction", "inputs": ["black", "union"], "params": {}}
-    frame, known = few.assign(both=few.black * few.union), {"recipes": [], "columns": LOGGED | {"both": product}}
-    of_both = {"focus": "both", "columns": known["columns"]}
+    frame, known = few.assign(both=few.black * few.union), {"built": LOGGED | {"both": product}}
+    of_both = {"focus": "both", "columns": known["built"]}
     gap = {"term": "both", "of": "union", "at": "black"}
     for spec in (panel_spec("fe", ["both", "union"]), panel_spec("re", ["both", "union", "black"])):
         result = estimated(frame, spec, **of_both)
         assert (result.get("gap"), result["mde"]["unit"]) == (gap, "level")
         close(result["mde"]["value"], detectable(result["df"]) * result["by"]["both"]["se"])
-        read = panel.helper(frame, spec, {"kind": "gap", "term": "both"}, **known)
+        read = refine.helper(frame, spec, {"kind": "gap", "term": "both"}, small_sample=False, **known)
         close(read["effect"]["estimate"], result["by"]["both"]["estimate"])
     # The unit effects don't hold union, which changes, and random effects has none to hold black.
     for spec in (panel_spec("fe", ["both", "married"]), panel_spec("re", ["both", "union"])):
@@ -1454,7 +1455,7 @@ def test_a_percentage_too_large_for_a_number_reads_in_log_points(few, kind):
     result = estimated(frame, spec, focus="tiny", columns=LOGGED)
     assert (result["mde"]["unit"], result["mde"]["percentTooLarge"]) == ("level", True)
     close(result["mde"]["value"], detectable(result["df"]) * result["by"]["tiny"]["se"])
-    read = panel.helper(frame, spec, {"kind": "logs", "term": "tiny"}, recipes=[], columns=LOGGED)
+    read = refine.helper(frame, spec, {"kind": "logs", "term": "tiny"}, small_sample=False, built=LOGGED)
     assert "exact" not in read and read["percentTooLarge"] is True
 
 

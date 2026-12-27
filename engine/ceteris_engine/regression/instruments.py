@@ -4,6 +4,7 @@ that rule 5 hides."""
 
 import math
 from collections.abc import Callable
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -18,6 +19,14 @@ type _Inputs = dict[str, set[str]]  # each built variable's inputs, by every rec
 
 _HIDDEN = "so the first stage would show the result that waits for the lock."
 _READS = "The data read as if"
+
+
+class Recipes(NamedTuple):
+    """Every recipe instruments are judged by."""
+
+    terms: list[TermRecipe]  # those built in Model
+    columns: dict[str, ColumnRecipe]  # the loaded columns', by frame name
+    recorded: list[BuiltColumn]  # every one the loaded columns have or had
 
 
 def _ancestors(name: str, inputs: _Inputs) -> set[str]:
@@ -116,20 +125,11 @@ def refuse_unusable(spec: ModelSpec, only: str | None = None) -> None:
             raise _bad(name, f"{name} is an instrument twice. Take one out.")
 
 
-def refuse_bad_instruments(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-    recorded: list[BuiltColumn],
-    only: str | None = None,
-) -> None:
+def refuse_bad_instruments(frame: pd.DataFrame, spec: ModelSpec, judged_by: Recipes, only: str | None = None) -> None:
     """Raises EngineError("bad-instrument", terms=[name]) for the first variable P2.3 refuses: an instrument that
     refuse_unusable refuses or that is built from the endogenous regressor; another term of the equation built from it
     or from what it is built from; and an instrument or a term that is the outcome, is built from it or from what it is
-    built from, or that it is built from. columns: the loaded columns' recipes, and recorded: every one they have or
-    had. only: the one instrument to judge, and nothing else."""
+    built from, or that it is built from. only: the one instrument to judge, and nothing else."""
     refuse_unusable(spec, only)
     outcome, regressors = spec["outcome"], spec["regressors"]
     endogenous, instruments = spec["estimator"]["endogenous"], spec["estimator"]["instruments"]
@@ -139,15 +139,15 @@ def refuse_bad_instruments(
     one_row = set() if _one_row(rows, outcome) else {n for n in [*regressors, *instruments] if _one_row(rows, n)}
     shown_by = relations(frame.drop(columns=list(one_row)))
     inputs: _Inputs = {}
-    for recipe in [*recorded, *recipes]:
+    for recipe in [*judged_by.recorded, *judged_by.terms]:
         names = [recipe["name"]]
         if recipe.get("kind") == "dummies":
             names = [dummy["name"] for dummy in recipe["params"]["dummies"]]
         for name in names:
             inputs.setdefault(name, set()).update(recipe["inputs"])
 
-    logs = {(name, recipe["inputs"][0]) for name, recipe in columns.items() if recipe["kind"] == "log"}
-    logs |= {(recipe["name"], recipe["inputs"][0]) for recipe in recipes if recipe["kind"] == "log"}
+    logs = {(name, recipe["inputs"][0]) for name, recipe in judged_by.columns.items() if recipe["kind"] == "log"}
+    logs |= {(recipe["name"], recipe["inputs"][0]) for recipe in judged_by.terms if recipe["kind"] == "log"}
 
     def made(name: str, source: str) -> str:
         return f"{name} is {'the log of' if (name, source) in logs else 'built from'} {source}"

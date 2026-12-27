@@ -20,6 +20,7 @@ from scipy import stats
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import estimate as engine
+from ceteris_engine.regression.reading import built_by_name
 from ceteris_engine.terms import build_terms
 
 LOG = {"kind": "log", "params": {}}
@@ -31,7 +32,7 @@ def log_of(name: str) -> dict:
 
 def estimate(frame, model, *, recipes=(), columns=None, **flags) -> dict:
     """The engine's estimate, with no recipes unless a case names them: every variable then reads in levels."""
-    return engine.estimate(frame, model, recipes=list(recipes), columns=columns or {}, **flags)
+    return engine.estimate(frame, model, built=built_by_name(list(recipes), columns or {}), **flags)
 
 
 def detects(result: dict, se: float, unit: str, at: dict[str, float] | None = None) -> None:

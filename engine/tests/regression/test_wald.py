@@ -34,7 +34,7 @@ from ceteris_engine.regression.inference import combined, wald_f
 from ceteris_engine.regression.least_squares import Ols, ols, orthonormal
 from ceteris_engine.regression.panel_ols import lost_within, panel_ols, shares_kept, unit_averages, within_units
 from ceteris_engine.regression.reasons import no_f
-from ceteris_engine.regression.refine import restriction_test
+from ceteris_engine.regression.refine import run_test
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
@@ -216,15 +216,14 @@ def together(request) -> Callable[..., float | str]:
                     run = script["fit"](frame, "y", regressors, se, **cluster)
                 found = script["tested"]("restrictions", script["f_test"], run, "restrictions", rows)
                 return found.get("statistic", found.get("unavailable"))
-            spec = {"outcome": "y", "regressors": regressors, "se": se}
+            spec = {"outcome": "y", "regressors": regressors, "estimator": {"kind": "ols"}, "se": se}
             if cluster:
                 spec["clusterBy"] = "firm"
             test = [{"combination": [{"term": t, "weight": w} for t, w in row], "value": value} for row, value in rows]
             asked = {"kind": "restrictions", "restrictions": test}
             if effects:
                 spec |= {"estimator": {"kind": effects, "unit": "firm"}}
-                return panel.run_test(frame, spec, asked, smaller=None, **PLAIN)["statistic"]
-            return restriction_test(frame, spec, asked, small_sample=False, **PLAIN)["statistic"]
+            return run_test(frame, spec, asked, small_sample=False, **PLAIN)["statistic"]
         except EngineError as refused:
             return refused.message
         except Exception as error:
@@ -254,7 +253,7 @@ def test_restrictions_that_mix_a_panels_regressors_of_any_scales_have_the_exact_
         frame, regressors = framed(design)
         if kind == "re":
             spec = {"outcome": "y", "regressors": regressors, "se": "classical"}
-            model = panel._model(frame, spec | {"estimator": {"kind": "re", "unit": "firm"}})
+            model = panel.fitted(frame, spec | {"estimator": {"kind": "re", "unit": "firm"}})
             design = design._replace(keep=shares_kept(design.groups, model.spread))
         sds = design.x.std(axis=0)
         apart += sds.max() > 1e12 * sds.min()
@@ -528,7 +527,7 @@ def test_a_model_with_a_row_of_leverage_1_never_estimates_and_any_other_does(jud
         frame = pd.DataFrame(d.x, columns=[f"x{i}" for i in range(d.x.shape[1])]).assign(y=d.y, firm=d.groups)
         spec = {"outcome": "y", "regressors": [c for c in frame if c.startswith("x")], "se": se, "clusterBy": "firm"}
         try:
-            estimate(frame, spec, focus="x0", small_sample=False, recipes=[], columns={})
+            estimate(frame, spec, focus="x0", small_sample=False, built={})
             refused = False
         except EngineError as error:
             assert "exactly (leverage 1)" in error.message
