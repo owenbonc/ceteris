@@ -117,6 +117,7 @@ describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
     name(story, 'exper', null);
     story.apply(record(story, run('B', regressors)));
     name(story, 'educ', null);
+    expect(story.project.runs.map((r) => r.id)).toEqual(['A', 'B']);
     expect(kinds(frameOf(story.project, data(story), story.project.runs[1] as Run))).toEqual([['educ', 'log', log('wage')], ['exper', 'numeric', undefined]]);
   });
 
@@ -1006,6 +1007,14 @@ describe('a model’s estimator is part of the model (P2.2, P2.5)', () => {
     expect(sameModel(project, ols('HC1'), ols('classical'))).toBe(true);
     // Into a cluster column is another model for every estimator, as it is for OLS (rule 10).
     expect(sameModel(project, run('F', [], { spec: classical('fe') }), run('B', [], { spec: under('fe') }))).toBe(false);
+  });
+
+  it('takes no run for one looked at when either lost its Clean pipeline or term recipes: nothing says what data it read (rule 5)', () => {
+    const { project } = three();
+    const [seen] = project.runs as [Run];
+    const lost = (key: 'pipelineHash' | 'recipeHash') => ({ ...seen, id: 'L', [key]: hash('9') });
+    expect(sameModel(project, seen, { ...seen, id: 'L' })).toBe(true);
+    for (const key of ['pipelineHash', 'recipeHash'] as const) expect([sameModel(project, seen, lost(key)), sameModel(project, lost(key), seen)]).toEqual([false, false]);
   });
 
   it('says the equation changed when only the estimator did, and nests no model in another estimator’s', () => {

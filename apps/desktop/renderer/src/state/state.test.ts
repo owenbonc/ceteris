@@ -1980,13 +1980,22 @@ describe('robustness rows', () => {
     expect(await pending).toBeNull();
     const runs = project.runs.map((r) => r.id);
     // A promotion asked for A after the relock, of a run never looked at, changes nothing either: no row, no look.
-    await store.actions.promote(threadId, a, unseen, true);
+    await expect(store.actions.promote(threadId, a, unseen, true)).resolves.toBeUndefined();
     expect(session().log).toEqual(log);
     // Its result stays hidden too: shown with no look logged, it would break rule 5.
     expect(await store.actions.runView(unseen)).toMatchObject({ visibility: 'hidden' });
     expect(session().project.runs.map((r) => r.id)).toEqual(runs);
     expect(session().project.threads[0]?.robustness).toEqual({});
     expect(modelLabel(session().log, threadId)).toEqual(label);
+  });
+
+  it('a row of A asked for once B is locked is none, and nothing is fitted, though A’s estimand has a run of its model', async () => {
+    const threadId = await ready();
+    const [a, b] = [(await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id, (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id];
+    await store.actions.lock(threadId, b, []);
+    const before = [engine.of('estimate').length, session().log.length];
+    for (const row of [spec(['educ', 'exper']), hc0(['educ'])]) expect(await store.actions.estimateAlternative(threadId, a, row, true)).toBeNull();
+    expect([engine.of('estimate').length, session().log.length]).toEqual(before);
   });
 
   it('unlocking while a row is being estimated records no refusal and promotes nothing', async () => {
@@ -4052,6 +4061,7 @@ describe('saving and reopening', () => {
     await store.actions.openProject(path);
     expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
     expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
   });
 
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {

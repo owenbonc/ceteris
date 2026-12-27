@@ -1,4 +1,5 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
+import type { FrameKey } from '@ceteris/contracts';
 import type { RequestEnvelope } from '@ceteris/contracts/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineClient, EngineError, type Restore, type Waiting, type WorkerLike } from './client';
@@ -369,6 +370,23 @@ describe('EngineClient', () => {
     expect(dataset).toHaveBeenCalledWith(hash('a'));
     expect(pipeline).toHaveBeenCalledWith(key);
     expect(workers[0]?.sent.map((r) => r.type)).toEqual(['healthCheck', 'loadDataset', 'healthCheck', 'applyPipeline', 'healthCheck']);
+  });
+
+  it('re-sends both runs’ frames for a nested test, which reads the smaller run’s too', async () => {
+    const against = { runId: 'S', spec: { outcome: 'y', regressors: ['x'], estimator: { kind: 'ols' as const }, se: 'HC1' as const }, pipelineHash: hash('d'), recipeHash: hash('e') };
+    const smaller = { dataset: key.dataset, pipeline: against.pipelineHash, recipes: against.recipeHash };
+    const answered = { test: 'nested', statistic: 4.2, df: [1, 520], p: 0.04, reading: 'z matters at the 5 percent level.', conclusion: { significant: true, borderline: false } };
+    const held = new Set<string>();
+    const pipeline = vi.fn(({ pipeline: of }: FrameKey) => { held.add(of); return Promise.resolve({ firstRow: 2, csv: READING.csv, clean: [], terms: [] }); });
+    const answer: Answer = (request) => {
+      if (request.type === 'applyPipeline') return ok(request, { meta: { name: 'wage1.csv', format: 'csv', rows: 3, hash: key.dataset, reading: READING, columns: [] }, pipelineHash: hash('b'), recipeHash: hash('c'), effects: [], warnings: [] });
+      return [key, smaller].every((frame) => held.has(frame.pipeline)) ? ok(request, answered) : fail(request, 'missing-pipeline');
+    };
+    const { engine } = client(answer, { ...restoreNothing, pipeline });
+    const asked = engine.request('runTest', { key, spec: { ...against.spec, regressors: ['x', 'z'] }, smallSample: false, recipes: {}, test: { kind: 'nested', against } });
+    await asked.catch(() => undefined);
+    expect(pipeline.mock.calls.map(([frame]) => frame)).toEqual([key, smaller]);
+    expect(await outcomes([asked])).toEqual([answered]);
   });
 
   it('gives up when the engine still lacks the dataset after one re-send', async () => {
