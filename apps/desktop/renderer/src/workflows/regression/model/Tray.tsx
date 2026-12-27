@@ -2,13 +2,16 @@
 // with the small plus that builds a new variable. Enter on a variable adds it; "/" opens search and Enter there adds
 // the top match; a click or a 2-second hover opens its details card.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import type { VariableRef } from '@ceteris/contracts';
+import type { Dataset, VariableRef } from '@ceteris/contracts';
+import { refOf } from '@ceteris/project';
 import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
 import { Cut, isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
+import type { PeriodSet } from './panel';
+import { variablesOf, type Variable } from './terms/recipes';
 
 export type Section = 'numeric' | 'binary' | 'categorical' | 'built';
 const SECTIONS: { section: Section; label: string }[] = [
@@ -26,6 +29,34 @@ export type TrayItem = {
   terms: string[];
   ref: VariableRef;
 };
+
+const SECTION: Partial<Record<Variable['kind'], Section>> = { numeric: 'numeric', log: 'numeric', binary: 'binary', categorical: 'categorical', built: 'built' };
+
+/** The tray's variables but the outcome: the dataset's variables by type, a dummy set as one variable, and so a panel's period dummies (P2.2). */
+export function trayItems(dataset: Dataset, outcome: string, periods: PeriodSet | null): TrayItem[] {
+  const items: TrayItem[] = [];
+  const own = new Set(periods?.dummies.map((d) => d.name));
+  for (const v of variablesOf(dataset)) {
+    const section = SECTION[v.kind];
+    if (!section || v.name === outcome || own.has(v.name)) continue;
+    const set = v.recipe?.kind === 'dummies' ? items.find((item) => 'term' in item.ref && item.ref.term === v.recipe?.id) : undefined;
+    if (set) set.terms.push(v.name);
+    else if (v.recipe?.kind === 'dummies') items.push({ key: `t:${v.recipe.id}`, name: v.recipe.name, section, terms: [v.name], ref: { term: v.recipe.id } });
+    else items.push({ key: 'column' in v.ref ? `c:${v.ref.column}` : `t:${v.ref.term}`, name: v.name, section, terms: [v.name], ref: v.ref });
+  }
+  const time = dataset.panel?.time;
+  // One dummy alone goes by its own name, so its details are its own too.
+  const lone = periods?.dummies.length === 1 ? refOf(periods.name, dataset.meta.columns, dataset.clean, dataset.terms) : null;
+  if (periods && time)
+    items.push({
+      key: 'periods',
+      name: periods.name,
+      section: periods.dummies.every((d) => d.inFile) ? 'binary' : 'built',
+      terms: periods.dummies.map((d) => d.name),
+      ref: lone ?? (periods.recipe === null ? { column: time } : { term: periods.recipe }),
+    });
+  return items;
+}
 
 export type DetailsHandlers = {
   /** Opens the details card at once (a click, or Space from the keyboard). */

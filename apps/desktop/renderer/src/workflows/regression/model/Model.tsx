@@ -3,18 +3,18 @@
 // F are not in the page.
 import { DndContext, DragOverlay, PointerSensor, useSensor, useSensors, type DragEndEvent, type DragOverEvent, type DragStartEvent } from '@dnd-kit/core';
 import type { Dataset, Estimator, LogEntry, ModelSpec, Project, Run, Thread, VariableRef } from '@ceteris/contracts';
-import { EngineError, isRefusal, type EngineFailure } from '@ceteris/engine-bridge';
+import { EngineError, isRefusal } from '@ceteris/engine-bridge';
 import { DraftRefusedError, builtFrom, columnName, columnRecipes, datasetColumns, draftOf, estimatorName, findRunNow, frameOf, lastLock, lockInForce, panelNow, refOf, rowMade, sameRef, sameValue, specNames, specNow, specToEstimate, startingModel, unitOf, variableName, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
-import { actions, askedFor, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
-import { Button, IconButton, Tip } from '../../../ui/buttons';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { actions, engine, useEstimating, useSession, useShownRun, type Estimating } from '../../../state';
+import { Button, IconButton } from '../../../ui/buttons';
 import { Card, DecisionBar, Skeleton, StepBody } from '../../../ui/card';
 import { Hint, Margin, Teach, useHintDone } from '../../../ui/explain';
 import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Cut, Name, Sentence } from '../../../ui/name';
+import { Sentence } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
@@ -33,7 +33,6 @@ import {
   Helpers,
   NoAnswer,
   ResultsTable,
-  Retry,
   RunName,
   SeChip,
   TestBuilder,
@@ -86,12 +85,12 @@ import {
 import { Equation } from './Equation';
 import { InstrumentRow } from './InstrumentRow';
 import { marksOf, Refusal, refusalNow, type Refused, type RefusedInstrument } from './Refusal';
-import { periodSet, usePanelFacts, type PeriodSet } from './panel';
+import { InstrumentsFor, RefusedNotice, UnansweredNotice } from './notices';
+import { periodSet, usePanelFacts } from './panel';
 import { heldDraft, useModelDraft } from './useModelDraft';
 import { TermBuilder, VariableDetails, useVariableDetails } from './terms';
 import { frameOf as currentFrame } from './terms/frame';
-import { variablesOf, type Variable } from './terms/recipes';
-import { Tray, type DetailsHandlers, type Section, type TrayItem } from './Tray';
+import { Tray, trayItems, type DetailsHandlers, type TrayItem } from './Tray';
 import './model.css';
 
 export function Model({ threadId }: { threadId: string }) {
@@ -122,34 +121,6 @@ const QUIET = {
   screenReaderInstructions: { draggable: '' },
 };
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-const SECTION: Partial<Record<Variable['kind'], Section>> = { numeric: 'numeric', log: 'numeric', binary: 'binary', categorical: 'categorical', built: 'built' };
-
-/** The tray's variables but the outcome: the dataset's variables by type, a dummy set as one variable, and so a panel's period dummies (P2.2). */
-function trayItems(dataset: Dataset, outcome: string, periods: PeriodSet | null): TrayItem[] {
-  const items: TrayItem[] = [];
-  const own = new Set(periods?.dummies.map((d) => d.name));
-  for (const v of variablesOf(dataset)) {
-    const section = SECTION[v.kind];
-    if (!section || v.name === outcome || own.has(v.name)) continue;
-    const set = v.recipe?.kind === 'dummies' ? items.find((item) => 'term' in item.ref && item.ref.term === v.recipe?.id) : undefined;
-    if (set) set.terms.push(v.name);
-    else if (v.recipe?.kind === 'dummies') items.push({ key: `t:${v.recipe.id}`, name: v.recipe.name, section, terms: [v.name], ref: { term: v.recipe.id } });
-    else items.push({ key: 'column' in v.ref ? `c:${v.ref.column}` : `t:${v.ref.term}`, name: v.name, section, terms: [v.name], ref: v.ref });
-  }
-  const time = dataset.panel?.time;
-  // One dummy alone goes by its own name, so its details are its own too.
-  const lone = periods?.dummies.length === 1 ? refOf(periods.name, dataset.meta.columns, dataset.clean, dataset.terms) : null;
-  if (periods && time)
-    items.push({
-      key: 'periods',
-      name: periods.name,
-      section: periods.dummies.every((d) => d.inFile) ? 'binary' : 'built',
-      terms: periods.dummies.map((d) => d.name),
-      ref: lone ?? (periods.recipe === null ? { column: time } : { term: periods.recipe }),
-    });
-  return items;
-}
 
 type Props = {
   project: Project;
@@ -1237,77 +1208,4 @@ function describeChange({ regressors, estimator, se }: ModelDraft, before: Model
   return other && parts.length === 1 ? { what: 'Estimator', how: other } : { what: 'Equation', how: parts.join('; ') };
 }
 
-/** The end of a regressor's details card (P2.3): instruments for it, or why it can't have them now. */
-function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: string; outcome: string; own: boolean; off: string | null; onUse: () => void; onStop: () => void }) {
-  if (own)
-    return (
-      <div className="vcard-actions vcard-apart">
-        <Button onClick={onStop}>Stop using instruments</Button>
-      </div>
-    );
-  return (
-    <div className="vcard-iv">
-      <p className="small muted">
-        If something you can’t hold fixed drives both <Name>{name}</Name> and <Name>{outcome}</Name>:
-      </p>
-      <Tip label={`Use instruments for ${name}`}>
-        <Button aria-disabled={off !== null} aria-describedby={off === null ? undefined : 'vcard-iv-off'} aria-label={`Use instruments for ${name}`} onClick={off === null ? onUse : undefined}>
-          Use instruments for <Cut className="nm" name={name} among={[name]} />
-        </Button>
-      </Tip>
-      {off !== null && (
-        <p id="vcard-iv-off" className="small muted">
-          {off}
-        </p>
-      )}
-    </div>
-  );
-}
-
 const dragLabel = (id: string, items: TrayItem[]) => (id.startsWith('tray:') ? (items.find((i) => `tray:${i.key}` === id)?.name ?? '') : id.slice(3));
-
-/** The model an estimate gave no answer for, and why (5.5). why: the reason it has no Retry, when it has none. */
-function UnansweredNotice({ failure, spec, why, onRetry }: { failure: EngineFailure; spec: ModelSpec; why: string | null; onRetry?: () => void }) {
-  return (
-    <CardNote tone="warn" actions={onRetry && <Retry onRetry={onRetry} />}>
-      <Sentence text={[`${askedFor(spec)}: ${failure.message}`, why].filter(Boolean).join(' ')} names={specNames(spec)} />
-    </CardNote>
-  );
-}
-
-/**
- * Why estimation stopped, in the engine's plain words, with its fixes under them: collinear terms (MLR.3), and those that
- * never change within a unit (P2.2), can each be left out here; a term one row determines names its three fixes (5.5).
- */
-function RefusedNotice({ ref, failure, terms, focus, onRemove }: { ref: Ref<HTMLDivElement>; failure: EngineFailure; terms: string[]; focus: string; onRemove: (term: string) => void }) {
-  const named = failure.kind === 'collinear' || failure.kind === 'never-changes';
-  const removable = named ? failure.terms.filter((t) => t !== focus && terms.includes(t)) : [];
-  return (
-    <CardNote
-      ref={ref}
-      tone="warn"
-      actions={
-        named && (
-          <>
-            {removable.map((term) => (
-              <Tip key={term} label={`Leave ${term} out`}>
-                <Button
-                  variant="quiet"
-                  aria-label={`Leave ${term} out`}
-                  onClick={() => {
-                    onRemove(term);
-                  }}
-                >
-                  Leave <Cut className="nm card-note-name" name={term} among={failure.terms} /> out
-                </Button>
-              </Tip>
-            ))}
-            {failure.kind === 'collinear' && <InfoLink entry="collinear" />}
-          </>
-        )
-      }
-    >
-      <Sentence text={failure.message} names={terms} />
-    </CardNote>
-  );
-}
