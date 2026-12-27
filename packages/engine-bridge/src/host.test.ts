@@ -1210,7 +1210,7 @@ describe('the engine in Pyodide', () => {
       const reset: TestRequest = { kind: 'reset' };
       const restore = { ...noRestore, pipeline: () => Promise.resolve({ firstRow: 2, csv: READING.csv, clean: [], terms: [] }) };
       const { small, bridge, records } = await regionsProject(client(restore), 200, (i) => Math.sin(i * 12.9898) + (i % 4), [reset]);
-      bridge.open(small, []);
+      bridge.open(small);
       expect(await bridge.estimate(small, 'A')).toMatchObject({ runId: 'A', n: 200 });
       expect(records.at(-1)?.tests).toEqual([{ request: reset, result: { test: 'reset', unavailable: reason } }]);
       expect(await bridge.test(small, 'A', reset)).toEqual({ state: 'shown', test: 'reset', unavailable: reason, terms: [] });
@@ -1316,7 +1316,7 @@ refine.restriction_test = broken
       });
       const bridge = new Bridge({ engine: engineClient, record: () => Promise.resolve() });
       return async () => {
-        bridge.open(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-01-01T00:00:00.000Z' }), []);
+        bridge.open(createProject({ id: 'p', name: 'p', track: 'data-first', now: '2026-01-01T00:00:00.000Z' }));
         const { values } = await bridge.request('rows', { key, offset: 0, limit: 1 });
         return values;
       };

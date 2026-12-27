@@ -19,9 +19,11 @@ from reference import (
     detectable,
     panel_spec,
     printed,
+    refused,
     regions,
     trended,
     unbalanced,
+    unrefused,
 )
 from scipy import stats
 
@@ -45,12 +47,6 @@ def workers(request, wagepan) -> pd.DataFrame:
 def estimated(frame, spec, focus="union", recipes=(), columns=None) -> dict:
     result = panel.estimate(frame, spec, focus=focus, recipes=list(recipes), columns=columns or {})
     return result | {"by": {coef["term"]: coef for coef in result["coefs"]}}
-
-
-def refused(call, *arguments, **keywords) -> EngineError:
-    with pytest.raises(EngineError) as error:
-        call(*arguments, **keywords)
-    return error.value
 
 
 def dummies(frame, regressors=WITHIN, outcome="lwage"):
@@ -1051,7 +1047,7 @@ def test_the_hausman_test_is_refused_only_where_one_unit_alone_identifies_a_comp
 def test_a_regressor_whose_unit_averages_the_model_already_holds_is_not_compared(wagepan):
     frame = wagepan.assign(union_average=wagepan.groupby("nr").union.transform("mean"))
     spec = panel_spec("re", [*CHANGING, "union_average"])
-    assert panel.hausman(frame, spec, time="year")["terms"] == ["expersq", "married"]
+    assert unrefused(panel.hausman, frame, spec, time="year")["terms"] == ["expersq", "married"]
 
 
 def test_the_hausman_test_compares_no_term_of_a_relation_between_the_averages(wagepan):

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from exact import Design, Exact
-from reference import FEMALE_MARRIED, MODEL_714, close, native, workers
+from reference import FEMALE_MARRIED, MODEL_714, close, native, unrefused, workers
 from scipy import stats
 
 from ceteris_engine import EngineError
@@ -432,7 +432,7 @@ def test_a_column_the_file_holds_in_two_units_is_one_variable_wherever_a_term_is
     for spec, ask in ((model(["m", "square", "mz", "z"], "y"), "m"), (model(["square", "mz", "z"], "y"), "square")):
         read_with = [columns for columns in (both, {n: r for n, r in both.items() if n != "m"})]
         found = [
-            estimate(frame, spec, focus=ask, small_sample=False, recipes=[], columns=columns)["mde"]
+            unrefused(estimate, frame, spec, focus=ask, small_sample=False, recipes=[], columns=columns)["mde"]
             for columns in read_with
         ]
         for key in ("value", "se"):
@@ -570,7 +570,7 @@ def test_an_effect_that_may_depend_on_which_column_was_made_from_which_is_refuse
 )
 def test_a_variable_of_interest_made_with_the_others_is_read_at_its_own_mean_and_beside_no_term_of_theirs(terms, held):
     _, loaded = currencies()
-    assert mde_form(model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
+    assert unrefused(mde_form, model(terms, "y"), terms[0], recipes=MADE, columns=loaded)[1] == held
 
 
 def test_two_groups_coded_minus_1_and_1_beside_their_product_are_refused_until_the_product_is_known():
