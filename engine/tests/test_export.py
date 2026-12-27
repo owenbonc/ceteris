@@ -1748,6 +1748,30 @@ def test_only_a_project_with_an_excel_dataset_pins_python_calamine(tmp_path):
     assert "python-calamine" not in export_python(f.project)
 
 
+def test_each_estimands_runs_are_together_and_counted_from_1_whichever_order_they_were_made_in(tmp_path):
+    f = Fixture(tmp_path)
+    data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())
+    age, tenure = (f.thread(data, {"column": name}, small_sample=name == "tenure") for name in ("age", "tenure"))
+    for thread, regressors in (
+        (tenure, ["tenure"]),
+        (age, ["age"]),
+        (tenure, ["tenure", "age"]),
+        (age, ["age", "firm"]),
+    ):
+        spec = {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": regressors, "se": "HC1"}
+        f.run(thread, regressors[0], spec)
+    question = "Does it matter? Really?"
+    assert re.findall(r"^# (?:Run \d|Estimand \d|A model here).*", export_python(f.project), re.M) == [
+        f"# Estimand 1: {question}",
+        "# Run 1: wage on age, OLS, HC1 SEs",
+        "# Run 2: wage on age, firm, OLS, HC1 SEs",
+        f"# Estimand 2: {question}",
+        "# A model here had under 250 observations, so every unclustered OLS run carries HC3.",
+        "# Run 1: wage on tenure, OLS, HC1 SEs",
+        "# Run 2: wage on tenure, age, OLS, HC1 SEs",
+    ]
+
+
 def test_an_estimand_without_runs_writes_nothing_for_it_and_a_lost_focus_is_refused(tmp_path):
     f = Fixture(tmp_path)
     data = f.dataset("synthetic.csv", "csv", synthetic().to_csv(index=False).encode())

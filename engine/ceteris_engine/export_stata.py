@@ -1967,11 +1967,12 @@ def _run(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
     panel, clustered = kind in PANEL_ESTIMATORS, spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
     lines, conditions = [], []
-    if run.left_out:
+    left_out = run.left_out
+    if left_out:
         conditions.append("ceteris_kept == 1")
         lines += ["* Without some rows, by their number in the loaded file.", "generate byte ceteris_kept = 1"]
-        for start in range(0, len(run.left_out), _ROWS_IN_A_LINE):
-            rows = ", ".join(map(str, run.left_out[start : start + _ROWS_IN_A_LINE]))
+        for start in range(0, len(left_out), _ROWS_IN_A_LINE):
+            rows = ", ".join(map(str, left_out[start : start + _ROWS_IN_A_LINE]))
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
     lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
@@ -2048,7 +2049,7 @@ def _run(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
         ]
         for test in run.tests:
             lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, run, names)
-    if run.left_out:
+    if left_out:
         lines.append("drop ceteris_kept")
     if panel:
         lines.append(f"drop ceteris_unit{' ceteris_cluster' if above else ''}")

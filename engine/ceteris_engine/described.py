@@ -1,6 +1,6 @@
 """A project's runs as both exported scripts write them: export.py and export_stata.py render these.
 
-Everything here comes from the project's recipes and specs, never from the data or a fit (rule 5)."""
+Nothing here is a fitted number (rule 5)."""
 
 import unicodedata
 from collections import Counter
@@ -78,7 +78,7 @@ class Run:
 
     @property
     def hc3(self) -> bool:
-        """Whether the run carries HC3 and its conclusions follow it (rule 10), which only pooled OLS can."""
+        """Whether the run carries HC3 and its conclusions follow it (rule 10), which only OLS can."""
         return self.spec["estimator"]["kind"] == "ols" and follows_hc3(self.spec["se"], self.thread["smallSample"])
 
     @property
