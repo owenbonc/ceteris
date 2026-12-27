@@ -1060,8 +1060,9 @@ def test_a_product_in_other_units_whose_other_column_shares_its_code_counts_when
 
 def test_a_copy_in_a_few_tenths_that_shares_a_code_is_built_from_the_focus():
     pay = rng(74).uniform(1, 1.8, ROWS)
-    pay[::20] = 99999
-    assert built(pd.DataFrame({"pay": pay, "tenths": pay.round(1)}), ["pay"]) == ["tenths"]
+    tenths = (0.7 * pay).round(1)
+    pay[::20] = tenths[::20] = 99999
+    assert built(pd.DataFrame({"pay": pay, "tenths": tenths}), ["pay"]) == ["tenths"]
 
 
 def test_a_code_is_one_in_double_and_in_single_precision_and_whatever_its_column_is_called():
