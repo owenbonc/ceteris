@@ -1,6 +1,6 @@
 // What log.jsonl alone says about an estimand (5.4, 5.10): its model's label, whether it was planned, and the report's
 // count, chance and sample-change lines.
-import type { LogEntry, Run, Thread } from '@ceteris/contracts';
+import type { LogEntry } from '@ceteris/contracts';
 import { sameRef } from './variables';
 
 /** The reported model's label (5.10). */
@@ -46,37 +46,8 @@ const everyRun = (log: LogEntry[], runId: string, made: (entry: RunEntry) => boo
   return runs.length > 0 && runs.every((e) => e.type === 'run' && made(e));
 };
 
-/** The run with the panel its last entry has, which a save that failed after a claim left out of the project (5.11). */
-export function underLogged(log: LogEntry[], run: Run): Run {
-  const last = log.findLast((e) => e.type === 'run' && e.runId === run.id);
-  return last?.type === 'run' ? { ...run, panel: last.panel } : run;
-}
-
 /** The estimand's own entries. */
 export const threadLog = (log: LogEntry[], threadId: string): LogEntry[] => log.filter((entry) => 'threadId' in entry && entry.threadId === threadId);
-
-/** The estimand's lock and lock log as its entries made them (lock, unlock), which a reopen takes over the project's. */
-export function locks(log: LogEntry[], threadId: string): Pick<Thread, 'lockedRunId' | 'lockLog'> {
-  const lockLog = threadLog(log, threadId).flatMap((e): Thread['lockLog'] => {
-    if (e.type === 'lock') return [{ at: e.at, runId: e.runId, openCards: e.openCards, ...(e.reason !== undefined && { reason: e.reason }) }];
-    return e.type === 'unlock' ? [{ at: e.at, runId: null, openCards: [] }] : [];
-  });
-  return { lockedRunId: lockLog.at(-1)?.runId ?? null, lockLog };
-}
-
-/** The estimand's robustness rows as its entries made them (promote), by locked model, for the runs held: the project's. */
-export function rowsOf(log: LogEntry[], threadId: string, held: Set<string>): Thread['robustness'] {
-  const rows: Thread['robustness'] = {};
-  for (const e of threadLog(log, threadId)) {
-    if (e.type !== 'robustness' || !held.has(e.runId)) continue;
-    const under = (rows[e.lockedRunId] ??= []);
-    const row = { runId: e.runId, ...(e.standard && { standard: e.standard }) };
-    const at = under.findIndex((r) => r.runId === e.runId);
-    if (at < 0) under.push(row);
-    else under[at] = row;
-  }
-  return rows;
-}
 
 /** null until the estimand has a locked model. */
 export function modelLabel(log: LogEntry[], threadId: string): ModelLabel | null {

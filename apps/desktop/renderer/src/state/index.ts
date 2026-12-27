@@ -704,15 +704,7 @@ const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
   sessions++;
-  // A run's lookedAt and panel and each estimand's lock, rows and small-sample rule are what the log says, so a project
-  // write that failed after its entries reached the log reopens as the log has it (rule 2, rule 6, rule 10).
-  const marked = saved.log.reduce((p, e) => (e.type === 'look' ? domain.markLooked(p, e) : p), saved.project);
-  const looked = { ...marked, runs: marked.runs.map((r) => domain.underLogged(saved.log, r)) };
-  const held = new Set(looked.runs.map((r) => r.id));
-  // A lock on a run whose writes all failed is no lock: the project can't show that model, nor put an earlier one in its place.
-  const lockOn = (thread: Thread, { lockedRunId, lockLog }: ReturnType<typeof domain.locks>): Thread =>
-    lockedRunId !== null && held.has(lockedRunId) ? { ...thread, lockLog, lockedRunId, reached: domain.lockedSteps(thread.reached) } : { ...thread, lockLog, lockedRunId: null };
-  const project = { ...looked, threads: looked.threads.map((t) => ({ ...lockOn(t, domain.locks(saved.log, t.id)), robustness: domain.rowsOf(saved.log, t.id, held), smallSample: t.smallSample || domain.smallSampleIn(saved.log, t.id) })) };
+  const project = domain.reopened(saved.project, saved.log);
   // What the log decided is written before a file is made from the working copy.
   unwritten = !domain.sameValue(project, saved.project);
   const lost = [...domain.lostRuns(project, saved.log)];

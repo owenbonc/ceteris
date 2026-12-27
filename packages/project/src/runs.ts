@@ -3,7 +3,7 @@ import { appMade } from './history';
 import { findRun, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
 import { estimatorName, panelNow, unitOf } from './panel';
 import { datasetOf, sameValue, threadOf, unchanged, updateRun, type Change } from './project';
-import { underRule } from './replay';
+import { logged, underRule } from './replay';
 import { frameOf, specNow } from './variables';
 
 /**
@@ -37,9 +37,6 @@ const runEntry = ({ id: runId, threadId, spec, pipelineHash, recipeHash, panel, 
   ...(debatable && { debatable }),
   ...(smallSample && { smallSample }),
 });
-
-/** Whether the log has a run whose estimate switched the estimand's small-sample rule on (rule 10). */
-export const smallSampleIn = (log: LogEntry[], threadId: string): boolean => log.some((e) => e.type === 'run' && e.threadId === threadId && e.smallSample === true);
 
 /**
  * Adds the run with its pipeline and recipe snapshots; an existing identical run comes back unchanged, with no entry.
@@ -84,9 +81,7 @@ export function claimRun(project: Project, { runId, n, panel, now }: { runId: st
   const held = project.runs.find((r) => r.id === runId);
   if (!held) throw new Error(`The project has no run ${runId}.`);
   const run = { ...held, panel: panelNow({ panel, clean: project.pipelines[held.pipelineHash] ?? [] }) };
-  const smallSample = switchesOn(project, run.threadId, n);
-  const next = updateRun(project, runId, () => run);
-  return { project: smallSample ? underRule(next, run.threadId) : next, entries: [runEntry(run, now, { smallSample })], run };
+  return { ...logged(project, runEntry(run, now, { smallSample: switchesOn(project, run.threadId, n) })), run };
 }
 
 const plural = (count: number, word: string) => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
