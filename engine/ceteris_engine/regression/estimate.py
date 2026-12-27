@@ -10,13 +10,13 @@ from scipy import stats
 from scipy.sparse.csgraph import connected_components
 
 from .. import EngineError
-from ..contracts import ColumnRecipe, EstimateResult, ModelSpec, TermRecipe
+from ..contracts import EstimateResult, ModelSpec
 from ..panel_data import by_date
 from .added_terms import many_valued
 from .inference import combined, raised, too_few_clusters, wald_f
 from .least_squares import Ols, mean, ols, scaled, settled
 from .panel_ols import within_units
-from .reading import Held, mde_form, product_of
+from .reading import Built, Held, mde_form, product_of
 from .reasons import no_f, no_se
 
 # A residual sum of squares this small a share of the total is a perfect fit, within rounding.
@@ -306,7 +306,7 @@ def independent(terms: list[str], relations: Callable[[list[str]], list[list[str
     return terms, involved
 
 
-def fit(frame: pd.DataFrame, spec: ModelSpec, *, small_sample: bool) -> Fit:
+def fit(frame: pd.DataFrame, spec: ModelSpec, small_sample: bool) -> Fit:
     s = sample(frame, spec)
     se = spec["se"]
     model = s.classical._replace(se=se, groups=s.groups)
@@ -439,19 +439,11 @@ def zero_one(rows: pd.DataFrame) -> list[str]:
     return rows.columns[~many_valued(x) & (np.ptp(x, axis=0) == 1)].tolist()
 
 
-def extra_gap(
-    f: Fit,
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    focus: str,
-    *,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> dict | None:
+def extra_gap(f: Fit, frame: pd.DataFrame, spec: ModelSpec, focus: str, built: Built) -> dict | None:
     """Where focus is the product of two 0/1 variables that are both in the model, its coefficient is how much the gap
     between of's two groups differs between at's (5.7); without either of them it compares two groups like any dummy.
     Fixed effects' unit effects hold a variable that never changes within a unit, so there it counts as in the model."""
-    product = product_of(focus, recipes=recipes, columns=columns)
+    product = product_of(focus, built)
     if product is None:
         return None
     exog = f.sample.exog
@@ -523,52 +515,35 @@ def mde(fit: Ols, terms: list[str], rows: pd.DataFrame, focus: str, unit: str, h
     }
 
 
-def estimate(
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    *,
-    focus: str,
-    small_sample: bool,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> EstimateResult:
+def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, small_sample: bool, built: Built) -> EstimateResult:
     """OLS of spec's outcome on its regressors and a constant, leaving out rows missing any of them and spec's
     excludeRows (original row positions, the frame's index).
 
-    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why
-    in its place where the data can't give it (section 8), and each coefficient's verdicts. binary: the regressors, and
-    the variables whose means the focus's effect is read at, whose values in the estimation sample are exactly 0 and
-    1: they read as two groups compared, and their mean as a share (5.7). mde: under
-    the SE the conclusion follows, in the unit and at the means mde_form reads from recipes (Model's) and columns (the
-    loaded columns', by frame name). gap: the focus's extra_gap, when it is one; the difference between two percentage
-    gaps is no one percentage, so its mde stays in the outcome's units.
+    Every number under spec's SE type, classical SEs beside it, and the hc3 column when follows_hc3, each saying why in
+    its place where the data can't give it (section 8), and each coefficient's verdicts. binary: the regressors, and the
+    variables whose means the focus's effect is read at, whose values in the estimation sample are exactly 0 and 1: they
+    read as two groups compared, and their mean as a share (5.7). mde: under the SE the conclusion follows, in the unit
+    and at the means mde_form reads from built. gap: the focus's extra_gap, when it is one; the difference between two
+    percentage gaps is no one percentage, so its mde stays in the outcome's units.
     Raises EngineError("collinear", terms=[...]) on perfect collinearity (MLR.3).
     """
     f = fit(frame, spec, small_sample=small_sample)
     return {
         "estimator": "ols",
-        **results_table(f, frame, spec, focus=focus, recipes=recipes, columns=columns),
+        **results_table(f, frame, spec, focus=focus, built=built),
         "r2": f.model.r2,
         "adjR2": f.model.adjusted_r2,
     }
 
 
-def results_table(
-    f: Fit,
-    frame: pd.DataFrame,
-    spec: ModelSpec,
-    *,
-    focus: str,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-) -> EstimateResult:
+def results_table(f: Fit, frame: pd.DataFrame, spec: ModelSpec, *, focus: str, built: Built) -> EstimateResult:
     """What every estimator's result holds, as estimate describes it: all but the estimator and its R-squared."""
     if focus not in spec["regressors"]:
         raise EngineError("bad-request", f"The variable of interest, {focus}, isn't in the model.")
     terms = list(f.sample.exog.columns)
     slopes = np.eye(len(terms))[[term != "const" for term in terms]]
-    gap = extra_gap(f, frame, spec, focus, recipes=recipes, columns=columns)
-    unit, held = mde_form(spec, focus, recipes=recipes, columns=columns)
+    gap = extra_gap(f, frame, spec, focus, built)
+    unit, held = mde_form(spec, focus, built)
     rows = frame.loc[f.sample.exog.index]
     detectable = mde(
         f.hc3 if f.hc3 is not None else f.model,

@@ -18,8 +18,8 @@ from test_wald import TOLERANCE
 from ceteris_engine import EngineError
 from ceteris_engine.built_from import built_from
 from ceteris_engine.io import read_file
-from ceteris_engine.regression import iv, panel
-from ceteris_engine.regression.instruments import refuse_bad_instruments
+from ceteris_engine.regression import iv, panel, refine
+from ceteris_engine.regression.instruments import Recipes, refuse_bad_instruments
 
 # unit: clustered by the panel's unit; cluster: by a column above it, or 2SLS's own.
 SES = {
@@ -70,11 +70,11 @@ def spec_of(kind: str, se: str) -> dict:
 def by_engine(kind: str, frame: pd.DataFrame, se: str) -> tuple[dict, dict]:
     spec = spec_of(kind, se)
     if kind == "2sls":
-        result = iv.estimate(frame, spec, focus="x0", recorded=[], **PLAIN)
+        result = iv.estimate(frame, spec, focus="x0", judged_by=Recipes([], {}, []), **PLAIN)
         asked = [JOINT, LINEAR, {"kind": "endogeneity"}, *([{"kind": "overid"}] if se != "cluster" else [])]
-        return result, {t["kind"]: iv.run_test(frame, spec, t, smaller=None, **PLAIN) for t in asked}
+        return result, {t["kind"]: refine.run_test(frame, spec, t, small_sample=False, **PLAIN) for t in asked}
     result = panel.estimate(frame, spec, focus="x0", **PLAIN)
-    tests = {t["kind"]: panel.run_test(frame, spec, t, smaller=None, **PLAIN) for t in (JOINT, LINEAR)}
+    tests = {t["kind"]: refine.run_test(frame, spec, t, small_sample=False, **PLAIN) for t in (JOINT, LINEAR)}
     return result, tests | {"hausman": panel.hausman(frame, spec, time=None)}
 
 
@@ -281,7 +281,7 @@ def test_a_multiple_of_the_outcome_is_refused_as_an_instrument_in_any_units(unit
     frame = data("2sls", 0)
     frame = frame.assign(y=frame.y * unit, z0=frame.y * unit * 2, z1=frame.z1 * unit)
     with pytest.raises(EngineError, match="z0 can't be an instrument"):
-        iv.estimate(frame, spec_of("2sls", "HC1"), focus="x0", recorded=[], **PLAIN)
+        iv.estimate(frame, spec_of("2sls", "HC1"), focus="x0", judged_by=Recipes([], {}, []), **PLAIN)
 
 
 # An instrument by how it was made, and the verdict on it: allowed, or whose copy, band or form it is refused as.
@@ -323,9 +323,8 @@ def verdict(frame: pd.DataFrame, *, product: bool = False) -> str | None:
     product, which rule 5 hides only in its own."""
     spec = {"kind": "2sls", "endogenous": "x", "instruments": ["z"]}
     try:
-        refuse_bad_instruments(
-            frame, {"outcome": "y", "regressors": ["x", "w"], "se": "HC1", "estimator": spec}, recorded=[], **PLAIN
-        )
+        model = {"outcome": "y", "regressors": ["x", "w"], "se": "HC1", "estimator": spec}
+        refuse_bad_instruments(frame, model, Recipes([], {}, []))
     except EngineError as error:
         if ENDOGENOUS in error.message and not product:
             assert "z" in built_from(frame, ["x"])["built"]

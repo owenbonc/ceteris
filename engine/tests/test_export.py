@@ -31,7 +31,7 @@ from ceteris_engine.export import CALAMINE, export_python
 from ceteris_engine.io import read_file
 from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
 from ceteris_engine.regression.least_squares import ALONE
-from ceteris_engine.regression.reading import interaction_by, mde_form
+from ceteris_engine.regression.reading import built_by_name, interaction_by, mde_form
 
 # Words that describe a result rather than measure it.
 WORDS = {"estimator", "reading", "hypothesis", "terms"}
@@ -162,9 +162,9 @@ class Fixture:
             "result": ask("estimate", keyed | read),
             "tests": [answer(keyed | {"recipes": recipes, "test": test}) for test in tests],
         }
-        unit, held = mde_form(spec, focus, recipes=list(terms), columns=recipes)
+        unit, held = mde_form(spec, focus, built=built_by_name(list(terms), recipes))
         if held or unit == "perPercent":
-            by = interaction_by(spec, focus, recipes=list(terms), columns=recipes)
+            by = interaction_by(spec, focus, built=built_by_name(list(terms), recipes))
             request = {"kind": "average" if held else "logs", "term": focus}
             if by in self.expected[run["id"]]["result"]["binary"]:
                 request = {"kind": "interaction", "term": focus, "by": by, "interaction": held[0].term, "at": [0, 1]}
