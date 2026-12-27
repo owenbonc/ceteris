@@ -1,4 +1,4 @@
-"""A project's runs as both exported scripts write them: export.py and export_stata.py render these.
+"""A project's runs as both exported scripts write them: export.py and export_stata render these.
 
 Nothing here is a fitted number (rule 5)."""
 

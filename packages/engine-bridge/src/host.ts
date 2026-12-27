@@ -4,7 +4,7 @@ import type { PyodideAPI } from 'pyodide';
 import type { PyBuffer } from 'pyodide/ffi';
 
 // The engine package as source, bundled at build time; the app loads it into Pyodide without building a wheel.
-const sources: Record<string, string> = import.meta.glob('../../../engine/ceteris_engine/**/*.{py,csv,json}', {
+const sources: Record<string, string> = import.meta.glob('../../../engine/ceteris_engine/**/*.{py,csv,json,do}', {
   query: '?raw',
   import: 'default',
   eager: true,
