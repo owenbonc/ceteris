@@ -1,7 +1,7 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { CleanBlock, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { columnRecipes, datasetColumns, refOf, variableName } from './variables';
+import { builtFrom, columnRecipes, datasetColumns, refOf, variableName } from './variables';
 
 const rename = (id: string, from: string, to: string, enabled = true): CleanBlock => ({ id, enabled, kind: 'rename', params: { from, to } });
 const dropMissing: CleanBlock = { id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } };
@@ -84,6 +84,17 @@ describe('datasetColumns', () => {
       lwage: { kind: 'log', inputs: ['wage'], params: {} },
       educexper: { kind: 'interaction', inputs: ['schooling', 'exper'], params: {} },
     });
+  });
+});
+
+describe('builtFrom', () => {
+  it('reaches a term through a column listed after it, and nothing built from a control', () => {
+    const square = (name: string, of: string): TermRecipe => ({ id: name, name, kind: 'power', inputs: [of], params: { power: 2 } });
+    const columns = [
+      { name: 'b', inputs: ['a'] },
+      { name: 'a', inputs: ['educ'] },
+    ];
+    expect([...builtFrom('educ', [square('b2', 'b'), square('expersq', 'exper')], columns)].sort()).toEqual(['a', 'b', 'b2', 'educ']);
   });
 });
 

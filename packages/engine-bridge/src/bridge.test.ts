@@ -1,5 +1,5 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type LogEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
+import { termRecipe, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type Estimator, type FrameKey, type LogEntry, type Project, type Run, type RunView, type TermRecipe, type TestRequest, type Thread, type VariableRef } from '@ceteris/contracts';
 import type { Coef, EstimateResult, Payload, RequestType, Result, RunResults, TestResult } from '@ceteris/contracts/engine';
 import { describe, expect, it, vi } from 'vitest';
 import { recipesOf } from '@ceteris/project';
@@ -158,13 +158,15 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
   const focuses: string[] = [];
   const hiddenSets: string[][] = [];
   const releases: string[][] = [];
+  const hiddenFrames: FrameKey[] = [];
   const helperRecipes: Record<string, ColumnRecipe>[] = [];
   const estimateRecipes: Record<string, ColumnRecipe>[] = [];
   const testRecipes: Record<string, ColumnRecipe>[] = [];
   const recordedRecipes: Payload<'estimate'>['recorded'][] = [];
   const gates = new Map<RequestType, Promise<undefined>>();
   const handlers: { [T in RequestType]?: (payload: Payload<T>) => Result<T> } = {
-    builtFromFocus: ({ focus, released }) => {
+    builtFromFocus: ({ key, focus, released }) => {
+      hiddenFrames.push(key);
       hiddenSets.push(focus);
       releases.push(released);
       const found = Object.entries(built).flatMap(([name, inputs]) => (!focus.includes(name) && inputs.some((input) => focus.includes(input)) ? [name] : []));
@@ -241,6 +243,7 @@ function fakeEngine(built: Record<string, string[]>, noF?: NoF, refuse: Refuse =
     calls,
     focuses,
     hiddenSets,
+    hiddenFrames,
     releases,
     helperRecipes,
     estimateRecipes,
@@ -343,6 +346,38 @@ describe('the bridge before a run is revealed', () => {
     expect(await bridge.test(project, 'A', joint(['expersq', 'educ_female']))).toEqual({ state: 'withheld', test: 'joint', terms: ['expersq', 'educ_female'] });
     expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'expersq' })).state).toBe('shown');
     expect((await bridge.helper(project, 'A', { kind: 'logs', term: 'leduc' })).state).toBe('withheld');
+  });
+
+  it('withholds a test of several restrictions whichever of them names a hidden term', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    const on = (...terms: string[]): TestRequest => ({ kind: 'restrictions', restrictions: terms.map((term) => ({ combination: [{ term, weight: 1 }], value: 0 })) });
+    expect(await bridge.test(project, 'A', on('exper', 'educsq'))).toEqual({ state: 'withheld', test: 'restrictions', terms: ['exper', 'educsq'] });
+    expect((await bridge.test(project, 'A', { kind: 'restrictions', restrictions: [{ combination: [{ term: 'exper', weight: 1 }, { term: 'educ', weight: -1 }], value: 0 }] })).state).toBe('withheld');
+    expect((await bridge.test(project, 'A', on('exper', 'expersq'))).state).toBe('shown');
+  });
+
+  it('withholds a helper whichever of its variables is hidden: an interaction read from the control’s side, a square alone', async () => {
+    const { bridge } = setup();
+    const project = makeProject([makeRun('A')]);
+    const interaction = (term: string, by: string, product: string) => bridge.helper(project, 'A', { kind: 'interaction', term, by, interaction: product });
+    expect(await interaction('female', 'educ', 'educ_female')).toEqual({ state: 'withheld', kind: 'interaction', terms: ['female', 'educ', 'educ_female'] });
+    // Each of the three alone keeps it back.
+    expect((await interaction('female', 'exper', 'educ_female')).state).toBe('withheld');
+    expect((await interaction('female', 'educ', 'marrfem')).state).toBe('withheld');
+    expect((await interaction('female', 'exper', 'marrfem')).state).toBe('shown');
+    expect((await bridge.helper(project, 'A', { kind: 'quadratic', term: 'exper', square: 'educsq' })).state).toBe('withheld');
+  });
+
+  it('asks what the data show is built from the focus on the run’s own frame, never the file’s or another run’s', async () => {
+    const { bridge, engine } = setup();
+    const project = makeProject([makeRun('A', { pipelineHash: hash('g') }), makeRun('B', { recipeHash: hash('e') })]);
+    await bridge.estimate(project, 'A');
+    await bridge.estimate(project, 'B');
+    expect(engine.hiddenFrames).toEqual([
+      { dataset: hash('a'), pipeline: hash('g'), recipes: hash('c') },
+      { dataset: hash('a'), pipeline: hash('b'), recipes: hash('e') },
+    ]);
   });
 
   it('withholds the effect at the averages with its SE, t, p and conclusion, a control’s too where a hidden term is in the model, and gives them at the look', async () => {
@@ -1290,6 +1325,20 @@ describe('the project file', () => {
     await refitted;
     expect(await asked).toMatchObject({ state: 'shown', hc3: expect.any(Object) as unknown });
     expect(records.at(-1)?.[1]).toMatchObject({ smallSample: true, result: { mde: { value: 0.0123 } }, tests: [{ request: joint(['exper']), result: { hc3: expect.any(Object) as unknown } }] });
+  });
+
+  it('never records a test of a fit that a refit replaced while it ran: every record under the rule stands (rule 10)', async () => {
+    const { bridge, engine, records } = setup();
+    const runs = [makeRun('A')];
+    const large = makeProject(runs, { smallSample: false });
+    await bridge.estimate(large, 'A');
+    const release = engine.gate('runTest');
+    const asked = bridge.test(large, 'A', joint(['exper']));
+    await new Promise((settle) => setTimeout(settle));
+    await bridge.estimate(makeProject(runs), 'A');
+    release();
+    await asked;
+    expect(records.map(([, { smallSample, tests }]) => [smallSample ?? false, tests.length])).toEqual([[false, 0], [true, 0], [true, 1]]);
   });
 
   it('fits a run once when its first estimate and a test race, and records the test with that fit', async () => {
