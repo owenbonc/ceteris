@@ -166,8 +166,8 @@
   display: flex;
   justify-content: flex-end;
 }
-/* A long cluster column wraps, so the numbers beside it stay in the card. */
-.res-compare .res-cluster {
+/* A long cluster column or list of instruments wraps, so the numbers beside it stay in the card. */
+.res-compare .res-names {
   min-width: calc-size(max-content, min(size, 14em));
   white-space: normal;
   overflow-wrap: anywhere;
@@ -283,6 +283,10 @@
   border: 1px solid var(--line);
   border-radius: var(--r-card);
   box-shadow: var(--shadow-pop);
+}
+/* Past the cards where they are too short for a test against a value (5.5, 5.7): the step scrolls, not the builder. */
+:is(.res-card, .result-lower) > .tb {
+  max-height: max(calc(100% - 64px), 420px);
 }
 .tb-head,
 .tb-actions {

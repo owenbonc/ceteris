@@ -13,7 +13,7 @@ import { Icon } from '../../ui/icons';
 import { Sentence, isolated } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { namesOf } from '../../workflows/regression/shared';
-import { MAX_COMPARED } from './runs';
+import { MAX_COMPARED, reopenedWords } from './runs';
 import './history.css';
 
 export type HistoryProps = {
@@ -74,7 +74,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
     >
       <p className="hist-said" aria-live="polite">
         {said?.runId === current && !reopened && said.text}
-        {reopened && `Reopened Run ${String(runs.findIndex((r) => r.id === current) + 1)}: the same model, so nothing was run again.`}
+        {reopened && reopenedWords(runs.findIndex((r) => r.id === current) + 1)}
       </p>
       <ul className="hist-list">
         {[...runs].reverse().map((run) => {

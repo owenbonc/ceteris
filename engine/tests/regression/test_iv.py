@@ -280,7 +280,9 @@ def test_an_f_of_exactly_the_rule_is_not_weak(mroz, monkeypatch):
 
 
 def test_example_15_8s_overidentification_statistic(mroz):
+    """Wooldridge Example 15.8 (P2-18), its values recalled from the book, not read from it."""
     test = ran(mroz, iv_spec(["educ", *CONTROLS], [*PARENTS, "huseduc"], "classical"), "overid")
+    printed(test["statistic"], "1.115")
     # The book's 1.11 is 428 times its R-squared as printed.
     printed(test["statistic"] / 428, ".0026")
     assert test["df"] == [2]

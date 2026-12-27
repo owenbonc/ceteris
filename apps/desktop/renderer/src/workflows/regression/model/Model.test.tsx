@@ -1296,6 +1296,21 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
+  test('a Retry refused for terms that move together puts focus on the line that says why (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    await add('tenure');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    heldRequest = { type: 'estimate', until: failing(new EngineError(COLLINEAR_ONE)) };
+    await user.click(retry);
+    const line = (await screen.findByText(/move together exactly/)).closest('.card-note');
+    await waitFor(() => { expect(document.activeElement).toBe(line); });
+  });
+
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
     show(await ready());
     await add('exper');
@@ -1501,6 +1516,7 @@ describe('Model', () => {
     if (thread) await act(() => store.actions.setCard(threadId, () => confirmCard(thread)));
     expect(screen.getByRole('button', { name: 'Estimate' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since the question has changed\.$/);
   });
 
   test('an estimate the log could not take can be asked for again (5.5)', async () => {
@@ -1660,12 +1676,14 @@ describe('Model', () => {
     const card = () => document.querySelector('.res-card') as HTMLElement;
     await settle();
     expect(card().textContent).toContain('No answer came.');
+    expect(screen.queryByRole('button', { name: /classical SEs/ })).toBeNull();
     expect(screen.queryByLabelText('Loading results')).toBeNull();
     expect(over()).toBe('');
     await userEvent.setup().click(within(card()).getByRole('button', { name: 'Retry' }));
     expect(screen.getByLabelText('Loading results')).toBeTruthy();
     again.resolve(undefined);
     await within(card()).findByRole('table');
+    expect(within(card()).getByRole('button', { name: 'Show classical SEs for comparison' })).toBeTruthy();
     expect(card().textContent).not.toContain('No answer came.');
     expect(document.activeElement).not.toBe(document.body);
   });
@@ -1947,6 +1965,19 @@ describe('Model', () => {
     expect(await screen.findByText(FAILS.message)).toBeTruthy();
   });
 
+  test('an estimate with no answer has no Retry once a name it had is another variable’s, so none is estimated in its place (5.5)', async () => {
+    show(await ready());
+    await add('exper');
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    const rename = (id: string, from: string, to: string) => ({ id, enabled: true, kind: 'rename' as const, params: { from, to } });
+    await act(() => store.actions.changeClean(hash, () => [rename('a', 'exper', 'held'), rename('b', 'tenure', 'exper'), rename('c', 'held', 'tenure')]));
+    expect(line()).toEqual(['educ', 'tenure']);
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since exper is another variable’s name now\.$/);
+  });
+
   test('an estimate with no answer has no Retry once the column it is clustered by was renamed (5.5)', async () => {
     show(await ready());
     await add('exper');
@@ -1956,7 +1987,7 @@ describe('Model', () => {
     await screen.findByRole('button', { name: 'Retry' });
     await act(() => store.actions.renameColumn(hash, 'tenure', 'years'));
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-    expect(document.querySelector('.card-note-warn')?.textContent).toContain('No answer came');
+    expect(document.querySelector('.card-note-warn')?.textContent).toMatch(/No answer came\. It has no Retry, since tenure is no longer a variable’s name\.$/);
   });
 
   const refusal = () => document.querySelector('.card-note-warn')?.textContent ?? '';
@@ -2201,6 +2232,16 @@ describe('Model', () => {
     expect(said()).toBe('');
   });
 
+  test('estimating the estimand’s only run again says it was reopened, though there is no History to say so (5.10)', async () => {
+    show(await ready());
+    await add('exper');
+    await estimate();
+    expect(said()).toBe('Estimated Run 1.');
+    await pickSe('HC1');
+    await waitFor(() => { expect(said()).toBe('Reopened Run 1: the same model, so nothing was run again.'); });
+    expect(written?.runs).toHaveLength(1);
+  });
+
   test('the focus return never takes focus from a control the user moved to while the SE change was estimated', async () => {
     show(await ready());
     await add('exper');
@@ -2323,7 +2364,7 @@ describe('Model', () => {
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
     expect(screen.queryByText(/Rows left out/)).toBeNull();
     expect(store.shownRun(threadId)?.id).toBe(a);
-    expect(await screen.findByText(/Equation changed since Run 1\. Showing Run 1\./)).toBeTruthy();
+    expect(await screen.findByText('SE type changed since Run 1 (HC0). Showing Run 1.')).toBeTruthy();
     await estimate();
     await waitFor(() => {
       expect(seChip().textContent).toMatch(/HC0/);
@@ -2336,6 +2377,26 @@ describe('Model', () => {
     expect(store.shownRun(threadId)?.id).toBe(a);
     expect((await screen.findByText(/^Run \d:/)).textContent).toMatch(/^Run 1:/);
     expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+  });
+
+  test('a start from a run that differs only in its SE type says the SE type changed, the data too when it has (5.5)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    for (const se of [{ se: 'classical' }, { se: 'cluster', clusterBy: 'female' }] as const) {
+      const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, ...se }, true);
+      await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    }
+    show(threadId);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(screen.getByText('SE type changed since Run 1 (classical). Showing Run 1.')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('SE type changed since Run 1 (clustered by female). Showing Run 1.');
+    await act(() => store.actions.changeClean(hash, () => [{ id: 'f', enabled: true, kind: 'filter', params: { column: 'wage', op: '<', value: 20 } }]));
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('SE type and data changed since Run 1 (clustered by female). Showing Run 1.');
+    await add('tenure');
+    expect(document.querySelector('.res-card .card-note')?.textContent).toBe('Equation and data changed since Run 1 (+ tenure). Showing Run 1.');
   });
 
   test('switching back to a run reads its stored tests without writing the project', async () => {
@@ -2818,7 +2879,7 @@ describe('Model on a declared panel (P2.2)', () => {
     await act(async () => { gate.reject(await lost()); });
     heldRequest = null;
     await settle();
-    expect(screen.getByText(/estimator: fixed effects/)).toBeTruthy();
+    expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
   });
 
   test('a fixed effects refusal takes focus from the control that asked, and from nothing else (P2.2)', async () => {
@@ -2838,6 +2899,55 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(document.activeElement).toBe(search);
     await user.click(screen.getByRole('button', { name: 'Estimate' }));
     await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
+  });
+
+  test('a refused Retry puts focus on the line that says why, and leaves it where the user has moved to (5.5)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    const user = userEvent.setup();
+    const retried = async () => {
+      heldRequest = { type: 'estimate', until: failing(await lost()) };
+      await user.click(screen.getByRole('button', { name: 'Estimate' }));
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      unheld = { neverChange: ['educ'], collinear: [] };
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await user.click(retry);
+      heldRequest = null;
+      return () => { gate.resolve(undefined); };
+    };
+    (await retried())();
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
+    const answer = await retried();
+    const search = screen.getByRole('searchbox');
+    await user.click(search);
+    answer();
+    await waitFor(() => { expect(note()).toContain('educ never changes within nr'); });
+    await settle();
+    expect(document.activeElement).toBe(search);
+  });
+
+  test('a refused Retry whose full reasons get no answer puts focus on the first one (5.5)', async () => {
+    show(await panel());
+    await add('educ');
+    await choose('Fixed effects');
+    const user = userEvent.setup();
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    unheld = { neverChange: ['educ'], collinear: [] };
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'fixedEffectsTerms', until: gate.promise };
+    await user.click(retry);
+    await waitFor(() => { expect(asked.some((a) => a.type === 'fixedEffectsTerms')).toBe(true); });
+    await settle();
+    gate.reject(await lost());
+    await settle();
+    const line = screen.getByText('The first reason only.').closest('.card-note');
+    expect(line).not.toBeNull();
+    expect(document.activeElement).toBe(line);
   });
 
   test('a run started from keeps following the panel’s unit (5.5, P2.2)', async () => {
@@ -3156,6 +3266,61 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(written?.threads[0]?.lockedRunId).toBeNull();
   });
 
+  test.each(['Fixed effects', 'Random effects'])('an instruments row opened and closed after Pooled OLS picked on a locked %s model got no answer leaves the lock until Estimate gets its model (4.3, P2.3)', async (name) => {
+    const threadId = await panel();
+    show(threadId);
+    await choose(name);
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    const first = written?.runs[0]?.id ?? '';
+    await act(() => store.actions.lock(threadId, first, []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Pooled OLS');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    const press = async (button: string) => {
+      within(equation()).getByRole('button', { name: /^union[,.]/ }).focus();
+      await userEvent.keyboard('{Enter}');
+      await userEvent.click(await screen.findByRole('button', { name: button }));
+      await settle();
+    };
+    await press('Use instruments for union');
+    expect(screen.getByRole('group', { name: 'Instruments for union' })).toBeTruthy();
+    expect(written?.threads[0]?.lockedRunId).toBe(first);
+    await press('Stop using instruments');
+    expect(screen.queryByRole('group', { name: 'Instruments for union' })).toBeNull();
+    expect(written?.threads[0]?.lockedRunId).toBe(first);
+    await press('Use instruments for union');
+    await estimate();
+    await waitFor(() => { expect(runs()?.[1]?.[0]).toBe('ols'); });
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBeNull();
+  });
+
+  test('a term taken out after Pooled OLS picked on a locked model got no answer takes the lock off with it, its instruments row too (4.3, P2.3)', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await add('exper');
+    await choose('Fixed effects');
+    await estimate();
+    await waitFor(() => { expect(runs()).toHaveLength(1); });
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await choose('Pooled OLS');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(await screen.findByRole('button', { name: 'Use instruments for exper' }));
+    await settle();
+    expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
+    await userEvent.keyboard('{Escape}');
+    within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
+    await userEvent.keyboard('{Delete}');
+    expect(screen.queryByRole('group', { name: 'Instruments for exper' })).toBeNull();
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
+  });
+
   test('a second estimator picked after one got no answer leaves the lock until Estimate gets its model (4.3, 5.5)', async () => {
     const threadId = await panel();
     show(threadId);
@@ -3237,6 +3402,23 @@ describe('Model on a declared panel (P2.2)', () => {
     await waitFor(() => { expect(runs()?.[2]).toEqual(['fe', 'classical', null, 'union,exper']); });
   });
 
+  test('a start from a row that differs only in its SE type changes nothing of a run asked for under no panel, since the next model takes none of its SEs (P2.2)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Start the next change from Run 2' }));
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next: Check' })).toBeTruthy();
+    await choose('Pooled OLS');
+    await waitFor(() => { expect(runs()?.at(-1)).toEqual(['ols', 'cluster', 'nr', 'union']); });
+  });
+
   test('starting from a standard row keeps its SEs and the pooled OLS its locked model chose on the panel', async () => {
     const threadId = await panel();
     const spec: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
@@ -3251,6 +3433,50 @@ describe('Model on a declared panel (P2.2)', () => {
     await userEvent.setup().keyboard('{Escape}');
     await estimate();
     await waitFor(() => { expect(seChip().textContent).toBe('SE: classical'); });
+  });
+
+  test('a run asked for under no panel that gets no answer once the project is open again keeps its chips, so an estimator can be chosen (P2.2, section 8)', async () => {
+    columns = PANEL;
+    focus = 'union';
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['union'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    vi.spyOn(store.actions, 'runView').mockRejectedValueOnce(await lost());
+    show(threadId);
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeTruthy();
+    expect(chip().textContent).toBe('OLS');
+    expect(seChip().getAttribute('aria-disabled')).toBe('true');
+    await choose('Random effects');
+    await waitFor(() => { expect(runs()?.at(-1)?.[0]).toBe('re'); });
+    expect(await screen.findByRole('table')).toBeTruthy();
+    expect(document.activeElement).toBe(chip());
+  });
+
+  test('a row’s model that the user estimates is announced by its own number (5.10)', async () => {
+    const threadId = await ready();
+    const { run } = await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.lock(threadId, run.id, []);
+    await store.actions.estimateAlternative(threadId, run.id, { ...run.spec, se: 'classical' }, true);
+    show(threadId);
+    await onScreen('Run 1:');
+    await pickSe('Classical');
+    await onScreen('Run 2:');
+    expect(said()).toBe('Estimated Run 2.');
+  });
+
+  test('a run is announced by its number within its own estimand', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: 'ols', se: { se: 'HC1' } });
+    await store.actions.newEstimand('Again?', hash);
+    const again = written?.threads.at(-1)?.id ?? '';
+    await store.actions.editEstimand(again, { ...written?.threads[0]?.estimand, text: 'Again?' });
+    const thread = written?.threads.at(-1);
+    if (thread) await store.actions.setCard(again, () => confirmCard(thread));
+    show(again);
+    await add('tenure');
+    await estimate();
+    await onScreen('Run 1:');
+    expect(said()).toBe('Estimated Run 1.');
   });
 
   test('starting from a row the app filled in after a declaration chooses no pooled OLS for a locked model asked for under none', async () => {
@@ -3551,7 +3777,7 @@ describe('Model on a declared panel (P2.2)', () => {
     heldRequest = null;
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     await act(() => store.actions.changeClean(hash, () => [{ id: 'r', enabled: true, kind: 'rename', params: { from: 'nr', to: 'person' } }]));
-    expect(note()).toMatch(/No answer came\.$/);
+    expect(note()).toMatch(/No answer came\. It has no Retry, since nr is no longer a variable’s name\.$/);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   });
 
@@ -3569,7 +3795,7 @@ describe('Model on a declared panel (P2.2)', () => {
     within(equation()).getByRole('button', { name: /^exper[,.]/ }).focus();
     await userEvent.keyboard('{Delete}');
     expect(line()).toEqual(['union']);
-    expect(screen.getByText('Equation changed since Run 1 (estimator: pooled OLS). Showing Run 1.')).toBeTruthy();
+    expect(screen.getByText('Estimator changed since Run 1 (pooled OLS). Showing Run 1.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Next: Check' })).toBeNull();
     await estimate();
     await waitFor(() => { expect(seChip().getAttribute('aria-disabled')).toBe('false'); });
@@ -3760,7 +3986,7 @@ describe('Model on a declared panel (P2.2)', () => {
       await estimate();
       await choose('Fixed effects');
       await waitFor(() => { expect(document.activeElement).toBe(line_()); });
-      expect(screen.getByText(/Equation changed since Run 1 \(estimator: fixed effects\)/)).toBeTruthy();
+      expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
       expect(chip().textContent).toBe('Pooled OLS');
       expect(estimateButton()).toBeTruthy();
       expect(runs()).toHaveLength(1);
@@ -4037,6 +4263,27 @@ describe('instruments (P2.3)', () => {
 
   const judgments = () => asked.filter((a) => a.type === 'judgeInstrument').map((a) => a.payload);
   const inTray = (name: string) => within(tray()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
+
+  test('the first one in takes the lock off an OLS model, and another one the lock off a 2SLS model, where the empty row left it (4.3)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 1:');
+    const locked = () => written?.threads[0]?.lockedRunId;
+    await act(() => store.actions.lock(threadId, written?.runs[0]?.id ?? '', []));
+    await use('educ');
+    await settle();
+    expect(locked()).toBe(written?.runs[0]?.id);
+    await instrument('tenure');
+    await waitFor(() => { expect(locked()).toBeNull(); });
+    await estimateNow();
+    await onScreen('Run 2:');
+    await act(() => store.actions.lock(threadId, written?.runs[1]?.id ?? '', []));
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    await instrument('female');
+    await waitFor(() => { expect(locked()).toBeNull(); });
+  });
 
   test('one refused as it is added leaves the row and the lock as they were, with the reason in the line, on its chip and read out', async () => {
     const threadId = await ready();

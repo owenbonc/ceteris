@@ -2934,6 +2934,56 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(screen.getByRole('button', { name: /^Standard error type: HC1/ })).toBeTruthy();
   });
 
+  test('Use an instrument is off, with why, on a run asked for under no panel, until Pooled OLS is chosen on Model (P2.2, P2.3)', async () => {
+    columns = ['lwage', 'educ', 'exper', 'tenure', 'nr'].map((name) => ({ name, kind: 'numeric' }));
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: null });
+    const { draftLeft, leaveDraft } = await import('../../../ui/place');
+    const place = `project/estimand/${threadId}/model`;
+    leaveDraft(place, 'grows', { from: null, chosen: 'fe' });
+    show(threadId);
+    await settled();
+    const button = within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' });
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(document.getElementById(button.getAttribute('aria-describedby') ?? '')?.textContent).toBe('Choose Pooled OLS as the estimator on Model first.');
+    await userEvent.setup().click(button);
+    expect(draftLeft(place, 'instruments')).toBeUndefined();
+    cleanup();
+    // Chosen there, and waiting for Estimate.
+    const lock = { runId: 'locked', at: 'then' };
+    leaveDraft(place, 'grows', { from: null, chosen: 'ols', replaces: lock });
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    // The lock that choice replaces goes with it (4.3).
+    expect(draftLeft(place, 'grows')).toMatchObject({ chosen: 'ols', replaces: lock });
+    cleanup();
+    const { Model } = await import('../model/Model');
+    render(<ui.TipProvider><ui.PlaceContext value={place}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);
+    expect(await screen.findByRole('group', { name: 'Instruments for educ' })).toBeTruthy();
+    expect(screen.getByText('Pooled OLS until the row holds an instrument')).toBeTruthy();
+  });
+
+  test.each([[], ['tenure']])('Use an instrument puts the keyboard in the instruments row, so Enter in the tray adds there (P2.3), over %j', async (...chosen) => {
+    const threadId = await ready();
+    const { leaveDraft } = await import('../../../ui/place');
+    if (chosen.length > 0) leaveDraft(`project/estimand/${threadId}/model`, 'instruments', { endogenous: { column: 'educ' }, instruments: chosen.map((column) => ({ column })) });
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    cleanup();
+    const { Model } = await import('../model/Model');
+    const model = () => render(<ui.TipProvider><ui.PlaceContext value={`project/estimand/${threadId}/model`}><Model threadId={threadId} /></ui.PlaceContext></ui.TipProvider>);
+    model();
+    expect(document.activeElement).toBe(within(screen.getByRole('group', { name: 'Instruments for educ' })).getByRole('button', { name: /^Add an instrument for educ/ }));
+    expect(screen.getAllByRole('button', { name: /Enter adds it to the instruments for educ$/ }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Enter adds it to the equation$/ })).toBeNull();
+    // This once: Model opened again later leaves the keyboard alone.
+    cleanup();
+    model();
+    expect(document.activeElement).toBe(document.body);
+  });
+
   test('MLR.4’s omitted variables lead to Model with an instruments row open, for a causal question only', async () => {
     const threadId = await ready();
     const thread = written?.threads[0];
