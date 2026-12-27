@@ -1,4 +1,5 @@
-"""How many clusters identify a test's 0/1 terms (P2.2)."""
+"""How many clusters identify a test's 0/1 terms (P2.2). The exported script carries this source too, as
+least_squares.py says, beside a zero_one of its own."""
 
 import numpy as np
 import pandas as pd
