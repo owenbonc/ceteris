@@ -1,6 +1,6 @@
-import type { Estimator, Panel, SeType, TestRequest } from '@ceteris/contracts';
+import { modelSpec, type Estimator, type Panel, type SeType, type TestRequest } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { addRun, addTest, changeClean, setPanel, specToEstimate, withPrintedTests, type ModelDraft, type SeChoice } from './index';
+import { addRun, addTest, changeClean, draftOf, setPanel, specToEstimate, withPrintedTests, type ModelDraft, type SeChoice } from './index';
 import { Story, at, hash } from './fixtures.test-util';
 
 describe('the tests the report prints under each run (P2.2)', () => {
@@ -63,5 +63,20 @@ describe('the SE types a draft’s estimator takes (rule 10)', () => {
   it('come after a panel to estimate on and before the rows that repeat a period', () => {
     expect(made('fe', null)).toEqual(SES.map(() => 'no-panel'));
     expect(made('re', nr, 3)).toEqual(['repeated-periods', 'se-type', 'se-type', 'se-type', 'se-type', 'repeated-periods']);
+  });
+});
+
+describe('a model a project file holds', () => {
+  const panel = { unit: 'nr', time: 'year' };
+  it.each([
+    ['{"outcome":"lwage","regressors":["educ","exper"],"estimator":{"kind":"ols"},"se":"HC1"}', null],
+    ['{"outcome":"lwage","regressors":["educ"],"estimator":{"kind":"ols"},"se":"HC3"}', panel],
+    ['{"outcome":"lwage","regressors":["union"],"estimator":{"kind":"fe","unit":"nr"},"se":"cluster","clusterBy":"nr"}', panel],
+    ['{"outcome":"lwage","regressors":["union"],"estimator":{"kind":"re","unit":"nr"},"se":"classical"}', panel],
+    ['{"outcome":"lwage","regressors":["educ"],"estimator":{"kind":"2sls","endogenous":"educ","instruments":["motheduc","fatheduc"]},"se":"HC1"}', null],
+  ])('is written back byte for byte, as read and as its own draft makes it: %s', (saved, declared) => {
+    const spec = modelSpec.parse(JSON.parse(saved));
+    expect(JSON.stringify(spec)).toBe(saved);
+    expect(JSON.stringify(specToEstimate({ panel: declared, clean: [] }, draftOf(spec), 0))).toBe(`{"spec":${saved}}`);
   });
 });
