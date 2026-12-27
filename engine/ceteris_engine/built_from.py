@@ -90,10 +90,14 @@ def _missing_codes(x: np.ndarray) -> dict[float, np.ndarray]:
             return found
 
 
-def _go_together(code: float, rows: np.ndarray, others: dict[float, np.ndarray]) -> list[np.ndarray]:
-    """The rows of each code of another column that is the same one, on a common row, or on exactly the same rows."""
+def _go_together(code: float, rows: np.ndarray, others: dict[float, np.ndarray], both: np.ndarray) -> list[np.ndarray]:
+    """The rows of each code of another column that is the same one, on a common row, or that is on exactly the same of
+    the rows where both columns have a value."""
+    on = rows & both
     return [
-        held for other, held in others.items() if (other == code and (rows & held).any()) or np.array_equal(rows, held)
+        held
+        for other, held in others.items()
+        if on.any() and (np.array_equal(on, held & both) or (other == code and (on & held).any()))
     ]
 
 
@@ -101,7 +105,7 @@ def _shared_codes(x: dict[float, np.ndarray], y: dict[float, np.ndarray], both: 
     """The rows of the codes that go together in two columns; none when too few of the rows in both would be left."""
     coded = np.zeros(both.size, dtype=bool)
     for code, rows in x.items():
-        for held in _go_together(code, rows, y):
+        for held in _go_together(code, rows, y, both):
             coded |= rows | held
     return coded if (both & ~coded).sum() >= _ROWS + 2 else np.zeros(both.size, dtype=bool)
 
@@ -240,7 +244,11 @@ class _Columns:
             name: {
                 code: rows
                 for code, rows in own.items()
-                if any(_go_together(code, rows, other) for z, other in codes.items() if z != name)
+                if any(
+                    _go_together(code, rows, other, self._present(name) & self._present(z))
+                    for z, other in codes.items()
+                    if z != name and other
+                )
             }
             for name, own in codes.items()
         }

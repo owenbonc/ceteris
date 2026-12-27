@@ -1132,6 +1132,16 @@ def test_columns_with_codes_of_their_own_on_the_same_rows_are_read_without_them(
     assert len(check.both_present(frame, "wage", "lwage")) == (~missing).sum()
 
 
+def test_codes_on_the_same_of_the_rows_where_both_columns_have_a_value_go_together():
+    every, wage = np.arange(ROWS), rng(87).lognormal(2, 0.5, ROWS).round(2)
+    missing = every % 15 == 0
+    logs = np.where(missing | (every == 7), 99, np.log(wage).round(4))
+    frame = pd.DataFrame({"wage": np.where(missing, 99999, np.where(every == 7, np.nan, wage)), "lwage": logs})
+    assert built(frame, ["wage"]) == ["lwage"]
+    x, z = np.where(missing, [[99999], [9999]], rng(88).integers(0, 2, (2, ROWS)))
+    assert built(pd.DataFrame({"x": x, "z": np.where(missing & (every < 100), np.nan, z)}), ["x"]) == []
+
+
 def test_a_product_that_is_blank_where_its_other_column_holds_a_long_code_is_built_from_the_focus():
     missing, educ = np.arange(ROWS) % 20 == 0, rng(85).integers(6, 20, ROWS)
     tenure, other = (np.where(missing, 999999999, draw) for draw in rng(86).integers(1, 9, (2, ROWS)))
