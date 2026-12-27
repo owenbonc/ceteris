@@ -28,7 +28,6 @@ def refused(call, *arguments, **keywords) -> EngineError:
 
 
 def unrefused(call, *arguments, **keywords):
-    """What call returns, where a refusal is the fault a test looks for."""
     try:
         return call(*arguments, **keywords)
     except EngineError as error:

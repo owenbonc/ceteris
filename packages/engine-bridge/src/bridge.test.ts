@@ -362,7 +362,6 @@ describe('the bridge before a run is revealed', () => {
     const project = makeProject([makeRun('A')]);
     const interaction = (term: string, by: string, product: string) => bridge.helper(project, 'A', { kind: 'interaction', term, by, interaction: product });
     expect(await interaction('female', 'educ', 'educ_female')).toEqual({ state: 'withheld', kind: 'interaction', terms: ['female', 'educ', 'educ_female'] });
-    // Each of the three alone keeps it back.
     expect((await interaction('female', 'exper', 'educ_female')).state).toBe('withheld');
     expect((await interaction('female', 'educ', 'marrfem')).state).toBe('withheld');
     expect((await interaction('female', 'exper', 'marrfem')).state).toBe('shown');

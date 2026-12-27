@@ -4039,6 +4039,7 @@ describe('saving and reopening', () => {
     await store.actions.openProject(path);
     expect(session().project.runs.find((r) => r.id === run.id)?.lookedAt).toBe(lookTime);
     expect(session().log.filter((e) => e.type === 'look')).toHaveLength(1);
+    expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'revealed' });
   });
 
   it('carries on under the new file’s id after Save As to another file, the first file left as it was', async () => {

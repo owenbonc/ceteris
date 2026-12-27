@@ -2782,7 +2782,6 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     card = await openRow(/2SLS\.4/);
     expect(within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY('tenure')}` }).value).toBe('No other route');
     expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
-    // An answer about firm is saved beside tenure's mark, and the project doesn't call the card reasoned through for it.
     await say(ONLY('firm'), 'Yes');
     await waitFor(() => { expect(answered()?.map((c) => [c.status, (c.answers.instruments as { reasoned: boolean }[]).map((i) => i.reasoned)])).toEqual([['cant-test', [true, true, false]]]); });
   });
