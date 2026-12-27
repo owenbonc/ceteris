@@ -192,10 +192,10 @@ describe('criterion 8: the cards a lock leaves open', () => {
 
 // P2.2's Check table: which cards each panel estimator has, and what each may read (P2-7, P2-9).
 const KINDS: PanelKind[] = ['fe', 're'];
-type PanelContext = { estimator: PanelKind; cards: CardState[]; se: 'classical' | 'cluster'; n: number; estimated: boolean; diagnose: Diagnosed; jarqueBera?: Verdict; hausman?: Verdict | 'nothing-to-compare' };
+type PanelContext = { estimator: PanelKind; cards: CardState[]; se: 'classical' | 'cluster'; n: number; estimated: boolean; diagnose: Diagnosed; jarqueBera?: Verdict; hausman?: Verdict | 'nothing-to-compare' | TestView };
 const panelContext = (change: Partial<PanelContext> = {}): PanelContext => ({ estimator: 'fe', cards: [], se: 'cluster', n: 4360, estimated: true, diagnose: DIAGNOSE, ...change });
 const panel = ({ estimator: kind, cards, se, n, estimated, diagnose, jarqueBera, hausman }: PanelContext) => {
-  const nothing: Tests = hausman === 'nothing-to-compare' ? { hausman: { state: 'failed', kind: hausman, message: 'No regressor changes within nr.' } } : answers({ hausman });
+  const nothing: Tests = hausman === 'nothing-to-compare' ? { hausman: { state: 'failed', kind: hausman, message: 'No regressor changes within nr.' } } : typeof hausman === 'object' ? { hausman } : answers({ hausman });
   return panelChecklist({ ...contextOf({ kind, unit: 'nr' }, se, cards, { ...answers({ jarqueBera }), ...nothing }, diagnose, estimated ? { n } : null), panel: { unit: 'nr', time: 'year', kind }, left: null });
 };
 const PANEL_GROUPS = { fe: groupsOf(panel(panelContext())), re: groupsOf(panel(panelContext({ estimator: 're' }))) };
@@ -294,6 +294,20 @@ describe('the cards the estimate and the SE type decide', () => {
   });
 });
 
+test('FE.7’s row says why the test isn’t needed or didn’t answer, and only a violated one leads to Model', () => {
+  const fe7 = (change: Partial<PanelContext>, tests?: Tests) => {
+    const c = panelContext({ se: 'classical', ...change });
+    const at = contextOf({ kind: 'fe', unit: 'nr' }, c.se, [], tests ?? answers({ jarqueBera: c.jarqueBera }), DIAGNOSE, { n: c.n, ...(c.se === 'cluster' ? { clusterBy: 'nr' } : {}) });
+    const card = cardsIn(panelChecklist({ ...at, panel: { unit: 'nr', time: 'year', kind: 'fe' }, left: null })).find(({ id }) => id === 'fe7');
+    return { row: card?.finding('display'), missing: card?.missing?.lead, fixable: card?.fixable };
+  };
+  expect(fe7({ n: 4360, jarqueBera: true })).toEqual({ row: 'Not needed: 4,360 rows', missing: undefined, fixable: false });
+  expect(fe7({ se: 'cluster', n: 100, jarqueBera: true }).row).toBe('Not needed: SEs clustered by nr');
+  expect(fe7({ n: 100, jarqueBera: true }).fixable).toBe(true);
+  expect(fe7({ jarqueBera: 'cant-test' }).missing).toBe("Jarque-Bera can't be run on this model");
+  expect(fe7({}, { jarqueBera: { state: 'failed', message: 'The engine stopped.' } }).missing).toBe("Jarque-Bera didn't finish");
+});
+
 describe('the Hausman card follows the robust test (P2-7)', () => {
   test('on random effects a rejection is violated and none looks fine', () => {
     expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: true }))).toBe('violated');
@@ -323,7 +337,7 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
     const view: TestView = { state: 'shown', test: 'hausman', unavailable: 'These terms vary in too few clusters.', terms: [] };
     expect(hausmanVerdict(view)).toBe('cant-test');
     for (const estimator of KINDS) {
-      const context = panelContext({ estimator, jarqueBera: false, hausman: hausmanVerdict(view) });
+      const context = panelContext({ estimator, jarqueBera: false, hausman: view });
       expect(panelCardStatus('hausman', context)).toBe('cant-test');
       expect(openPanelCards(context)).toContain('hausman');
     }
@@ -331,7 +345,7 @@ describe('the Hausman card follows the robust test (P2-7)', () => {
 
   test('the verdict is the robust test’s, whatever the textbook statistic beside it says', () => {
     const view: TestView = { state: 'shown', test: 'hausman', statistic: 0.4, df: [3, 544], p: 0.75, reading: '', textbook: { statistic: 28.12, df: 3, p: 0.000003 }, conclusion: { significant: false, borderline: false } };
-    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: hausmanVerdict(view) }))).toBe('looks-fine');
+    expect(panelCardStatus('hausman', panelContext({ estimator: 're', hausman: view }))).toBe('looks-fine');
   });
 });
 
@@ -351,13 +365,13 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   type IvContext = { cards: CardState[]; se: SeType; estimated: boolean; weak: boolean | undefined; reasoned: boolean[]; overid: Verdict | undefined; endogeneity: Verdict | undefined };
   const iv = (change: Partial<IvContext> = {}): IvContext => ({ cards: [], se: 'HC1', estimated: true, weak: false, reasoned: [false, false], overid: false, endogeneity: false, ...change });
   const endogenous = { name: 'educ', ref: { column: 'educ' } };
-  const checklist = ({ cards, se, estimated, weak, reasoned, overid, endogeneity }: IvContext) => {
+  const checklist = ({ cards, se, estimated, weak, reasoned, overid, endogeneity }: IvContext, tests: Tests = answers({ overid, endogeneity })) => {
     const instruments = reasoned.map((_, i) => ({ name: `z${String(i)}`, ref: { column: `z${String(i)}` } }));
     const marks: CardState = { card: 'iv4', status: cards.find((c) => c.card === 'iv4')?.status ?? 'cant-test', answers: { instruments: instruments.map(({ ref }, i) => ({ instrument: ref, endogenous: endogenous.ref, reasoned: reasoned[i] })) } };
     const why = { kind: 'too-few-clusters', unavailable: 'Too few clusters.' } as const;
     const firstStage: RunView['firstStage'] = { coefs: [], partialR2: 0.2, ...(weak === undefined ? { f: why } : { f: { stat: 12, p: 0.001, df: [1, 500], classical: why }, weak }) };
     const estimator: Estimator = { kind: '2sls', endogenous: 'educ', instruments: instruments.map((i) => i.name) };
-    return ivChecklist({ ...contextOf(estimator, se, [...cards.filter((c) => c.card !== 'iv4'), marks], answers({ overid, endogeneity }), DIAGNOSE, estimated ? { firstStage } : null), iv: { endogenous, instruments } });
+    return ivChecklist({ ...contextOf(estimator, se, [...cards.filter((c) => c.card !== 'iv4'), marks], tests, DIAGNOSE, estimated ? { firstStage } : null), iv: { endogenous, instruments } });
   };
   const IV_GROUPS = groupsOf(checklist(iv()));
   const ivTests = (n: number) => testsOf({ kind: '2sls', endogenous: 'educ', instruments: ['z0', 'z1'].slice(0, n) });
@@ -397,6 +411,13 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(ivCardStatus('iv4', iv({ reasoned: [true, true], overid: undefined }))).toBe('not-checked');
     expect(ivCardStatus('iv4', iv({ reasoned: [true], overid: undefined }))).toBe('reasoned');
     expect(ivCardStatus('iv4', iv({ reasoned: [true, true], overid: true }))).toBe('violated');
+  });
+
+  test('2SLS.4’s row says when its test didn’t finish, and keeps the count of marks when the data can’t give one', () => {
+    const iv4 = (c: IvContext, tests?: Tests) => cardsIn(checklist(c, tests)).find((card) => card.id === 'iv4');
+    expect(iv4(iv({ overid: undefined }), { overid: { state: 'failed', message: 'The engine stopped.' } })?.missing?.why).toBe('The engine stopped.');
+    const cannot = iv4(iv({ overid: 'cant-test', reasoned: [true, false] }));
+    expect([cannot?.missing, cannot?.finding('display')]).toEqual([undefined, '1 of 2 reasoned']);
   });
 
   test('OLS or 2SLS is never violated, and 2SLS.5 is handled except under classical SEs', () => {

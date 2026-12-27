@@ -28,12 +28,13 @@ export type CardContext = {
 
 type Reasoned = 'reasoned' | 'cant-test';
 
-/** Rule 7, by type: a card nothing tests is at best reasoned through, and 2SLS.4, whose test can only reject, never looks fine. */
+/** Rule 7, by type: a card nothing tests is at best reasoned through or handled by the SEs, and 2SLS.4, whose test can only reject, never looks fine. */
 type Standing =
   | { id: 'mlr2' | 'mlr4' | 'fe1' | 'fe2' | 'fe4' | 're4' | 'iv1' | 'iv2'; status: Reasoned }
   | { id: 'iv4'; status: Reasoned | 'violated' | 'not-checked' }
+  | { id: 'fe5' | 're5' | 'fe6' | 'iv5'; status: 'handled' | 'not-checked' }
   | { id: 'influence'; status: null }
-  | { id: 'mlr1' | 'mlr3' | 'mlr5' | 'mlr6' | 'fe3' | 'fe5' | 'fe6' | 'fe7' | 're3' | 're5' | 'hausman' | 'iv3' | 'iv5' | 'endogeneity'; status: Status };
+  | { id: 'mlr1' | 'mlr3' | 'mlr5' | 'mlr6' | 'fe3' | 'fe7' | 're3' | 'hausman' | 'iv3' | 'endogeneity'; status: Status };
 
 /** What is reasoned through on its own inside a card, as a tab. */
 export type Tab = { id: ReasoningId; name: string; notes: Note[]; saved: Saved; body: ReactNode };
@@ -47,10 +48,10 @@ type Page = {
   /** precision: 'full' in the expanded view. */
   body: (precision: Precision) => ReactNode;
   notes: Note[];
-  /** What Mark as reasoned through saves; absent on a card the data check. */
+  /** What Mark as reasoned through saves; absent on a card with nothing to reason through. */
   mark?: Pick<Saved, 'reasoned' | 'save'>;
 };
-/** Neither side's fields read as the other's. */
+/** A card is one page or its tabs, never both. */
 type Pages = (Page & { tabs?: undefined }) | ({ tabs: Tab[] } & { [K in keyof Page]?: undefined });
 
 export type Shown = Standing & {
