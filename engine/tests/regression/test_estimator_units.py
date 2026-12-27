@@ -497,6 +497,18 @@ def test_a_band_of_the_outcome_that_shares_a_code_for_a_missing_value_is_refused
         assert OUTCOME in (verdict(coded({"y": y, "z": band}, 99999, 20)) or "")
 
 
+def test_a_variable_that_falls_as_the_outcome_rises_is_refused_where_both_share_a_code():
+    y = np.random.default_rng(59).permutation(np.arange(16.0) ** 2)
+    band = np.digitize(y, [2, 5, 30, 60, 150])
+    assert OUTCOME in (verdict(coded({"y": y, "z": np.array([40.0, 31, 24, 11, 5, 3])[band]}, -999, 1)) or "")
+
+
+def test_a_variable_that_lies_inside_the_outcomes_groups_by_chance_is_allowed_where_both_share_a_code():
+    y = np.where(np.arange(40) < 37, 1.0, 2.0)
+    z = np.where(y == 1, np.array([1.0, 3, 4])[np.arange(40) % 3], np.array([2.0, 5])[np.arange(40) % 2])
+    assert verdict(coded({"y": y, "z": z}, 99999, 10)) is None
+
+
 def test_a_band_that_is_known_on_some_of_the_rows_where_the_outcome_holds_the_code_is_refused():
     frame = coded({"y": np.random.default_rng(58).normal(20, 4, 300)}, 99999, 20)
     band = np.where(frame.y == 99999, np.arange(300) % 3, np.digitize(frame.y, [15, 19, 22]))

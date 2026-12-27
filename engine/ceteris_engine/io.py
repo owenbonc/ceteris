@@ -882,8 +882,6 @@ def _divided(
     # theirs learn from it; then, among values too few for that to settle it, each number is followed.
     passes = (1, _MOST_STEPS_IN_A_GAP) if values.size <= _FEW_VALUES else (1,)
     for followed, j in product(passes, read):
-        if not low.size:
-            break
         short, long = apart[j] - blurs[j], apart[j] + blurs[j]
         if short <= 0:
             continue

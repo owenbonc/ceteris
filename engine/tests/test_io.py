@@ -1489,6 +1489,14 @@ def test_cents_that_single_precision_blurred_are_found_on_few_rows_and_up_to_160
         assert io._blurred_step(cents.astype(np.float32).astype(float))[0] == pytest.approx(0.01, rel=1e-4), seed
 
 
+def test_most_cents_that_single_precision_blurred_are_found_on_12_rows():
+    found = 0
+    for seed in range(40):
+        cents = np.random.default_rng([24, seed]).uniform(0, 6000, 12).round(2)
+        found += abs(io._blurred_step(cents.astype(np.float32).astype(float))[0] - 0.01) < 1e-6
+    assert found >= 36, found
+
+
 def test_numbers_without_steps_show_none_past_what_single_precision_loses():
     for seed in range(50):
         draws = np.random.default_rng([22, seed]).normal(size=30)
