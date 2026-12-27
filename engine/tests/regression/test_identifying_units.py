@@ -10,6 +10,7 @@ import pytest
 from regression.reference import PLAIN
 
 from ceteris_engine.regression import diagnose, estimate, iv, panel, refine
+from ceteris_engine.regression.identifying_units import identifying_units
 
 UNITS, ROWS = 60, 6
 ESTIMATORS = ["ols", "fe", "re", "2sls"]
@@ -227,7 +228,7 @@ def test_no_choice_of_bases_changes_the_count_which_is_the_fewest_there_are(with
         if least == 0:
             continue
         tried += 1
-        counts = {estimate.identifying_units(pd.DataFrame(x), np.eye(x.shape[1]), regions, units) for x in models}
+        counts = {identifying_units(pd.DataFrame(x), np.eye(x.shape[1]), regions, units) for x in models}
         assert counts == {least}, (tried, counts)
 
 
@@ -249,7 +250,7 @@ def test_traits_crossed_in_pairs_have_one_count_whichever_way_each_is_coded(trai
         for order in (1, -1):
             tested = crossed(sizes, traits, base)[:, ::order]
             rows, weights = np.arange(len(tested)), np.eye(tested.shape[1])
-            assert estimate.identifying_units(pd.DataFrame(tested), weights, rows) == count, (base, order)
+            assert identifying_units(pd.DataFrame(tested), weights, rows) == count, (base, order)
     assert fewest(tested, rows, None) == count
 
 
@@ -257,7 +258,7 @@ def test_the_count_ends_in_time_with_dozens_of_dummies_that_hardly_overlap():
     # A search without a bound takes minutes here.
     flags = np.random.default_rng(0).random((150, 60)) < 0.03
     started = perf_counter()
-    count = estimate.identifying_units(pd.DataFrame(flags * 1.0), np.eye(60), np.arange(150))
+    count = identifying_units(pd.DataFrame(flags * 1.0), np.eye(60), np.arange(150))
     assert count == flags.sum(axis=0).min()
     assert perf_counter() - started < 10
 

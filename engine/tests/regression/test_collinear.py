@@ -13,7 +13,7 @@ from exact import _exactly, _integers, _solve, designs
 from ceteris_engine import EngineError
 from ceteris_engine.regression.diagnose import diagnose
 from ceteris_engine.regression.estimate import collinear_error, estimate
-from ceteris_engine.regression.wald import orthonormal
+from ceteris_engine.regression.least_squares import orthonormal
 
 # The condition number of the regressors, centered and scaled, below which a design of full rank always estimates.
 SOUND = 1e11

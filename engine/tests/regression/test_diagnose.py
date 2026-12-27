@@ -12,9 +12,10 @@ from statsmodels.stats.outliers_influence import variance_inflation_factor
 from statsmodels.stats.stattools import jarque_bera
 
 from ceteris_engine import EngineError
-from ceteris_engine.regression import wald
+from ceteris_engine.regression import added_terms
+from ceteris_engine.regression.added_terms import white_regressors, with_powers
 from ceteris_engine.regression.diagnose import diagnose, diagnostic_test
-from ceteris_engine.regression.wald import ols, white_regressors, with_powers
+from ceteris_engine.regression.least_squares import LEFT, ols
 
 HPRICE = ["lotsize", "sqrft", "bdrms"]
 
@@ -199,10 +200,10 @@ def test_powers_the_rows_leave_no_room_for_are_never_judged_again_with_the_fits_
     rng, judged = np.random.default_rng(1), []
     year = np.arange(90) % 3 + 2010.0
     frame = pd.DataFrame({"year": year, "year2": year**2, "y": year + rng.normal(size=90)})
-    clear_powers = wald.clear_powers
-    monkeypatch.setattr(wald, "clear_powers", lambda *given: judged.append(given) or clear_powers(*given))
+    clear_powers = added_terms.clear_powers
+    monkeypatch.setattr(added_terms, "clear_powers", lambda *given: judged.append(given) or clear_powers(*given))
     assert refusal(frame, ["year", "year2"]) == NEITHER
-    assert len(judged) == 1 and judged[0][0].drift > wald.LEFT * np.finfo(float).eps
+    assert len(judged) == 1 and judged[0][0].drift > LEFT * np.finfo(float).eps
 
 
 def test_reset_is_refused_when_only_one_of_its_powers_adds_anything():

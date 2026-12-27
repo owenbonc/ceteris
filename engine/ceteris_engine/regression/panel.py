@@ -43,21 +43,10 @@ from .estimate import (
     wald,
     zero_one,
 )
+from .inference import directions
+from .least_squares import ALONE, Ols, mean, scaled
+from .panel_ols import between_ols, fixed_spread, panel_ols, r_squareds, shares_kept, unit_averages, unit_spread
 from .refine import nested_test_of, reading_of, test_of
-from .wald import (
-    ALONE,
-    Ols,
-    between_ols,
-    directions,
-    fixed_spread,
-    mean,
-    panel_ols,
-    r_squareds,
-    scaled,
-    shares_kept,
-    unit_averages,
-    unit_spread,
-)
 
 # The textbook Hausman variance difference, in units of fixed effects' variances, is rounding below this.
 POSITIVE = 1e-10

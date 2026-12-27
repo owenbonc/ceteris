@@ -29,20 +29,12 @@ from reference import PLAIN
 
 from ceteris_engine import EngineError
 from ceteris_engine.regression import panel
-from ceteris_engine.regression.estimate import estimate, ols, sample, wald
+from ceteris_engine.regression.estimate import estimate, sample, wald
+from ceteris_engine.regression.inference import combined, wald_f
+from ceteris_engine.regression.least_squares import Ols, ols, orthonormal
+from ceteris_engine.regression.panel_ols import lost_within, panel_ols, shares_kept, unit_averages, within_units
+from ceteris_engine.regression.reasons import no_f
 from ceteris_engine.regression.refine import restriction_test
-from ceteris_engine.regression.wald import (
-    Ols,
-    combined,
-    lost_within,
-    no_f,
-    orthonormal,
-    panel_ols,
-    shares_kept,
-    unit_averages,
-    wald_f,
-    within_units,
-)
 
 # Every F given is this close to the exact one, relative, or absolute for an F below 1, but for those of a few rows that
 # vary far more than the rest beside a near copy, which past ENVELOPE are only this close.
