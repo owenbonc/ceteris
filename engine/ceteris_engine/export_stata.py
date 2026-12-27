@@ -18,10 +18,9 @@ import pandas as pd
 
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE
-from .contracts import CleanBlock, ColumnRecipe, Project, TermRecipe
-from .described import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, grouped_by, stored_name
+from .contracts import CleanBlock, Project, TermRecipe
+from .described import PANEL_ESTIMATORS, Run, one_line, runs, stored_name
 from .io import BOOLS, EXACT, SIGNS, iso_dates
-from .regression.estimate import interaction_by, mde_form, product_of
 from .regression.panel import POSITIVE
 from .regression.wald import ALONE
 from .terms import built_columns
@@ -1312,64 +1311,52 @@ def export_stata(project: Project) -> str:
     patterns = {"number_cell": _NUMBER_CELL, "infinite": _INFINITE, "like_a_date": _LIKE_A_DATE}
     patterns |= {"day": _DAY, "month": _MONTH}
     parts = [_PRELUDE.substitute(title=title, blank=_BLANK, positive=POSITIVE, alone=ALONE, **patterns)]
-    threads = {thread["id"]: (i, thread) for i, thread in enumerate(project["threads"], 1)}
     loaded: dict[str, _Data] = {}
     built = None
-    for number, run in enumerate(project["runs"], 1):
-        position, thread = threads[run["threadId"]]
-        meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
+    described = runs(project)
+    for run in described:
+        meta = run.meta
         if meta["hash"] not in loaded:
-            names, (marked, numbers) = _names(project, meta), _uses(project, meta)
+            names, (marked, numbers) = _names(described, meta), _uses(described, meta)
             kinds = {c["name"]: c["kind"] for c in meta["columns"]}
             kinds |= {name: "text" for name in marked if kinds[name] in _NUMBER_KINDS}
             data = loaded[meta["hash"]] = _Data(f"dataset_{len(loaded) + 1}", meta["format"], names, kinds)
             parts.append("\n".join(_load(meta, data, numbers)))
             built = None
-        parts.append("\n".join(_heading(number, run, position, thread)))
+        parts.append("\n".join(_heading(run)))
         data = replace(loaded[meta["hash"]])
-        key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
-        clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
         try:
-            if key != built:
-                parts.append("\n".join(_frame(data, clean, terms)))
-                built = key
+            if run.frame != built:
+                parts.append("\n".join(_frame(data, run.clean, run.terms)))
+                built = run.frame
         except _CannotWrite as reason:
             parts.append(_note(f"This run isn't in the do-file: {reason}"))
             continue
-        hc3 = thread["smallSample"] and _takes_hc3(run["spec"])
-        focus, columns = _focus(thread, clean, terms), _column_recipes(run, clean)
-        effect = _effect(run["spec"], focus, terms, columns, data.names, hc3)
-        maybe_text = _long_numbers(project, meta, run, key)
-        parts.append("\n".join(_run(run, data.names, hc3, maybe_text, effect)))
+        parts.append("\n".join(_run(run, data.names, _long_numbers(run, described))))
     return "\n".join(parts) + "\n"
-
-
-def _takes_hc3(spec: dict[str, Any]) -> bool:
-    """Whether a small sample gives the run a table under HC3 beside its own (rule 10)."""
-    return spec["estimator"]["kind"] == "ols" and spec["se"] not in {"cluster", "HC3"}
 
 
 def _variables(spec: dict[str, Any]) -> list[str]:
     return [spec["outcome"], *spec["regressors"], *spec["estimator"].get("instruments", [])]
 
 
-def _long_numbers(project: Project, meta: dict[str, Any], run: dict[str, Any], key: tuple[str, str, str]) -> list[str]:
+def _long_numbers(run: Run, described: list[Run]) -> list[str]:
     """The loaded columns of a run's model that a CSV file may hold as text for their long whole numbers, less those a
     model on the same frame groups by, which must stay text."""
-    if meta["format"] in _TYPED:
+    if run.meta["format"] in _TYPED:
         return []
     groups = set()
-    for same in project["runs"]:
-        if key[1:] == (same["pipelineHash"], same["recipeHash"]):
-            groups |= {same["spec"].get("clusterBy"), same["spec"]["estimator"].get("unit")}
-            groups |= {test.get("time") for test in same["tests"]}
-    built = built_columns(project["recipes"][run["recipeHash"]])
-    return [name for name in _variables(run["spec"]) if name not in groups and name not in built]
+    for same in described:
+        if run.frame[1:] == same.frame[1:]:
+            groups |= {same.spec.get("clusterBy"), same.spec["estimator"].get("unit")}
+            groups |= {test.get("time") for test in same.tests}
+    built = built_columns(run.terms)
+    return [name for name in _variables(run.spec) if name not in groups and name not in built]
 
 
 def _note(text: str) -> str:
     """Text as a one-line comment, with nothing in it that Stata reads inside a comment: a macro, /*, */ or ///."""
-    line = _comment(text).removeprefix("# ").replace("`", "'").replace("$", "$ ")
+    line = one_line(text).replace("`", "'").replace("$", "$ ")
     return "* " + re.sub(r"(?<=[/*])(?=[/*])", " ", line)
 
 
@@ -1391,16 +1378,14 @@ def _number(value: Any) -> str:
     return repr(value)
 
 
-def _names(project: Project, meta: dict[str, Any]) -> dict[str, str]:
+def _names(described: list[Run], meta: dict[str, Any]) -> dict[str, str]:
     """Every name the dataset's columns and terms have in any run, to its own name in Stata: itself when Stata takes
     it. One map for all the dataset's runs, so a column keeps one name through the file."""
-    hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
     names = [column["name"] for column in meta["columns"]]
-    for run in project["runs"]:
-        if hashes[run["threadId"]] == meta["hash"]:
-            clean, terms = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
-            names += [block["params"]["to"] for block in clean if block["enabled"] and block["kind"] == "rename"]
-            names += built_columns(terms)
+    for run in described:
+        if run.meta["hash"] == meta["hash"]:
+            names += [block["params"]["to"] for block in run.clean if block["enabled"] and block["kind"] == "rename"]
+            names += built_columns(run.terms)
     names = list(dict.fromkeys(names))
     given = {name: name for name in names if _valid(name)}
     taken = set(given)
@@ -1433,17 +1418,16 @@ def _path(meta: dict[str, Any]) -> str:
     return f'"data/" + {_text(meta["hash"])} + "/" + {_text(stored_name(meta))}'
 
 
-def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
+def _uses(described: list[Run], meta: dict[str, Any]) -> tuple[set[str], set[str]]:
     """Columns by their loaded names, whatever type each was given since: those that may have loaded as text, since a
     step marks text missing in them or reads them as numbers, and those that loaded as numbers, since a run uses them
     so."""
-    hashes = {thread["id"]: thread["dataset"] for thread in project["threads"]}
     marked, numbers = set(), set()
-    for run in project["runs"]:
-        if hashes[run["threadId"]] != meta["hash"]:
+    for run in described:
+        if run.meta["hash"] != meta["hash"]:
             continue
         loaded = {column["name"]: column["name"] for column in meta["columns"]}
-        for block in project["pipelines"][run["pipelineHash"]]:
+        for block in run.clean:
             params = block["params"]
             if block["enabled"] and block["kind"] == "rename":
                 loaded[params["to"]] = loaded.pop(params["from"])
@@ -1455,8 +1439,8 @@ def _uses(project: Project, meta: dict[str, Any]) -> tuple[set[str], set[str]]:
                 marked |= {loaded[name] for name in params["columns"] if text}
             if block["enabled"] and block["kind"] == "readNumber":
                 marked |= {loaded[name] for name in params["columns"]}
-        used = _variables(run["spec"])
-        for recipe in project["recipes"][run["recipeHash"]]:
+        used = _variables(run.spec)
+        for recipe in run.terms:
             used += recipe["inputs"] if recipe["kind"] != "dummies" else []
         numbers |= {loaded[name] for name in used if name in loaded}
     return marked, numbers
@@ -1723,15 +1707,13 @@ def _load_dta(frame: str, shape: str, columns: list[str], names: list[str]) -> l
     ]
 
 
-def _heading(number: int, run: dict[str, Any], position: int, thread: dict[str, Any]) -> list[str]:
-    spec = run["spec"]
-    title = f"Run {number}: {spec['outcome']} on {', '.join(spec['regressors'])}, {_estimator(run)}, {spec['se']} SEs"
-    if spec["se"] == "cluster":
-        title += f" by {spec['clusterBy']}"
-    if run.get("note"):
-        title += f" ({run['note']})"
-    looked = f"Looked at {run['lookedAt']}." if run.get("lookedAt") else "Not looked at."
-    return ["\n" + _note(title), _note(f"Estimand {position}: {thread['estimand']['text']}"), _note(looked)]
+def _heading(run: Run) -> list[str]:
+    looked = f"Looked at {run.made['lookedAt']}." if run.made.get("lookedAt") else "Not looked at."
+    return [
+        "\n" + _note(f"Run {run.number}: {run.model}{run.note}"),
+        _note(f"Estimand {run.estimand}: {run.thread['estimand']['text']}"),
+        _note(looked),
+    ]
 
 
 def _frame(data: _Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> list[str]:
@@ -1976,26 +1958,20 @@ def _dummies(data: _Data, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _run(
-    run: dict[str, Any],
-    names: dict[str, str],
-    hc3: bool,
-    maybe_text: list[str],
-    effect: tuple[list[str], list[str], list[str]],
-) -> list[str]:
-    averages, reading, detectable = effect
+def _run(run: Run, names: dict[str, str], maybe_text: list[str]) -> list[str]:
+    spec, kind = run.spec, run.spec["estimator"]["kind"]
+    # A model whose own SEs are HC3 needs no second table under them.
+    hc3 = run.hc3 and spec["se"] != "HC3"
+    averages, reading, detectable = _effect(run, names, hc3)
     in_percent = any("ceteris_percent ceteris_beside" in line for line in reading)
-    spec, kind = run["spec"], run["spec"]["estimator"]["kind"]
-    panel, clustered = kind in _PANEL_ESTIMATORS, spec["se"] == "cluster"
+    panel, clustered = kind in PANEL_ESTIMATORS, spec["se"] == "cluster"
     model = " ".join(names[name] for name in [spec["outcome"], *spec["regressors"]])
     lines, conditions = [], []
-    # Positions count from 0 and the app shows rows from 1.
-    excluded = [str(int(row) + 1) for row in spec.get("excludeRows") or []]
-    if excluded:
+    if run.left_out:
         conditions.append("ceteris_kept == 1")
         lines += ["* Without some rows, by their number in the loaded file.", "generate byte ceteris_kept = 1"]
-        for start in range(0, len(excluded), _ROWS_IN_A_LINE):
-            rows = ", ".join(excluded[start : start + _ROWS_IN_A_LINE])
+        for start in range(0, len(run.left_out), _ROWS_IN_A_LINE):
+            rows = ", ".join(map(str, run.left_out[start : start + _ROWS_IN_A_LINE]))
             lines.append(f"replace ceteris_kept = 0 if inlist(ceteris_row, {rows})")
     unit, group = spec["estimator"].get("unit"), spec.get("clusterBy")
     lines.append(_known([names[x] for x in dict.fromkeys([*_variables(spec), unit, group]) if x]))
@@ -2041,16 +2017,16 @@ def _run(
             lines.append(_clustered([names[x] for x in spec["regressors"]], spec, names))
     if clustered:
         # Before the tables, which post estimates that no longer hold the number of clusters.
-        lines.insert(lines.index("ceteris_complete") + 1, f"ceteris_few_clusters {grouped_by(run)}")
+        lines.insert(lines.index("ceteris_complete") + 1, f"ceteris_few_clusters {run.groups}")
     lines += [
         *averages,
         *reading,
         *(["matrix ceteris_beside = e(V)"] if in_percent else []),
         *([] if hc3 else detectable),
     ]
-    if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run["tests"]):
+    if kind != "2sls" and any(test["kind"] in {"breuschPagan", "white", "hausman"} for test in run.tests):
         lines.append("estimates store ceteris_model")
-    for test in run["tests"]:
+    for test in run.tests:
         if test["kind"] == "hausman":
             lines += _hausman(model, by, names[test["time"]] if "time" in test else None)
         elif test["kind"] == "overid":
@@ -2070,34 +2046,27 @@ def _run(
             *reading,
             *detectable,
         ]
-        for test in run["tests"]:
+        for test in run.tests:
             lines += [] if test["kind"] in _DIAGNOSTICS else _hypothesis(test, run, names)
-    if excluded:
+    if run.left_out:
         lines.append("drop ceteris_kept")
     if panel:
         lines.append(f"drop ceteris_unit{' ceteris_cluster' if above else ''}")
     return lines
 
 
-def _effect(
-    spec: dict[str, Any],
-    focus: str,
-    recipes: list[TermRecipe],
-    columns: dict[str, ColumnRecipe],
-    names: dict[str, str],
-    hc3: bool,
-) -> tuple[list[str], list[str], list[str]]:
+def _effect(run: Run, names: dict[str, str], hc3: bool) -> tuple[list[str], list[str], list[str]]:
     """The averages of the last model's rows that focus's effect is read at; that effect as its reading gives it (5.7),
     which a table under other SEs repeats; and its smallest detectable effect (5.5), under the SE conclusions follow."""
-    known = {"recipes": recipes, "columns": columns}
-    unit, held = mde_form(spec, focus, **known)
+    spec = run.spec
+    focus, unit, held, by, product, _ = run.reading
     own = (names[focus], "0.01" if unit == "perPercent" else "1")
     size = f"* The effect of {own[0]}{' for 1 percent more of its level' if unit == 'perPercent' else ''}"
     program = "ceteris_effect_clustered" if spec["se"] == "cluster" else "ceteris_effect"
     detectable = [f"ceteris_detectable{' percent' if unit == 'percent' else ''}"]
     exact = [f"ceteris_percent{' ceteris_beside' if hc3 else ''}"] if unit == "percent" else []
     lines = []
-    if unit == "percent" and (gap := _gap(spec, product_of(focus, **known), names)):
+    if unit == "percent" and (gap := _gap(spec, product, names)):
         lines += gap
         exact = ["if ceteris_is_gap == 0 {", *(f"    {line}" for line in exact), "}"]
         detectable = ["if ceteris_is_gap == 0 {", f"    {detectable[0]}", *_otherwise(["ceteris_detectable"])]
@@ -2108,7 +2077,6 @@ def _effect(
     if not held:
         return [*lines, f"{size}, as Ceteris reads it."], [weighed(), *exact], detectable
     averages = {v: f"ceteris_average{i}" for i, v in enumerate(dict.fromkeys(v for h in held for v in h.powers), 1)}
-    by = interaction_by(spec, focus, **known)
     at = f"at 0 and at 1 of {names[by]} when it holds no other value, else at its average" if by else "at the averages"
     lines.append(f"{size}, as Ceteris reads it, {at} over the rows the model used.")
     if beside := [names[v] for v in averages if v not in spec["regressors"]]:
@@ -2135,13 +2103,13 @@ def _effect(
     if not by:
         return lines, at_averages, detectable
     lines += [f"quietly count if e(sample) & !inlist({names[by]}, 0, 1)", "scalar ceteris_others = r(N)"]
-    (product,) = weights
+    (term,) = weights
     reading = [
         "if ceteris_others == 0 {",
         f'    display "At {names[by]} = 0:"',
-        *(f"    {line}" for line in [weighed((product, "0")), *exact]),
+        *(f"    {line}" for line in [weighed((term, "0")), *exact]),
         f'    display "At {names[by]} = 1:"',
-        *(f"    {line}" for line in [weighed((product, own[1])), *exact]),
+        *(f"    {line}" for line in [weighed((term, own[1])), *exact]),
         *_otherwise(at_averages),
     ]
     return lines, reading, [f"quietly {weighed(*weights.items())}", *detectable]
@@ -2343,8 +2311,8 @@ def _if_enough_clusters(lines: list[str], sums: list[list[tuple[str, float]]], s
     return [f"ceteris_rests {written}", "if ceteris_rest == 0 {", *(f"    {line}" for line in lines), "}"]
 
 
-def _hypothesis(test: dict[str, Any], run: dict[str, Any], names: dict[str, str]) -> list[str]:
-    spec = run["spec"]
+def _hypothesis(test: dict[str, Any], run: Run, names: dict[str, str]) -> list[str]:
+    spec = run.spec
 
     def by_enough(lines: list[str], sums: list[list[tuple[str, float]]]) -> list[str]:
         if spec["se"] != "cluster":
@@ -2352,9 +2320,9 @@ def _hypothesis(test: dict[str, Any], run: dict[str, Any], names: dict[str, str]
         tested = "this term" if len({term for pairs in sums for term, _ in pairs}) == 1 else "these terms"
         kind, unit = spec["estimator"]["kind"], spec["estimator"].get("unit")
         by = names[spec["clusterBy"]]
-        if kind in _PANEL_ESTIMATORS:
+        if kind in PANEL_ESTIMATORS:
             by = "ceteris_unit" if spec["clusterBy"] == unit else "ceteris_cluster"
-        few = f'ceteris_few_identify "{tested}" {grouped_by(run)} {by}{" ceteris_unit" if kind == "fe" else ""}'
+        few = f'ceteris_few_identify "{tested}" {run.groups} {by}{" ceteris_unit" if kind == "fe" else ""}'
         # After lincom, which leaves no r(drop), it is missing and so isn't 1.
         return _if_enough_clusters([*lines, f"if r(drop) != 1 {few}"], sums, spec)
 
@@ -2370,9 +2338,8 @@ def _hypothesis(test: dict[str, Any], run: dict[str, Any], names: dict[str, str]
         terms = [_coefficient(term, names) for term in test["terms"]]
         sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
     else:
-        smaller = test["against"]["spec"]["regressors"]
         title = "The terms this run adds to a smaller one, on this run's rows."
-        terms = [names[term] for term in spec["regressors"] if term not in smaller]
+        terms = [names[term] for term in run.added(test)]
         sums, tested = [[(term, 1)] for term in terms], " ".join(terms)
     return [f"* {title}", *by_enough([f"test {tested}", _DROPPED], sums)]
 

@@ -24,7 +24,7 @@ import statsmodels
 from . import EngineError
 from .clean import _OPS, LONG_WHOLE, comparable, held, meant, numbers_if_all, read_number, without
 from .contracts import CleanBlock, Project, TermRecipe
-from .described import _PANEL_ESTIMATORS, _column_recipes, _comment, _estimator, _focus, grouped_by, stored_name
+from .described import PANEL_ESTIMATORS, Run, one_line, runs, stored_name
 from .io import (
     BOOLS,
     EXACT,
@@ -57,15 +57,11 @@ from .panel_data import by_date
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
-    built_by_name,
     collinear_sets,
     collinear_within,
     identifying_units,
     independent,
-    interaction_by,
     listed,
-    mde_form,
-    product_of,
     standardized,
 )
 from .regression.iv import WEAK
@@ -1051,36 +1047,24 @@ def export_python(project: Project) -> str:
     ]
     loaded: dict[str, str] = {}
     built: dict[tuple[str, str, str], str] = {}
-    for number, thread in enumerate(project["threads"], 1):
-        runs = [run for run in project["runs"] if run["threadId"] == thread["id"]]
-        if not runs:
-            continue
-        meta = next(d["meta"] for d in project["datasets"] if d["meta"]["hash"] == thread["dataset"])
-        parts += [
-            "\n\n" + _comment(f"Estimand {number}: {thread['estimand']['text']}"),
-            _comment(f"On {meta['name']}. Each run below is one model Ceteris estimated, in the order it was made."),
-        ]
-        if thread["smallSample"]:
-            parts.append("# A model here had under 250 observations, so every unclustered OLS run carries HC3.")
+    for run in sorted(runs(project), key=lambda run: run.estimand):
+        meta = run.meta
+        if run.index == 1:
+            title = f"Estimand {run.estimand}: {run.thread['estimand']['text']}"
+            on = f"On {meta['name']}. Each run below is one model Ceteris estimated, in the order it was made."
+            parts += ["\n\n" + _comment(title), _comment(on)]
+            if run.thread["smallSample"]:
+                parts.append("# A model here had under 250 observations, so every unclustered OLS run carries HC3.")
         if meta["hash"] not in loaded:
             dataset = loaded[meta["hash"]] = f"dataset_{len(loaded) + 1}"
             fmt = "csv" if meta["format"] == "sample" else meta["format"]
             source = ", ".join(map(_literal, (meta["hash"], stored_name(meta), fmt, meta["reading"]["firstRow"])))
             source += "".join(f", {key}={_literal(value)}" for key, value in (meta["reading"]["csv"] or {}).items())
             parts.append(f"\n{dataset} = load({source})  {_comment(meta['name'])}")
-        for index, run in enumerate(runs, 1):
-            clean, recipes = project["pipelines"][run["pipelineHash"]], project["recipes"][run["recipeHash"]]
-            key = (meta["hash"], run["pipelineHash"], run["recipeHash"])
-            if key not in built:
-                built[key] = f"frame_{len(built) + 1}"
-                parts.append(_frame(built[key], loaded[meta["hash"]], clean, recipes))
-            focus = _focus(thread, clean, recipes)
-            known = {"recipes": recipes, "columns": _column_recipes(run, clean)}
-            unit, held = mde_form(run["spec"], focus, **known)
-            reading = [focus, unit, [tuple(h) for h in held]]
-            by, product = interaction_by(run["spec"], focus, **known), product_of(focus, **known)
-            level = built_by_name(**known)[focus]["inputs"][0] if unit == "perPercent" else None
-            parts.append(_run(index, run, built[key], reading, by, product, level, thread["smallSample"]))
+        if run.frame not in built:
+            built[run.frame] = f"frame_{len(built) + 1}"
+            parts.append(_frame(built[run.frame], loaded[meta["hash"]], run.clean, run.terms))
+        parts.append(_run(run, built[run.frame]))
     return "\n".join(parts) + "\n"
 
 
@@ -1088,6 +1072,10 @@ def _literal(value: Any) -> str:
     """A value from the project as a Python literal: JSON's strings, numbers, booleans, lists and objects all repr
     to code that rebuilds them and nothing else."""
     return repr(value)
+
+
+def _comment(text: str) -> str:
+    return "# " + one_line(text)
 
 
 def _frame(name: str, source: str, clean: list[CleanBlock], recipes: list[TermRecipe]) -> str:
@@ -1188,57 +1176,42 @@ def _rescale(frame: str, recipe: TermRecipe) -> list[str]:
 _TERMS = {"log": _log, "power": _power, "interaction": _interaction, "dummies": _dummies, "rescale": _rescale}
 
 
-def _run(
-    index: int,
-    run: dict[str, Any],
-    frame: str,
-    reading: list[Any],
-    by: str | None,
-    product: tuple[str, str] | None,
-    level: str | None,
-    small_sample: bool,
-) -> str:
-    """reading: how the variable of interest reads, its name first; estimate and effects take it, product, and by;
-    show, level."""
-    spec = run["spec"]
+def _run(run: Run, frame: str) -> str:
+    spec, reading = run.spec, run.reading
     estimator = spec["estimator"]
-    title = f"Run {index}: {spec['outcome']} on {', '.join(spec['regressors'])}, {_estimator(run)}, {spec['se']} SEs"
-    if spec["se"] == "cluster":
-        title += f" by {spec['clusterBy']}"
-    # Positions count from 0 and the app shows rows from 1.
-    excluded = [row + 1 for row in spec.get("excludeRows") or []]
-    if excluded:
-        title += f", without rows {', '.join(map(str, excluded))}"
-    if run.get("note"):
-        title += f" ({run['note']})"
+    without = f", without rows {', '.join(map(str, run.left_out))}" if run.left_out else ""
+    title = f"Run {run.index}: {run.model}{without}{run.note}"
     function, arguments = "fit", [*map(_literal, (spec["outcome"], spec["regressors"], spec["se"]))]
     if estimator["kind"] == "2sls":
         function = "iv_fit"
         arguments = [_literal(estimator["endogenous"]), _literal(estimator["instruments"]), *arguments]
-    if estimator["kind"] in _PANEL_ESTIMATORS:
+    if estimator["kind"] in PANEL_ESTIMATORS:
         function, arguments = "panel_fit", [_literal(estimator["kind"]), _literal(estimator["unit"]), *arguments]
     if spec["se"] == "cluster":
         arguments.append(f"cluster={_literal(spec['clusterBy'])}")
-    if excluded:
-        arguments.append(f"exclude={_literal(excluded)}")
+    if run.left_out:
+        arguments.append(f"exclude={_literal(run.left_out)}")
     if estimator["kind"] == "ols":
-        arguments.append(f"small_sample={_literal(small_sample)}")
-    tests = [f"tested({_literal(test['kind'])}, {_test(test, spec)})" for test in run["tests"]]
-    held = f"results[{_literal(run['id'])}]"
-    reads = ", ".join(map(_literal, reading))
-    pair = f", {_literal(product)}" if product else ""
-    named = f", {_literal(level)}" if level else ""
-    if spec["se"] == "cluster":
-        named += f", groups={_literal(grouped_by(run))}"
+        # The script's own fit decides from it which runs carry HC3 (rule 10).
+        arguments.append(f"small_sample={_literal(run.thread['smallSample'])}")
+    tests = [f"tested({_literal(test['kind'])}, {_test(test, run)})" for test in run.tests]
+    held = f"results[{_literal(run.made['id'])}]"
+    reads = ", ".join(map(_literal, (reading.focus, reading.unit, [tuple(h) for h in reading.held])))
+    if reading.product:
+        reads += f", {_literal(reading.product)}"
+    by = f", by={_literal(reading.by)}" if reading.by else ""
+    named = f", {_literal(reading.level)}" if reading.level else ""
+    if run.groups:
+        named += f", groups={_literal(run.groups)}"
     lines = [
         "\n" + _comment(title),
         f"run = {function}({', '.join([frame, *arguments])})",
         f"{held} = {{",
-        f'    "result": estimate(run, {reads}{pair}),',
-        f'    "effects": effects(run, {reads}{pair}{f", by={_literal(by)}" if by else ""}),',
+        f'    "result": estimate(run, {reads}),',
+        f'    "effects": effects(run, {reads}{by}),',
         '    "tests": [' + "".join(f"\n        {test}," for test in tests) + ("\n    ]," if tests else "],"),
         "}",
-        f"show({_literal(title)}, {_literal(reading[0])}, {_literal(reading[1])}, {held}{named})",
+        f"show({_literal(title)}, {_literal(reading.focus)}, {_literal(reading.unit)}, {held}{named})",
     ]
     return "\n".join(lines)
 
@@ -1247,7 +1220,7 @@ def _pairs(combination: list[dict[str, Any]]) -> str:
     return "[" + ", ".join(f"({_literal(part['term'])}, {_literal(part['weight'])})" for part in combination) + "]"
 
 
-def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
+def _test(test: dict[str, Any], run: Run) -> str:
     """The script's function for the test and its arguments, as the script's tested takes them."""
     kind = test["kind"]
     if kind in _DIAGNOSTICS:
@@ -1262,9 +1235,7 @@ def _test(test: dict[str, Any], spec: dict[str, Any]) -> str:
         return f'f_test, run, "restrictions", [{restrictions}]'
     if kind == "hausman":
         return f"hausman, run, time={_literal(test.get('time'))}"
-    against = test["against"]
-    extra = [term for term in spec["regressors"] if term not in against["spec"]["regressors"]]
-    return f"nested, run, {_literal(extra)}, against={_literal(against['runId'])}"
+    return f"nested, run, {_literal(run.added(test))}, against={_literal(test['against']['runId'])}"
 
 
 _DIAGNOSTICS = {"reset": "reset", "breuschPagan": "breusch_pagan", "white": "white", "jarqueBera": "normality"}
