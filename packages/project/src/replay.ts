@@ -1,4 +1,4 @@
-// What log.jsonl decides in the Project model: an operation applies its entry as it logs it, and opening applies them all again.
+// The looks, runs, locks, unlocks and robustness rows of log.jsonl, applied to the Project model: each as it is logged, and all again on opening.
 import type { EstimandStep, LogEntry, Project } from '@ceteris/contracts';
 import { threadOf, updateRun, updateThread, withStep, type Change } from './project';
 
@@ -7,12 +7,12 @@ const lockedSteps = (reached: EstimandStep[]): EstimandStep[] => withStep(withSt
 
 export const underRule = (project: Project, threadId: string) => updateThread(project, threadId, (t) => ({ ...t, smallSample: true }));
 
-/** Records a run's first look, once the bridge's reveal has logged it. */
+/** Records a run's first look. */
 export function markLooked(project: Project, { runId, at }: { runId: string; at: string }): Project {
   return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
 }
 
-/** What an entry does to the project; one that records only what happened does nothing. */
+/** What a look, run, lock, unlock or robustness entry does to the project; opening redoes no other. */
 export function applied(project: Project, entry: LogEntry): Project {
   const holds = (runId: string) => project.runs.some((r) => r.id === runId);
   switch (entry.type) {
@@ -53,7 +53,8 @@ export function applied(project: Project, entry: LogEntry): Project {
 export const logged = (project: Project, entry: LogEntry): Change => ({ project: applied(project, entry), entries: [entry] });
 
 /**
- * The project as its log has it, whatever a write that failed after its entries were logged left out (rules 2, 6, 10).
+ * The project with its looks, runs' panels, locks, rows and small-sample rule as the log has them, whatever a write that
+ * failed after its entries were logged left out (rules 2, 6, 10).
  * Only a lock still in force adds its steps, and the small-sample rule stays on once the project has it.
  */
 export function reopened(project: Project, log: LogEntry[]): Project {

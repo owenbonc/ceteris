@@ -1,6 +1,6 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history), and
-// opening applies the log to the project again (./replay).
+// opening applies its looks, runs, locks and rows to the project again (./replay).
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { createProject, datasetOf, estimated, renameProject, sameValue, threadOf, type Change } from './project';

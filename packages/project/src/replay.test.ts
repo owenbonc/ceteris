@@ -43,7 +43,7 @@ describe('what an entry does to the project', () => {
     expect(applied(next, run)).toEqual({ ...project, threads: next.threads });
   });
 
-  it('nothing, for an entry that records only what happened', () => {
+  it('nothing, for an entry that opening doesn’t redo', () => {
     for (const entry of log.filter((e) => e.type !== 'run')) expect(applied(project, entry)).toBe(project);
   });
 });
