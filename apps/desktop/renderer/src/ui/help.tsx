@@ -231,7 +231,7 @@ const KEYS: [string[], string][] = [
   [['Alt'], 'Move the focused term, with ← or →'],
   [['/'], 'Search the variables on Model'],
   [['Space'], "Open a variable's details"],
-  [['↑', '↓'], 'Previous or next assumption card'],
+  [['↑', '↓'], 'Previous or next assumption card, or row of Data’s variables'],
   [['Esc'], 'Close a panel, card or dialog'],
   [['Alt'], 'Move the focused sidebar section, with ↑ or ↓'],
   [['Shift', 'F10'], 'Open the sidebar’s menu, or the focused row’s, as a right-click does'],

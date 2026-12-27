@@ -26,6 +26,8 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* What takes focus going up stops under the pinned headings. */
+  scroll-padding-top: 41px;
   padding: 0 18px;
 }
 .ds-scroll .tbl th {

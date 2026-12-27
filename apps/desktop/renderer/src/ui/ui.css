@@ -844,9 +844,12 @@ dl.rule dd {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* in a sentence it leaves room on its line for the mark after it */
+/* in a sentence it sits on its line, and leaves room there for the mark after it */
 .name-in-words > .cut {
   max-width: calc(100% - 1em);
+  vertical-align: baseline;
+  /* Unlike hidden, clip leaves a wrapped name its baseline. */
+  overflow: clip;
 }
 /* words on one line: a name gives up its letters first, and long words still leave it some room */
 .line {

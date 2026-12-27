@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { invoke, launch, openFile, pickVariable, pressNear, saveTo } from './support';
+import { invoke, launch, openFile, pickVariable, pressNear, saveTo, sentenceFaults } from './support';
 
 // Untracked: every state of the Estimand page, the builder and the details card at both window sizes (SPEC section 10).
 const shots = path.join(import.meta.dirname, 'screenshots');
@@ -148,6 +148,12 @@ test('Next to Model appears once the reading and the expected sign are set and N
   await expect(built.getByRole('status')).toBeFocused();
   await expect(next()).toBeVisible();
   await shot('complete');
+  // The label and the question show the name whole and wrap; a name in a sentence sits on its line (section 10).
+  for (const [width, height] of [[1280, 820], [1024, 700], [1024, 640]] as const) {
+    await size(width, height);
+    expect.soft(await sentenceFaults(page, '.est-sign, .est-built-title, .est-built-why'), `at ${String(width)} × ${String(height)}`).toEqual({ cut: [], offLine: [] });
+  }
+  await size(1512, 945);
   await next().click();
   await expect(page.locator('.top-title')).toHaveText('Model');
   await expect(page.locator('.crumb')).toHaveText('Is the return to education higher for women?');

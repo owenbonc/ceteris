@@ -91,6 +91,7 @@
 }
 .est-sign {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .menu-head {
   font-size: var(--text-xs);
