@@ -2660,23 +2660,25 @@ describe('Model', () => {
     expect(fail).toHaveBeenCalledOnce();
   });
 
-  test('a term dragged out lands after a keyboard add made in the same moment, and neither is lost', async () => {
+  test.each([
+    ['a term dragged out', () => within(equation()).getByRole('button', { name: /^tenure\./ }), [10, 520], ['educ', 'exper', 'female']],
+    ['a variable dragged in', () => within(tray()).getByRole('button', { name: /^wage\./ }), [520, 10], ['educ', 'wage', 'exper', 'tenure', 'female']],
+  ] as [string, () => HTMLElement, [number, number], string[]][])('%s lands after a keyboard add made in the same moment, and neither is lost', async (_, chip, [from, to], left) => {
     show(await ready());
     await add('exper');
     await add('tenure');
-    // jsdom lays nothing out: the tray sits below the equation, and the drag moves the chip onto it.
+    // jsdom lays nothing out: the tray sits below the equation, and what the pointer lifts starts where its chip is. All the equation's terms share one place, so a drop there is on the first.
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      const top = this.closest('.tray') ? 500 : 0;
+      const top = this.closest('.tray') ? 500 : this.querySelector('.var-overlay') ?? this.closest('.var-overlay') ? from - 10 : 0;
       return { x: 0, y: top, left: 0, top, right: 100, bottom: top + 40, width: 100, height: 40, toJSON: () => ({}) };
     });
-    const chip = within(equation()).getByRole('button', { name: /^tenure\./ });
-    fireEvent.pointerDown(chip, { clientX: 10, clientY: 10, isPrimary: true, button: 0 });
-    fireEvent.pointerMove(document, { clientX: 10, clientY: 30 });
-    fireEvent.pointerMove(document, { clientX: 10, clientY: 520 });
-    fireEvent.pointerUp(document, { clientX: 10, clientY: 520 });
+    fireEvent.pointerDown(chip(), { clientX: 10, clientY: from, isPrimary: true, button: 0 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: from + 20 });
+    fireEvent.pointerMove(document, { clientX: 10, clientY: to });
+    fireEvent.pointerUp(document, { clientX: 10, clientY: to });
     await add('female');
     await waitFor(() => {
-      expect(line()).toEqual(['educ', 'exper', 'female']);
+      expect(line()).toEqual(left);
     });
     vi.restoreAllMocks();
   });
