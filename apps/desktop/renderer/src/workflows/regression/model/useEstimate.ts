@@ -140,7 +140,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       const held = heldDraft(key);
       const unmoved = askedOf(held, at);
       if (panel && !held.grows.own && unmoved.of === asked.of && unmoved.kind === asked.kind && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
-        const chosen = ownRun({ ...held, grows: { ...held.grows, chosen: to.estimator && chosenIn(to.estimator), changes } }, at);
+        const chosen = { ...held, grows: { ...held.grows, chosen: to.estimator && chosenIn(to.estimator), changes } };
         setDraft(chosen);
         setAskedAs(askedOf(chosen, at));
       }
