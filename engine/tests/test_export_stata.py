@@ -3226,6 +3226,15 @@ def test_the_hausman_tests_judge_by_ceteris_rule_whether_units_averages_differ(t
     check(f)
 
 
+def test_an_average_another_regressors_average_gives_is_left_out_of_the_hausman_tests(tmp_path):
+    frame = small_panel(3)
+    # x of the unit's next year, and of its first in its last, so the two average alike.
+    later = frame.x.to_numpy().reshape(40, 5)[:, [1, 2, 3, 4, 0]].ravel()
+    f = hausman_run(tmp_path, frame.assign(later=later), ["x", "later", "z"], time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x", "z"]
+    check(f)
+
+
 def test_a_hausman_test_is_left_out_where_units_averages_differ_by_little_more_than_rounding(tmp_path):
     """The app compares both. The do-file goes on to the next run."""
     f = hausman_run(tmp_path, shares(8), ["share", "x"], time=None)
