@@ -1,6 +1,6 @@
 import type { CleanBlock, Dataset, ModelSpec, Project, Run } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { at, hash, Story, wage1 } from './fixtures.test-util';
+import { at, hash, rename, Story, wage1 } from './fixtures.test-util';
 import { sameModel, sameSpec, snapshotsSince } from './identity';
 
 const as = (change: object) => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
@@ -10,7 +10,6 @@ const by = (clusterBy: string) => as({ se: 'cluster', clusterBy });
 
 const seen: Run = { id: 'A', threadId: 't1', createdAt: at(3), spec: as({}), pipelineHash: hash('b'), recipeHash: hash('c'), panel: null, columnRecipes: {}, tests: [] };
 const next: Run = { ...seen, id: 'B', pipelineHash: hash('d'), recipeHash: hash('e') };
-const rename = (from: string, to: string): CleanBlock => ({ id: from, enabled: true, kind: 'rename', params: { from, to } });
 
 const { project } = new Story().dataset().estimand('t1', 2).estimand('t2', 2);
 /** seen was estimated before clean; next and the dataset stand on it. */
@@ -93,8 +92,8 @@ describe('the same model (5.5, 5.10, rule 5)', () => {
   it('ends when the data change, but not at a Rename of a column it doesn’t read', () => {
     const moved = { equation: false, data: true };
     expect(answers(after([{ id: 'd', enabled: true, kind: 'dropMissing', params: { columns: ['tenure'] } }]), seen, next)).toEqual({ ...same, model: false, since: moved });
-    expect(answers(after([rename('tenure', 'years')]), seen, next)).toEqual(same);
-    expect(answers(after([rename('educ', 'schooling')]), seen, { ...next, spec: as({ regressors: ['schooling', 'exper'] }) })).toEqual({ spec: false, model: false, since: moved });
-    expect(answers(after([rename('married', 'wed')]), { ...seen, spec: by('married') }, { ...next, spec: by('wed') })).toEqual({ spec: false, model: false, since: moved });
+    expect(answers(after([rename('tenure', 'tenure', 'years')]), seen, next)).toEqual(same);
+    expect(answers(after([rename('educ', 'educ', 'schooling')]), seen, { ...next, spec: as({ regressors: ['schooling', 'exper'] }) })).toEqual({ spec: false, model: false, since: moved });
+    expect(answers(after([rename('married', 'married', 'wed')]), { ...seen, spec: by('married') }, { ...next, spec: by('wed') })).toEqual({ spec: false, model: false, since: moved });
   });
 });

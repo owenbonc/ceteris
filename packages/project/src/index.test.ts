@@ -1,7 +1,7 @@
 import { dataset, type CleanBlock, type ColumnMeta, type ColumnRecipe, type Dataset, type DatasetMeta, type Estimand, type ModelSpec, type Project, type Run, type TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { READING } from '@ceteris/contracts/reading.test-util';
-import { at, hash, Story, wage1 } from './fixtures.test-util';
+import { at, block, hash, record, rename, run, spec, Story, wage1 } from './fixtures.test-util';
 import {
   renameLine,
   addBuiltFrom,
@@ -38,7 +38,6 @@ import {
   reach,
   readingFixed,
   frameOf,
-  recipesOf,
   recordRun,
   renameInputs,
   renameProject,
@@ -62,30 +61,6 @@ import {
   type ColumnType,
   type ModelDraft,
 } from './index';
-
-const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
-const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run => ({
-  id,
-  threadId: 't1',
-  createdAt: at(3),
-  spec: spec(regressors),
-  pipelineHash: hash('b'),
-  recipeHash: hash('c'),
-  panel: null,
-  columnRecipes: {},
-  tests: [],
-  ...change,
-});
-/** As the store records it: asked for under the first dataset's panel now, with its columns' recipes. */
-const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) => {
-  const [data] = story.project.datasets;
-  const asked = data ? { ...r, panel: panelNow({ panel: data.panel, clean }), columnRecipes: recipesOf(data.meta.columns) } : r;
-  return recordRun(story.project, { run: asked, clean, terms, n, now: r.createdAt });
-};
-
-const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
-const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
-  ({ id, enabled: true, kind: 'dropMissing', params: { columns: [id] }, ...change }) as CleanBlock;
 
 describe('the recipes a run’s columns had (5.1, 5.5, 5.10)', () => {
   const log = (of: string): ColumnRecipe => ({ kind: 'log', inputs: [of], params: {} });

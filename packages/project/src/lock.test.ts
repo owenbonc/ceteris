@@ -1,11 +1,10 @@
-import type { CleanBlock, ModelSpec } from '@ceteris/contracts';
+import type { CleanBlock } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
-import { Story, at, wage1 } from './fixtures.test-util';
+import { Story, at, spec, wage1 } from './fixtures.test-util';
 import { landing, lockInForce, lockReplaced, reopened, threadOf, unlock } from './index';
 
 /** Run A, locked, unlocked and locked again: line 2 of the lock log is the lock in force, and line 0 one that was. */
 const relocked = () => new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4).unlock('t1', 5).lock('t1', 'A', 6);
-const spec: ModelSpec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'HC1' };
 const duplicates: CleanBlock = { id: 'd', enabled: true, kind: 'dropDuplicates', params: {} };
 
 describe('the lock in force (4.3)', () => {
@@ -46,12 +45,12 @@ describe('the lock a model takes off (4.3, 5.5)', () => {
   ])('with its data changed: %s, its equation: %s, setting out to change lock %s, is %s', (data, equation, changes, replaced) => {
     const { project } = relocked();
     const dataset = { ...wage1, clean: data ? [duplicates] : [] };
-    expect(lockReplaced(project, dataset, threadOf(project, 't1'), { ...spec, se: equation ? 'HC3' : 'HC1' }, changes)).toBe(replaced);
+    expect(lockReplaced(project, dataset, threadOf(project, 't1'), { ...spec(['educ']), se: equation ? 'HC3' : 'HC1' }, changes)).toBe(replaced);
   });
 
   it('is none with nothing locked', () => {
     const { project } = relocked().unlock('t1', 7);
-    expect(lockReplaced(project, { ...wage1, clean: [duplicates] }, threadOf(project, 't1'), { ...spec, se: 'HC3' }, null)).toBeNull();
+    expect(lockReplaced(project, { ...wage1, clean: [duplicates] }, threadOf(project, 't1'), { ...spec(['educ']), se: 'HC3' }, null)).toBeNull();
   });
 
   it('goes with an unlock in the change that lands the model (rule 2), and stays once another is in its place', () => {
