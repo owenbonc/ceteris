@@ -6,13 +6,12 @@ import { attempt } from '../../../ui/failure';
 import { ChoiceGroup } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
-import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { FewClusters, Weak, formats, listed, oncePerSe, seName, type Precision, type RowGroups } from '../shared';
 import { INSTRUMENT_QUESTIONS, answerFor, answersFor, instrumentAnswers, type InstrumentAnswer, type IvModel } from './answers';
 import { withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
-import { unsure, type Saved } from './Reasoning';
+import { unsure, useLine, type Saved } from './Reasoning';
 import { answered, NoView, Said, spreadFinding, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 /** One instrument's answers, and a save that keeps whatever the change leaves out. */
@@ -117,26 +116,18 @@ const ANSWERS = [
   { value: 'unsure', label: unsure },
 ] as const;
 
-function Ask({ id, label, saved, about }: { id: string; label: string; saved: InstrumentSaved; about: 'only' | 'unrelated' }) {
-  const kept = saved.answer[`${about}Why`] ?? '';
-  const [why, setWhy] = useDraft(usePlaceKey(), id, kept);
+function Ask({ label, saved, about }: { label: string; saved: InstrumentSaved; about: 'only' | 'unrelated' }) {
+  const { instrument, endogenous } = saved.answer;
+  // By their refs, as the answer is saved: a Rename can give an instrument's name to another.
+  const why = useLine(JSON.stringify([about, instrument, endogenous]), saved.answer[`${about}Why`] ?? '', (text) => {
+    saved.save({ [`${about}Why`]: text });
+  });
   return (
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="iv-answer">
         <ChoiceGroup label={label} value={saved.answer[about] ?? null} options={[...ANSWERS]} onChange={(next) => { saved.save({ [about]: next }); }} />
-        <input
-          className="field-input"
-          placeholder="Why?"
-          aria-label={`Why? ${label}`}
-          value={why}
-          onChange={(event) => {
-            setWhy(event.target.value);
-          }}
-          onBlur={() => {
-            if (why.trim() !== kept) saved.save({ [`${about}Why`]: why.trim() });
-          }}
-        />
+        <input className="field-input" placeholder="Why?" aria-label={`Why? ${label}`} {...why} />
       </div>
     </div>
   );
@@ -201,8 +192,8 @@ export function Exclusion({ evidence, model, each, precision }: { evidence: Evid
           {each.map((saved) => (
             <section key={saved.name} className="iv-ask" aria-label={saved.name}>
               <h3 className="check-lab">{saved.name}</h3>
-              <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
-              <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
+              <Ask about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
+              <Ask about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
             </section>
           ))}
         </div>
