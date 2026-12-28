@@ -274,6 +274,25 @@ export const sessionActions = {
     await close();
   },
 
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
+  async archiveProject(projectId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      if (archived && state.session?.project.id === projectId) await close();
+      await api().invoke('project:archive', { projectId, archived });
+    });
+    await refreshLibrary();
+  },
+
+  async archiveGroup(groupId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      const openId = state.session?.project.id;
+      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
+      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      await api().invoke('groups:archive', { groupId, archived });
+    });
+    await refreshLibrary();
+  },
+
   /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */
   renameProject(name: string): Promise<void> {
     const opened = open;

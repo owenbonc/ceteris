@@ -1,9 +1,9 @@
 import type { ProjectGroup, Settings, SidebarLayout } from '@ceteris/contracts';
 import { plainMessage } from './failure';
 import { actions } from './index';
-import { close, quit } from './session';
+import { quit } from './session';
 import { api, set, state } from './store';
-import { queue, queuedOpen, reader } from './writes';
+import { queue, reader } from './writes';
 
 let loading = false;
 // Whether the layout on screen is main's answer, so a failed read's start layout never overwrites the stored one.
@@ -82,25 +82,6 @@ export const libraryActions = {
   /** Delete project…, for a project with no file: main asks first, and only a Delete there removes it. */
   async deleteProject(projectId: string): Promise<void> {
     if (await api().invoke('project:delete', { projectId })) await refreshLibrary();
-  },
-
-  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
-  async archiveProject(projectId: string, archived: boolean): Promise<void> {
-    await queuedOpen(async () => {
-      if (archived && state.session?.project.id === projectId) await close();
-      await api().invoke('project:archive', { projectId, archived });
-    });
-    await refreshLibrary();
-  },
-
-  async archiveGroup(groupId: string, archived: boolean): Promise<void> {
-    await queuedOpen(async () => {
-      const openId = state.session?.project.id;
-      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
-      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
-      await api().invoke('groups:archive', { groupId, archived });
-    });
-    await refreshLibrary();
   },
 
   async revealProject(projectId: string): Promise<void> {
