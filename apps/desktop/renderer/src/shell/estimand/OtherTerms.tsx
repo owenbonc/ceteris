@@ -1,7 +1,7 @@
 // The Estimand page's question about terms built from the variable of interest (5.4): what the app knows, Add a term
 // for a column it can't know, and No others, which the page needs before Model.
 import type { Dataset, Thread, VariableRef } from '@ceteris/contracts';
-import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom, readAs } from '@ceteris/project';
+import { builtFrom, columnName, confirmCard, datasetColumns, hiddenFrom } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
 import { actions, engine } from '../../state';
 import { Button } from '../../ui/buttons';
@@ -11,7 +11,7 @@ import { Select } from '../../ui/fields';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
 import { Cut, Line, Name, plain } from '../../ui/name';
-import { failureOf, useAskedAgain, useRequest, type Failure } from '../datasets/requests';
+import { failureOf, useAskedAgain, usePipeline, type Failure } from '../datasets/requests';
 import { TryAgain } from '../datasets/TryAgain';
 import { builtTerms, parents, type BuiltTerm, type Releasable } from './estimand';
 
@@ -23,10 +23,9 @@ export type Built = { terms: BuiltTerm[] | null; error: Failure | null; pending:
  * set, as the bridge works it out for a run. When the engine can't say, the recorded recipes alone, with why.
  */
 export function useBuiltTerms(dataset: Dataset | undefined, focus: string | undefined): Built {
-  const asking = dataset && focus !== undefined;
-  const frame = useRequest('applyPipeline', asking ? { ...readAs(dataset.meta), clean: dataset.clean, terms: dataset.terms } : null);
+  const frame = usePipeline(focus === undefined ? undefined : dataset?.meta, dataset?.clean ?? [], dataset?.terms ?? []);
   const columns = dataset ? datasetColumns(dataset, dataset.clean) : [];
-  const key = asking && frame.data ? { dataset: dataset.meta.hash, pipeline: frame.data.pipelineHash, recipes: frame.data.recipeHash } : null;
+  const key = frame.data?.key ?? null;
   const id = key ? JSON.stringify([key, focus, columns]) : null;
   const [found, setFound] = useState<{ id: string; focus: string; hidden: Set<string>; releasable: Releasable } | { id: string; error: Failure } | null>(null);
   const [asks, setAsks] = useState(0);
