@@ -16,7 +16,6 @@ from regression.reference import (
     EXAMPLE_76,
     EXAMPLE_144,
     YEARS,
-    far_units,
     lone_row,
     panel_spec,
     regions,
@@ -84,7 +83,18 @@ PROGRAMS += [
     "level",
     "effect",
 ]
-PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above", "counts", "spare", "random"]
+PROGRAMS += [
+    "effect_clustered",
+    "percent",
+    "detectable",
+    "extra",
+    "sized",
+    "above",
+    "counts",
+    "spare",
+    "random",
+    "slight",
+]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -3134,6 +3144,12 @@ def test_a_hausman_test_a_lone_row_stops_random_effects_from_giving_is_refused_a
     (test,) = f.expected["run-0"]["tests"]
     assert test["unavailable"].startswith("Without row 121 random effects can't identify x, so")
     check(f)
+    # The next run finds nothing left over from this one.
+    runs = f.project["runs"]
+    runs.append(runs[0] | {"id": "run-1"})
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[2], test)
 
 
 def test_a_hausman_test_names_every_lone_row_as_the_app_does(tmp_path):
@@ -3146,29 +3162,49 @@ def test_a_hausman_test_names_every_lone_row_as_the_app_does(tmp_path):
 
 
 def test_a_lone_row_random_effects_can_do_without_is_never_the_reason(tmp_path):
-    """Pooled, the row alone identifies x. With units this far apart random effects goes by the changes within them, and
-    the row's unit alone identifies x's average."""
+    """Pooled, the row alone identifies x. With units this far apart random effects goes by the changes within them."""
     frame = lone_row(1.5e5).rename(columns={"lwage": "y"})
     f = hausman_run(tmp_path, frame.assign(y=frame.y + 1e3 * (frame.nr % 5)), ["x"], kind="fe", time=None)
     assert "vary in too few of the clusters" in f.expected["run-0"]["tests"][0]["unavailable"]
-    check(f)
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert any("x changes so little within a unit" in e.get("says", "") for e in stata.runs[1])
+    assert not any("without row" in e.get("says", "") for e in stata.runs[1])
 
 
 @pytest.mark.parametrize("name", ["x", "y"])
 @pytest.mark.parametrize("kind", ["fe", "re"])
-def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name):
-    """Beside changes of hundreds, units 10 million apart are safe from rounding and units a billion apart aren't."""
-    for level, given in ((1e7, True), (1e9, False)):
-        frame = far_units(level).rename(columns={"lwage": "y"} if name == "x" else {"x": "y", "lwage": "x"})
-        f = hausman_run(tmp_path / str(given), frame, ["x"], kind=kind, time=None)
-        assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
-        if given:
-            check(f)
-            continue
+@pytest.mark.parametrize(("level", "given"), [(2500, True), (-2500, True), (3500, False), (-3500, False)])
+def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name, level, given):
+    """level: the column's largest value, in times the most it changes within a unit. The app gives every one of these,
+    and the do-file goes on to the next run."""
+    frame = small_panel(3)
+    widest = frame.groupby("nr")[name].agg(np.ptp).max()
+    far = frame[name] - frame[name].max() if level > 0 else frame[name] - frame[name].min()
+    f = hausman_run(tmp_path, frame.assign(**{name: far + level * widest}), ["x"], kind=kind, time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
+    if given:
         stata = Stata(f.folder)
         stata.run(export_stata(f.project))
-        assert any(f"{name} changes so little within a unit" in e.get("says", "") for e in stata.runs[1])
-        assert not any("test" in e or "hausman" in e for e in stata.runs[1])
+        same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+        return
+    runs = f.project["runs"]
+    runs.append(runs[0] | {"id": "run-1"})
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    for run in (1, 2):
+        assert any(f"{name} changes so little within a unit" in e.get("says", "") for e in stata.runs[run])
+        assert not any("test" in e or "hausman" in e for e in stata.runs[run])
+
+
+def test_a_hausman_test_left_out_of_far_apart_units_never_stops_the_do_file(tmp_path):
+    """Stata's random effects of such an outcome are other numbers than the app's, which stops the do-file elsewhere."""
+    frame = small_panel(3)
+    far = frame.assign(y=frame.y + np.round(1e11 * np.random.default_rng(1).normal(size=40))[frame.nr])
+    f = hausman_run(tmp_path, far, ["x", "z"], kind="fe", time=None)
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert any("y changes so little within a unit" in e.get("says", "") for e in stata.runs[1])
 
 
 def test_a_time_column_with_a_period_per_row_leaves_nothing_out(tmp_path):

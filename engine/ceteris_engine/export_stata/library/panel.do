@@ -80,19 +80,33 @@ program ceteris_factor
     }
 end
 
-* Whether a column changes among the model's rows that share a value of another, and whether the most it changes is under
-* a 100,000th of its size, where rounding could make Stata's Hausman tests other numbers than Ceteris's.
+* Whether a column changes among the model's rows that share a value of another.
 program ceteris_changes
     args column group
     egen double ceteris_low = min(`column') if ceteris_sample == 1 & !missing(`group'), by(`group')
     egen double ceteris_high = max(`column') if ceteris_sample == 1 & !missing(`group'), by(`group')
     quietly count if ceteris_low != ceteris_high
     scalar ceteris_changing = r(N) > 0
-    generate double ceteris_change = ceteris_high - ceteris_low
-    egen double ceteris_widest = max(ceteris_change)
-    quietly count if ceteris_sample == 1 & abs(`column') > 1e5 * ceteris_widest & ceteris_widest > 0
-    scalar ceteris_slight = r(N) > 0
-    drop ceteris_low ceteris_high ceteris_change ceteris_widest
+    drop ceteris_low ceteris_high
+end
+
+* ceteris_refused becomes 1, and a line says why, where the most a column changes within a unit is under a 3,000th of its
+* size: rounding could then make Stata's Hausman tests other numbers than Ceteris's.
+program ceteris_slight
+    syntax varlist
+    foreach column of local varlist {
+        egen double ceteris_low = min(`column') if ceteris_sample == 1, by(ceteris_unit)
+        egen double ceteris_high = max(`column') if ceteris_sample == 1, by(ceteris_unit)
+        generate double ceteris_change = ceteris_high - ceteris_low
+        egen double ceteris_widest = max(ceteris_change)
+        quietly count if ceteris_sample == 1 & abs(`column') > 3000 * ceteris_widest & ceteris_widest > 0
+        if r(N) > 0 & ceteris_refused == 0 {
+            scalar ceteris_refused = 1
+            display "The Hausman tests aren't here: `column' changes so little within a unit, beside its size, that"
+            display "rounding could make them other numbers than Ceteris's."
+        }
+        drop ceteris_low ceteris_high ceteris_change ceteris_widest
+    }
 end
 
 * The random effects model of a Hausman test, on the rows of ceteris_sample, stored as ceteris_random. ceteris_refused is
@@ -120,7 +134,6 @@ program ceteris_random
     frame change work
     frame drop ceteris_panel
     quietly xtreg `varlist' if ceteris_sample == 1, re
-    ceteris_factor `varlist'
     estimates store ceteris_random
     if "`alone'" != "" {
         ceteris_transformed `varlist', cluster(ceteris_unit)
@@ -166,20 +179,17 @@ program ceteris_hausman
         exit
     }
     ceteris_random `varlist'
+    ceteris_slight `varlist'
     if ceteris_refused == 1 {
         drop ceteris_sample
         exit
     }
+    quietly estimates restore ceteris_random
+    ceteris_factor `varlist'
     local moving ""
-    foreach column of local varlist {
+    foreach column of local regressors {
         ceteris_changes `column' ceteris_unit
-        if ceteris_slight == 1 {
-            display "The Hausman tests aren't here: `column' changes so little within a unit, beside its size, that"
-            display "rounding could make them other numbers than Ceteris's."
-            drop ceteris_sample
-            exit
-        }
-        if ceteris_changing == 1 & "`column'" != "`outcome'" {
+        if ceteris_changing == 1 {
             local moving "`moving' `column'"
         }
     }
