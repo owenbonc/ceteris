@@ -170,7 +170,6 @@ test('a row refused as its project closed is said until the same row is recorded
   expect(store.useFailure()).toBeNull();
 });
 
-/** The project as it stands, opened from its file. */
 async function reopen() {
   state.opens = { project: project(), path: '/projects/wages.ctrs', log: [...state.log], warnings: [], place: null };
   await store.actions.openProject('/projects/wages.ctrs');

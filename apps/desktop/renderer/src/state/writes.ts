@@ -45,7 +45,7 @@ export class OpenProject {
     if (this !== open) throw new Error(refusal);
   }
 
-  /** What work in it waits on, whose answer or failure is no longer the user's once it has closed. */
+  /** Waits for what work in it asked for. Once it has closed, a failure is refused as an answer is: neither is about what is open now. */
   async answer<T>(asked: Promise<T>): Promise<T> {
     try {
       return await asked;
