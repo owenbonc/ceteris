@@ -90,10 +90,9 @@ function chipAt(key: string, chips: HTMLElement[], from: HTMLElement): HTMLEleme
 }
 const MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
 
-type ChipProps = { item: TrayItem; among: string[]; target: string; refused: boolean; stop: boolean; onFocus: () => void; onBlur: (event: FocusEvent) => void; onAdd: (item: TrayItem) => void; details: DetailsHandlers };
+type ChipProps = { item: TrayItem; among: string[]; target: string; refused: boolean; tabStop: boolean; onFocus: () => void; onBlur: (event: FocusEvent) => void; onAdd: (item: TrayItem) => void; details: DetailsHandlers };
 
-/** stop: whether Tab comes to this one. */
-function TrayChip({ item, among, target, refused, stop, onFocus, onBlur, onAdd, details }: ChipProps) {
+function TrayChip({ item, among, target, refused, tabStop, onFocus, onBlur, onAdd, details }: ChipProps) {
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `tray:${item.key}`,
     data: { item },
@@ -105,7 +104,7 @@ function TrayChip({ item, among, target, refused, stop, onFocus, onBlur, onAdd, 
       className={cx('chip chip-button var', refused && 'term-refused', isDragging && 'var-lifted')}
       aria-label={`${isolated(item.name, [item.name])}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}${refused ? ', refused as an instrument' : ''}. Enter adds it to ${target}`}
       title={item.name}
-      tabIndex={stop ? 0 : -1}
+      tabIndex={tabStop ? 0 : -1}
       onFocus={onFocus}
       onBlur={onBlur}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
@@ -135,7 +134,6 @@ function TrayChip({ item, among, target, refused, stop, onFocus, onBlur, onAdd, 
   );
 }
 
-/** children: its variables and what stands after them, while it is open. */
 function SectionRow({ label, count, open, onFold, children }: { label: string; count: number; open: boolean; onFold: () => void; children: ReactNode }) {
   return (
     <div className="tray-sec" role="group" aria-label={label}>
@@ -170,8 +168,8 @@ export function Tray({
   const place = usePlaceKey();
   const [query, setQuery] = useState('');
   const [folded, setFolded] = useDraft<Section[]>(place, 'tray:folded', []);
-  // The key of the variable last focused, and whether it still has focus.
-  const [last, setLast] = useDraft<string | null>(place, 'tray:last', null);
+  // The key, and whether it still has focus.
+  const [lastFocused, setLastFocused] = useDraft<string | null>(place, 'tray:last', null);
   const focused = useRef(false);
   const secs = useRef<HTMLDivElement>(null);
   const { setNodeRef, isOver } = useDroppable({ id: 'tray' });
@@ -198,20 +196,17 @@ export function Tray({
 
   const chips = () => [...(secs.current?.querySelectorAll<HTMLElement>('.var') ?? [])];
   const drawn = sections.filter((s) => !folded.includes(s.section)).flatMap((s) => s.items.map((item) => item.key));
-  const stop = last !== null && drawn.includes(last) ? last : drawn[0];
+  const tabStop = lastFocused !== null && drawn.includes(lastFocused) ? lastFocused : drawn[0];
   const reading = SECTIONS.flatMap((s) => items.filter((item) => item.section === s.section).map((item) => item.key));
   const before = useRef(reading);
   useLayoutEffect(() => {
     const was = before.current;
     before.current = reading;
-    if (last === null || reading.includes(last)) return;
-    // The variable last focused has left the tray.
-    const at = was.indexOf(last);
-    const next = [...was.slice(at + 1), ...was.slice(0, Math.max(0, at)).reverse()].find((key) => drawn.includes(key));
-    setLast(next ?? null);
-    if (!focused.current) return;
-    focused.current = false;
-    (next === undefined ? search.current : chips()[drawn.indexOf(next)])?.focus();
+    if (lastFocused === null || reading.includes(lastFocused)) return;
+    const at = was.indexOf(lastFocused);
+    const next = [...was.slice(at + 1), ...was.slice(0, at).reverse()].find((key) => drawn.includes(key));
+    setLastFocused(next ?? null);
+    if (focused.current) (next === undefined ? search.current : chips()[drawn.indexOf(next)])?.focus();
   });
 
   return (
@@ -243,10 +238,10 @@ export function Tray({
                 among={names}
                 target={target}
                 refused={item.terms.some((t) => refused.includes(t))}
-                stop={item.key === stop}
+                tabStop={item.key === tabStop}
                 onFocus={() => {
                   focused.current = true;
-                  setLast(item.key);
+                  setLastFocused(item.key);
                 }}
                 onBlur={(e) => {
                   // Another window taking the keyboard leaves the focus here.
@@ -284,7 +279,8 @@ export function Tray({
             if (e.key === 'Enter') {
               e.preventDefault();
               const top = shown[0];
-              if (top) {
+              // The key that took the tray's last variable can still be down as focus comes here, or be pressed again.
+              if (top && needle && !e.repeat) {
                 onAdd(top);
                 setQuery('');
               }

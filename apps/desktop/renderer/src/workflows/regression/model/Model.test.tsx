@@ -619,6 +619,21 @@ describe('Model', () => {
     });
   });
 
+  test('a variable deleted in its details card leaves the focus to the tray’s next one, and any other close to the variable itself', async () => {
+    show(await ready());
+    const chip = (name: string) => within(tray()).getByRole('button', { name: new RegExp(`^${name}\\.`) });
+    chip('exper').focus();
+    await userEvent.keyboard(' ');
+    await screen.findByRole('textbox', { name: /^Name of exper/ });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => { expect(document.activeElement).toBe(chip('exper')); });
+    chip('educsq').focus();
+    await userEvent.keyboard(' ');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => { expect(within(tray()).queryByRole('button', { name: /^educsq/ })).toBeNull(); });
+    await waitFor(() => { expect(document.activeElement).toBe(tray().querySelector('.var[tabindex="0"]')); });
+  });
+
   test('the specification test builder never offers the variable of interest or a term built from it', async () => {
     show(await ready());
     await add('educsq');

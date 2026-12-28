@@ -12,7 +12,8 @@ import { Tray, type Section, type TrayItem } from './Tray';
 const item = (name: string, section: Section): TrayItem => ({ key: `c:${name}`, name, section, terms: [name], ref: { column: name } });
 const ITEMS = [item('wage', 'numeric'), item('female', 'binary'), item('educ', 'numeric'), item('exper', 'numeric'), item('married', 'binary'), item('tenure', 'numeric')];
 // Drawn as Numeric: wage educ / exper tenure, Binary: female married.
-const ROWS: Record<string, [left: number, right: number, row: number]> = { wage: [0, 50, 0], educ: [60, 200, 0], exper: [0, 80, 1], tenure: [90, 120, 1], female: [0, 100, 2], married: [110, 300, 2] };
+const BOXES: Record<string, [left: number, top: number, width: number, height: number]> = { wage: [0, 0, 50, 24], educ: [60, 0, 140, 24], exper: [0, 30, 80, 24], tenure: [90, 30, 30, 24], female: [0, 60, 100, 24], married: [110, 60, 190, 24] };
+let boxes = BOXES;
 
 let take: (name: string) => void;
 const added: string[] = [];
@@ -55,11 +56,11 @@ const show = (from = ITEMS, keeps = false) =>
 beforeEach(() => {
   place = `project/tray-${String(places++)}`;
   added.length = 0;
+  boxes = BOXES;
   vi.stubGlobal('ceteris', { invoke: () => new Promise(() => undefined), on: () => () => undefined });
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    const [left, right, row] = ROWS[this.getAttribute('title') ?? ''] ?? [0, 0, 0];
-    return new DOMRect(left, row * 30, right - left, 24);
+    return new DOMRect(...(boxes[this.getAttribute('title') ?? ''] ?? [0, 0, 0, 0]));
   });
 });
 afterEach(() => {
@@ -116,8 +117,17 @@ test('the arrow keys go along the reading order and to the nearest variable in t
     ['ArrowDown', 'exper'],
   ] as const)
     expect([key, await go(key)]).toEqual([key, to]);
-  // The system's own keys stay its own.
-  expect(fireEvent.keyDown(chip('exper'), { key: 'ArrowRight', metaKey: true })).toBe(true);
+  // The system's own keys stay its own; an arrow alone never also scrolls the tray.
+  for (const held of ['metaKey', 'ctrlKey', 'altKey', 'shiftKey']) expect([held, fireEvent.keyDown(chip('exper'), { key: 'ArrowRight', [held]: true })]).toEqual([held, true]);
+  expect(at()).toBe('exper');
+  expect(fireEvent.keyDown(chip('exper'), { key: 'ArrowRight' })).toBe(false);
+});
+
+test('up and down go to the chip under the middle of the one left, however wide, in a row whose chips differ in height', async () => {
+  boxes = { wage: [100, 0, 100, 24], educ: [0, 34, 130, 20], exper: [140, 30, 400, 28], tenure: [550, 34, 40, 20] };
+  show(ITEMS.filter((i) => i.section === 'numeric'));
+  focus(chip('wage'));
+  await userEvent.keyboard('{ArrowDown}');
   expect(at()).toBe('exper');
 });
 
@@ -147,6 +157,23 @@ test('a variable Enter takes out hands focus to the next one, the last to the on
     expect(at()).toBe(to);
   }
   expect(added).toEqual(['tenure', 'female', 'married', 'exper', 'educ', 'wage']);
+});
+
+test('a variable taken out hands focus past a folded section, and to search when every other one is folded, whose Enter then adds nothing unasked', async () => {
+  show();
+  await userEvent.click(screen.getByRole('button', { name: /^Binary/ }));
+  focus(chip('tenure'));
+  await userEvent.keyboard('{Enter}');
+  expect(at()).toBe('exper');
+  await userEvent.click(screen.getByRole('button', { name: /^Binary/ }));
+  await userEvent.click(screen.getByRole('button', { name: /^Numeric/ }));
+  focus(chip('married'));
+  await userEvent.keyboard('{Enter}{Enter}');
+  expect(document.activeElement).toBe(search());
+  await userEvent.keyboard('{Enter}');
+  fireEvent.change(search(), { target: { value: 'wa' } });
+  fireEvent.keyDown(search(), { key: 'Enter', repeat: true });
+  expect(added).toEqual(['tenure', 'married', 'female']);
 });
 
 test('Enter held down adds one variable', () => {
