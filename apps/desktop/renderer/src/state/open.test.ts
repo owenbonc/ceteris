@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// What belongs to one open project: work begun in it lands in it or nowhere, at each place that waits (5.11).
+// What belongs to one open project: work begun in it lands in it or nowhere (5.11).
 import type { Channel, CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
 import type { Restore } from '@ceteris/engine-bridge';
 import { draftOf } from '@ceteris/project';
@@ -145,6 +145,30 @@ test('a lock whose project closed before the engine said what it hides says so, 
   hiding.release();
   expect(await locking).toBe(CLOSED);
   expect(state.log.filter((e) => e.type === 'look' || e.type === 'lock')).toEqual([]);
+});
+
+test('a row refused as its project closed is said until the same row is recorded in it again', async () => {
+  const threadId = await ready(kit);
+  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+  await store.actions.lock(threadId, run.id, []);
+  state.opens = { project: project(), path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  const refuse = () => store.actions.refuseRow(threadId, run.id, { ...MAIN, se: 'HC3' }, 'Too few rows.');
+  const closing = store.actions.closeProject();
+  await refuse().catch(store.actions.fail);
+  await closing;
+  expect(store.useFailure()).toBe(CLOSED);
+  await store.actions.openProject('/projects/wages.ctrs');
+  expect(store.useFailure()).toBe(CLOSED);
+  await refuse();
+  expect(store.useFailure()).toBeNull();
+});
+
+test('the warning about answers saved under a name alone isolates a right-to-left name', async () => {
+  const threadId = await ready(kit);
+  await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'منطقة' } }));
+  state.opens = { project: project(), path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  await store.actions.openProject('/projects/wages.ctrs');
+  expect(store.useSession()?.warnings).toEqual([expect.stringContaining('the grouping column (\u2068منطقة\u2069).')]);
 });
 
 test('a change asked for with no project open says so, and one asked for as the next is made stays out of it', async () => {
