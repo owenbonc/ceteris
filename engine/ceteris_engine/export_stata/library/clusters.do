@@ -42,9 +42,9 @@ end
 
 * What too few clusters' rows identify, by Ceteris's rules, from the columns a model is fitted on. All of it is on an
 * orthonormal basis of them: ceteris_inverse has each coefficient's direction as a row, and ceteris_lone the directions
-* that one cluster alone identifies as columns, after one of zeros. ceteris_scores is the triangle of a drawn outcome's
-* scores, summed by cluster. Where those leave directions unmeasured, ceteris_few projects on what only the clusters
-* that vary there identify.
+* that one cluster alone identifies as columns, after one of zeros. ceteris_own_group is whether any cluster's rows have
+* the leverage for one. ceteris_scores is the triangle of a drawn outcome's scores, summed by cluster. Where those leave
+* directions unmeasured, ceteris_few projects on what only the clusters that vary there identify.
 program ceteris_lone
     syntax varlist, by(varname)
     local count = wordcount("`varlist'")
@@ -62,6 +62,7 @@ program ceteris_lone
     egen double ceteris_share = total(ceteris_fit), by(ceteris_group)
     local groups ""
     quietly count if ceteris_share >= @alone
+    scalar ceteris_own_group = r(N) > 0
     if r(N) > 0 {
         quietly levelsof ceteris_group if ceteris_share >= @alone, local(groups)
     }

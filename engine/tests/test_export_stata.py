@@ -12,7 +12,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
-from regression.reference import EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, unbalanced
+from regression.reference import (
+    EXAMPLE_76,
+    EXAMPLE_144,
+    YEARS,
+    far_units,
+    lone_row,
+    panel_spec,
+    regions,
+    unbalanced,
+)
 from stata import Stata, StataError
 from test_export import (
     CLEAN,
@@ -75,7 +84,7 @@ PROGRAMS += [
     "level",
     "effect",
 ]
-PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above", "counts", "spare"]
+PROGRAMS += ["effect_clustered", "percent", "detectable", "extra", "sized", "above", "counts", "spare", "random"]
 FUNCTIONS = {
     "missing",
     "inlist",
@@ -157,6 +166,8 @@ def only_stata_17(script: str) -> None:
         words = line.removeprefix("quietly ").removeprefix("capture ")
         if line != "}":
             assert words.split()[0].rstrip(":") in STATA_17 | programs, line
+            # Without define, a column called list, rename or define may be taken for char's own subcommand.
+            assert not words.startswith("char ") or words.startswith("char define "), line
         code = re.sub(r'"[^"]*"', '""', line)
         called = set(
             re.findall(
@@ -401,6 +412,8 @@ NO_HAUSMAN = {
     "need more groups than that": "they need more clusters",
     "Random effects needs more units than coefficients": "they need more units",
     "vary in too few of the clusters": "alone identify",
+    "Without row 121 random effects can't identify": "without row 121 random effects can't identify",
+    "Without rows 121 and 1,122 random effects can't": "without rows 121 and 1,122 random effects can't identify",
 }
 
 
@@ -753,6 +766,27 @@ def test_names_stata_refuses_get_a_valid_one_and_a_comment(tmp_path):
     assert "* hourly wage is called hourly_wage_2 here." in script and "* if is called _if here." in script
     assert "Age is called" not in script and "prénom is called" not in script
     assert all(len(name) <= 32 for name in stata.data.columns)
+
+
+@pytest.mark.parametrize("fmt", ["csv", "dta", "xlsx"])
+@pytest.mark.parametrize("name", ["list", "rename", "define"])
+def test_a_column_with_the_name_of_a_char_subcommand_loads_and_keeps_its_marks(tmp_path, name, fmt):
+    """Each format marks this column: long whole numbers in a CSV file, every number of a .dta file, and in a workbook
+    true among text."""
+    held = {"csv": ["10000000000000007", "3"], "dta": [0.5, 3], "xlsx": ["TRUE", "x"]}[fmt]
+    frame = synthetic()[["wage", "age"]].assign(**{name: np.resize(np.array(held, dtype=object), 236)})
+    if fmt == "dta":
+        frame[name] = frame[name].astype("float32")
+    data = {
+        "csv": lambda: frame.to_csv(index=False).encode(),
+        "dta": lambda: stored(frame),
+        "xlsx": lambda: xlsx([list(frame), *frame.to_numpy().tolist()]),
+    }[fmt]()
+    f = Fixture(tmp_path)
+    f.run(f.thread(f.dataset(f"d.{fmt}", fmt, data), {"column": "age"}, small_sample=False), "age", AGE)
+    _, stata = check(f)
+    mark, kept = {"csv": ("unsure", "compared"), "dta": ("stored", "float"), "xlsx": ("unsure", "any")}[fmt]
+    assert stata.frames["dataset_1"].chars[name, f"ceteris_{mark}"] == kept
 
 
 def test_a_renamed_or_built_name_never_takes_another_columns(tmp_path):
@@ -1192,7 +1226,7 @@ def test_a_dta_file_keeps_its_labels_and_its_single_precision(tmp_path):
     reason = "one of its steps compares hired with a date, and Stata may hold its dates as numbers."
     assert f"* This run isn't in the do-file: {reason}" in script
     assert body(script, 2) == []
-    for line in ("char `column'[ceteris_stored] `: type `column''", "recast double `column'"):
+    for line in ("char define `column'[ceteris_stored] `: type `column''", "recast double `column'"):
         assert line in commands(script)
     # Stata's .a to .z are missing values that differ, so two rows would not be duplicates.
     assert "replace `column' = . if missing(`column')" in commands(script)
@@ -2500,6 +2534,21 @@ def test_infinite_values_are_marked_missing_or_filtered_out_and_never_reach_a_te
 
 
 @pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+@pytest.mark.parametrize("fmt", ["csv", "dta"])
+@pytest.mark.parametrize("text", ["infinity\n", " inf", "-inf\t"])
+def test_an_infinity_with_a_blank_beside_it_is_text_as_in_the_app(tmp_path, fmt, text):
+    """The app reads a number with blanks around it, and an infinity only without, so its column stays text."""
+    frame = synthetic()[["wage", "age"]].head(180).assign(code=np.resize([text, "1", "b"], 180))
+    data = frame.to_csv(index=False).encode() if fmt == "csv" else stored(frame, version=118)
+    f = Fixture(tmp_path)
+    thread = f.thread(f.dataset(f"x.{fmt}", fmt, data), {"column": "age"}, small_sample=False)
+    marked, dropped = block("markMissing", columns=["code"], values=["b"]), block("dropMissing", columns=["code"])
+    for value, rows in ((text, 60), ("-inf" if "-" in text else "inf", 120)):
+        run = f.run(thread, "age", AGE, clean=[marked, block("markMissing", columns=["code"], values=[value]), dropped])
+        assert f.expected[run["id"]]["result"]["n"] == rows
+    check(f)
+
+
 def test_one_infinite_value_is_enough_to_stop_a_term(tmp_path):
     frame = synthetic()[["wage", "age", "tenure"]].astype(object)
     frame.loc[3, "age"] = "inf"
@@ -3078,6 +3127,48 @@ def test_a_hausman_test_with_nothing_to_compare_says_so(tmp_path):
         f = hausman_run(tmp_path / name, small_panel(1), regressors)
         assert f.expected[f.project["runs"][0]["id"]]["tests"][0].keys() == {"test", "unavailable"}
         check(f)
+
+
+def test_a_hausman_test_a_lone_row_stops_random_effects_from_giving_is_refused_as_in_the_app(tmp_path):
+    f = hausman_run(tmp_path, lone_row().rename(columns={"lwage": "y"}), ["x"], kind="fe", time=None)
+    (test,) = f.expected["run-0"]["tests"]
+    assert test["unavailable"].startswith("Without row 121 random effects can't identify x, so")
+    check(f)
+
+
+def test_a_hausman_test_names_every_lone_row_as_the_app_does(tmp_path):
+    frame = small_panel(3, units=230)[["nr", "x", "z", "y"]]
+    frame.loc[[120, 1121], ["nr", "x", "z"]] = [[901, 1e6, 0], [902, 0, 1e6]]
+    f = hausman_run(tmp_path, frame, ["x", "z"], kind="fe", time=None)
+    (test,) = f.expected["run-0"]["tests"]
+    assert test["unavailable"].startswith("Without rows 121 and 1,122 random effects can't identify x, so no SE")
+    check(f)
+
+
+def test_a_lone_row_random_effects_can_do_without_is_never_the_reason(tmp_path):
+    """Pooled, the row alone identifies x. With units this far apart random effects goes by the changes within them, and
+    the row's unit alone identifies x's average."""
+    frame = lone_row(1.5e5).rename(columns={"lwage": "y"})
+    f = hausman_run(tmp_path, frame.assign(y=frame.y + 1e3 * (frame.nr % 5)), ["x"], kind="fe", time=None)
+    assert "vary in too few of the clusters" in f.expected["run-0"]["tests"][0]["unavailable"]
+    check(f)
+
+
+@pytest.mark.parametrize("name", ["x", "y"])
+@pytest.mark.parametrize("kind", ["fe", "re"])
+def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name):
+    """Beside changes of hundreds, units 10 million apart are safe from rounding and units a billion apart aren't."""
+    for level, given in ((1e7, True), (1e9, False)):
+        frame = far_units(level).rename(columns={"lwage": "y"} if name == "x" else {"x": "y", "lwage": "x"})
+        f = hausman_run(tmp_path / str(given), frame, ["x"], kind=kind, time=None)
+        assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
+        if given:
+            check(f)
+            continue
+        stata = Stata(f.folder)
+        stata.run(export_stata(f.project))
+        assert any(f"{name} changes so little within a unit" in e.get("says", "") for e in stata.runs[1])
+        assert not any("test" in e or "hausman" in e for e in stata.runs[1])
 
 
 def test_a_time_column_with_a_period_per_row_leaves_nothing_out(tmp_path):
