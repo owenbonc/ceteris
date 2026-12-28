@@ -491,6 +491,24 @@ const failing = (error: Error) => {
 };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 const onScreen = (run: string) => waitFor(() => { expect(document.querySelector('.res-run')?.textContent).toMatch(run); });
+/** Drags a chip onto another part of the step. jsdom lays nothing out: the equation's terms stand in a row, over the instruments row, over the tray. */
+function drag(chip: HTMLElement, onto: HTMLElement) {
+  const terms = within(equation()).getAllByRole('button');
+  const at = (el: Element): [number, number] =>
+    el.closest('.var-overlay') ?? el.querySelector(':scope > .var-overlay') ? at(chip) : el.closest('.tray') ? [0, 500] : el.closest('.iv-row') ? [0, 250] : terms.includes(el as HTMLElement) ? [200 * terms.indexOf(el as HTMLElement), 0] : [5000, 0];
+  const boxes = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const [x, y] = at(this);
+    return { x, y, left: x, top: y, right: x + 100, bottom: y + 40, width: 100, height: 40, toJSON: () => ({}) };
+  });
+  const point = (el: Element, down = 10) => ({ clientX: at(el)[0] + 10, clientY: at(el)[1] + down });
+  fireEvent.pointerDown(chip, { ...point(chip), isPrimary: true, button: 0 });
+  fireEvent.pointerMove(document, point(chip, 30));
+  fireEvent.pointerMove(document, point(onto));
+  fireEvent.pointerUp(document, point(onto));
+  boxes.mockRestore();
+}
+/** Longer than a drop takes to land. */
+const landed = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
 const Said = () => <p data-testid="said">{store.useFailure()}</p>;
 
 describe('Model', () => {
@@ -617,6 +635,17 @@ describe('Model', () => {
       .getAllByRole('button')
       .map((b) => b.textContent);
     expect(offered).toEqual(['exper', 'tenure']);
+  });
+
+  test('the specification test builder offers no term built from the variable of interest while the engine has yet to say which are (rule 5)', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ', 'educsq', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: 'HC1' }));
+    vi.spyOn(store.actions, 'runView').mockReturnValue(new Promise(() => undefined));
+    vi.spyOn(store.actions, 'hidden').mockReturnValue(new Promise(() => undefined));
+    show(threadId);
+    await userEvent.setup().click(await screen.findByRole('button', { name: /Do several terms matter together/ }));
+    const builder = screen.getByRole('dialog', { name: 'New test' });
+    expect(within(within(builder).getByRole('group', { name: 'Terms' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['exper', 'tenure']);
   });
 
   test('the specification test builder never offers a column the data show is built from the variable of interest, with no recipe recorded (rule 5, 5.1)', async () => {
@@ -2683,6 +2712,29 @@ describe('Model', () => {
     vi.restoreAllMocks();
   });
 
+  test.each([
+    ['a variable dragged in', () => within(tray()).getByRole('button', { name: /^wage\./ }), 'tenure', ['educ', 'wage', 'tenure', 'female']],
+    ['a term moved', () => within(equation()).getByRole('button', { name: /^female\./ }), 'tenure', ['educ', 'female', 'tenure']],
+  ])('%s lands before the term it was dropped on, though one before that was taken out in the same moment', async (_what, chip, onto, left) => {
+    show(await ready());
+    for (const name of ['exper', 'tenure', 'female']) await add(name);
+    drag(chip(), within(equation()).getByRole('button', { name: new RegExp(`^${onto}\\.`) }));
+    fireEvent.keyDown(within(equation()).getByRole('button', { name: /^exper\./ }), { key: 'Delete' });
+    expect(line()).toEqual(['educ', 'tenure', 'female']);
+    await landed();
+    expect(line()).toEqual(left);
+  });
+
+  test('a variable dropped on the equation that Enter added in the same moment is not said to be added again', async () => {
+    show(await ready());
+    await add('exper');
+    drag(within(tray()).getByRole('button', { name: /^wage\./ }), within(equation()).getByRole('button', { name: /^exper\./ }));
+    for (const name of [/^wage\./, /^female\./]) fireEvent.keyDown(within(tray()).getByRole('button', { name }), { key: 'Enter' });
+    await landed();
+    expect(line()).toEqual(['educ', 'exper', 'wage', 'female']);
+    expect(said()).toBe('Added female to the equation.');
+  });
+
   test('an interaction with a 0/1 variable reads at 0 and at 1, with no value to pick (5.5)', async () => {
     const threadId = await ready();
     await store.actions.changeTerms(hash, (terms) => [...terms, { id: 'xf', name: 'experfemale', kind: 'interaction', inputs: ['exper', 'female'], params: {} }]);
@@ -2898,6 +2950,86 @@ describe('Model on a declared panel (P2.2)', () => {
     heldRequest = null;
     await settle();
     expect(screen.getByText(/Estimator changed since Run 1 \(fixed effects\)/)).toBeTruthy();
+  });
+
+  /** Run 1 is pooled OLS clustered by the unit, and Run 2 its robustness row under classical SEs, which the equation was started from; with an instrument, it then got no answer. */
+  async function fromRow(): Promise<void> {
+    const threadId = await panel();
+    constantWithin = [];
+    const spec: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
+    const { run } = await store.actions.estimate(threadId, draftOf(spec));
+    await store.actions.lock(threadId, run.id, []);
+    const row = await store.actions.estimateAlternative(threadId, run.id, { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'classical' }, true);
+    await store.actions.promote(threadId, run.id, row?.id ?? '', true);
+    const { leaveDraft } = await import('../../../ui/place');
+    leaveDraft(`project/estimand/${threadId}/model`, 'draft', {
+      line: [{ column: 'union' }, { column: 'exper' }],
+      instruments: { endogenous: { column: 'union' }, instruments: [{ column: 'educ' }] },
+      grows: { from: row?.id ?? null, chosen: null },
+    } satisfies Draft);
+    show(threadId);
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+  }
+  const withoutInstrument = () => { fireEvent.keyDown(within(screen.getByRole('group', { name: 'Instruments for union' })).getByRole('button', { name: /^educ/ }), { key: 'Delete' }); };
+
+  test('an estimator given no answer keeps the robustness row its equation was started from, whose SEs come back with its estimator (5.5, P2.2)', async () => {
+    await fromRow();
+    withoutInstrument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(sends().at(-1)).toMatchObject({ regressors: ['union', 'exper'], estimator: { kind: 'ols' }, se: 'classical' }); });
+  });
+
+  test('once Retry has an answer the next model grows from that one, not from what the equation was started from (5.5, P2.2)', async () => {
+    await fromRow();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }));
+    await onScreen('Run 3:');
+    withoutInstrument();
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Estimate' }));
+    await waitFor(() => { expect(sends().at(-1)).toMatchObject({ regressors: ['union', 'exper'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' }); });
+  });
+
+  test('an SE type given no answer chooses no estimator for another run shown since (5.5, P2.2)', async () => {
+    const threadId = await panel();
+    const pooled: ModelSpec = { outcome: 'lwage', regressors: ['union'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' };
+    const fixed = await store.actions.estimate(threadId, draftOf({ ...pooled, estimator: { kind: 'fe', unit: 'nr' } }));
+    await store.actions.estimate(threadId, draftOf(pooled));
+    const step = show(threadId);
+    heldRequest = { type: 'estimate', until: failing(await lost()) };
+    await pickSe('Classical');
+    await screen.findByRole('button', { name: 'Retry' });
+    heldRequest = null;
+    step.unmount();
+    store.actions.showRun(threadId, fixed.run.id);
+    show(threadId);
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
+  });
+
+  test('an estimator refused after starting from another run stays chosen, so the reason is of it (P2.2)', async () => {
+    show(await panel());
+    await choose('Pooled OLS');
+    await estimate();
+    await choose('Random effects');
+    await onScreen('Run 2:');
+    await startsFrom(1);
+    unheld = { neverChange: ['union'], collinear: [] };
+    await choose('Fixed effects');
+    expect(await screen.findByText('Estimator changed since Run 1 (fixed effects). Showing Run 1.')).toBeTruthy();
+  });
+
+  test('the shown run’s own estimator picked again keeps its SEs (P2.2)', async () => {
+    show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    await pickSe('Cluster by', 'educ');
+    await onScreen('Run 2:');
+    await choose('Fixed effects');
+    await settle();
+    await onScreen('Run 2:');
+    expect(runs()).toHaveLength(2);
   });
 
   test.each([
@@ -4135,6 +4267,8 @@ describe('instruments (P2.3)', () => {
     expect(await screen.findByText(/^Equation changed since Run 1 \(\+ instrument: female\)\./)).toBeTruthy();
     expect(written?.runs.map((r) => r.spec.estimator)).toEqual([{ kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }]);
     expect(held()).toEqual(['tenure', 'female']);
+    // The row has changed since, so Enter in the tray still adds there.
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the instruments for educ');
   });
 
   test('a 2SLS estimate with no answer is named with its instruments, and Retry asks for it again once the row is closed (5.5)', async () => {
@@ -4823,5 +4957,107 @@ describe('instruments (P2.3)', () => {
     await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
     await waitFor(() => { expect(specs().at(-1)).toMatchObject({ estimator: { kind: 'ols' } }); });
     expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+  });
+
+  test('go once the question makes a term beside them the outcome, with that term', async () => {
+    const threadId = await ready();
+    const step = show(threadId);
+    await add('exper');
+    await use('educ');
+    await instrument('tenure');
+    step.unmount();
+    await store.actions.editEstimand(threadId, { text: 'Does schooling delay work?', outcome: { column: 'exper' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' } });
+    show(threadId);
+    expect(line()).toEqual(['educ']);
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+  });
+
+  const IV: ModelSpec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['tenure'] }, se: 'HC1' };
+  const startsFrom = async (run: number) => { await userEvent.click(await screen.findByRole('button', { name: `Start the next change from Run ${String(run)}` })); };
+
+  test('once estimated, Enter in the tray adds to the equation again', async () => {
+    show(await ready());
+    await use('educ');
+    await instrument('tenure');
+    await estimateNow();
+    await onScreen('Run 1:');
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the equation');
+  });
+
+  test('given up from the line that refused them, they leave Enter in the tray to the equation, also once another run brings its own', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...IV, regressors: ['educ', 'exper'] }));
+    await store.actions.estimate(threadId, draftOf(IV));
+    show(threadId);
+    await onScreen('Run 2:');
+    await add('educ2');
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    await estimateNow();
+    await userEvent.click(within(await screen.findByRole('group', { name: BAD_TERM.message })).getByRole('button', { name: 'Estimate without instruments' }));
+    await startsFrom(1);
+    expect(held()).toEqual(['tenure']);
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the equation');
+  });
+
+  test('closed by an estimator that waits for Estimate, they leave Enter in the tray to the equation, also once another run brings its own (P2.2)', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    for (const regressors of [['educ', 'd81'], ['educ']])
+      await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors, estimator: { kind: '2sls', endogenous: 'educ', instruments: ['exper'] }, se: 'cluster', clusterBy: 'nr' }));
+    show(threadId);
+    await onScreen('Run 2:');
+    act(() => { within(row()).getByRole('button', { name: /^exper/ }).focus(); });
+    await instrument('union');
+    // The menu has no other estimator beside instruments, so the choice is Pooled OLS, which stops them.
+    await userEvent.click(screen.getByRole('button', { name: /^Estimator: 2SLS/ }));
+    await userEvent.click(await screen.findByRole('menuitemradio', { name: /^Pooled OLS/ }));
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    await startsFrom(1);
+    expect(held()).toEqual(['exper']);
+    expect(inTray('union').getAttribute('aria-label')).toBe('union. Enter adds it to the equation');
+  });
+
+  test.each([
+    ['the next model lands', async () => { await estimateNow(); await onScreen('Run 3:'); }],
+    ['the equation starts from another run', () => startsFrom(1)],
+  ])('one refused as it is added has its reason gone once %s', async (_what, next) => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...IV, regressors: ['educ', 'exper'] }));
+    await store.actions.estimate(threadId, draftOf(IV));
+    show(threadId);
+    await onScreen('Run 2:');
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    await instrument('female');
+    await instrument('wage');
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+    await next();
+    await waitFor(() => { expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull(); });
+  });
+
+  test('one dragged out to the tray leaves out another taken out in the same moment too', async () => {
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'female', 'exper']) await instrument(name);
+    const inRow = (name: string) => within(row()).getByRole('button', { name: new RegExp(`^${name}`) });
+    drag(inRow('tenure'), tray());
+    fireEvent.keyDown(inRow('female'), { key: 'Delete' });
+    await landed();
+    expect(held()).toEqual(['exper']);
+  });
+
+  test('a term of the equation dropped among them says why it can’t be each time', async () => {
+    show(await ready());
+    await add('exper');
+    await use('educ');
+    const heard: (string | undefined)[] = [];
+    for (let i = 0; i < 2; i++) {
+      drag(chip('exper'), row());
+      await landed();
+      heard.push(document.querySelector('.model-said')?.textContent);
+    }
+    expect(heard.map((words) => words?.trim())).toEqual(Array(2).fill('exper can’t be an instrument. It is already in the equation.'));
+    expect(heard[1]).not.toBe(heard[0]);
   });
 });
