@@ -135,13 +135,16 @@ function TrayChip({ item, among, target, refused, tabStop, onFocus, onBlur, onAd
   );
 }
 
-function SectionRow({ label, count, open, onFold, children }: { label: string; count: number; open: boolean; onFold: () => void; children: ReactNode }) {
+/** refused: the names of its variables just refused as instruments, which the head marks and names while they are folded away. */
+function SectionRow({ label, count, open, refused, onFold, children }: { label: string; count: number; open: boolean; refused: string[]; onFold: () => void; children: ReactNode }) {
+  const marked = open || refused.length === 0 ? undefined : isolated(`Refused as an instrument: ${refused.join(', ')}`, refused);
   return (
     <div className="tray-sec" role="group" aria-label={label}>
-      <button type="button" className="tray-head" aria-expanded={open} onClick={onFold}>
+      <button type="button" className={cx('tray-head', marked && 'tray-head-refused')} aria-label={marked && `${label} ${String(count)}. ${marked}`} title={marked} aria-expanded={open} onClick={onFold}>
         <Icon name={open ? 'chevd' : 'chev'} small />
         <span>{label}</span>
         <span className="muted tn">{count}</span>
+        {marked && <Icon name="alert" small />}
       </button>
       {open && <div className="tray-items">{children}</div>}
     </div>
@@ -204,6 +207,8 @@ export function Tray({
     items: shown.filter((item) => item.section === s.section),
   })).filter((s) => s.items.length > 0 || (s.section === 'built' && !needle));
 
+  const isRefused = (item: TrayItem) => item.terms.some((t) => refused.includes(t));
+
   const chips = () => [...(secs.current?.querySelectorAll<HTMLElement>('.var') ?? [])];
   const drawn = sections.filter((s) => !folded.includes(s.section)).flatMap((s) => s.items.map((item) => item.key));
   const tabStop = lastFocused !== null && drawn.includes(lastFocused) ? lastFocused : drawn[0];
@@ -237,6 +242,7 @@ export function Tray({
             label={s.label}
             count={s.items.length}
             open={!folded.includes(s.section)}
+            refused={s.items.filter(isRefused).map((item) => item.name)}
             onFold={() => {
               setFolded((now) => (now.includes(s.section) ? now.filter((f) => f !== s.section) : [...now, s.section]));
             }}
@@ -247,7 +253,7 @@ export function Tray({
                 item={item}
                 among={names}
                 target={target}
-                refused={item.terms.some((t) => refused.includes(t))}
+                refused={isRefused(item)}
                 tabStop={item.key === tabStop}
                 onFocus={() => {
                   focused.current = true;

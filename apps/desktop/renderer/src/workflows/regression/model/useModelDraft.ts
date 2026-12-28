@@ -93,6 +93,8 @@ export function useModelDraft(props: StepProps) {
     setDraft(to);
     // A variable dropped before a refusal came is no change after it.
     setRefusedDrops((drops) => drops.filter((d) => drop <= d.lastDrop));
+    // Fixed effects' reasons go one by one, as their terms do (P2.2).
+    setRefused((now) => (now && 'message' in now ? null : now));
     actions.equationChanged(thread.id);
     if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
     if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id));

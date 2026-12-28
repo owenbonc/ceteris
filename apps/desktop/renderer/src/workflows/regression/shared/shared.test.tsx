@@ -724,6 +724,16 @@ describe('Helpers', () => {
     expect([...container.querySelectorAll('bdi')].map((name) => name.textContent)).toEqual(['خبرة', 'عمر']);
   });
 
+  test('a control named focus is no variable of interest: only the variable of interest’s row is drawn as one', () => {
+    const run = (id: string): RunView => {
+      const view = revealed(id, 'educ');
+      return { ...view, coefs: view.coefs.map((c) => (c.term === 'exper' ? { ...c, term: 'focus' } : c)) };
+    };
+    table({ runs: [run('a'), run('b')], focus: ['educ', 'educ'] });
+    expect(screen.getByRole('rowheader', { name: 'focus' })).toBeTruthy();
+    expect([...document.querySelectorAll('.res-focus-name')].map((name) => name.textContent)).toEqual(['educ']);
+  });
+
   test('two right-to-left variables of interest compared keep their order in the row, its tooltip and its accessible name', () => {
     table({ runs: [revealed('a', 'خبرة'), revealed('b', 'عمر')], focus: ['خبرة', 'عمر'] });
     const both = '\u2068خبرة\u2069 / \u2068عمر\u2069';

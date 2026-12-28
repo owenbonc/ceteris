@@ -197,6 +197,25 @@ describe('the variable details card', () => {
     expect(dataset()?.terms[0]?.inputs).toEqual(['job_tenure']);
   });
 
+  test('the Enter that ends an input method’s composition neither renames the variable nor saves its description', async () => {
+    const user = userEvent.setup();
+    render(<Tray />);
+    await user.click(screen.getByRole('button', { name: 'tenure' }));
+    const fields = [
+      [screen.getByRole('textbox', { name: /^Name of tenure/ }), 'job_tenure'],
+      [screen.getByRole('textbox', { name: 'Description of tenure' }), 'years in the job'],
+    ] as const;
+    for (const [field, value] of fields) {
+      fireEvent.change(field, { target: { value } });
+      fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    }
+    await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(dataset()?.clean).toEqual([]);
+    expect(dataset()?.meta.columns[1]?.description).toBeUndefined();
+    for (const [field] of fields) fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => { expect(dataset()?.clean).toHaveLength(1); });
+  });
+
   test('a built variable renames only its label, and a changed recipe is a new recipe with a name of its own', async () => {
     const user = userEvent.setup();
     render(<Tray />);

@@ -2,7 +2,7 @@
 // Archive at any stage, the open project included; Archive group; Show in Finder (4.1).
 import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
 import { createProject } from '@ceteris/project';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Session } from '../state';
@@ -125,6 +125,9 @@ test('an archived group leaves the sidebar; Search lists it under Archived with 
   expect(within(palette).getAllByRole('option')[1]?.textContent).toContain('Dissertation');
 
   const restore = vi.spyOn(actions, 'archiveGroup').mockResolvedValue();
+  // One that ends an input method's composition is not a press on the row.
+  fireEvent.keyDown(within(palette).getByRole('combobox'), { key: 'Enter', shiftKey: true, isComposing: true });
+  expect(restore).not.toHaveBeenCalled();
   await user.keyboard('{Shift>}{Enter}{/Shift}');
   expect(restore).toHaveBeenCalledWith('g', false);
 });

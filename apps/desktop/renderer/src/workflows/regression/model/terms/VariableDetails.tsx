@@ -199,7 +199,7 @@ function Details({ dataset, variable, inEquation, onClose, children }: { dataset
           aria-invalid={problem ? true : undefined}
           onChange={(event) => { setName(event.target.value.trim()); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && renaming && !problem) act(rename);
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && renaming && !problem) act(rename);
           }}
         />
       </label>
@@ -240,7 +240,7 @@ function Details({ dataset, variable, inEquation, onClose, children }: { dataset
           onChange={(event) => { setDescription(event.target.value); }}
           onBlur={(event: FocusEvent<HTMLInputElement>) => { describe(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') describe(event.currentTarget.value);
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) describe(event.currentTarget.value);
           }}
         />
       </label>

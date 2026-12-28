@@ -898,6 +898,8 @@ describe('Model', () => {
     await waitFor(() => {
       expect(line()).toEqual(['educ', 'exper']);
     });
+    expect(screen.queryByText(NEVER.message)).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' })); });
   });
 
   test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {
@@ -4949,6 +4951,26 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(['tenure']);
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+  });
+
+  test.each([
+    ['an instrument is added', () => instrument('female'), ['tenure', 'wage', 'female']],
+    ['another instrument is taken out', async () => { act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); }); await userEvent.keyboard('{Delete}'); }, ['wage']],
+    ['a control is added', async () => { act(() => { chip('educ').focus(); }); await add('exper'); }, ['tenure', 'wage']],
+  ] as const)('the reason and the mark of one that Estimate refused go when %s (5.5)', async (_, change, left) => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'wage']) await instrument(name);
+    await estimateNow();
+    await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await change();
+    await waitFor(() => { expect(held()).toEqual(left); });
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(within(row()).getByRole('button', { name: /^wage/ }).getAttribute('aria-label')).toBe('wage. Delete takes it out of the instruments');
+    // Estimate judges the whole model again.
+    await estimateNow();
+    expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
   });
 
   test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {

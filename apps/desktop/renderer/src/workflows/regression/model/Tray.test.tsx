@@ -21,7 +21,7 @@ let places = 0;
 let place = '';
 
 /** keeps: Enter leaves the variable where it is, as while the engine judges an instrument. */
-function Harness({ from, keeps = false }: { from: TrayItem[]; keeps?: boolean }) {
+function Harness({ from, keeps = false, refused = [] }: { from: TrayItem[]; keeps?: boolean; refused?: string[] }) {
   const [items, setItems] = useState(from);
   const search = useRef<HTMLInputElement>(null);
   take = (name) => { setItems((now) => now.filter((i) => i.name !== name)); };
@@ -30,7 +30,7 @@ function Harness({ from, keeps = false }: { from: TrayItem[]; keeps?: boolean })
     <Tray
       items={items}
       target="the equation"
-      refused={[]}
+      refused={refused}
       search={search}
       onAdd={({ name }) => {
         added.push(name);
@@ -41,12 +41,12 @@ function Harness({ from, keeps = false }: { from: TrayItem[]; keeps?: boolean })
     />
   );
 }
-const show = (from = ITEMS, keeps = false) =>
+const show = (from = ITEMS, keeps = false, refused: string[] = []) =>
   render(
     <TipProvider>
       <PlaceContext value={place}>
         <DndContext>
-          <Harness from={from} keeps={keeps} />
+          <Harness from={from} keeps={keeps} refused={refused} />
         </DndContext>
         <button type="button">Estimate</button>
       </PlaceContext>
@@ -260,6 +260,33 @@ test('search adds the first match as drawn, not the first in the dataset, also w
   expect(added).toEqual(['educ', 'married']);
   // The section is folded again once the search is over.
   expect(screen.queryByRole('button', { name: /^female/ })).toBeNull();
+});
+
+test('a search of only spaces opens no folded section, and Enter there adds nothing', async () => {
+  show();
+  await userEvent.click(screen.getByRole('button', { name: /^Binary/ }));
+  focus(search());
+  await userEvent.keyboard('  ');
+  expect((search() as HTMLInputElement).value).toBe('  ');
+  expect(screen.getByRole('button', { name: /^Binary/ }).getAttribute('aria-expanded')).toBe('false');
+  expect(screen.queryByRole('button', { name: /^female/ })).toBeNull();
+  await userEvent.keyboard('{Enter}');
+  expect(added).toEqual([]);
+});
+
+test('a folded section with a variable refused as an instrument is marked and names it, and only while folded', async () => {
+  show(ITEMS, true, ['married']);
+  const head = (name: RegExp) => screen.getByRole('button', { name });
+  expect(head(/^Binary/).querySelectorAll('.icon')).toHaveLength(1);
+  await userEvent.click(head(/^Binary/));
+  await userEvent.click(head(/^Numeric/));
+  const marked = screen.getByRole('button', { name: 'Binary 2. Refused as an instrument: married' });
+  expect(marked.title).toBe('Refused as an instrument: married');
+  expect(marked.querySelectorAll('.icon')).toHaveLength(2);
+  expect(head(/^Numeric/).querySelectorAll('.icon')).toHaveLength(1);
+  await userEvent.click(marked);
+  expect(screen.getByRole('button', { name: /^married, refused as an instrument/ })).toBeTruthy();
+  expect(head(/^Binary/).querySelectorAll('.icon')).toHaveLength(1);
 });
 
 test('a search starts from the top of a scrolled tray, where its top match is', () => {

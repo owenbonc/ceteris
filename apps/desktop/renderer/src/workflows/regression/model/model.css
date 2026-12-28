@@ -256,6 +256,13 @@
 .tray-head:hover {
   background: var(--hover);
 }
+/* Folded, so its mark has the row's whole width. */
+.tray-head-refused {
+  width: auto;
+}
+.tray-head-refused > .icon:last-child {
+  color: var(--amber);
+}
 .tray-items {
   flex: 1;
   min-width: 0;
