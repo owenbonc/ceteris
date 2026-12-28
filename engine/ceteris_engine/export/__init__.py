@@ -196,7 +196,6 @@ CALAMINE = "0.6.2"
 
 _LOADING = [script.load]
 _REBUILDING = [script.mark_missing, script.read_as_numbers, script.dummy]
-# The rest of what script.py defines, in its order.
 _RUNNING = [
     each
     for each in vars(script).values()

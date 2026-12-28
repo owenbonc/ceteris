@@ -1882,6 +1882,8 @@ def test_the_script_defines_what_script_py_does_as_it_stands_and_every_name_it_u
     for node in ast.parse(source).body:
         if isinstance(node, ast.Import | ast.ImportFrom):
             names |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.Assign):
+            names |= {target.id for target in node.targets}
         elif isinstance(node, ast.FunctionDef | ast.ClassDef):
             assert exported.count(f"\n\n\n{ast.get_source_segment(source, node)}\n") == 1, node.name
     assert names <= script.keys()
