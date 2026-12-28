@@ -1,10 +1,10 @@
 // The tray under the equation (5.5): the dataset's variables not in it, in folding sections by type under a search pill,
 // with the small plus that builds a new variable. Enter on a variable adds it; "/" opens search and Enter there adds
-// the top match; a click or a 2-second hover opens its details card.
+// the top match; a click or a 2-second hover opens its details card. Its variables are one Tab stop (section 10).
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { Dataset, VariableRef } from '@ceteris/contracts';
 import { refOf } from '@ceteris/project';
-import { useEffect, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
@@ -71,7 +71,29 @@ export type DetailsHandlers = {
 const typing = (target: EventTarget | null) =>
   target instanceof HTMLElement && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-function TrayChip({ item, among, target, refused, onAdd, details }: { item: TrayItem; among: string[]; target: string; refused: boolean; onAdd: (item: TrayItem) => void; details: DetailsHandlers }) {
+/** The chip an arrow, Home or End goes to: along the reading order, or the nearest in the row drawn above or below. */
+function chipAt(key: string, chips: HTMLElement[], from: HTMLElement): HTMLElement | undefined {
+  const at = chips.indexOf(from);
+  if (key === 'Home') return chips[0];
+  if (key === 'End') return chips.at(-1);
+  if (key === 'ArrowLeft') return chips[at - 1];
+  if (key === 'ArrowRight') return chips[at + 1];
+  const { left, right, top, bottom } = from.getBoundingClientRect();
+  const down = key === 'ArrowDown';
+  const boxes = chips.map((chip) => ({ chip, box: chip.getBoundingClientRect() })).filter(({ box }) => (down ? box.top >= bottom : box.bottom <= top));
+  // In reading order the next row starts with the first chip below, and the row before ends with the last one above.
+  const edge = (down ? boxes[0] : boxes.at(-1))?.box;
+  const row = boxes.filter(({ box }) => edge && box.top < edge.bottom && box.bottom > edge.top);
+  const middle = (left + right) / 2;
+  const away = ({ box }: (typeof boxes)[number]) => Math.max(0, box.left - middle, middle - box.right);
+  return row.sort((a, b) => away(a) - away(b))[0]?.chip;
+}
+const MOVES = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+
+type ChipProps = { item: TrayItem; among: string[]; target: string; refused: boolean; stop: boolean; onFocus: () => void; onBlur: (event: FocusEvent) => void; onAdd: (item: TrayItem) => void; details: DetailsHandlers };
+
+/** stop: whether Tab comes to this one. */
+function TrayChip({ item, among, target, refused, stop, onFocus, onBlur, onAdd, details }: ChipProps) {
   const { listeners, setNodeRef, isDragging } = useDraggable({
     id: `tray:${item.key}`,
     data: { item },
@@ -83,6 +105,9 @@ function TrayChip({ item, among, target, refused, onAdd, details }: { item: Tray
       className={cx('chip chip-button var', refused && 'term-refused', isDragging && 'var-lifted')}
       aria-label={`${isolated(item.name, [item.name])}${item.terms.length > 1 ? `, ${String(item.terms.length)} dummies` : ''}${refused ? ', refused as an instrument' : ''}. Enter adds it to ${target}`}
       title={item.name}
+      tabIndex={stop ? 0 : -1}
+      onFocus={onFocus}
+      onBlur={onBlur}
       // Only the pointer drags: the keyboard adds with Enter and opens the details card with Space.
       onPointerDown={(e) => {
         details.press();
@@ -94,7 +119,8 @@ function TrayChip({ item, among, target, refused, onAdd, details }: { item: Tray
       onKeyDown={(e: KeyboardEvent) => {
         if (e.key !== 'Enter') return;
         e.preventDefault();
-        onAdd(item);
+        // Focus goes on to the next variable, which a key held down would add too.
+        if (!e.repeat) onAdd(item);
       }}
       onPointerEnter={(e) => {
         details.hover(item.ref, e);
@@ -109,50 +135,16 @@ function TrayChip({ item, among, target, refused, onAdd, details }: { item: Tray
   );
 }
 
-function SectionRow({
-  section,
-  label,
-  items,
-  among,
-  target,
-  refused,
-  children,
-  onAdd,
-  details,
-}: {
-  section: Section;
-  label: string;
-  items: TrayItem[];
-  among: string[];
-  target: string;
-  refused: string[];
-  children?: React.ReactNode;
-  onAdd: (item: TrayItem) => void;
-  details: DetailsHandlers;
-}) {
-  const [open, setOpen] = useDraft(usePlaceKey(), `tray:${section}`, true);
+/** children: its variables and what stands after them, while it is open. */
+function SectionRow({ label, count, open, onFold, children }: { label: string; count: number; open: boolean; onFold: () => void; children: ReactNode }) {
   return (
     <div className="tray-sec" role="group" aria-label={label}>
-      <button
-        type="button"
-        className="tray-head"
-        aria-expanded={open}
-        onClick={() => {
-          setOpen(!open);
-        }}
-      >
+      <button type="button" className="tray-head" aria-expanded={open} onClick={onFold}>
         <Icon name={open ? 'chevd' : 'chev'} small />
         <span>{label}</span>
-        <span className="muted tn">{items.length}</span>
+        <span className="muted tn">{count}</span>
       </button>
-      {open && (
-        <div className="tray-items">
-          {items.map((item) => (
-            <TrayChip key={item.key} item={item} among={among} target={target} refused={item.terms.some((t) => refused.includes(t))} onAdd={onAdd} details={details} />
-          ))}
-          {children}
-        </div>
-      )}
+      {open && <div className="tray-items">{children}</div>}
     </div>
   );
 }
@@ -175,7 +167,13 @@ export function Tray({
   onBuild: () => void;
   details: DetailsHandlers;
 }) {
+  const place = usePlaceKey();
   const [query, setQuery] = useState('');
+  const [folded, setFolded] = useDraft<Section[]>(place, 'tray:folded', []);
+  // The key of the variable last focused, and whether it still has focus.
+  const [last, setLast] = useDraft<string | null>(place, 'tray:last', null);
+  const focused = useRef(false);
+  const secs = useRef<HTMLDivElement>(null);
   const { setNodeRef, isOver } = useDroppable({ id: 'tray' });
 
   useEffect(() => {
@@ -198,11 +196,66 @@ export function Tray({
     items: shown.filter((item) => item.section === s.section),
   })).filter((s) => s.items.length > 0 || (s.section === 'built' && !needle));
 
+  const chips = () => [...(secs.current?.querySelectorAll<HTMLElement>('.var') ?? [])];
+  const drawn = sections.filter((s) => !folded.includes(s.section)).flatMap((s) => s.items.map((item) => item.key));
+  const stop = last !== null && drawn.includes(last) ? last : drawn[0];
+  const reading = SECTIONS.flatMap((s) => items.filter((item) => item.section === s.section).map((item) => item.key));
+  const before = useRef(reading);
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = reading;
+    if (last === null || reading.includes(last)) return;
+    // The variable last focused has left the tray.
+    const at = was.indexOf(last);
+    const next = [...was.slice(at + 1), ...was.slice(0, Math.max(0, at)).reverse()].find((key) => drawn.includes(key));
+    setLast(next ?? null);
+    if (!focused.current) return;
+    focused.current = false;
+    (next === undefined ? search.current : chips()[drawn.indexOf(next)])?.focus();
+  });
+
   return (
     <div ref={setNodeRef} className={cx('tray', isOver && 'tray-over')} role="group" aria-label="Variables not in the equation">
-      <div className="tray-secs">
+      <div
+        ref={secs}
+        className="tray-secs"
+        onKeyDown={(e) => {
+          const from = e.target;
+          if (!(from instanceof HTMLElement) || !from.matches('.var') || !MOVES.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+          e.preventDefault();
+          chipAt(e.key, chips(), from)?.focus();
+        }}
+      >
         {sections.map((s) => (
-          <SectionRow key={s.section} section={s.section} label={s.label} items={s.items} among={names} target={target} refused={refused} onAdd={onAdd} details={details}>
+          <SectionRow
+            key={s.section}
+            label={s.label}
+            count={s.items.length}
+            open={!folded.includes(s.section)}
+            onFold={() => {
+              setFolded((now) => (now.includes(s.section) ? now.filter((f) => f !== s.section) : [...now, s.section]));
+            }}
+          >
+            {s.items.map((item) => (
+              <TrayChip
+                key={item.key}
+                item={item}
+                among={names}
+                target={target}
+                refused={item.terms.some((t) => refused.includes(t))}
+                stop={item.key === stop}
+                onFocus={() => {
+                  focused.current = true;
+                  setLast(item.key);
+                }}
+                onBlur={(e) => {
+                  // Another window taking the keyboard leaves the focus here.
+                  focused.current = document.activeElement === e.currentTarget;
+                }}
+                onAdd={onAdd}
+                details={details}
+              />
+            ))}
             {s.section === 'built' && (
               <>
                 <IconButton icon="plus" size="sm" label="Build a new variable" className="tray-plus" onClick={onBuild} />

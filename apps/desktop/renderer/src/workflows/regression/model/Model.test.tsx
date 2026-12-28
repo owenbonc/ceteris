@@ -4989,6 +4989,35 @@ describe('instruments (P2.3)', () => {
     expect(screen.queryByRole('group', { name: why })).toBeNull();
   });
 
+  test.each([
+    ['refused', 'wage'],
+    ['still being judged', 'union'],
+  ])('one %s when another estimator closes the row goes with it, with nothing said of it (P2.2)', async (_, name) => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    const choose = async (estimator: RegExp) => {
+      await userEvent.click(screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ }));
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: estimator }));
+    };
+    await choose(/^Pooled OLS/);
+    await use('educ');
+    const release = holding();
+    await drop(name);
+    if (name === 'wage') {
+      await release();
+      expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+    }
+    await choose(/^Fixed effects/);
+    await release();
+    await settle();
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    expect(said()).not.toMatch(/wasn’t added/);
+    expect(inTray(name).getAttribute('aria-label')).toBe(`${name}. Enter adds it to the equation`);
+  });
+
   test('one that the question makes the outcome leaves the row, the others stay, and the line says so', async () => {
     const threadId = await ready();
     const step = show(threadId);
