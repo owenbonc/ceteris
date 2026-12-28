@@ -3,7 +3,7 @@
 import type { Cell, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { builtFrom, datasetColumns, panelNow, refOf, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
-import { plainMessage } from '../../../../state';
+import { plainMessage, whileOpen } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
 import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { Teach } from '../../../../ui/explain';
@@ -114,7 +114,7 @@ export function BuildForm({
     setFailure(null);
     try {
       const terms = [...dataset.terms.filter((r) => !(editing?.goes && r.id === editing.recipe.id)), recipe];
-      await frameOf(dataset, terms);
+      await whileOpen(frameOf(dataset, terms));
       await onSubmit(recipe, dummy);
     } catch (error) {
       setFailure(plainMessage(error));

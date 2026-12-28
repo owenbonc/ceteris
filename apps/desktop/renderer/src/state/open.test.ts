@@ -83,6 +83,7 @@ beforeEach(async () => {
     async invoke(channel: Channel, input: Payload) {
       sent.push({ channel, input });
       await held(channel);
+      if (channel === 'dataset:pick') return wage1('other.csv').file;
       if (channel === 'project:save') return { path: '/projects/as.ctrs', projectId: `${input.projectId as string}-as` };
       return main.invoke(channel, input);
     },
@@ -237,6 +238,19 @@ test.each([
     expect(state.written, settle).toEqual(before);
     expect(state.log, settle).toEqual(logged);
   }
+});
+
+test('a file picked once its project has closed and opened again goes into nothing, and says so', async () => {
+  await ready(kit);
+  const { addDatasetFromFile } = await import('../shell/Sidebar');
+  const picking = hold('dataset:pick');
+  const adding = said(addDatasetFromFile());
+  await picking.reached;
+  await reopen();
+  picking.release();
+  expect(await adding).toBe(CLOSED);
+  expect(store.useFailure()).toBe(CLOSED);
+  expect(project().datasets.map((d) => d.meta.hash)).toEqual([hash]);
 });
 
 test('a model fitted to be shown whose project closed meanwhile says so', async () => {

@@ -634,6 +634,29 @@ describe('Model', () => {
     await waitFor(() => { expect(document.activeElement).toBe(tray().querySelector('.var[tabindex="0"]')); });
   });
 
+  test('a variable still being checked as its project closes goes into nothing, the same project opened again included, and says so (5.11)', async () => {
+    const user = userEvent.setup();
+    const view = show(await ready());
+    render(<Said />);
+    await user.click(screen.getByRole('button', { name: 'Build a new variable' }));
+    await user.click(await screen.findByRole('tab', { name: 'Power' }));
+    const form = within(screen.getByRole('tabpanel', { name: 'Power' }));
+    await user.click(form.getByRole('combobox', { name: 'Variable to raise to the power' }));
+    await user.click(await screen.findByRole('option', { name: /^exper/ }));
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'applyPipeline', until: gate.promise };
+    const before = asked.length;
+    await user.click(form.getByRole('button', { name: 'Add to tray' }));
+    await waitFor(() => { expect(asked.slice(before).map((a) => a.type)).toContain('applyPipeline'); });
+    heldRequest = null;
+    view.unmount();
+    await act(() => store.actions.closeProject());
+    await act(() => store.actions.openProject('/projects/wages.ctrs'));
+    await act(async () => { gate.resolve(undefined); await settle(); });
+    expect(written?.datasets[0]?.terms.map((t) => t.name)).toEqual(['educsq']);
+    expect(screen.getByTestId('said').textContent).toBe('The project was closed before this finished, so nothing was changed.');
+  });
+
   test('the specification test builder never offers the variable of interest or a term built from it', async () => {
     show(await ready());
     await add('educsq');
