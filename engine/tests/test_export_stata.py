@@ -50,6 +50,7 @@ from ceteris_engine.export_stata import _LIKE_A_DATE, export_stata
 from ceteris_engine.export_stata.frame import _TERMS, _as_stored, _dummies, _filter, _mark_missing
 from ceteris_engine.export_stata.load import Data, _letters, _valid, load_lines, stata_names
 from ceteris_engine.io import iso_dates, read_file
+from ceteris_engine.regression import inference
 from ceteris_engine.terms import build_terms
 
 ALL_SE = ("classical", "HC0", "HC1", "HC2", "HC3", "cluster")
@@ -95,6 +96,7 @@ PROGRAMS += [
     "random",
     "slight",
     "rounded",
+    "beyond",
 ]
 FUNCTIONS = {
     "missing",
@@ -185,14 +187,14 @@ def only_stata_17(script: str) -> None:
                 r"\b([a-z_][a-z_0-9]*)\(",
                 re.sub(
                     r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant|small|cluster"
-                    r"|endogenous|obs|stub|unheld).*",
+                    r"|endogenous|obs|of|stub|unheld).*",
                     "",
                     code,
                 ),
             )
         )
         allowed = {
-            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub", "unheld"},
+            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "basis", "of", "stub", "unheld"},
             "egen": EGEN | {"missing"},
             "local": FUNCTIONS | {"count"},
         }.get(words.split()[0], FUNCTIONS)
@@ -3178,10 +3180,7 @@ def test_a_lone_row_random_effects_can_do_without_is_never_the_reason(tmp_path):
     frame = lone_row(1.5e5).rename(columns={"lwage": "y"})
     f = hausman_run(tmp_path, frame.assign(y=frame.y + 1e3 * (frame.nr % 5)), ["x"], kind="fe", time=None)
     assert "vary in too few of the clusters" in f.expected["run-0"]["tests"][0]["unavailable"]
-    stata = Stata(f.folder)
-    stata.run(export_stata(f.project))
-    assert any("x changes so little within a unit" in e.get("says", "") for e in stata.runs[1])
-    assert not any("without row" in e.get("says", "") for e in stata.runs[1])
+    check(f)
 
 
 @pytest.mark.parametrize("kind", ["fe", "re"])
@@ -3351,6 +3350,52 @@ def test_a_regressor_stata_leaves_out_of_random_effects_leaves_the_hausman_tests
     assert not any("test" in e or "hausman" in e for e in stata.runs[1])
 
 
+@pytest.mark.parametrize("regressors", [["x", "copy", "z"], ["x", "copy"]])
+def test_no_hausman_test_where_stata_takes_a_near_copy_within_units_for_a_copy(tmp_path, regressors):
+    """The app keeps the copy, and compares it."""
+    frame, rng = small_panel(3), np.random.default_rng(1)
+    copy = frame.x + rng.normal(size=40)[frame.nr] + 1e-8 * rng.normal(size=len(frame))
+    f = hausman_run(tmp_path, frame.assign(copy=copy), regressors, se="classical", time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == regressors
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert any("Stata leaves out of fixed effects" in e.get("says", "") for e in stata.runs[1])
+    assert not any("test" in e or "hausman" in e for e in stata.runs[1])
+
+
+@pytest.mark.parametrize(("quieter", "given"), [(1e-3, True), (1e-6, False)])
+def test_no_hausman_test_where_the_ses_of_what_it_compares_are_far_apart(tmp_path, quieter, given):
+    """Half the units have so little noise that Stata's test loses their variance beside the others'."""
+    rng, frame = np.random.default_rng(3), small_panel(3)
+    quiet = frame.nr >= 20
+    noise = np.where(quiet, quieter, 1) * (rng.normal(size=len(frame)) + rng.normal(size=40)[frame.nr])
+    turned = np.where(quiet, -frame.x, frame.x)
+    frame = frame.assign(turned=turned, quiet=quiet * 1, y=frame.x + turned + noise)
+    f = hausman_run(tmp_path, frame, ["x", "turned", "quiet"], time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x", "turned"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    if given:
+        same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+        return
+    assert any("so unlike one another" in e.get("says", "") for e in stata.runs[1])
+    assert not any("test" in e or "hausman" in e for e in stata.runs[1])
+
+
+def test_the_do_file_measures_the_rounding_of_a_clustered_test_as_the_app_does(tmp_path, monkeypatch):
+    seen, sound = [], inference.sound
+
+    def measured(fit, turned, smallest):
+        seen.append(fit.rounding / np.sqrt(len(fit.x)) / smallest)
+        return sound(fit, turned, smallest)
+
+    monkeypatch.setattr(inference, "sound", measured)
+    f = hausman_run(tmp_path, small_panel(3, units=8), ["x", "z"], time=None)
+    assert "terms" in f.expected["run-0"]["tests"][0]
+    _, stata = check(f)
+    assert stata.scalars["ceteris_rounding"] / seen[-1] == pytest.approx(1, rel=1e-6)
+
+
 def test_a_hausman_test_left_out_of_far_apart_units_never_stops_the_do_file(tmp_path):
     """Stata's random effects of such an outcome are other numbers than the app's, which stops the do-file elsewhere."""
     frame = small_panel(3)
@@ -3432,9 +3477,12 @@ def test_a_test_stata_drops_a_restriction_from_is_said_to_be_none_of_ceteris(tmp
     stata = Stata(f.folder)
     stata.drops = True
     printed = stata.run(script).runs[1]
+    if which == "hausman":
+        assert "Stata dropped a restriction" in printed[-1]["error"] and not any("test" in e for e in printed)
+        return
     after = [printed[i + 1].get("error", "") for i, e in enumerate(printed) if e.get("df_r", 86) < 86]
     assert after and all("Stata dropped a restriction" in said for said in after)
-    assert len(after) == {"first stage": 2, "endogeneity": 3, "hausman": 1}[which]
+    assert len(after) == {"first stage": 2, "endogeneity": 3}[which]
     assert not any("hausman" in e or "Textbook" in e.get("says", "") or len(e.get("display", [])) == 3 for e in printed)
 
 

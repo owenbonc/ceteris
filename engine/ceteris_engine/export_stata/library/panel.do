@@ -11,20 +11,20 @@ program ceteris_transformed
     keep if ceteris_used == 1
     generate double ceteris_one = 1
     egen double ceteris_rows = total(ceteris_one), by(ceteris_unit)
-    generate double ceteris_kept = 0
+    generate double ceteris_held = 0
     if "`model'" == "re" {
-        replace ceteris_kept = sqrt(e(sigma_e)^2 / (e(sigma_e)^2 + ceteris_rows * e(sigma_u)^2))
-        replace ceteris_one = ceteris_kept
+        replace ceteris_held = sqrt(e(sigma_e)^2 / (e(sigma_e)^2 + ceteris_rows * e(sigma_u)^2))
+        replace ceteris_one = ceteris_held
     }
     foreach column of local varlist {
         egen double ceteris_average = mean(`column'), by(ceteris_unit)
         replace `column' = `column' - ceteris_average
         * Twice, since rounding the first average leaves a share of the column's level in the changes.
         egen double ceteris_rest = mean(`column'), by(ceteris_unit)
-        replace `column' = `column' - ceteris_rest + ceteris_kept * ceteris_average
+        replace `column' = `column' - ceteris_rest + ceteris_held * ceteris_average
         drop ceteris_average ceteris_rest
     }
-    drop ceteris_kept
+    drop ceteris_held
     local vce ""
     if "`cluster'" != "" {
         gettoken outcome slopes : varlist
@@ -172,6 +172,25 @@ program ceteris_random
     }
 end
 
+* ceteris_left is what a basis leaves of a column less its mean, on length 1, and ceteris_apart how long it was.
+* ceteris_whole is how long the column is that the first was made of, and up to ceteris_nothing Ceteris takes what is
+* left for rounding.
+program ceteris_beyond
+    syntax varname, of(varname) basis(varlist)
+    egen double ceteris_size = total(`of'^2)
+    scalar ceteris_whole = sqrt(ceteris_size[1])
+    drop ceteris_size
+    quietly summarize `varlist'
+    scalar ceteris_nothing = max(@rounding * ceteris_whole, @collinear * r(sd) * sqrt(r(N) - 1))
+    quietly replace `varlist' = `varlist' - r(mean)
+    quietly regress `varlist' `basis', noconstant
+    predict double ceteris_left if e(sample), residuals
+    egen double ceteris_size = total(ceteris_left^2)
+    scalar ceteris_apart = sqrt(ceteris_size[1])
+    quietly replace ceteris_left = ceteris_left / ceteris_apart
+    drop ceteris_size
+end
+
 * Whether the fixed and random effects estimates differ, on the rows of the last model. Compared are the coefficients
 * fixed effects can estimate whichever of some collinear regressors it leaves out, but those of regressors that are the
 * same for every unit in a period, or whose unit averages the model already holds.
@@ -229,12 +248,39 @@ program ceteris_hausman
         drop ceteris_rows
     }
     local compared ""
+    generate double ceteris_one = 1
     if "`moving'" != "" {
         quietly xtreg `outcome' `moving', fe
         estimates store ceteris_fixed
         local rank = e(rank)
         local names : colnames e(b)
         local collinear = strpos(" `names'", " o.") > 0
+        if `collinear' == 1 {
+            * Stata takes what is nearly collinear for collinear long before Ceteris does.
+            local basis "ceteris_one"
+            local kept = 1
+            foreach column of local moving {
+                egen double ceteris_average = mean(`column'), by(ceteris_unit)
+                generate double ceteris_change = `column' - ceteris_average
+                egen double ceteris_further = mean(ceteris_change), by(ceteris_unit)
+                quietly replace ceteris_change = ceteris_change - ceteris_further
+                ceteris_beyond ceteris_change, of(`column') basis(`basis')
+                if ceteris_apart > ceteris_nothing {
+                    local kept = `kept' + 1
+                    rename ceteris_left ceteris_within`kept'
+                    local basis "`basis' ceteris_within`kept'"
+                }
+                else {
+                    drop ceteris_left
+                }
+                drop ceteris_average ceteris_change ceteris_further
+            }
+            if `kept' > `rank' {
+                display "The Hausman tests aren't here: Stata leaves out of fixed effects, as collinear, a regressor"
+                display "that is only nearly so within a unit and that Ceteris keeps."
+                exit
+            }
+        }
         foreach column of local moving {
             scalar ceteris_changing = 1
             if `shared' > 0 {
@@ -253,7 +299,6 @@ program ceteris_hausman
             }
         }
     }
-    generate double ceteris_one = 1
     quietly ceteris_basis ceteris_one `regressors', stub(ceteris_basis)
     local basis "ceteris_basis1"
     local count = wordcount("`varlist'")
@@ -269,29 +314,21 @@ program ceteris_hausman
         * ceteris_slight.
         local place = `place' + 1
         egen double ceteris_mean`place' = mean(`column'), by(ceteris_unit)
-        egen double ceteris_size = total(`column'^2)
-        quietly summarize ceteris_mean`place'
-        scalar ceteris_nothing = max(@rounding * sqrt(ceteris_size[1]), @collinear * r(sd) * sqrt(r(N) - 1))
-        quietly replace ceteris_mean`place' = ceteris_mean`place' - r(mean)
-        quietly regress ceteris_mean`place' `basis', noconstant
-        predict double ceteris_left`place' if e(sample), residuals
-        egen double ceteris_length = total(ceteris_left`place'^2)
-        scalar ceteris_apart = sqrt(ceteris_length[1])
+        ceteris_beyond ceteris_mean`place', of(`column') basis(`basis')
         if ceteris_apart > ceteris_nothing {
-            if ceteris_apart < 1e-6 * sqrt(ceteris_size[1]) {
+            if ceteris_apart < 1e-6 * ceteris_whole {
                 display "The Hausman tests aren't here: the units' averages of `column' differ so little from what the"
                 display "rest of the model makes of them that rounding could make them other numbers than Ceteris's."
                 exit
             }
-            quietly replace ceteris_left`place' = ceteris_left`place' / ceteris_apart
+            rename ceteris_left ceteris_left`place'
             local basis "`basis' ceteris_left`place'"
             local averages "`averages' ceteris_mean`place'"
             local kept "`kept' `column'"
         }
         else {
-            drop ceteris_left`place'
+            drop ceteris_left
         }
-        drop ceteris_length ceteris_size
     }
     drop ceteris_one `basis'
     if "`kept'" == "" {
@@ -325,38 +362,42 @@ program ceteris_hausman
             display "The Hausman tests aren't here: a few `kind's alone identify the coefficients they compare, too few"
             display "to tell them from one another."
         }
+        else if ceteris_uneven == 1 {
+            display "The Hausman tests aren't here: the SEs of what they compare are so unlike one another that"
+            display "rounding could make them other numbers than Ceteris's."
+        }
         else if ceteris_rounding >= 2e-7 {
             display "The Hausman tests aren't here: these terms or the outcome vary too little for clustered SEs to"
             display "test them, as when the outcome is nearly the same as a regressor."
         }
         else {
+            quietly test `averages'
+            if r(drop) == 1 {
+                display as error "Stata dropped a restriction, so the Hausman tests aren't here."
+                exit
+            }
             display "The Hausman tests compare`kept'."
             display "Robust: the unit averages of these, added to random effects with its variance components kept."
             test `averages'
-            if r(drop) == 1 {
-                display as error "Stata dropped a restriction, so Ceteris gives neither test."
-            }
-            else {
-                quietly estimates restore ceteris_random
-                quietly ceteris_transformed `varlist'
-                matrix ceteris_b_random = e(b)
-                matrix ceteris_V_random = e(V)
-                quietly estimates restore ceteris_fixed
-                scalar ceteris_freedom = e(df_r)
-                quietly ceteris_transformed `outcome' `moving'
-                matrix ceteris_b_fixed = e(b)
-                matrix ceteris_V_fixed = e(V)
-                * regress doesn't count the unit effects taken out, so its variances want this factor.
-                scalar ceteris_freedom = e(df_r) / ceteris_freedom
-                ceteris_textbook `kept'
-                if ceteris_definite == 1 & "`kept'" == "`moving'" {
-                    quietly hausman ceteris_fixed ceteris_random
-                    if abs(r(chi2) / ceteris_chi2[1, 1] - 1) < 1e-6 {
-                        hausman ceteris_fixed ceteris_random
-                    }
-                    else {
-                        display "Stata's own hausman isn't here: rounding makes it another number."
-                    }
+            quietly estimates restore ceteris_random
+            quietly ceteris_transformed `varlist'
+            matrix ceteris_b_random = e(b)
+            matrix ceteris_V_random = e(V)
+            quietly estimates restore ceteris_fixed
+            scalar ceteris_freedom = e(df_r)
+            quietly ceteris_transformed `outcome' `moving'
+            matrix ceteris_b_fixed = e(b)
+            matrix ceteris_V_fixed = e(V)
+            * regress doesn't count the unit effects taken out, so its variances want this factor.
+            scalar ceteris_freedom = e(df_r) / ceteris_freedom
+            ceteris_textbook `kept'
+            if ceteris_definite == 1 & "`kept'" == "`moving'" {
+                quietly hausman ceteris_fixed ceteris_random
+                if abs(r(chi2) / ceteris_chi2[1, 1] - 1) < 1e-6 {
+                    hausman ceteris_fixed ceteris_random
+                }
+                else {
+                    display "Stata's own hausman isn't here: rounding makes it another number."
                 }
             }
         }
@@ -393,9 +434,12 @@ program ceteris_rounded
     matrix ceteris_part = ceteris_part[`first'..`slopes', `first'..`slopes']
     matrix ceteris_part = (ceteris_part + ceteris_part') / 2
     matrix symeigen ceteris_vectors ceteris_values = ceteris_part
+    local terms = colsof(ceteris_values)
+    * Stata's test inverts these variances, which rounds its F by about 2^-53 over this ratio.
+    scalar ceteris_uneven = ceteris_values[1, `terms'] < 1e-9 * ceteris_values[1, 1]
     local clusters = e(N_clust)
     scalar ceteris_factor = `clusters' / (`clusters' - 1) * (e(N) - 1) / (e(N) - `slopes' - 1)
-    scalar ceteris_least = sqrt(max(ceteris_values[1, colsof(ceteris_values)], 0) / ceteris_factor)
+    scalar ceteris_least = sqrt(max(ceteris_values[1, `terms'], 0) / ceteris_factor)
     scalar ceteris_rounding = ceteris_most / ceteris_fewest * ceteris_norm / sqrt(e(N)) / ceteris_least / 2^52
 end
 
