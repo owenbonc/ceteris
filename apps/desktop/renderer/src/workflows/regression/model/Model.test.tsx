@@ -619,6 +619,21 @@ describe('Model', () => {
     });
   });
 
+  test('a variable deleted in its details card leaves the focus to the tray’s next one, and any other close to the variable itself', async () => {
+    show(await ready());
+    const chip = (name: string) => within(tray()).getByRole('button', { name: new RegExp(`^${name}\\.`) });
+    chip('exper').focus();
+    await userEvent.keyboard(' ');
+    await screen.findByRole('textbox', { name: /^Name of exper/ });
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => { expect(document.activeElement).toBe(chip('exper')); });
+    chip('educsq').focus();
+    await userEvent.keyboard(' ');
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => { expect(within(tray()).queryByRole('button', { name: /^educsq/ })).toBeNull(); });
+    await waitFor(() => { expect(document.activeElement).toBe(tray().querySelector('.var[tabindex="0"]')); });
+  });
+
   test('the specification test builder never offers the variable of interest or a term built from it', async () => {
     show(await ready());
     await add('educsq');
@@ -4959,6 +4974,86 @@ describe('instruments (P2.3)', () => {
     expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
   });
 
+  test('one judged when a fixed effects model lands is not added, and the line says so (P2.2)', async () => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    await store.actions.estimate(threadId, draftOf({ outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' }, se: 'cluster', clusterBy: 'nr' }));
+    show(threadId);
+    await onScreen('Run 1:');
+    const [lands, judged] = [Promise.withResolvers<undefined>(), Promise.withResolvers<undefined>()];
+    heldRequest = { type: 'estimate', until: lands.promise };
+    await userEvent.click(screen.getByRole('button', { name: /^Estimator: / }));
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Fixed effects/ }));
+    await waitFor(() => { expect(specs()).toHaveLength(2); });
+    await use('educ');
+    heldRequest = { type: 'judgeInstrument', until: judged.promise };
+    await drop('union');
+    await waitFor(() => { expect(judgments()).toHaveLength(1); });
+    await act(async () => { lands.resolve(undefined); await lands.promise; });
+    await onScreen('Run 2:');
+    await act(async () => { judged.resolve(undefined); await judged.promise; });
+    await settle();
+    const why = 'union wasn’t added to the instruments. They need Pooled OLS as the estimator.';
+    expect(said()).toBe(why);
+    expect(screen.getByRole('group', { name: why })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
+    expect(inTray('union').getAttribute('aria-label')).toBe('union. Enter adds it to the equation');
+    await add('exper');
+    expect(screen.queryByRole('group', { name: why })).toBeNull();
+  });
+
+  test.each([
+    ['refused', 'wage'],
+    ['still being judged', 'union'],
+  ])('one %s when another estimator closes the row goes with it, with nothing said of it (P2.2)', async (_, name) => {
+    columns = PANEL;
+    constantWithin = [];
+    const threadId = await ready();
+    await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+    show(threadId);
+    const choose = async (estimator: RegExp) => {
+      await userEvent.click(screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ }));
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: estimator }));
+    };
+    await choose(/^Pooled OLS/);
+    await use('educ');
+    const release = holding();
+    await drop(name);
+    if (name === 'wage') {
+      await release();
+      expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+    }
+    await choose(/^Fixed effects/);
+    await release();
+    await settle();
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    expect(said()).not.toMatch(/wasn’t added/);
+    expect(inTray(name).getAttribute('aria-label')).toBe(`${name}. Enter adds it to the equation`);
+  });
+
+  test('one that the question makes the outcome leaves the row, the others stay, and the line says so', async () => {
+    const threadId = await ready();
+    const step = show(threadId);
+    await add('exper');
+    await use('educ');
+    await instrument('tenure');
+    await instrument('female');
+    step.unmount();
+    await store.actions.editEstimand(threadId, { text: 'Does schooling raise tenure?', outcome: { column: 'tenure' }, focus: { column: 'educ' }, unit: 'person', reading: 'causal', expected: { sign: '+', at: '2026-12-13T09:00:00.000Z' } });
+    show(threadId);
+    expect(held()).toEqual(['female']);
+    expect(line()).toEqual(['educ', 'exper']);
+    const why = 'tenure is the outcome now, so it is no longer an instrument.';
+    expect(screen.getByRole('group', { name: why })).toBeTruthy();
+    expect(said()).toBe(why);
+    await estimateNow();
+    await onScreen('Run 1:');
+    expect(specs()).toEqual([{ outcome: 'tenure', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] }, se: 'HC1' }]);
+    expect(screen.queryByRole('group', { name: why })).toBeNull();
+  });
+
   test('go once the question makes a term beside them the outcome, with that term', async () => {
     const threadId = await ready();
     const step = show(threadId);
@@ -5017,6 +5112,22 @@ describe('instruments (P2.3)', () => {
     await startsFrom(1);
     expect(held()).toEqual(['exper']);
     expect(inTray('union').getAttribute('aria-label')).toBe('union. Enter adds it to the equation');
+  });
+
+  test('started from another run while focus has been in this one’s row, they leave Enter in the tray to the equation', async () => {
+    const threadId = await ready();
+    await store.actions.estimate(threadId, draftOf({ ...IV, regressors: ['educ', 'exper'] }));
+    await store.actions.estimate(threadId, draftOf(IV));
+    show(threadId);
+    await onScreen('Run 2:');
+    act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the instruments for educ');
+    await startsFrom(1);
+    expect(held()).toEqual(['tenure']);
+    expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the equation');
+    await add('wage');
+    expect(line()).toEqual(['educ', 'exper', 'wage']);
+    expect(held()).toEqual(['tenure']);
   });
 
   test.each([

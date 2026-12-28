@@ -20,7 +20,7 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 /** shown, take: the masked view of the run on screen, and how one that landed is put there. */
 export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
-  const { unchosen, since, setToRow, refused, setRefused, announce, here } = step;
+  const { unchosen, since, setToRow, refused, setRefused, stillRefused, announce, here } = step;
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const failure = explaining ? undefined : asked?.error?.failure;
@@ -149,6 +149,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setWarnings([]);
     actions.equationChanged(thread.id);
     setRefused(null);
+    setToRow(false);
     setCompared(null);
   };
 
@@ -166,6 +167,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
    */
   const changeEstimator = async (kind: PanelChoice) => {
     setToRow(false);
+    setRefused((r) => stillRefused(r));
     if (!runNow || since?.equation) {
       setDraft((now) => chooseEstimator(now, { from: null, chosen: kind, changes: lockInForce(thread) }));
       actions.equationChanged(thread.id);
