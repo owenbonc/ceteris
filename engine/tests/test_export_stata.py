@@ -97,6 +97,7 @@ PROGRAMS += [
     "slight",
     "rounded",
     "beyond",
+    "independent",
 ]
 FUNCTIONS = {
     "missing",
@@ -3410,6 +3411,32 @@ def test_a_near_copy_beside_another_is_never_taken_for_a_copy(tmp_path):
     assert any("that is only nearly so within a unit" in e.get("says", "") for e in stata.runs[1])
 
 
+def test_a_regressor_in_a_relation_stata_takes_for_two_isnt_compared(tmp_path):
+    """Without x, Stata takes both for the sum of near and z, so by its count x would be a regressor of its own."""
+    rng, frame = np.random.default_rng(0), small_panel(3)
+
+    def per_unit():
+        return rng.normal(size=40)[frame.nr]
+
+    z = 1e4 * frame.z
+    f = hausman_run(
+        tmp_path,
+        frame.assign(
+            near=frame.x + per_unit() + 1e-5 * rng.normal(size=len(frame)),
+            z=z,
+            both=frame.x + z + per_unit(),
+            w=rng.normal(size=len(frame)),
+        ),
+        ["x", "near", "z", "both", "w"],
+        se="classical",
+        time=None,
+    )
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["near", "w"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+
+
 def test_no_hausman_test_where_stata_estimates_other_variance_components(tmp_path):
     """Two averages this alike are one to Stata once the smallest values are off, but not in the model itself."""
     frame = small_panel(13)
@@ -3422,13 +3449,15 @@ def test_no_hausman_test_where_stata_estimates_other_variance_components(tmp_pat
     assert not any("compare" in line for line in said)
 
 
-def test_the_difference_of_near_copies_leaves_the_hausman_tests_in(tmp_path):
+@pytest.mark.parametrize(("noise", "decimals"), [(1e-4, 15), (1e-2, 10)])
+def test_the_difference_of_near_copies_leaves_the_hausman_tests_in(tmp_path, noise, decimals):
     """Taking near copies from each other multiplies their rounding, which isn't a regressor of its own."""
     rng, frame = np.random.default_rng(1), small_panel(3)
-    near = frame.x + 1e-4 * rng.normal(size=len(frame))
+    near = frame.x + noise * rng.normal(size=len(frame))
+    gap = ((near - frame.x) / noise).round(decimals) + rng.normal(size=40)[frame.nr]
     f = hausman_run(
         tmp_path,
-        frame.assign(near=near, gap=(near - frame.x) / 1e-4 + rng.normal(size=40)[frame.nr]),
+        frame.assign(near=near, gap=gap),
         ["x", "near", "gap", "z"],
         se="classical",
         time=None,

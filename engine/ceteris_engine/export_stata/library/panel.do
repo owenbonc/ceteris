@@ -191,6 +191,52 @@ program ceteris_beyond
     drop ceteris_size
 end
 
+* ceteris_independents is how many regressors, and the constant, no others make within a unit. What is left of one is a
+* sum of it and those before. Over the root sum of squares of its shares of them, each times the size below which
+* Ceteris takes that column for rounding, it is never under the singular value that Ceteris judges the regressors by, so
+* none that Ceteris keeps is left out here.
+program ceteris_independent
+    syntax varlist
+    local count = wordcount("`varlist'")
+    local basis "ceteris_one"
+    local kept = 1
+    matrix ceteris_shares = J(`count' + 1, `count', 0)
+    forvalues place = 1/`count' {
+        local column = word("`varlist'", `place')
+        egen double ceteris_average = mean(`column'), by(ceteris_unit)
+        generate double ceteris_change = `column' - ceteris_average
+        egen double ceteris_further = mean(ceteris_change), by(ceteris_unit)
+        quietly replace ceteris_change = ceteris_change - ceteris_further
+        ceteris_beyond ceteris_change, of(`column') basis(`basis')
+        local next = `kept' + 1
+        scalar ceteris_carried = 0
+        forvalues j = 1/`count' {
+            matrix ceteris_shares[`next', `j'] = (`j' == `place') * ceteris_nothing
+            forvalues i = 2/`kept' {
+                matrix ceteris_shares[`next', `j'] = ceteris_shares[`next', `j'] ///
+                    - _b[ceteris_within`i'] * ceteris_shares[`i', `j']
+            }
+            scalar ceteris_carried = ceteris_carried + ceteris_shares[`next', `j']^2
+        }
+        if ceteris_apart > sqrt(ceteris_carried) {
+            local kept = `next'
+            forvalues j = 1/`count' {
+                matrix ceteris_shares[`kept', `j'] = ceteris_shares[`kept', `j'] / ceteris_apart
+            }
+            rename ceteris_left ceteris_within`kept'
+            local basis "`basis' ceteris_within`kept'"
+        }
+        else {
+            drop ceteris_left
+        }
+        drop ceteris_average ceteris_change ceteris_further
+    }
+    forvalues i = 2/`kept' {
+        drop ceteris_within`i'
+    }
+    scalar ceteris_independents = `kept'
+end
+
 * Whether the fixed and random effects estimates differ, on the rows of the last model. Compared are the coefficients
 * fixed effects can estimate whichever of some collinear regressors it leaves out, but those of regressors that are the
 * same for every unit in a period, or whose unit averages the model already holds.
@@ -262,7 +308,6 @@ program ceteris_hausman
     if "`moving'" != "" {
         quietly xtreg `outcome' `moving', fe
         estimates store ceteris_fixed
-        local rank = e(rank)
         local names : colnames e(b)
         local collinear = strpos(" `names'", " o.") > 0
         if `collinear' == 1 {
@@ -271,42 +316,9 @@ program ceteris_hausman
             foreach name of local names {
                 local given = `given' + (substr("`name'", 1, 2) != "o.")
             }
-            local basis "ceteris_one"
-            local kept = 1
-            local count = wordcount("`moving'")
-            matrix ceteris_weights = J(`count' + 1, `count', 0)
-            forvalues place = 1/`count' {
-                local column = word("`moving'", `place')
-                egen double ceteris_average = mean(`column'), by(ceteris_unit)
-                generate double ceteris_change = `column' - ceteris_average
-                egen double ceteris_further = mean(ceteris_change), by(ceteris_unit)
-                quietly replace ceteris_change = ceteris_change - ceteris_further
-                ceteris_beyond ceteris_change, of(`column') basis(`basis')
-                * What is left is a sum of the columns so far, and carries the rounding of each as often as it holds it.
-                local next = `kept' + 1
-                scalar ceteris_carried = 0
-                forvalues j = 1/`count' {
-                    matrix ceteris_weights[`next', `j'] = cond(`j' == `place', ceteris_whole, 0)
-                    forvalues i = 2/`kept' {
-                        scalar ceteris_share = _b[ceteris_within`i'] * ceteris_weights[`i', `j']
-                        matrix ceteris_weights[`next', `j'] = ceteris_weights[`next', `j'] - ceteris_share
-                    }
-                    scalar ceteris_carried = ceteris_carried + ceteris_weights[`next', `j']^2
-                }
-                if ceteris_apart > max(ceteris_nothing, @rounding * sqrt(ceteris_carried)) {
-                    local kept = `next'
-                    forvalues j = 1/`count' {
-                        matrix ceteris_weights[`kept', `j'] = ceteris_weights[`kept', `j'] / ceteris_apart
-                    }
-                    rename ceteris_left ceteris_within`kept'
-                    local basis "`basis' ceteris_within`kept'"
-                }
-                else {
-                    drop ceteris_left
-                }
-                drop ceteris_average ceteris_change ceteris_further
-            }
-            if `kept' > `given' {
+            ceteris_independent `moving'
+            local all = ceteris_independents
+            if `all' > `given' {
                 display "The Hausman tests aren't here: Stata leaves out of fixed effects, as collinear, a regressor"
                 display "that is only nearly so within a unit and that Ceteris keeps."
                 exit
@@ -320,8 +332,11 @@ program ceteris_hausman
             local own = ceteris_changing
             if `collinear' == 1 {
                 local others : list moving - column
-                quietly xtreg `outcome' `others', fe
-                if e(rank) == `rank' {
+                scalar ceteris_independents = 1
+                if "`others'" != "" {
+                    ceteris_independent `others'
+                }
+                if ceteris_independents == `all' {
                     local own = 0
                 }
             }
