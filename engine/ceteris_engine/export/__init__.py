@@ -22,11 +22,11 @@ import patsy
 import scipy
 import statsmodels
 
-from . import EngineError
-from .clean import _OPS, LONG_WHOLE, comparable, held, meant, numbers_if_all, read_number, without
-from .contracts import CleanBlock, Project, TermRecipe
-from .described import PANEL_ESTIMATORS, Run, one_line, runs, stored_name
-from .io import (
+from .. import EngineError
+from ..clean import _OPS, LONG_WHOLE, comparable, held, meant, numbers_if_all, read_number, without
+from ..contracts import CleanBlock, Project, TermRecipe
+from ..described import PANEL_ESTIMATORS, Run, one_line, runs, stored_name
+from ..io import (
     BOOLS,
     EXACT,
     PADDED,
@@ -54,8 +54,8 @@ from .io import (
     why_text,
     without_returns,
 )
-from .panel_data import by_date
-from .regression.added_terms import (
+from ..panel_data import by_date
+from ..regression.added_terms import (
     CELLS,
     TERMS,
     clear_powers,
@@ -70,7 +70,7 @@ from .regression.added_terms import (
     whole,
     with_powers,
 )
-from .regression.estimate import (
+from ..regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
     Sample,
@@ -84,8 +84,8 @@ from .regression.estimate import (
     listed_rows,
     standardized,
 )
-from .regression.identifying_units import identifying_units
-from .regression.inference import (
+from ..regression.identifying_units import identifying_units
+from ..regression.inference import (
     centred,
     combined,
     decided_by_one,
@@ -100,8 +100,8 @@ from .regression.inference import (
     wald_f,
     weighed,
 )
-from .regression.iv import WEAK
-from .regression.least_squares import (
+from ..regression.iv import WEAK
+from ..regression.least_squares import (
     ALONE,
     BLOCK_ROWS,
     CORRECT,
@@ -123,7 +123,7 @@ from .regression.least_squares import (
     scaled,
     settled,
 )
-from .regression.panel import (
+from ..regression.panel import (
     _averages,
     _random_spread,
     _refuse_lone_rows,
@@ -134,7 +134,7 @@ from .regression.panel import (
     scaled_frame,
     within_ols,
 )
-from .regression.panel_ols import (
+from ..regression.panel_ols import (
     between_ols,
     by_term,
     fixed_spread,
@@ -149,8 +149,8 @@ from .regression.panel_ols import (
     unit_spread,
     within_units,
 )
-from .regression.reasons import almost_a_copy, no_f, no_se
-from .regression.two_stage import overidentified, second_stage, two_stage
+from ..regression.reasons import almost_a_copy, no_f, no_se
+from ..regression.two_stage import overidentified, second_stage, two_stage
 
 _CONSTANTS = {
     "ALONE": ALONE,
