@@ -30,7 +30,7 @@ export const queuedOpen = queue();
 export const CLOSED = 'The project was closed before this finished, so nothing was changed.';
 
 /** What belongs to one open project. Work that waits keeps the one it is for, which refuses it once closed, so nothing of it goes into the next (5.11). */
-class OpenProject {
+export class OpenProject {
   /** The id it closed under, which a Save As may have given it since work in it began. */
   closedAs: string | null = null;
   /** Set while the session alone holds changes: the latest write failed, or the log made some as the project opened. */
@@ -43,6 +43,15 @@ class OpenProject {
   /** Refuses work begun in it once it has closed, with these words. */
   stillOpen(refusal = CLOSED): void {
     if (this !== open) throw new Error(refusal);
+  }
+
+  /** Waits for what work in it asked for. Once it has closed, a failure is refused as an answer is: neither is about what is open now. */
+  async answer<T>(asked: Promise<T>): Promise<T> {
+    try {
+      return await asked;
+    } finally {
+      this.stillOpen();
+    }
   }
 
   queued<T>(job: () => Promise<T>, refusal?: string): Promise<T> {
