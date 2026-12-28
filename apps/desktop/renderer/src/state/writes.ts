@@ -62,9 +62,12 @@ export class OpenProject {
   }
 }
 
+const typing = new Set<() => void>();
+
 /** The project open now. While none is, one with nothing in it stands there until the next opens. */
 export let open = new OpenProject();
 export function replaceOpen(): void {
+  typing.clear();
   open = new OpenProject();
 }
 
@@ -77,6 +80,17 @@ export async function whileOpen<T>(asked: Promise<T>): Promise<T> {
     if (opened !== open) actions.fail(error);
     throw error;
   }
+}
+
+/** Calls keep before each save and close of the open project, for a field whose words are saved as it is left (5.6). Answers how to stop, which calls it once more while that project is open. */
+export function onKeepTyped(keep: () => void): () => void {
+  typing.add(keep);
+  return () => {
+    if (typing.delete(keep)) keep();
+  };
+}
+export function keepTyped(): void {
+  for (const keep of [...typing]) keep();
 }
 
 /** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */

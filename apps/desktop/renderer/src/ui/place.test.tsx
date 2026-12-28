@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, render, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test } from 'vitest';
-import { forgetProjectPlaces, placeKey, useDraft, useScrollPlace } from './place';
+import { draftLeft, forgetProjectPlaces, placeKey, useDraft, useScrollPlace } from './place';
 
 afterEach(forgetProjectPlaces);
 
@@ -116,5 +116,26 @@ describe('coming back keeps your place', () => {
     forgetProjectPlaces();
     expect(renderHook(() => useDraft(placeKey(true, 'dataset/h/data'), 'note', '')).result.current[0]).toBe('');
     expect(renderHook(() => useDraft(placeKey(false, 'start'), 'question', '')).result.current[0]).toBe('kept');
+  });
+
+  test('what a screen of a closed project sets reaches nothing of the next (5.11)', () => {
+    const model = placeKey(true, 'estimand/t1/model');
+    const old = renderHook(() => useDraft(model, 'draft', 'opened'));
+    forgetProjectPlaces();
+    const next = renderHook(() => useDraft(model, 'draft', 'opened'));
+    act(() => { old.result.current[1]('too late'); });
+    expect(next.result.current[0]).toBe('opened');
+    act(() => { next.result.current[1]('typed'); });
+    act(() => { old.result.current[2](); });
+    expect(next.result.current[0]).toBe('typed');
+    expect(draftLeft(model, 'draft')).toBe('typed');
+  });
+
+  test('a screen outside the project keeps what is typed on it after a project closes', () => {
+    const start = placeKey(false, 'start');
+    const { result } = renderHook(() => useDraft(start, 'question', ''));
+    forgetProjectPlaces();
+    act(() => { result.current[1]('Does schooling raise wages?'); });
+    expect([result.current[0], draftLeft(start, 'question')]).toEqual(['Does schooling raise wages?', 'Does schooling raise wages?']);
   });
 });

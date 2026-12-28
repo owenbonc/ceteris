@@ -5,7 +5,7 @@ import { adding, engine, fileFormatOf } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
 import { api, current, newId, now, set, state, type DatasetSource, type LoadingDataset, type Route } from './store';
-import { edit, open, persist, queued, save, saveShown } from './writes';
+import { edit, open, persist, queued, save, saveShown, type OpenProject } from './writes';
 
 /** The dataset's rows compared both ways with each of the others' (5.4). */
 async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
@@ -25,18 +25,22 @@ export async function read(source: DatasetSource): Promise<{ meta: DatasetMeta; 
   return { meta, bytes, name: `${source.sample}.csv` };
 }
 
-const loads: LoadingDataset[] = [];
+/** of: the project a dataset is being added to, null for one that a new project is started with. */
+const loads: { shown: LoadingDataset; of: OpenProject | null }[] = [];
+/** The latest load for the open project or one being started, so none for a closed project shows in the next (5.11). */
+export const loadShown = (): LoadingDataset | null => loads.findLast((l) => l.of === null || l.of === open)?.shown ?? null;
 
 /** Shows the Data step's skeleton while any load runs, the latest one's, until each has landed or failed (5.1). */
-export async function loadingWhile<T>(source: DatasetSource, load: () => Promise<T>): Promise<T> {
+export async function loadingWhile<T>(source: DatasetSource, of: OpenProject | null, load: () => Promise<T>): Promise<T> {
   const shown: LoadingDataset = 'file' in source ? { ...source.file, bytes: source.file.bytes.length } : { name: SAMPLES[source.sample].label, format: 'sample', bytes: null };
-  loads.push(shown);
-  set({ loading: shown });
+  const mine = { shown, of };
+  loads.push(mine);
+  set({ loading: loadShown() });
   try {
     return await load();
   } finally {
-    loads.splice(loads.indexOf(shown), 1);
-    set({ loading: loads.at(-1) ?? null });
+    loads.splice(loads.indexOf(mine), 1);
+    set({ loading: loadShown() });
   }
 }
 
@@ -80,7 +84,7 @@ export const datasetActions = {
    * dataset. Answers its hash, or null when another project opened while it loaded, which it then leaves alone.
    */
   addDataset: (source: DatasetSource): Promise<string | null> =>
-    loadingWhile(source, async () => {
+    loadingWhile(source, open, async () => {
       const opened = open;
       const { meta, bytes, name } = await read(source);
       if (opened !== open) return null;

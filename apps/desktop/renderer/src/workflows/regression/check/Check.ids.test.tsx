@@ -26,6 +26,7 @@ vi.mock('../../../state', () => ({
   useSettings: () => ({ explanations: 'concise', tipsDone: [] }),
   useTipsDone: () => [],
   onProjectClosed: () => undefined,
+  onKeepTyped: () => () => undefined,
   plainMessage: (error: unknown) => String(error),
   failureKind: () => undefined,
   actions: store.actions,
