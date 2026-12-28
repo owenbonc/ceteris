@@ -10,7 +10,7 @@ import { frameOf as currentFrame } from './terms/frame';
 import type { TrayItem } from './Tray';
 import { heldDraft, type Step } from './useModelDraft';
 
-export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefused, setToRow, toInstruments, openedRow }: Step) {
+export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefusedDrops, setToRow, toInstruments, openedRow }: Step) {
   // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
   const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
   const drops = useRef(0);
@@ -53,23 +53,25 @@ export function useInstruments({ key, project, thread, dataset, at, panel, edit,
     } catch (error) {
       if (!(error instanceof EngineError)) return null;
       const { failure } = error;
-      if (failure.kind === 'bad-instrument' || failure.kind === 'collinear') return { message: failure.message, terms: item.terms, dropped: drops.current };
+      if (failure.kind === 'bad-instrument' || failure.kind === 'collinear') return { message: failure.message, terms: item.terms };
       // It can be another variable of the model that the engine can't use, so the item isn't marked.
-      if (failure.kind === 'bad-request') return { message: failure.message, terms: [], dropped: drops.current };
+      if (failure.kind === 'bad-request') return { message: failure.message, terms: [] };
     }
     return null;
+  };
+  /** Says why a variable dropped among the instruments isn't one. */
+  const refuse = (why: RefusedInstrument) => {
+    const refused = { ...why, lastDrop: drops.current };
+    setRefusedDrops((before) => [...before, refused]);
+    announce(why.message);
   };
   /** endogenous: whose instruments it was dropped among; a row opened since for another regressor doesn't get it. */
   const land = (item: TrayItem, endogenous: string, drop: number, why: RefusedInstrument | null) => {
     const held = heldDraft(key);
     const to = rowWith(item);
-    const refuse = (reason: RefusedInstrument) => {
-      setRefused(reason);
-      announce(reason.message);
-    };
     // The estimator of a run that has landed since takes no instruments (P2.2).
     if (rowOf(held, at) !== 'none' && !pooled(held, at)) {
-      refuse({ message: `${item.name} wasn’t added to the instruments. They need Pooled OLS as the estimator.`, terms: [], dropped: drops.current });
+      refuse({ message: `${item.name} wasn’t added to the instruments. They need Pooled OLS as the estimator.`, terms: [] });
       return;
     }
     if (to?.endogenous !== endogenous) return;
@@ -113,5 +115,5 @@ export function useInstruments({ key, project, thread, dataset, at, panel, edit,
     edit(stopInstruments(heldDraft(key), at));
     announce(`Stopped using instruments. The model is ${panel ? 'pooled OLS' : 'OLS'}.`);
   };
-  return { judging, drops, rowCard, openRow, judgeInstrument, takeInstrument, stopRow };
+  return { judging, refuse, rowCard, openRow, judgeInstrument, takeInstrument, stopRow };
 }

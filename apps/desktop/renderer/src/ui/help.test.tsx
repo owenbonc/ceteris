@@ -81,6 +81,11 @@ describe('Help', () => {
     expect(rule).toMatch(/Otherwise it looks fine on a rejection too: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results\./);
   });
 
+  test('the statuses entry says a rejection consistent with the chosen estimator looks fine (P2.2, P2.3)', () => {
+    const rule = WHY.find((entry) => entry.id === 'status')?.rule ?? '';
+    expect(rule).toMatch(/When fixed and random effects differ, a fixed effects model’s card looks fine, and so does a 2SLS model’s when OLS and 2SLS differ: that is consistent with the choice\./);
+  });
+
   test('P2-27: what fixed effects can’t estimate, and why no test chooses the estimator, each have an entry', () => {
     const text = (id: string) => Object.values(WHY.find((entry) => entry.id === id) ?? {}).join(' ');
     expect(text('within')).toMatch(/never changes within a unit/);
@@ -120,13 +125,14 @@ describe('Help', () => {
     expect(model).toMatch(/give a regressor instruments from its details card/);
   });
 
-  test('the keyboard list names Search’s key, moving a sidebar section and opening a menu from the keyboard', () => {
+  test('the keyboard list names Search’s key, the tray’s arrow keys, moving a sidebar section and opening a menu from the keyboard', () => {
     render(<HowTo />);
     const rows = [...document.querySelectorAll('.key-row')].map((row) => [[...row.querySelectorAll('kbd')].map((k) => k.textContent).join('+'), row.querySelector('dd')?.textContent]);
     expect(rows).toEqual(
       expect.arrayContaining([
         [expect.stringMatching(/^(⌘|Ctrl)\+K$/), expect.stringMatching(/Search/)],
         ['Alt', 'Move the focused sidebar section, with ↑ or ↓'],
+        ['←+→+↑+↓', 'Move between the variables in Model’s tray'],
         ['Shift+F10', expect.stringMatching(/menu/)],
       ]),
     );
