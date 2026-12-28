@@ -21,7 +21,7 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 /** shown, take: the masked view of the run on screen, and how one that landed is put there. */
 export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
-  const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, announce, here } = step;
+  const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, announce, here } = step;
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const failure = explaining ? undefined : asked?.error?.failure;
@@ -79,7 +79,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     if (error instanceof DraftRefusedError && error.refusal.refused === 'repeated-periods') return { repeats: error.refusal.rows };
     if (error instanceof EngineError && to.estimator?.kind === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
       // The constant can be in a collinear set, but nobody can take it out.
-      return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const') };
+      return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const'), lastDrop: drops.current };
     }
     if (!(error instanceof EngineError) || to.estimator?.kind !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
     const made = specToEstimate(dataset, to, 0);

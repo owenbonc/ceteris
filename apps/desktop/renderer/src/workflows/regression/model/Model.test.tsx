@@ -4973,6 +4973,27 @@ describe('instruments (P2.3)', () => {
     expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
   });
 
+  test('the reason Estimate refused for stays, with the keyboard on it, when an instrument dropped before it came lands', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    await instrument('wage');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    const release = holding();
+    await drop('female');
+    act(() => { screen.getByRole('button', { name: 'Estimating…' }).focus(); });
+    gate.resolve(undefined);
+    const refusal = await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['wage', 'female']); });
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBe(refusal);
+    expect(document.activeElement).toBe(refusal);
+    await instrument('tenure');
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+  });
+
   test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {
     show(await ready());
     await add('educ2');
