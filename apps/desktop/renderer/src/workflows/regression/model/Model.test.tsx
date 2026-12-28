@@ -898,6 +898,8 @@ describe('Model', () => {
     await waitFor(() => {
       expect(line()).toEqual(['educ', 'exper']);
     });
+    expect(screen.queryByText(NEVER.message)).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' })); });
   });
 
   test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {
@@ -4949,6 +4951,75 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(['tenure']);
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+  });
+
+  test.each([
+    ['an instrument is added', () => instrument('female'), ['tenure', 'wage', 'female']],
+    ['another instrument is taken out', async () => { act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); }); await userEvent.keyboard('{Delete}'); }, ['wage']],
+    ['a control is added', async () => { act(() => { chip('educ').focus(); }); await add('exper'); }, ['tenure', 'wage']],
+  ] as const)('the reason and the mark of one that Estimate refused go when %s (5.5)', async (_, change, left) => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'wage']) await instrument(name);
+    await estimateNow();
+    await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await change();
+    await waitFor(() => { expect(held()).toEqual(left); });
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(within(row()).getByRole('button', { name: /^wage/ }).getAttribute('aria-label')).toBe('wage. Delete takes it out of the instruments');
+    // Estimate judges the whole model again.
+    await estimateNow();
+    expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+  });
+
+  test('the reason Estimate refused for never shows on an equation changed, or started from another run, while it was estimated (5.5)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['female', 'tenure']) await instrument(name);
+    await estimateNow();
+    await onScreen('Run 1:');
+    act(() => { chip('educ').focus(); });
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 2:');
+    withConstant = true;
+    const refusedAfter = async (change: () => Promise<void>) => {
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await estimateNow();
+      await change();
+      heldRequest = null;
+      gate.resolve(undefined);
+      await settle();
+      expect(held()).toEqual(['female', 'tenure']);
+      expect(document.querySelector('.eq-refusal, .term-refused')).toBeNull();
+    };
+    await add('leduc');
+    await refusedAfter(() => add('wage'));
+    await refusedAfter(() => userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' })));
+  });
+
+  test('the reason Estimate refused for stays, with the keyboard on it, when an instrument dropped before it came lands', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    await instrument('wage');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    const release = holding();
+    await drop('female');
+    act(() => { screen.getByRole('button', { name: 'Estimating…' }).focus(); });
+    gate.resolve(undefined);
+    const refusal = await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['wage', 'female']); });
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBe(refusal);
+    expect(document.activeElement).toBe(refusal);
+    await instrument('tenure');
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
   });
 
   test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {

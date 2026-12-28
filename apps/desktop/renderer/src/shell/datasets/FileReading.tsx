@@ -147,7 +147,7 @@ function FirstRow({ hash, row, fixed }: { hash: string; row: number; fixed: stri
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           // The key is spent committing, so it can't also press whatever takes focus next.
           event.preventDefault();
           event.currentTarget.blur();

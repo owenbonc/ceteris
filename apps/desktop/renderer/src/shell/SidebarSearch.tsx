@@ -124,6 +124,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     setActive(0);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) return;
     const plain = !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
@@ -134,7 +135,7 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     } else if (event.key === 'Enter' && event.shiftKey && (current?.kind === 'archived' || current?.kind === 'archivedGroup')) {
       event.preventDefault();
       restore(current);
-    } else if (event.key === 'Enter' && !event.nativeEvent.isComposing && current) {
+    } else if (event.key === 'Enter' && current) {
       event.preventDefault();
       pick(current);
     }

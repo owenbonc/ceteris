@@ -158,7 +158,7 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
           // The key is spent committing, so it can't also press whatever takes focus next.
           event.preventDefault();
           event.currentTarget.blur();
@@ -310,6 +310,7 @@ function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: 
           value={typing}
           onChange={(event) => { setTyping(event.target.value); }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
             if (event.key === 'Enter' && typing.trim()) {
               event.preventDefault();
               setLog(typing.trim());
@@ -399,7 +400,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
                     onChange={(event) => { setDraft({ ...draft, values: Object.assign([...draft.values], { [i]: event.target.value }) }); }}
                     onBlur={() => { change(draft); }}
                     onKeyDown={(event) => {
-                      if (event.key !== 'Enter') return;
+                      if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
                       event.preventDefault();
                       change(draft);
                     }}
@@ -433,7 +434,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
           onChange={(event) => { setFactor(event.target.value); }}
           onBlur={() => { change({ ...draft, factor }); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
               event.preventDefault();
               change({ ...draft, factor });
             }
@@ -463,7 +464,7 @@ function Description({ hash, column, describedBy }: { hash: string; column: Colu
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {
-        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
         // The key is spent leaving the field, so it can't also press whatever takes focus next.
         event.preventDefault();
         if (event.key === 'Escape') event.currentTarget.value = saved;

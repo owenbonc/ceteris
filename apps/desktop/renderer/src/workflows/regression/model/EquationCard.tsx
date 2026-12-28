@@ -77,6 +77,15 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
     edit(remove(heldDraft(key), [term], at));
     announce(`Removed ${term} from the equation.`);
   };
+  const leaveOut = (out: string[], name: string) => {
+    toRefusal.current = true;
+    if (iv?.instruments.includes(name)) {
+      takeInstrument(name);
+      return;
+    }
+    edit(remove(heldDraft(key), out, at));
+    announce(`Removed ${name} from the equation.`);
+  };
   const moveTerm = (term: string, to: number) => {
     const held = heldDraft(key);
     const moved = place(held, term, to, at);
@@ -173,15 +182,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
               toRefusal.current = true;
               stopRow();
             }}
-            onLeaveOut={(out, name) => {
-              toRefusal.current = true;
-              if (iv?.instruments.includes(name)) {
-                takeInstrument(name);
-                return;
-              }
-              edit(remove(heldDraft(key), out, at));
-              announce(`Removed ${name} from the equation.`);
-            }}
+            onLeaveOut={leaveOut}
             onRandomEffects={() => {
               toRefusal.current = true;
               void changeEstimator('re');
@@ -192,7 +193,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
           />
         )}
         {refusedDrops.length > 0 && <RefusedDrops drops={refusedDrops} />}
-        {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={removeTerm} />}
+        {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={(term) => { leaveOut([term], term); }} />}
         <div
           className="eq-line"
           onFocus={(e) => {
