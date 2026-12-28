@@ -1,40 +1,19 @@
 import { datasetStep, estimandStep, type InitResult, type OpenedProject, type Project, type ProjectPlace, type Thread } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
-import { unmatchedAnswers } from '../workflows/regression/check/answers';
+import { isolated } from '../ui/name';
 import { loadingWhile, read, scripts } from './datasets';
 import { theBridge, versions } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
 import { refreshLibrary } from './library';
 import { api, current, newId, now, set, state, type Route, type Session, type StartInput } from './store';
-import { catchUp, closedFirst, queued, queuedHere, queuedOpen, save, SAVING, unsaved } from './writes';
+import { catchUp, CLOSED, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
 
 const closedListeners = new Set<() => void>();
 /** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
 export function onProjectClosed(closed: () => void): void {
   closedListeners.add(closed);
 }
-
-export async function write(project: Project): Promise<void> {
-  unwritten = true;
-  await trying(SAVING, () => api().invoke('project:write', { project }));
-  unwritten = false;
-  warned = null;
-}
-
-/** A Save under way, which gives the project another id as Save As: what is asked of main outside its queue waits for it. */
-let saving: Promise<unknown> = Promise.resolve();
-
-/** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
-export async function settled(): Promise<Project> {
-  await saving;
-  // Only work begun in a project asks, so with none open its project closed first.
-  if (!state.session) throw closedFirst();
-  return state.session.project;
-}
-
-/** Set while the latest of this session's project writes failed: its changes are in the session alone. */
-export let unwritten = false;
 
 /** Where an opened project lands: place, while that step is still reached, else the furthest step it reached (section 10). */
 function landing(project: Project, place: ProjectPlace | null): Route {
@@ -54,13 +33,6 @@ function furthest(project: Project): Route {
   return { screen: 'start', groupId: null };
 }
 
-/** Counts each project opened or closed, so work begun in one never lands in the next. */
-export let sessions = 0;
-/** The session the last close ended and its project, so a rename queued behind that close still reaches it. */
-let closed: { session: number; projectId: string } | null = null;
-/** The project as it was when a failed quit said what quitting again would leave behind; null once those words no longer hold. */
-let warned: Project | null = null;
-
 /** rows: those of the lost runs that Ceteris made for a standard robustness row, which Robustness makes again (5.8). */
 const lostWarning = (lost: number, rows: number) => {
   const models = lost - rows;
@@ -74,7 +46,7 @@ const lostWarning = (lost: number, rows: number) => {
 };
 
 const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
-  const answers = unmatchedAnswers(cards);
+  const answers = domain.unmatchedAnswers(cards, (name) => isolated(name, [name]));
   return answers.length === 0
     ? []
     : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check, then mark each card as reasoned through.`];
@@ -82,10 +54,10 @@ const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
 
 /** Opens saved at route, or where its place lands once the log has decided its locks. */
 function enter(saved: OpenedProject, route?: Route): void {
-  sessions++;
+  replaceOpen();
   const project = domain.reopened(saved.project, saved.log);
   // What the log decided is written before a file is made from the working copy.
-  unwritten = !domain.sameValue(project, saved.project);
+  open.unwritten = !domain.sameValue(project, saved.project);
   const lost = [...domain.lostRuns(project, saved.log)];
   const warnings = [
     ...saved.warnings,
@@ -104,23 +76,23 @@ function enter(saved: OpenedProject, route?: Route): void {
  */
 export async function close(): Promise<void> {
   if (!state.session) return;
-  const closing = sessions;
+  const closing = open;
   // The step open as it closes, which reopening returns to (section 10).
   const { route } = state;
   const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
   await queued(async () => {
-    if (closing !== sessions) return;
+    if (closing !== open) return;
     const { project, path } = current();
     // A change whose own write failed after its entries is in the session alone, and main packs the working copy.
     await trying(SAVING, () => api().invoke('project:write', { project })).catch((error: unknown) => {
       throw unsaved(error);
     });
-    if (unwritten) warned = null;
-    unwritten = false;
+    if (closing.unwritten) closing.warned = null;
+    closing.unwritten = false;
     const file = path === null ? null : { analysis: await scripts(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
-    closed = { session: closing, projectId: project.id };
-    sessions++;
+    closing.closedAs = project.id;
+    replaceOpen();
     set({ session: null, shown: {}, ready: {}, estimates: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
@@ -144,7 +116,7 @@ export async function quit(): Promise<void> {
     quitting = 'closing';
     const timer = setTimeout(() => {
       quitting = 'stalled';
-      warned = null;
+      open.warned = null;
       actions.fail(new Error(stillWaiting()));
     }, QUIT_WAIT_MS);
     try {
@@ -156,8 +128,8 @@ export async function quit(): Promise<void> {
       // An edit made while the close was under way is queued behind it, and has to land before the app can leave it.
       await queued(() => Promise.resolve());
       const { project } = current();
-      if (warned !== project) {
-        warned = project;
+      if (open.warned !== project) {
+        open.warned = project;
         actions.fail(unclosed(error));
         return;
       }
@@ -170,11 +142,11 @@ export async function quit(): Promise<void> {
 }
 
 const stillWaiting = () =>
-  `Ceteris has waited ${String(QUIT_WAIT_MS / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost${unwritten ? ', and so are the changes Ceteris couldn’t save' : ''}.`;
+  `Ceteris has waited ${String(QUIT_WAIT_MS / 1000)} seconds for earlier work to finish (the engine, or a Save dialog still open), so this project isn’t closed yet. Ceteris quits once it is; quit again to leave now: Ceteris keeps every change it saved and offers it back when it next opens; a change still waiting then is lost${open.unwritten ? ', and so are the changes Ceteris couldn’t save' : ''}.`;
 
 const unclosed = (error: unknown) =>
   new Error(
-    `${plainMessage(error)} Quit again to leave it: ${unwritten ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
+    `${plainMessage(error)} Quit again to leave it: ${open.unwritten ? 'the changes since Ceteris last saved this project aren’t in its working copy, so they are lost.' : 'Ceteris keeps your work and offers it back when it next opens.'}`,
     { cause: error },
   );
 
@@ -266,10 +238,10 @@ export const sessionActions = {
         const session = current();
         if (saved) set({ session: { ...session, project: { ...session.project, id: saved.projectId }, path: saved.path } });
       });
-      saving = written.catch(() => undefined);
+      open.saving = written.catch(() => undefined);
       await written;
     };
-    await queuedHere(save, { closed: 'and every change to it is kept' });
+    await open.queued(save, 'The project was closed before this finished, and every change to it is kept.');
     await refreshLibrary();
   },
 
@@ -278,14 +250,12 @@ export const sessionActions = {
    * in the package's turn, so a change still being made when it is asked for is in all of them.
    */
   exportPackage(reportOf: (session: Session) => Promise<string>): Promise<string | null> {
-    const opened = sessions;
-    return queued(async () => {
-      if (opened !== sessions) throw new Error('The project this package was asked of is no longer open, so no replication package was saved.');
+    return open.queued(async () => {
       await catchUp();
       const session = current();
       const [report, analysis, running] = await Promise.all([reportOf(session), scripts(session.project), versions()]);
       return api().invoke('project:exportPackage', { projectId: session.project.id, report, analysis, versions: running });
-    });
+    }, 'The project this package was asked of is no longer open, so no replication package was saved.');
   },
 
   /** The warnings the project opened with stay dismissed while it is open, on every step. */
@@ -299,14 +269,14 @@ export const sessionActions = {
 
   /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */
   renameProject(name: string): Promise<void> {
-    const opened = sessions;
+    const opened = open;
     return queued(async () => {
-      if (sessions === opened) {
+      if (opened === open) {
         await save({ project: domain.renameProject(current().project, name), entries: [] });
         return;
       }
-      if (closed?.session !== opened) throw closedFirst();
-      await api().invoke('project:rename', { projectId: closed.projectId, name });
+      if (opened.closedAs === null) throw new Error(CLOSED);
+      await api().invoke('project:rename', { projectId: opened.closedAs, name });
       await refreshLibrary();
     });
   },
