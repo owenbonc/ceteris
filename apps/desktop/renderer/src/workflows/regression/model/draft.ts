@@ -15,11 +15,12 @@ export type Instruments = { endogenous: string; instruments: string[] };
  * run, so an estimate that lands knows its own; from: the run whose estimator and SEs it starts with, null for the one on
  * screen, as while the equation is untouched (ownRun); parent: the run it comes from (5.10), where that is another; chosen:
  * the estimator the user chose for it, null until they do (P2.2); changes: the lock there was when they did, which goes once
- * a model comes of it (4.3).
+ * a model comes of it (4.3); own: whether it keeps that run's estimator and SEs whatever an estimate asked for before gives,
+ * as Check opened Model with them (P2.3).
  */
-export type Grows = { of: number; from: string | null; parent?: string; chosen: PanelChoice | null; changes?: LockId | null };
+export type Grows = { of: number; from: string | null; parent?: string; chosen: PanelChoice | null; changes?: LockId | null; own?: true };
 /** What an estimate was asked for: the equation, null for the run on screen where that is not the equation's, and the estimator the equation had. */
-export type AskedFor = { of: number | null; kind: EstimatorChoice['kind'] | undefined };
+export type AskedFor = { of: number | null; kind: EstimatorChoice['kind'] | null };
 
 /** line, instruments: absent while untouched, when they are what Model opened with. */
 export type Draft = { line?: VariableRef[]; instruments?: Row; grows: Grows };
@@ -194,7 +195,12 @@ export const startFrom = (draft: Draft, from: Run, { project, dataset }: DraftCo
 export const ownRun = (draft: Draft, { run }: DraftContext): Draft =>
   draft.line && run && draft.grows.from === null ? { ...draft, grows: { ...draft.grows, from: run.id } } : draft;
 
-export const askedOf = (draft: Draft, at: DraftContext): AskedFor => ({ of: draft.grows.of, kind: modelOf(draft, at).estimator?.kind });
+/** Its instruments are counted as held, since one built after an estimate was asked has no name in what that was read against. */
+export function askedOf(draft: Draft, at: DraftContext): AskedFor {
+  const row = rowOf(draft, at);
+  const chosen = chosenFor(draft, at);
+  return { of: draft.grows.of, kind: chosen === 'ols' && row !== 'none' && row.instruments.length > 0 ? '2sls' : chosen };
+}
 
 /**
  * The draft once the model asked for is kept as a run, which the next one then comes from, unless the user has started
@@ -204,7 +210,7 @@ export const askedOf = (draft: Draft, at: DraftContext): AskedFor => ({ of: draf
 export function landedOn(draft: Draft, asked: AskedFor, { id, spec }: Run, at: DraftContext): Draft {
   const { of, chosen, changes } = draft.grows;
   if (of !== asked.of) return draft;
-  if (draft.line && askedOf(draft, at).kind !== asked.kind) return { ...draft, grows: { ...draft.grows, parent: id } };
+  if (draft.grows.own || (draft.line && askedOf(draft, at).kind !== asked.kind)) return { ...draft, grows: { ...draft.grows, parent: id } };
   const own = { of, from: draft.line ? id : null, chosen: null };
   return { ...draft, grows: chosen === null || chosen === chosenIn(spec.estimator) ? own : { ...own, chosen, changes } };
 }

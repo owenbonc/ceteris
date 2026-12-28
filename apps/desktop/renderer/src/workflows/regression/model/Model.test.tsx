@@ -1827,6 +1827,48 @@ describe('Model', () => {
       expect(parents()).toEqual(none ? [null, 1, 1] : [null, 1, 1, 3]);
     });
 
+    test.each([
+      ['gives no model', 'and its instruments stay', true],
+      ['gives its model', 'with the SEs it was opened with', false],
+    ])('an instruments row that Check opened keeps its own estimator, though fixed effects asked for before %s, %s (P2.3)', async (_what, _too, none) => {
+      verdict = () => null;
+      const threadId = await onPanel();
+      await pickSe('HC3');
+      await onScreen('Run 2:');
+      const answer = none ? await losing(() => choose('Fixed effects')) : hold();
+      if (!none) await choose('Fixed effects');
+      cleanup();
+      (await link(threadId, 2))();
+      show(threadId);
+      await answer();
+      if (!none) await onScreen('Run 3:');
+      await settle();
+      chip(focus).focus();
+      expect(row()).toBeTruthy();
+      await user.keyboard('{Enter}');
+      await user.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
+      await add('exper');
+      await press();
+      await onScreen(none ? 'Run 3:' : 'Run 4:');
+      expect(written?.runs.at(-1)?.spec).toMatchObject({ estimator: { kind: 'ols' }, se: 'HC3' });
+      expect(parents()?.at(-1)).toBe(none ? 2 : 3);
+    });
+
+    test('an estimator changed on the run on screen is a change of that run, though the equation was made the same from another', async () => {
+      const threadId = await onPanel();
+      await add('exper');
+      await press();
+      await onScreen('Run 2:');
+      await lock(threadId, 2);
+      await startFrom(1);
+      await unlock();
+      await onScreen('Run 2:');
+      await add('exper');
+      await choose('Fixed effects');
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
     test('the run Model opened on, though Unlock brings the locked one back before anything is changed', async () => {
       const { threadId } = await twoRuns();
       cleanup();
@@ -5613,7 +5655,8 @@ describe('instruments (P2.3)', () => {
     const { EngineError } = await import('@ceteris/engine-bridge');
     const message = 'tenure can’t be an instrument.';
     refusal.reject(new EngineError({ kind: 'bad-instrument', message, terms: ['tenure'] }));
-    await waitFor(() => { expect(document.querySelector('.card-note-warn')?.textContent.startsWith(message)).toBe(true); });
+    // The reason itself, not the line that names the model it was asked for.
+    await waitFor(() => { expect(screen.getAllByRole('group').map((g) => g.textContent).filter((t) => t.includes(message))).toEqual([expect.not.stringContaining('lwage')]); });
   });
 
   test('a model with one added while the one before it was estimated comes from that one, whatever is on screen (5.10)', async () => {

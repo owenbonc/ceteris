@@ -4,7 +4,7 @@ import { datasetOf, frameOf, refOf, sameRef, startingModel } from '@ceteris/proj
 import { screenKey } from '../../../shell/tree';
 import { actions } from '../../../state';
 import { leaveDraft, placeKey } from '../../../ui/place';
-import { chosenIn, parentOf, type Draft } from './draft';
+import { parentOf, type Draft } from './draft';
 import { heldDraft, useDraftAt } from './useModelDraft';
 
 /** off: whether the run can't take instruments yet; open: opens Model on the run, with an instruments row for focus, a name in the run's frame. */
@@ -24,8 +24,7 @@ export function useInstrumentsLink(project: Project, thread: Thread, run: Run): 
     leaveDraft(model, 'draft', {
       ...held,
       instruments: kept ? held.instruments : { endogenous, instruments: [] },
-      // Only a pooled model takes instruments, so its estimator is held while another is asked for.
-      grows: { ...held.grows, from: run.id, parent: held.line && parentOf(held.grows, null), chosen: dataset.panel && chosenIn(run.spec.estimator) === 'ols' ? 'ols' : null, changes: unchosen ? grows.changes : undefined },
+      grows: { ...held.grows, from: run.id, parent: held.line && parentOf(held.grows, null), chosen: unchosen ? 'ols' : null, changes: unchosen ? grows.changes : undefined, own: true },
     } satisfies Draft);
     leaveDraft(model, 'toInstruments', true);
     // A run that became ready since stays off the screen, or its equation would meet this one's SEs.

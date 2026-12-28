@@ -101,6 +101,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   const estimate = async (to: ModelDraft, changes: LockId | null = null, asks?: { asked: AskedFor; parentId: string | undefined }): Promise<boolean> => {
     if (busy) return false;
     const pressed = heldDraft(key);
+    if (!asks) setDraft({ ...pressed, grows: { ...pressed.grows, own: undefined } });
     const { asked, parentId } = asks ?? { asked: askedOf(pressed, at), parentId: parentOf(pressed.grows, run) };
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
@@ -138,7 +139,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       const held = heldDraft(key);
       const unmoved = askedOf(held, at);
-      if (panel && unmoved.of === asked.of && unmoved.kind === asked.kind && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
+      if (panel && !held.grows.own && unmoved.of === asked.of && unmoved.kind === asked.kind && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
         const chosen = ownRun({ ...held, grows: { ...held.grows, chosen: to.estimator && chosenIn(to.estimator), changes } }, at);
         setDraft(chosen);
         setAskedAs(askedOf(chosen, at));
@@ -175,7 +176,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     if (!run || !runNow) return;
     chipBack.current = seChip;
     // An equation that comes from another run stays its own.
-    const other = parentOf(draft.grows, run) === run.id ? undefined : { asked: { of: null, kind: undefined }, parentId: run.id };
+    const other = parentOf(draft.grows, run) === run.id ? undefined : { asked: { of: null, kind: null }, parentId: run.id };
     if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread), other))) chipBack.current = null;
   };
 

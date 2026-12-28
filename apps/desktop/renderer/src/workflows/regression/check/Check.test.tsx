@@ -3389,7 +3389,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(draftLeft(`project/estimand/${threadId}/model`, 'draft')).toEqual({
       line,
       instruments: { endogenous: { column: 'educ' }, instruments: kept.map((column) => ({ column })) },
-      grows: { of: 0, from: store.shownRun(threadId)?.id, chosen: null },
+      grows: { of: 0, from: store.shownRun(threadId)?.id, chosen: null, own: true },
     });
   });
 
@@ -3401,7 +3401,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
-    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ of: 0, from: store.shownRun(threadId)?.id, parent: 'another', chosen: null });
+    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ of: 0, from: store.shownRun(threadId)?.id, parent: 'another', chosen: null, own: true });
   });
 
   test('Use an instrument is for the run’s variable of interest, though another variable has its name since', async () => {
