@@ -16,9 +16,9 @@ export type RefusedInstrument = {
   message: string;
   terms: string[];
 };
-/** One refused as it was dropped on the row, which stayed as it was, so there is nothing to take out. terms: those the tray marks; lastDrop: the number of the latest drop by then. */
+/** One refused by Estimate, or as it was dropped on the row, which stayed as it was and whose terms the tray marks. lastDrop: the number of the latest drop by then. */
 export type RefusedDrop = RefusedInstrument & { lastDrop: number };
-export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
+export type Refused = { repeats: number } | RefusedDrop | FixedEffectsTerms;
 
 /** The reasons that still stand: a term taken out resolves its own, and any term of a set resolves the set's. */
 export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffectsTerms {

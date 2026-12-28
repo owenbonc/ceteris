@@ -253,6 +253,7 @@ export function PickDataset({ thread }: { thread: Thread }) {
             aria-label="Your question. Enter saves, Escape cancels"
             autoFocus
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Escape' || event.key === 'Enter') event.preventDefault();
               if (event.key === 'Escape') stopEditing();
               if (event.key === 'Enter' && event.currentTarget.value.trim()) {

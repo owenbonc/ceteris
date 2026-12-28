@@ -60,7 +60,7 @@ export function NameField({ icon, value, label, hint, onDone }: { icon?: IconNam
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
             // Consumed, so the same key press can't activate the row that takes the focus next.
             event.preventDefault();
             finish(event.key === 'Enter' ? text : null, true);
