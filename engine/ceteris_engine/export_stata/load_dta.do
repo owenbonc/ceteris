@@ -30,7 +30,7 @@ foreach column in @names {
 foreach column in @names {
     capture confirm numeric variable `column'
     if _rc == 0 {
-        char `column'[ceteris_stored] `: type `column''
+        char define `column'[ceteris_stored] `: type `column''
         recast double `column'
         replace `column' = . if missing(`column')
     }

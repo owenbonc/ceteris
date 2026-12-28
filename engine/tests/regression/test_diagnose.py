@@ -265,7 +265,10 @@ def test_reset_without_rows_for_its_two_terms_is_refused_with_both_counts(rows):
     ("kind", "ending"),
     [
         ("breuschPagan", "Handled by robust SEs, which this model uses."),
-        ("jarqueBera", "With robust SEs and 88 rows, inference rests on large-sample results, not on normality."),
+        (
+            "jarqueBera",
+            "With clustered SEs and 22 clusters, inference rests on large-sample results, not on normality.",
+        ),
     ],
 )
 def test_in_a_small_sample_estimand_clustered_readings_speak_of_the_cluster_ses_the_model_uses(

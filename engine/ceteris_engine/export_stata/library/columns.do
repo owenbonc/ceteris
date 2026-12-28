@@ -1,14 +1,14 @@
 * A text column becomes numbers when every value in it reads as one, by the rule Ceteris uses: no leading zero, in an
 * Excel file no text but plain digits, and no whole number of 2^53 or more beside an empty value. Past 2^53 a double
 * can't hold every whole number, so a file's column with a longer one stays text here, marked for ceteris_known. An
-* infinite value becomes the largest or smallest number.
+* infinite value becomes the largest or smallest number, and with a blank beside it is text.
 program ceteris_numbers
     syntax varlist [, csv marked]
     foreach column of local varlist {
         capture confirm string variable `column'
         if _rc == 0 {
             generate ceteris_plain = ustrregexra(`column', "^@blank+|@blank+$", "")
-            generate byte ceteris_infinite = ustrregexm(ceteris_plain, "@infinite")
+            generate byte ceteris_infinite = ustrregexm(`column', "@infinite")
             quietly count if `column' != "" & ceteris_infinite == 0 & ///
                 !ustrregexm(ceteris_plain, "^[+-]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][+-]?[0-9]+)?$")
             local odd = r(N)
@@ -37,10 +37,10 @@ program ceteris_numbers
                 }
                 else {
                     if "`marked'" == "" & (r(N) > 0 | (`long' > 0 & (`others' == 0 | "`csv'" == ""))) {
-                        char `column'[ceteris_unsure] compared
+                        char define `column'[ceteris_unsure] compared
                         quietly count if `column' != "" & !ustrregexm(`column', "^(0|-?[1-9][0-9]*)\z")
                         if r(N) > 0 | (`others' + `gaps' > 0 & "`csv'" == "") {
-                            char `column'[ceteris_unsure] any
+                            char define `column'[ceteris_unsure] any
                         }
                         drop ceteris_number
                     }
@@ -85,7 +85,7 @@ program ceteris_written
     }
     quietly count if `column' == "" & !missing(`number')
     if r(N) > 0 {
-        char `column'[ceteris_unsure] any
+        char define `column'[ceteris_unsure] any
     }
 end
 

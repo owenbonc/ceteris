@@ -134,3 +134,28 @@ def panel_spec(kind: str, regressors: list[str], se: str = "cluster", outcome: s
         "se": se,
         **({"clusterBy": "nr"} if se == "cluster" else {}),
     }
+
+
+def lone_row(x: float = 1e6) -> pd.DataFrame:
+    """30 units of four rows, and one whose only row, row 121, holds this x. A unit's own effect fits its only row, so
+    fixed effects doesn't rest on it, however far out it is."""
+    rng = np.random.default_rng(4)
+    own, y = rng.normal(size=(2, 121))
+    own[120] = x
+    return pd.DataFrame({"nr": [*np.repeat(np.arange(30), 4), 30], "x": own, "lwage": y})
+
+
+def far_units(level: float) -> pd.DataFrame:
+    """30 units of four rows whose x and z change by hundreds within a unit and lie this far from one unit to the next,
+    by the same steps."""
+    rng = np.random.default_rng(1)
+    own = np.round(rng.normal(size=30) * level)
+    x, z, y = rng.normal(size=(3, 120))
+    unit = np.repeat(np.arange(30), 4)
+    return pd.DataFrame({"nr": unit, "x": own[unit] + 100 * x, "z": own[unit] + 100 * z, "lwage": y})
+
+
+def two_units() -> pd.DataFrame:
+    """Two units of three rows: with one regressor, random effects has none to spare for the units' own variance."""
+    rng = np.random.default_rng(3)
+    return pd.DataFrame({"nr": [1, 1, 1, 2, 2, 2], "x": rng.normal(size=6), "lwage": rng.normal(size=6)})

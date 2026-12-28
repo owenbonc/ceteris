@@ -27,7 +27,7 @@ foreach column in @numbers {
     local truth = r(N)
     quietly count if `column' != "" & !inlist(`column', "TRUE", "FALSE")
     if r(N) > 0 & `truth' > 0 {
-        char `column'[ceteris_unsure] any
+        char define `column'[ceteris_unsure] any
     }
 }
 @end
@@ -36,7 +36,7 @@ foreach column in @numbers {
 foreach column in @others {
     quietly count if inlist(`column', @errors, "TRUE", "FALSE")
     if r(N) > 0 {
-        char `column'[ceteris_unsure] any
+        char define `column'[ceteris_unsure] any
     }
 }
 @end
@@ -62,7 +62,7 @@ foreach column in @names {
         }
         ceteris_numbers `column'
         if `dates' > 0 {
-            char `column'[ceteris_unsure] any
+            char define `column'[ceteris_unsure] any
         }
         capture confirm string variable `column'
         if _rc == 0 & "`: char `column'[ceteris_unsure]'" == "" {
@@ -75,7 +75,7 @@ foreach column in @names {
 }
 @if unused
 foreach column of local doubted {
-    char `column'[ceteris_unsure] any
+    char define `column'[ceteris_unsure] any
 }
 @end
 drop ceteris_typed
