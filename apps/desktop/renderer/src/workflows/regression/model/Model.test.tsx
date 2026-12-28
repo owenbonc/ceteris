@@ -2077,6 +2077,68 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
+  test('why the engine refused the terms leaves focus on Estimate, takes it as the user comes back to Model, and hands it to Estimate with the term it leaves out (5.5, section 10)', async () => {
+    const threadId = await ready();
+    const step = show(threadId);
+    await add('exper');
+    await add('tenure');
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    heldRequest = { type: 'estimate', until: failing(new EngineError(COLLINEAR_ONE)) };
+    await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    const line = async () => (await screen.findByText(/move together exactly/)).closest('.card-note');
+    await line();
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+    step.unmount();
+    act(() => { show(threadId); });
+    expect(document.activeElement).toBe(await line());
+    await userEvent.click(screen.getByRole('button', { name: 'Leave tenure out' }));
+    expect(screen.queryByText(/move together exactly/)).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+  });
+
+  test('a refusal that comes once Model was left and opened again takes focus only from where the app left it (5.5, section 10)', async () => {
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const threadId = await ready();
+    const step = show(threadId);
+    await add('exper');
+    await add('tenure');
+    const comesBack = async (left: ReturnType<typeof show>) => {
+      const gate = Promise.withResolvers<never>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+      heldRequest = null;
+      left.unmount();
+      let back = left;
+      act(() => { back = show(threadId); });
+      return { back, refuse: async () => { await act(async () => { gate.reject(new EngineError(COLLINEAR_ONE)); await settle(); }); } };
+    };
+    const { back, refuse } = await comesBack(step);
+    await refuse();
+    expect(document.activeElement).toBe(screen.getByText(/move together exactly/).closest('.card-note'));
+    const second = await comesBack(back);
+    await userEvent.click(screen.getByRole('searchbox'));
+    await second.refuse();
+    expect(screen.getByText(/move together exactly/)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  test('a model that lands once its question was changed and put back takes focus to its results (section 10)', async () => {
+    const threadId = await ready();
+    show(threadId);
+    await add('exper');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    heldRequest = null;
+    for (const column of ['tenure', 'educ']) await act(() => store.actions.editEstimand(threadId, { focus: { column } }));
+    expect(line()).toEqual(['educ']);
+    gate.resolve(undefined);
+    await onScreen('Run 1:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
     show(await ready());
     await add('exper');
@@ -3843,6 +3905,25 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(document.activeElement).toBe(search);
     await user.click(screen.getByRole('button', { name: 'Estimate' }));
     await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.eq-refusal')); });
+  });
+
+  test('a refusal that comes once the question was changed hands focus from Estimate, which went, to the estimator chip (P2.2, section 10)', async () => {
+    const threadId = await panel();
+    show(threadId);
+    await add('educ');
+    await choose('Fixed effects');
+    repeats = 12;
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'panelShape', until: gate.promise };
+    await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    heldRequest = null;
+    await act(() => store.actions.editEstimand(threadId, { focus: { column: 'exper' } }));
+    expect(estimateButton()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    gate.resolve(undefined);
+    await settle();
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    expect(document.activeElement).toBe(chip());
   });
 
   test('a refused Retry puts focus on the line that says why, and leaves it where the user has moved to (5.5)', async () => {
