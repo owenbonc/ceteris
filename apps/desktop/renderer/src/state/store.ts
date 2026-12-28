@@ -170,7 +170,7 @@ const ownRuns = ({ project, log }: Session, threadId: string): Run[] => project.
 
 /**
  * desks with a run on screen in each estimand that has one and shows none yet: as the project opens, the locked run,
- * else the latest, before any robustness row; after that, the first to land. An estimand that shows one keeps it (rule 5).
+ * else the latest, a robustness row only when every run is one; after that, its first run. An estimand that shows one keeps it (rule 5).
  */
 export function seated(desks: State['desks'], session: Session): State['desks'] {
   const next = { ...desks };
