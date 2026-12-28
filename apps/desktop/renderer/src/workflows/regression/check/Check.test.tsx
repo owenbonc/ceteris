@@ -2160,17 +2160,107 @@ describe('Check', () => {
       expect(kept()).toBe('IQ is noisy');
     });
 
-    test('a note still being typed when the step was left is saved by leaving its field on return', async () => {
-      const { user, peek } = await holding('Omitted variables');
-      await user.type(within(peek).getByRole('textbox', { name: 'Note for the report' }), 'IQ is noisy');
-      cleanup();
-      show(written?.threads[0]?.id ?? '');
-      await user.click(row('MLR.4 Zero'));
-      await user.click(await screen.findByRole('textbox', { name: 'Note for the report' }));
-      await user.tab();
-      await waitFor(() => {
-        expect(answered()?.find((c) => c.card === 'mlr4-omitted')?.note).toBe('IQ is noisy');
+    const note = () => answered()?.find((c) => c.card === 'mlr4-omitted')?.note;
+    const FIELDS = [
+      ['Omitted variables', 'Note for the report', note],
+      ['Proxy variables', 'Standing in for', () => saved('mlr4-proxy')?.for],
+      ['Omitted variables', 'Name a candidate', () => (saved('mlr4-omitted')?.candidates as { name: string }[] | undefined)?.map((c) => c.name).join()],
+    ] as const;
+    const typing = async (tab: string, field: string, words: string) => {
+      const held = await holding(tab);
+      if (field === 'Name a candidate') await held.user.click(within(held.peek).getByRole('button', { name: 'Name a variable left out of the model' }));
+      const box = within(held.peek).getByRole<HTMLInputElement>('textbox', { name: field });
+      await held.user.type(box, words);
+      return { ...held, box };
+    };
+
+    describe.each([
+      ['the project is saved', 'project:save', () => store.actions.saveProject(false)],
+      ['the project is closed', 'project:close', () => store.actions.closeProject()],
+      ['another project is started', 'project:close', () => store.actions.start({ question: 'Another question', dataset: null, groupId: null })],
+      ['the app quits', 'project:close', () => import('../../../state/session').then(({ quit }) => quit())],
+    ] as const)('as %s', (_what, channel, act_) => {
+      test.each(FIELDS)('%s: what is being typed in “%s” is saved first (5.6)', async (tab, field, kept) => {
+        await typing(tab, field, 'ability');
+        const main = window.ceteris;
+        let then: unknown = 'never asked';
+        vi.stubGlobal('ceteris', { ...main, invoke: (...call: Parameters<typeof main.invoke>) => {
+          if (call[0] === channel) then = kept();
+          return call[0] === 'project:save' ? Promise.resolve(null) : main.invoke(...call);
+        } });
+        await act(act_);
+        expect(then).toBe('ability');
       });
+    });
+
+    test('saving leaves the cursor in the note, Escape still puts back what it held, and that is what is saved', async () => {
+      const { user, box } = await typing('Omitted variables', 'Note for the report', 'IQ is noisy');
+      const main = window.ceteris;
+      vi.stubGlobal('ceteris', { ...main, invoke: (...call: Parameters<typeof main.invoke>) => (call[0] === 'project:save' ? Promise.resolve(null) : main.invoke(...call)) });
+      await act(() => store.actions.saveProject(false));
+      expect(document.activeElement).toBe(box);
+      expect(note()).toBe('IQ is noisy');
+      await user.keyboard('{Escape}');
+      expect(box.value).toBe('');
+      await user.tab();
+      await waitFor(() => { expect(note()).toBeUndefined(); });
+    });
+
+    test.each(FIELDS)('%s: words typed in “%s” while the project closes, too late to be saved, are said to be lost (5.11)', async (tab, field, kept) => {
+      const { user, peek } = await holding(tab);
+      const said = vi.spyOn(store.actions, 'fail');
+      const main = window.ceteris;
+      const closing = Promise.withResolvers<undefined>();
+      vi.stubGlobal('ceteris', { ...main, invoke: async (...call: Parameters<typeof main.invoke>) => {
+        if (call[0] === 'project:close') await closing.promise;
+        return main.invoke(...call);
+      } });
+      const step = within(peek);
+      const closed = store.actions.closeProject();
+      if (field === 'Name a candidate') await user.click(step.getByRole('button', { name: 'Name a variable left out of the model' }));
+      await user.type(step.getByRole('textbox', { name: field }), 'ability');
+      closing.resolve(undefined);
+      await closed;
+      cleanup();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
+      expect(kept()).toBeUndefined();
+      const words = said.mock.calls.map(([error]) => (error as Error).message);
+      expect(words.filter((w) => w === 'The project was closed before this finished, so nothing was changed.')).toHaveLength(1);
+      expect(words).not.toContain('No project is open.');
+    });
+
+    test.each(FIELDS)('%s: what is being typed in “%s” when the step is left is saved then (5.6)', async (tab, field, kept) => {
+      await typing(tab, field, 'ability');
+      cleanup();
+      await waitFor(() => { expect(kept()).toBe('ability'); });
+    });
+
+    test('a field left alone, or already saved, is saved by nothing again', async () => {
+      const { user } = await typing('Omitted variables', 'Note for the report', 'IQ is noisy');
+      await user.tab();
+      await waitFor(() => { expect(note()).toBe('IQ is noisy'); });
+      const setCard = vi.spyOn(store.actions, 'setCard');
+      await act(() => store.actions.closeProject());
+      cleanup();
+      expect(setCard).not.toHaveBeenCalled();
+    });
+
+    test('omitted variables: switching to another app while naming one leaves the name in its field and adds nothing (5.6)', async () => {
+      const { user, box } = await typing('Omitted variables', 'Name a candidate', 'abil');
+      // The window loses the focus and the field keeps it: a blur with the field still the active element.
+      fireEvent.blur(box);
+      expect(box.isConnected && box.value).toBe('abil');
+      fireEvent.focus(box);
+      await user.type(box, 'ity{Enter}');
+      await waitFor(() => { expect(saved('mlr4-omitted')?.candidates).toMatchObject([{ name: 'ability' }]); });
+    });
+
+    test('omitted variables: a name put away with Escape is added by nothing', async () => {
+      const { user } = await typing('Omitted variables', 'Name a candidate', 'abil');
+      await user.keyboard('{Escape}');
+      await act(() => store.actions.closeProject());
+      cleanup();
+      expect(saved('mlr4-omitted')).toBeUndefined();
     });
 
     test('measurement error: how two variables were recorded', async () => {
