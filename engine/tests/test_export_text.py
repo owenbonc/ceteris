@@ -62,7 +62,9 @@ def test_a_dta_column_name_that_is_letters_and_accents_is_renamed(tmp_path, name
     assert f"rename ({name}) (" in export_stata(f.project)
 
 
-@pytest.mark.parametrize("name", ["a\"', clear " + MARK + ".csv", 'a`"b.csv', "a\n" + MARK + ".csv", "a\rb.csv"])
+@pytest.mark.parametrize(
+    "name", ["a\"', clear " + MARK + ".csv", 'a`"b.csv', "a.csv`", "a\n" + MARK + ".csv", "a\rb.csv"]
+)
 def test_a_file_name_that_would_end_or_start_a_string_in_stata_leaves_its_runs_out(tmp_path, name):
     f = Fixture(tmp_path)
     data = f.dataset(name, "csv", two_columns().to_csv(index=False).encode())
@@ -117,6 +119,7 @@ def test_the_formats_and_characteristics_a_dta_file_carries_never_reach_a_line(t
     kept = f.dataset("d.dta", "dta", carrying(data, "group", 2, hostile, carried))
     clean = [
         block("filter", column="group", op="!=", value=groups[2]),
+        block("filter", column="group", op="!=", value=missing[0]),
         block("markMissing", columns=["group"], values=missing),
         block("dropMissing", columns=["group"]),
     ]
@@ -130,7 +133,7 @@ def test_the_formats_and_characteristics_a_dta_file_carries_never_reach_a_line(t
     assert next(e for e in stata.runs[1] if "coefs" in e)["n"] == 200
 
 
-@pytest.mark.parametrize("form", ["%td", "%-td", "%d", "%tcHH:MM"])
+@pytest.mark.parametrize("form", ["%td", "%-td", "%d", "%-d", "%tcHH:MM"])
 def test_a_dta_files_dates_still_stop_a_step_that_marks_a_number_in_them(tmp_path, form):
     f = Fixture(tmp_path)
     data = stored(two_columns().assign(day=np.resize([1.0, 2.0, 3.0], 300)), version=118)
@@ -145,6 +148,14 @@ def test_a_dta_files_dates_still_stop_a_step_that_marks_a_number_in_them(tmp_pat
         Stata(tmp_path).run(script)
 
 
+def refusal(export: Callable[[dict], str], project: dict) -> str | None:
+    try:
+        export(project)
+    except EngineError as error:
+        return str(error)
+    return None
+
+
 @pytest.mark.parametrize("export", [export_python, export_stata])
 def test_a_recipe_that_names_a_column_the_file_lacks_is_refused_in_words(tmp_path, export):
     """Only a project file edited by hand holds one: Data offers a power or a product the file's own columns alone."""
@@ -155,8 +166,22 @@ def test_a_recipe_that_names_a_column_the_file_lacks_is_refused_in_words(tmp_pat
     run = f.project["runs"][0]
     run["spec"] = model
     run["columnRecipes"] = {"both": {"kind": "interaction", "inputs": ["age", "gone"], "params": {}}}
-    with pytest.raises(EngineError, match="The recipe of both names gone, which the data has no variable called"):
-        export(f.project)
+    assert refusal(export, f.project) == "The recipe of both names gone, which the data has no variable called."
+
+
+@pytest.mark.parametrize("export", [export_python, export_stata])
+def test_an_effect_read_at_the_mean_of_a_dummy_or_a_renamed_column_exports(tmp_path, export):
+    f = Fixture(tmp_path)
+    frame = two_columns().assign(side=np.resize(["east", "west"], 300), size=np.arange(300) % 7)
+    data = f.dataset("x.csv", "csv", frame.to_csv(index=False).encode())
+    clean = [block("rename", **{"from": "size", "to": "scale"})]
+    terms = [dummies(["side"], ["west"], east=["east"])]
+    for other in ("east", "scale"):
+        name = f"age {other}"
+        terms.append({"id": name, "name": name, "kind": "interaction", "inputs": ["age", other], "params": {}})
+    model = AGE | {"regressors": ["age", "age east", "age scale"]}
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", model, clean=clean, terms=terms)
+    assert refusal(export, f.project) is None
 
 
 @pytest.mark.parametrize("export", [export_python, export_stata])
@@ -227,7 +252,8 @@ PIECES += [
     "coding: utf-7",
     "+AAo-",
 ]
-ENDS_A_LINE = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]")
+# Another end of a line, an order of reading that shows code as text, or half a character, which no file can hold.
+NEVER_RAW = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 ATOM = r'(?:"[^"\n]*"|u?char\(\d+\))'
 
 
@@ -327,7 +353,9 @@ def hostile(seed: int) -> Callable[[str], str]:
 
 def python_code(project: dict) -> tuple[str, set[str]]:
     """The code of analysis.py with each string in it blank, and those strings."""
-    tree, strings = ast.parse(export_python(project).encode()), set()
+    script, strings = export_python(project), set()
+    assert not NEVER_RAW.search(script)
+    tree = ast.parse(script.encode())
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             strings.add(node.value)
@@ -339,7 +367,7 @@ def stata_code(project: dict) -> tuple[list[str], set[str]]:
     """The lines of analysis.do that aren't comments, with each string in them blank and each column by its place, and
     those strings."""
     script, strings = export_stata(project), set()
-    assert not ENDS_A_LINE.search(script)
+    assert not NEVER_RAW.search(script)
 
     def blank(found: re.Match) -> str:
         atoms = re.findall(ATOM, found[0])

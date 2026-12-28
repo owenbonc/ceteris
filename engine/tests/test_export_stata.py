@@ -173,6 +173,7 @@ def only_stata_17(script: str) -> None:
         allowed = {
             "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub", "unheld"},
             "egen": EGEN | {"missing"},
+            "local": FUNCTIONS | {"count"},
         }.get(words.split()[0], FUNCTIONS)
         assert called <= allowed | {"iid", "generate"}, line
 
