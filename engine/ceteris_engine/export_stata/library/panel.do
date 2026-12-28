@@ -1,7 +1,8 @@
 * The last xtreg by its formula, and more regressors with it: regress on each variable less its unit's average, or
-* under random effects less the share of it that xtreg's variance components give.
+* under random effects less the share of it that xtreg's variance components give. With basis, each regressor is only
+* what those before it leave, on one scale: a test that the last of them are 0 is the same.
 program ceteris_transformed
-    syntax varlist [, cluster(varname)]
+    syntax varlist [, cluster(varname) basis]
     local model "`e(model)'"
     generate byte ceteris_used = e(sample)
     frame copy work ceteris_panel, replace
@@ -33,6 +34,17 @@ program ceteris_transformed
             matrix rownames ceteris_inverse = `slopes'
         }
         local vce "vce(cluster `cluster')"
+    }
+    if "`basis'" != "" {
+        * Cross products square how nearly an average copies its column, and an orthonormal basis has none to square.
+        ceteris_basis ceteris_one `slopes', stub(ceteris_basis)
+        local count = wordcount("`slopes'")
+        replace ceteris_one = ceteris_basis1
+        forvalues i = 1/`count' {
+            local column = word("`slopes'", `i')
+            local place = `i' + 1
+            replace `column' = ceteris_basis`place'
+        }
     }
     if "`model'" == "re" {
         quietly regress `varlist' ceteris_one, noconstant `vce'
@@ -90,16 +102,17 @@ program ceteris_changes
     drop ceteris_low ceteris_high
 end
 
-* ceteris_refused becomes 1, and a line says why, where the most a column changes within a unit is under a 1,500th of its
-* size: rounding could then make Stata's Hausman tests other numbers than Ceteris's.
+* ceteris_refused becomes 1, and a line says why, where the most a column from 0 up changes within a unit is under a
+* 1,000,000th of its size. Stata rounds an average at 2^-53 of the column, so changes that large are right to 1e-10 of
+* themselves: a 9,000th of the 1e-6 the tests are held to, for the sums, an F near 0 and a steep p to use up.
 program ceteris_slight
     syntax varlist
     foreach column of local varlist {
-        egen double ceteris_low = min(`column') if ceteris_sample == 1, by(ceteris_unit)
-        egen double ceteris_high = max(`column') if ceteris_sample == 1, by(ceteris_unit)
+        egen double ceteris_low = min(`column'), by(ceteris_unit)
+        egen double ceteris_high = max(`column'), by(ceteris_unit)
         generate double ceteris_change = ceteris_high - ceteris_low
         egen double ceteris_widest = max(ceteris_change)
-        quietly count if ceteris_sample == 1 & abs(`column') > 1500 * ceteris_widest & ceteris_widest > 0
+        quietly count if `column' > 1e6 * ceteris_widest & ceteris_widest > 0
         if r(N) > 0 & ceteris_refused == 0 {
             scalar ceteris_refused = 1
             display "The Hausman tests aren't here: `column' changes so little within a unit, beside its size, that"
@@ -109,7 +122,7 @@ program ceteris_slight
     }
 end
 
-* The random effects model of a Hausman test, on the rows of ceteris_sample, stored as ceteris_random. ceteris_refused is
+* The random effects model of a Hausman test, stored as ceteris_random. ceteris_refused is
 * 1, and a line says why, where one row alone identifies a term, so that Ceteris can't estimate it though fixed effects
 * may be: by its leverage among all rows, and by its unit's in the model.
 program ceteris_random
@@ -118,7 +131,6 @@ program ceteris_random
     scalar ceteris_refused = 0
     frame copy work ceteris_panel, replace
     frame change ceteris_panel
-    keep if ceteris_sample == 1
     generate double ceteris_one = 1
     quietly ceteris_basis ceteris_one `regressors', stub(ceteris_basis)
     generate double ceteris_fit = 0
@@ -133,7 +145,7 @@ program ceteris_random
     }
     frame change work
     frame drop ceteris_panel
-    quietly xtreg `varlist' if ceteris_sample == 1, re
+    quietly xtreg `varlist', re
     estimates store ceteris_random
     if "`alone'" != "" {
         ceteris_transformed `varlist', cluster(ceteris_unit)
@@ -166,22 +178,29 @@ program ceteris_hausman
         }
     }
     gettoken outcome regressors : varlist
+    * The data come back when the program ends. Each column less its smallest value has the same slopes and tests, and
+    * loses no digits to its level when it is averaged, as Ceteris's doesn't.
+    preserve
     generate byte ceteris_sample = e(sample)
-    quietly levelsof ceteris_unit if ceteris_sample == 1, local(units)
+    quietly keep if ceteris_sample == 1
+    foreach column of local varlist {
+        egen double ceteris_low = min(`column')
+        quietly replace `column' = `column' - ceteris_low
+        drop ceteris_low
+    }
+    quietly levelsof ceteris_unit, local(units)
     local units = wordcount("`units'")
-    quietly levelsof `cluster' if ceteris_sample == 1, local(clusters)
+    quietly levelsof `cluster', local(clusters)
     local clusters = wordcount("`clusters'")
     local kind = cond("`cluster'" == "ceteris_unit", "unit", "cluster")
     local few "than the model has slopes with the units' averages."
     if `units' <= wordcount("`regressors'") + 1 {
         display "The Hausman tests aren't here: they need more units `few'"
-        drop ceteris_sample
         exit
     }
     ceteris_random `varlist'
     ceteris_slight `varlist'
     if ceteris_refused == 1 {
-        drop ceteris_sample
         exit
     }
     quietly estimates restore ceteris_random
@@ -202,7 +221,7 @@ program ceteris_hausman
     }
     local compared ""
     if "`moving'" != "" {
-        quietly xtreg `outcome' `moving' if ceteris_sample == 1, fe
+        quietly xtreg `outcome' `moving', fe
         estimates store ceteris_fixed
         local rank = e(rank)
         local names : colnames e(b)
@@ -215,7 +234,7 @@ program ceteris_hausman
             local own = ceteris_changing
             if `collinear' == 1 {
                 local others : list moving - column
-                quietly xtreg `outcome' `others' if ceteris_sample == 1, fe
+                quietly xtreg `outcome' `others', fe
                 if e(rank) == `rank' {
                     local own = 0
                 }
@@ -225,21 +244,46 @@ program ceteris_hausman
             }
         }
     }
+    generate double ceteris_one = 1
+    quietly ceteris_basis ceteris_one `regressors', stub(ceteris_basis)
+    local basis "ceteris_basis1"
+    local count = wordcount("`varlist'")
+    forvalues i = 2/`count' {
+        local basis "`basis' ceteris_basis`i'"
+    }
     local place = 0
-    local made ""
     local averages ""
     local kept ""
     foreach column of local compared {
+        * What is tested of a unit average is what the rest of the model leaves of it. Where that is only rounding, by
+        * this rule, Ceteris leaves the average out. Under a 1,000,000th of its column it is too rounded to test, as in
+        * ceteris_slight.
         local place = `place' + 1
-        egen double ceteris_mean`place' = mean(`column') if ceteris_sample == 1, by(ceteris_unit)
-        local made "`made' ceteris_mean`place'"
-        quietly regress `varlist' `averages' ceteris_mean`place' if ceteris_sample == 1
-        local names : colnames e(b)
-        if strpos(" `names'", " o.") == 0 {
+        egen double ceteris_mean`place' = mean(`column'), by(ceteris_unit)
+        quietly regress ceteris_mean`place' `basis', noconstant
+        predict double ceteris_left`place' if e(sample), residuals
+        egen double ceteris_length = total(ceteris_left`place'^2)
+        egen double ceteris_size = total(`column'^2)
+        quietly summarize ceteris_mean`place'
+        scalar ceteris_nothing = max(@rounding * sqrt(ceteris_size[1]), @collinear * r(sd) * sqrt(r(N) - 1))
+        scalar ceteris_apart = sqrt(ceteris_length[1])
+        if ceteris_apart > ceteris_nothing {
+            if ceteris_apart < 1e-6 * sqrt(ceteris_size[1]) {
+                display "The Hausman tests aren't here: the units' averages of `column' differ so little from what the"
+                display "rest of the model makes of them that rounding could make them other numbers than Ceteris's."
+                exit
+            }
+            quietly replace ceteris_left`place' = ceteris_left`place' / ceteris_apart
+            local basis "`basis' ceteris_left`place'"
             local averages "`averages' ceteris_mean`place'"
             local kept "`kept' `column'"
         }
+        else {
+            drop ceteris_left`place'
+        }
+        drop ceteris_length ceteris_size
     }
+    drop ceteris_one `basis'
     if "`kept'" == "" {
         display "The Hausman tests have nothing to compare: no regressor in both estimates changes within a unit,"
         display "beyond any that is the same for every unit in a period."
@@ -249,7 +293,7 @@ program ceteris_hausman
         local slopes = wordcount("`varlist' `averages'") - 1
         scalar ceteris_rest = 0
         if `clusters' > `slopes' {
-            ceteris_transformed `varlist' `averages', cluster(`cluster')
+            ceteris_transformed `varlist' `averages', cluster(`cluster') basis
             ceteris_marked
             local sums ""
             foreach column of local averages {
@@ -285,10 +329,6 @@ program ceteris_hausman
             }
         }
     }
-    foreach column of local made {
-        drop `column'
-    }
-    drop ceteris_sample
 end
 
 * The textbook Hausman test of some coefficients, from the two classical estimates. Each is measured in fixed effects'
@@ -304,6 +344,7 @@ program ceteris_textbook
     matrix ceteris_V_fixed = e(V)
     matrix ceteris_gap = J(1, `count', 0)
     matrix ceteris_spread = J(`count', `count', 0)
+    matrix ceteris_related = J(`count', `count', 0)
     forvalues i = 1/`count' {
         local row = word("`varlist'", `i')
         local f = colnumb(ceteris_V_fixed, "`row'")
@@ -315,12 +356,22 @@ program ceteris_textbook
             local g = colnumb(ceteris_V_fixed, "`column'")
             local s = colnumb(ceteris_V_random, "`column'")
             scalar ceteris_scale = sqrt(ceteris_V_fixed[`f', `f'] * ceteris_V_fixed[`g', `g'])
+            matrix ceteris_related[`i', `j'] = ceteris_V_fixed[`f', `g'] / ceteris_scale
             matrix ceteris_spread[`i', `j'] = (ceteris_V_fixed[`f', `g'] - ceteris_V_random[`r', `s']) / ceteris_scale
         }
     }
     matrix symeigen ceteris_vectors ceteris_values = ceteris_spread
     scalar ceteris_definite = ceteris_values[1, `count'] > @positive
-    if ceteris_definite == 1 {
+    * The smallest is how far the regressors are from copies of one another within units, and 2^-53 over it is how far
+    * rounding moves the variances.
+    matrix symeigen ceteris_vectors ceteris_values = ceteris_related
+    scalar ceteris_copies = ceteris_values[1, `count'] < 1e-8
+    if ceteris_definite == 1 & ceteris_copies == 1 {
+        scalar ceteris_definite = 0
+        display "Textbook: isn't here. The regressors are so nearly copies of one another within a unit that rounding"
+        display "could make it another number than Ceteris's."
+    }
+    else if ceteris_definite == 1 {
         matrix ceteris_chi2 = ceteris_gap * inv(ceteris_spread) * ceteris_gap'
         display "Textbook: chi2(" `count' ") = " %21.0g ceteris_chi2[1, 1] ", p = " ///
             %21.0g chi2tail(`count', ceteris_chi2[1, 1])

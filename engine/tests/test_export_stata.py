@@ -67,7 +67,7 @@ STATA_17 = {
     "duplicates", "egen", "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "forvalues",
     "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "label", "levelsof",
     "lincom", "local",
-    "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
+    "matrix", "predict", "preserve", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
     "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "while", "xtreg", "xtset",
 }  # fmt: skip
 PROGRAMS = ["numbers", "booleans", "written", "known", "finite", "dates", "complete", "doubles", "posted"]
@@ -3173,29 +3173,98 @@ def test_a_lone_row_random_effects_can_do_without_is_never_the_reason(tmp_path):
     assert not any("without row" in e.get("says", "") for e in stata.runs[1])
 
 
+@pytest.mark.parametrize("kind", ["fe", "re"])
+@pytest.mark.parametrize("time", ["year", None])
+def test_two_years_in_a_row_leave_the_hausman_tests_in(tmp_path, kind, time):
+    """The year lies 2,000 of its changes from zero. The next run finds the data as they were."""
+    frame = small_panel(3, periods=2)
+    f = hausman_run(tmp_path, frame.sample(frac=0.9, random_state=1).sort_index(), ["year", "x"], kind=kind, time=time)
+    assert f.expected["run-0"]["tests"][0]["terms"] == (["x"] if time else ["year", "x"])
+    check(f)
+    f.project["runs"].append(f.project["runs"][0] | {"id": "run-1"})
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert stata.runs[2] == stata.runs[1]
+
+
 @pytest.mark.parametrize("name", ["x", "y"])
 @pytest.mark.parametrize("kind", ["fe", "re"])
-@pytest.mark.parametrize(("level", "given"), [(1250, True), (-1250, True), (1750, False), (-1750, False)])
-def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name, level, given):
-    """level: the column's largest value, in times the most it changes within a unit. The app gives every one of these,
-    and the do-file goes on to the next run."""
+@pytest.mark.parametrize(("apart", "given"), [(1e5, True), (1.25e6, False)])
+def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name, apart, given):
+    """apart: how far the units lie from one another, in times the most the column changes within one. The app gives all
+    of these, and the do-file goes on to the next run."""
     frame = small_panel(3)
     widest = frame.groupby("nr")[name].agg(np.ptp).max()
-    far = frame[name] - frame[name].max() if level > 0 else frame[name] - frame[name].min()
-    f = hausman_run(tmp_path, frame.assign(**{name: far + level * widest}), ["x"], kind=kind, time=None)
+    places = np.random.default_rng(1).permutation(40)[frame.nr] / 39
+    f = hausman_run(
+        tmp_path, frame.assign(**{name: frame[name] + apart * widest * places}), ["x"], kind=kind, time=None
+    )
     assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
-    if given:
-        stata = Stata(f.folder)
-        stata.run(export_stata(f.project))
-        same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
-        return
     runs = f.project["runs"]
     runs.append(runs[0] | {"id": "run-1"})
     stata = Stata(f.folder)
     stata.run(export_stata(f.project))
     for run in (1, 2):
+        if given:
+            same_hausman(stata.runs[run], f.expected["run-0"]["tests"][0])
+            continue
         assert any(f"{name} changes so little within a unit" in e.get("says", "") for e in stata.runs[run])
         assert not any("test" in e or "hausman" in e for e in stata.runs[run])
+
+
+def shares(decimals: int) -> pd.DataFrame:
+    """share adds to 1 in every unit, but for what rounding it to so many decimals leaves."""
+    frame = small_panel(0)
+    share = np.random.default_rng(11).dirichlet(np.ones(5), 40).ravel().round(decimals)
+    return frame.assign(share=share, y=frame.y + 3 * share, x=frame.x.round(4))
+
+
+@pytest.mark.parametrize(("decimals", "terms"), [(5, ["share", "x"]), (15, ["x"])])
+def test_the_hausman_tests_judge_by_ceteris_rule_whether_units_averages_differ(tmp_path, decimals, terms):
+    f = hausman_run(tmp_path, shares(decimals), ["share", "x"], time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == terms
+    check(f)
+
+
+def test_a_hausman_test_is_left_out_where_units_averages_differ_by_little_more_than_rounding(tmp_path):
+    """The app compares both. The do-file goes on to the next run."""
+    f = hausman_run(tmp_path, shares(8), ["share", "x"], time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["share", "x"]
+    runs = f.project["runs"]
+    runs.append(runs[0] | {"id": "run-1"})
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    for run in (1, 2):
+        assert any("averages of share differ so little" in e.get("says", "") for e in stata.runs[run])
+        assert not any("test" in e or "hausman" in e or "display" in e for e in stata.runs[run])
+
+
+@pytest.mark.parametrize(("apart", "given"), [(2e-4, True), (5e-5, False)])
+def test_the_textbook_test_alone_is_left_out_of_regressors_that_are_nearly_copies(tmp_path, apart, given):
+    frame = small_panel(4)
+    copy = frame.x + apart * np.random.default_rng(1).normal(size=len(frame))
+    f = hausman_run(tmp_path, frame.assign(copy=copy), ["x", "copy"], kind="fe", time=None)
+    (test,) = f.expected["run-0"]["tests"]
+    assert "statistic" in test["textbook"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    if given:
+        same_hausman(stata.runs[1], test)
+        return
+    robust = next(e for e in stata.runs[1] if "test" in e)
+    assert [robust["test"], robust["p"]] == pytest.approx([test["statistic"], test["p"]], rel=1e-6)
+    assert any("Textbook: isn't here" in e.get("says", "") for e in stata.runs[1])
+    assert not any("hausman" in e or "display" in e for e in stata.runs[1])
+
+
+def test_the_textbook_test_counts_an_average_every_unit_shares_as_the_constant(tmp_path):
+    """Its variance components have one regressor fewer between units than within them."""
+    frame = small_panel(3, units=22, periods=4)
+    far = frame.assign(y=frame.y + 1e3 * np.random.default_rng(1).normal(size=22)[frame.nr])
+    # Out of order, scaling rounds the average differently in some units.
+    f = hausman_run(tmp_path, far.sample(frac=1, random_state=1), ["x", "trend"], kind="fe", time=None)
+    assert "statistic" in f.expected["run-0"]["tests"][0]["textbook"]
+    check(f)
 
 
 def test_a_hausman_test_left_out_of_far_apart_units_never_stops_the_do_file(tmp_path):

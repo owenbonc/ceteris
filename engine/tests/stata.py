@@ -75,6 +75,7 @@ class Stata:
         self.row_names: dict[str, list[str]] = {}
         self.quiet = False
         self.rc = 0
+        self.preserved: tuple[str, Frame] | None = None
         self.globals: dict[str, str] = {}
         # The small-sample factors of xtreg's SEs, over those Ceteris takes them to have. A test sets others.
         self.xtreg_factor = {"cluster": 1.0, "conventional": 1.0}
@@ -234,29 +235,15 @@ class Stata:
                 self.line(conditional[2], local)
             return
         command, _, rest = line.partition(" ")
-        if command in self.programs and self.programs[command][0].strip().startswith("args "):
-            names = self.programs[command][0].split()[1:]
-            with contextlib.suppress(Leave):
-                self.block(self.programs[command][1:], dict(zip(names, shlex.split(rest), strict=False)))
-            return
-        if command in self.programs and not self.programs[command][0].strip().startswith("syntax "):
-            return self.block(self.programs[command], {"0": rest})
         if command in self.programs:
-            rest, _, options = rest.partition(",")
-            # An option that the program doesn't declare is an error in Stata.
-            declared = self.programs[command][0].partition(",")[2].replace("[", "").replace("]", "").split()
-            inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
-            for option, value in re.findall(r"(\w+)(?:\(([\w ]+)\))?", options):
-                kinds = {f"{option}(varlist)", *([f"{option}(varname)"] if len(value.split()) == 1 else [])}
-                if f"{option}(name)" not in declared:
-                    assert (kinds if value else {option}) & set(declared), f"{command} has no option {option}"
-                    assert set(value.split()) <= set(self.data.columns), value
-                inner[option] = value or option
-            for name in rest.split():
-                assert name == "_all" or name in self.data.columns, name
-            with contextlib.suppress(Leave):
-                self.block([x for x in self.programs[command] if not x.strip().startswith("syntax")], inner)
-            return
+            # What a program preserved comes back when it ends ([P] preserve).
+            before, self.preserved = self.preserved, None
+            try:
+                return self.called(command, rest)
+            finally:
+                if self.preserved:
+                    self.frames[self.preserved[0]] = self.preserved[1]
+                self.preserved = before
         if command in {"tempname", "tempvar"}:
             local.update({name: f"__{name}" for name in rest.split()})
         elif command == "levelsof":
@@ -269,6 +256,30 @@ class Stata:
             local[name] = value if is_text(value) else "." if np.isnan(value) else f"{value:.16g}"
         else:
             getattr(self, f"do_{command}")(rest)
+
+    def called(self, name: str, rest: str) -> None:
+        program = self.programs[name]
+        if program[0].strip().startswith("args "):
+            names = program[0].split()[1:]
+            with contextlib.suppress(Leave):
+                self.block(program[1:], dict(zip(names, shlex.split(rest), strict=False)))
+            return
+        if not program[0].strip().startswith("syntax "):
+            return self.block(program, {"0": rest})
+        rest, _, options = rest.partition(",")
+        # An option that the program doesn't declare is an error in Stata.
+        declared = program[0].partition(",")[2].replace("[", "").replace("]", "").split()
+        inner = {"varlist": " ".join(self.data.columns if rest == "_all" else rest.split())}
+        for option, value in re.findall(r"(\w+)(?:\(([\w ]+)\))?", options):
+            kinds = {f"{option}(varlist)", *([f"{option}(varname)"] if len(value.split()) == 1 else [])}
+            if f"{option}(name)" not in declared:
+                assert (kinds if value else {option}) & set(declared), f"{name} has no option {option}"
+                assert set(value.split()) <= set(self.data.columns), value
+            inner[option] = value or option
+        for column in rest.split():
+            assert column == "_all" or column in self.data.columns, column
+        with contextlib.suppress(Leave):
+            self.block([x for x in program if not x.strip().startswith("syntax")], inner)
 
     @staticmethod
     def split(rest: str) -> tuple[str, str, str]:
@@ -352,7 +363,8 @@ class Stata:
         values = self.data.loc[self.rows(condition), name]
         # Text has no observations here ([R] summarize).
         values = pd.Series(dtype=float) if values.dtype == object else values
-        self.r = {"mean": float(values.mean()), "min": float(values.min()), "max": float(values.max())}
+        self.r = {name: float(getattr(values, name)()) for name in ("mean", "min", "max")}
+        self.r |= {"N": float(values.count()), "sd": float(values.std())}
 
     def do_display(self, rest: str) -> None:
         if rest.startswith("as error"):
@@ -513,6 +525,10 @@ class Stata:
         else:
             assert action == "drop" and names[0] != self.current
             del self.frames[names[0]]
+
+    def do_preserve(self, rest: str) -> None:
+        assert not rest and self.preserved is None
+        self.preserved = self.current, self.frame.copy()
 
     def do_frlink(self, rest: str) -> None:
         link = re.fullmatch(r"1:1 ceteris_row, frame\((\w+)\)", rest)
@@ -678,7 +694,8 @@ class Stata:
             kept = [*(i - 1 for i in kept), len(regressors)]
             means = average(x - level)
             fit = sm.OLS(average(y), means).fit()
-            left = count - np.linalg.matrix_rank(means / np.linalg.norm(means, axis=0).clip(min=1e-9), tol=1e-9)
+            # An average that every unit shares is the constant's, whatever scaling rounded into it.
+            left = count - len(independent(means, np.ones(means.shape[1])))
             assert left > 0, "the manual doesn't say what xtreg does with no more units than coefficients"
             sigma_u2 = max(0.0, fit.ssr / left - sigma_e2 * np.mean(1 / rows))
             share = (1 - np.sqrt(sigma_e2 / (rows * sigma_u2 + sigma_e2)))[units]
