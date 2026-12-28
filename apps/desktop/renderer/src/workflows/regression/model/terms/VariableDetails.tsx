@@ -116,7 +116,8 @@ export function VariableDetails({ dataset: hash, variable, anchor, onClose, inEq
             className="vcard"
             aria-label={`${found.name}, details`}
             initialFocus={focusIn}
-            finalFocus={anchor instanceof HTMLElement ? { current: anchor } : true}
+            // A variable that has left the tray meanwhile leaves the focus to the tray's Tab stop.
+            finalFocus={() => (anchor instanceof HTMLElement && anchor.isConnected ? anchor : (document.querySelector<HTMLElement>('.tray .var[tabindex="0"]') ?? true))}
             onPointerDown={() => { pinned.current = true; }}
             onFocus={() => { pinned.current = true; }}
             onPointerEnter={() => { window.clearTimeout(leave.current); }}
