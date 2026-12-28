@@ -257,25 +257,33 @@ program ceteris_hausman
         local collinear = strpos(" `names'", " o.") > 0
         if `collinear' == 1 {
             * Stata takes what is nearly collinear for collinear long before Ceteris does.
+            local given = 0
+            foreach name of local names {
+                local given = `given' + (substr("`name'", 1, 2) != "o.")
+            }
             local basis "ceteris_one"
             local kept = 1
             foreach column of local moving {
                 egen double ceteris_average = mean(`column'), by(ceteris_unit)
                 generate double ceteris_change = `column' - ceteris_average
-                egen double ceteris_further = mean(ceteris_change), by(ceteris_unit)
-                quietly replace ceteris_change = ceteris_change - ceteris_further
                 ceteris_beyond ceteris_change, of(`column') basis(`basis')
-                if ceteris_apart > ceteris_nothing {
+                * Each column before carries its own rounding into what is left, as often as this one holds it.
+                scalar ceteris_carried = @rounding * ceteris_whole
+                forvalues i = 2/`kept' {
+                    scalar ceteris_carried = ceteris_carried + abs(_b[ceteris_within`i']) * ceteris_noise`i'
+                }
+                if ceteris_apart > max(ceteris_nothing, ceteris_carried) {
                     local kept = `kept' + 1
+                    scalar ceteris_noise`kept' = ceteris_carried / ceteris_apart
                     rename ceteris_left ceteris_within`kept'
                     local basis "`basis' ceteris_within`kept'"
                 }
                 else {
                     drop ceteris_left
                 }
-                drop ceteris_average ceteris_change ceteris_further
+                drop ceteris_average ceteris_change
             }
-            if `kept' > `rank' {
+            if `kept' > `given' {
                 display "The Hausman tests aren't here: Stata leaves out of fixed effects, as collinear, a regressor"
                 display "that is only nearly so within a unit and that Ceteris keeps."
                 exit

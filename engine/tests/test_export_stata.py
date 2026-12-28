@@ -3363,7 +3363,27 @@ def test_no_hausman_test_where_stata_takes_a_near_copy_within_units_for_a_copy(t
     assert not any("test" in e or "hausman" in e for e in stata.runs[1])
 
 
-@pytest.mark.parametrize(("quieter", "given"), [(1e-3, True), (1e-6, False)])
+@pytest.mark.parametrize("apart", [1e2, 1e5])
+def test_a_balance_sheet_that_adds_up_within_units_leaves_the_hausman_tests_in(tmp_path, apart):
+    """What rounding to the cent leaves of the relation isn't a regressor of its own, however long its columns are."""
+    rng, frame = np.random.default_rng(1), small_panel(3)
+    assets = (apart * PLACES[frame.nr] + 10 * rng.normal(size=len(frame))).round(2)
+    equity = (rng.normal(size=len(frame)) + PLACES[frame.nr]).round(2)
+    debts = (assets - equity + rng.normal(size=40).round(2)[frame.nr]).round(2)
+    f = hausman_run(
+        tmp_path,
+        frame.assign(assets=assets, equity=equity, debts=debts),
+        ["assets", "debts", "equity", "z"],
+        se="classical",
+        time=None,
+    )
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["z"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+
+
+@pytest.mark.parametrize(("quieter", "given"), [(1e-3, True), (1e-5, False)])
 def test_no_hausman_test_where_the_ses_of_what_it_compares_are_far_apart(tmp_path, quieter, given):
     """Half the units have so little noise that Stata's test loses their variance beside the others'."""
     rng, frame = np.random.default_rng(3), small_panel(3)
