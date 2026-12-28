@@ -197,61 +197,11 @@ def test_a_log_of_a_variable_the_file_doesnt_hold_exports(tmp_path, export):
 
 # What could end a comment, a string or a line in either script, name a macro or a placeholder, or hide code.
 PIECES = [
-    "\n",
-    "\r",
-    "\v",
-    "\f",
-    "\0",
-    "\x85",
-    "\u2028",
-    "\u202e",
-    "\ud800",
-    "\t",
-    " ",
-    '"',
-    "'",
-    "`",
-    "$",
-    "\\",
-    '`"',
-    "\"'",
-]
-PIECES += [
-    "'''",
-    '"""',
-    "/*",
-    "*/",
-    "//",
-    "///",
-    "*",
-    "#",
-    ";",
-    "{",
-    "}",
-    "(",
-    ")",
-    "[",
-    ",",
-    "=",
-    "@",
-    "@end",
-    "$title",
-    "%",
-]
-PIECES += [
-    f"\n{MARK}\n",
-    "`=1'",
-    "`x'",
-    "$S_DATE",
-    "${x}",
-    "é",
-    "\u0301",
-    "x",
-    "1",
-    'print("X")',
-    "coding: utf-7",
-    "+AAo-",
-]
+    "\n", "\r", "\v", "\f", "\0", "\x85", "\u2028", "\u202e", "\ud800", "\t", " ",
+    '"', "'", "`", "$", "\\", '`"', "\"'", "'''", '"""', "/*", "*/", "//", "///", "*", "#", ";",
+    "{", "}", "(", ")", "[", ",", "=", "@", "@end", "$title", "%", f"\n{MARK}\n", "`=1'", "`x'", "$S_DATE", "${x}",
+    "é", "\u0301", "x", "1", 'print("X")', "coding: utf-7", "+AAo-",
+]  # fmt: skip
 # Another end of a line, an order of reading that shows code as text, or half a character, which no file can hold.
 NEVER_RAW = re.compile("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
 ATOM = r'(?:"[^"\n]*"|u?char\(\d+\))'
