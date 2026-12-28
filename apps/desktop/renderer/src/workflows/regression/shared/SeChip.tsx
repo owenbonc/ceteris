@@ -3,7 +3,7 @@
 import { ESTIMATORS, type Estimator, type SeType } from '@ceteris/contracts';
 import { unitOf, type SeChoice } from '@ceteris/project';
 import { useState, type Ref } from 'react';
-import { Tip } from '../../../ui/buttons';
+import { OffButton } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../../../ui/menu';
 
@@ -59,13 +59,13 @@ export function SeChip({
     </MenuItem>
   );
   const shown = seChoiceLabel(value);
+  const why = off ?? (busy ? 'Estimating…' : null);
   const chip = (
-    <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy || off !== null} aria-description={off ?? undefined} aria-label={`Standard error type: ${shown}${off === null ? '. Change it' : ''}`}>
+    <OffButton ref={ref} off={why} className="chip chip-button" aria-label={`Standard error type: ${shown}${off === null ? '. Change it' : ''}`}>
       SE: {value.se === 'cluster' ? `cluster (${value.clusterBy})` : value.se}
       <Icon name="chevd" small />
-    </button>
+    </OffButton>
   );
-  if (off !== null) return <Tip label={off}>{chip}</Tip>;
   const unit = unitOf({ estimator });
   const above = unit !== null && value.se === 'cluster' && value.clusterBy !== unit;
   return (
@@ -73,7 +73,7 @@ export function SeChip({
       label="Standard error type"
       open={open}
       onOpenChange={(next) => {
-        setOpen(next && !busy);
+        setOpen(next && why === null);
       }}
       trigger={chip}
     >

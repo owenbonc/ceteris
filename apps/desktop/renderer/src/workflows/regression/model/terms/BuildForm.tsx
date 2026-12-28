@@ -173,6 +173,8 @@ export function BuildForm({
 
 /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
 type SubmitState = { busy: boolean; unchanged: boolean };
+const MAKING = 'Making the variable…';
+const UNCHANGED = 'Nothing has changed yet.';
 
 function SingleForm({
   project,
@@ -321,7 +323,7 @@ function SingleForm({
             error={problem}
             onChange={(event) => { onName(event.target.value.trim()); }}
           />
-          <Button variant="primary" icon={submitIcon} disabled={unchanged || problem !== null || refused === 'checking'} aria-disabled={busy} onClick={() => { onSubmit(recipe); }}>
+          <Button variant="primary" icon={submitIcon} off={busy ? MAKING : unchanged ? UNCHANGED : (problem ?? (refused === 'checking' ? 'Checking for values of zero or less' : null))} onClick={() => { onSubmit(recipe); }}>
             {submitLabel}
           </Button>
         </div>
@@ -448,6 +450,8 @@ function DummiesForm({
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
   const heldFocus = focus && held.get(groupKey(focus.values));
+  const missing = dummies.length === 0 ? 'Every row is in the base group.' : asFocus && !focus ? 'Pick one in the table' : null;
+  const off = busy ? MAKING : unchanged ? UNCHANGED : ([...problems.values()].find((problem) => problem !== null) ?? missing);
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
     dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
 
@@ -603,8 +607,7 @@ function DummiesForm({
             <Button
               variant="primary"
               icon={submitIcon}
-              disabled={unchanged || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
-              aria-disabled={busy}
+              off={off}
               onClick={() => {
                 const ref = heldFocus && refOf(heldFocus.name, dataset.meta.columns, dataset.clean, dataset.terms);
                 if (ref) {

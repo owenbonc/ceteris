@@ -13,6 +13,7 @@ import { ChoiceGroup, Select, TextField } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { isEnter, isEscape } from '../../../ui/keys';
 import { isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
@@ -103,7 +104,7 @@ export function useLine(id: string, kept: string, save: (text: string) => void):
       setText(event.target.value);
     },
     onKeyDown: (event) => {
-      if (event.key !== 'Escape' || event.nativeEvent.isComposing || text === before.current) return;
+      if (!isEscape(event) || text === before.current) return;
       // The key is spent here, so it doesn't also close the card.
       event.stopPropagation();
       setText(before.current);
@@ -407,9 +408,8 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
               setName(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing) return;
-              if (event.key === 'Enter') add(true);
-              if (event.key === 'Escape') {
+              if (isEnter(event)) add(true);
+              if (isEscape(event)) {
                 event.stopPropagation();
                 setNaming(false);
               }

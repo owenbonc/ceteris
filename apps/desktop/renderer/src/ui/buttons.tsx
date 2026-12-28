@@ -22,11 +22,11 @@ function TipPopup({ side = 'bottom', children }: { side?: Side; children: ReactN
   );
 }
 
-/** A tooltip on any trigger: hover after a short wait, keyboard focus at once; once one shows, the next shows instantly. */
-export function Tip({ label, side, children }: { label: ReactNode; side?: Side; children: ReactElement }) {
+/** A tooltip on any trigger: hover after a short wait, keyboard focus at once; once one shows, the next shows instantly. label: null for none now; closeOnClick: false for one that says why a press did nothing. */
+export function Tip({ label, side, closeOnClick, children }: { label: ReactNode; side?: Side; closeOnClick?: boolean; children: ReactElement }) {
   return (
-    <Tooltip.Root onOpenChange={letEscapeThrough}>
-      <Tooltip.Trigger render={children} />
+    <Tooltip.Root disabled={label === null} onOpenChange={letEscapeThrough}>
+      <Tooltip.Trigger closeOnClick={closeOnClick} render={children} />
       <TipPopup side={side}>{label}</TipPopup>
     </Tooltip.Root>
   );
@@ -40,17 +40,33 @@ export function TipProvider({ children }: { children: ReactNode }) {
   );
 }
 
-type ButtonProps = ComponentProps<'button'> & { variant?: 'primary' | 'secondary' | 'quiet' | 'danger'; icon?: IconName; trailingIcon?: IconName };
-
-/** A text button, for when the words carry information an icon can't ("Lock and see result", a count). */
-export function Button({ variant = 'secondary', icon, trailingIcon, className, children, type = 'button', ...rest }: ButtonProps) {
+/**
+ * A button that can be off. off: why it is off, or null while it is on. Off, it keeps its place and its focus, does
+ * nothing when pressed and says why in its tooltip; the menu or popover it triggers is the caller's to keep closed.
+ */
+export function OffButton({ off, type = 'button', ...rest }: ComponentProps<'button'> & { off: string | null }) {
   return (
-    <button type={type} className={cx('btn', `btn-${variant}`, className)} {...rest}>
+    <Tooltip.Root disabled={off === null} onOpenChange={letEscapeThrough}>
+      {/* A description by id would be read in the reason's place. */}
+      <Tooltip.Trigger closeOnClick={off === null} aria-disabled={off !== null} {...rest} type={type} {...(off !== null && { 'aria-disabled': true, 'aria-description': off, 'aria-describedby': undefined, onClick: undefined })} />
+      <TipPopup>{off}</TipPopup>
+    </Tooltip.Root>
+  );
+}
+
+type ButtonProps = ComponentProps<'button'> & { off?: string | null; variant?: 'primary' | 'secondary' | 'quiet' | 'danger'; icon?: IconName; trailingIcon?: IconName };
+
+/** A text button, for when the words carry information an icon can't ("Lock and see result", a count). off: given for one that can be off, as OffButton's. */
+export function Button({ off, variant = 'secondary', icon, trailingIcon, className, children, type = 'button', ...rest }: ButtonProps) {
+  const props = { type, className: cx('btn', `btn-${variant}`, className), ...rest };
+  const content = (
+    <>
       {icon && <Icon name={icon} />}
       {children}
       {trailingIcon && <Icon name={trailingIcon} />}
-    </button>
+    </>
   );
+  return off === undefined ? <button {...props}>{content}</button> : <OffButton {...props} off={off}>{content}</OffButton>;
 }
 
 type IconButtonProps = Omit<ComponentProps<'button'>, 'children' | 'aria-label'> & {
@@ -67,7 +83,7 @@ type IconButtonProps = Omit<ComponentProps<'button'>, 'children' | 'aria-label'>
 export function IconButton({ label, icon, size = 'md', look = 'plain', side, render, className, ...rest }: IconButtonProps) {
   return (
     <Tooltip.Root onOpenChange={letEscapeThrough}>
-      <Tooltip.Trigger {...rest} render={render} aria-label={label} className={cx('ib', `ib-${size}`, `ib-${look}`, className)}>
+      <Tooltip.Trigger closeOnClick={rest['aria-disabled'] !== true} {...rest} render={render} aria-label={label} className={cx('ib', `ib-${size}`, `ib-${look}`, className)}>
         <Icon name={icon} small={size === 'sm'} />
       </Tooltip.Trigger>
       <TipPopup side={side}>{label}</TipPopup>

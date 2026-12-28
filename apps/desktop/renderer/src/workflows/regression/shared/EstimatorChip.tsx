@@ -3,6 +3,7 @@
 import type { Estimator, Run } from '@ceteris/contracts';
 import { estimatorName } from '@ceteris/project';
 import { useState, type Ref } from 'react';
+import { OffButton } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Menu, MenuChoices } from '../../../ui/menu';
 
@@ -54,10 +55,10 @@ export function EstimatorChip({
         setOpen(next && !busy);
       }}
       trigger={
-        <button ref={ref} type="button" className="chip chip-button" aria-disabled={busy} aria-label={shown ? `Estimator: ${shown}. Change it` : 'Choose estimator'}>
+        <OffButton ref={ref} off={busy ? 'Estimating…' : null} className="chip chip-button" aria-label={shown ? `Estimator: ${shown}. Change it` : 'Choose estimator'}>
           {shown ? capital(shown) : 'Choose estimator'}
           <Icon name="chevd" small />
-        </button>
+        </OffButton>
       }
     >
       <MenuChoices<Kind>

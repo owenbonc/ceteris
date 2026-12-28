@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from '@testing-library/user-event';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../ui/tips.testing';
 import type { Draft } from './draft';
 
 const hash = 'a'.repeat(64);
@@ -1250,6 +1251,7 @@ describe('Model', () => {
       expect(chip.getAttribute('aria-disabled')).toBe('true');
     });
     expect(document.activeElement).toBe(chip);
+    expect(chip.getAttribute('aria-description')).toBe('Estimating…');
     const user = userEvent.setup();
     await user.click(chip);
     await user.keyboard('{Enter}');
@@ -4740,8 +4742,7 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual([]);
     expect(screen.getByText('OLS until the row holds an instrument')).toBeTruthy();
     const button = screen.getByRole('button', { name: 'Estimate' });
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    await userEvent.click(button);
+    await expectOff(button, 'Checking tenure, female');
     expect(specs()).toEqual([]);
     heldRequest = null;
     await act(async () => { gate.resolve(undefined); await gate.promise; });
@@ -4983,7 +4984,7 @@ describe('instruments (P2.3)', () => {
     act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
     const release = holding();
     await drop('female');
-    expect(next.getAttribute('aria-disabled')).toBe('true');
+    await expectOff(next, 'Checking female');
     unmount();
     await release();
     expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);

@@ -148,6 +148,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const [retries, setRetries] = useState(0);
   const [asks, setAsks] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   // The Stops before what the step is asked for now: a Stop ends all of it, until the user asks for something again.
   const stopsBefore = useRef(stops.length);
   const askAgain = () => {
@@ -259,13 +260,19 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
   const earlier = runs.filter((r) => r.id !== locked.id && !rowIds.includes(r.id)).reverse();
   const marked = debatable.filter((terms) => terms.some((term) => locked.spec.regressors.includes(term)));
   const kept = marked.filter((terms) => leftOut(inputs, terms) === null).map((terms) => terms.join(', '));
+  const marks =
+    marked.length === 0 ? null : `Marked in the Bad controls card: ${listed(marked.map((terms) => terms.join(', ')))}${kept.length > 0 ? `. ${listed(kept)} stays in: a term built from ${focus} uses it` : ''}`;
 
   const menu = (
     <Menu
       label="Add a robustness row"
       align="end"
+      open={menuOpen}
+      onOpenChange={(next) => {
+        setMenuOpen(next && coef !== null);
+      }}
       trigger={
-        <Button variant="quiet" icon="plus" disabled={!coef}>
+        <Button variant="quiet" icon="plus" off={coef ? null : `Once the result on ${isolated(focus, [focus])} shows`}>
           Add row
         </Button>
       }
@@ -274,11 +281,9 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
         icon="pin"
         disabled={locked.spec.estimator.kind === '2sls'}
         hint={
-          marked.length === 0
-            ? locked.spec.estimator.kind === '2sls'
-              ? '2SLS has no Bad controls card: mark one on Check while the model is OLS'
-              : 'Mark one in the Bad controls card on Check'
-            : `Marked in the Bad controls card: ${listed(marked.map((terms) => terms.join(', ')))}${kept.length > 0 ? `. ${listed(kept)} stays in: a term built from ${focus} uses it` : ''}`
+          locked.spec.estimator.kind === '2sls'
+            ? [marks, '2SLS has no Bad controls card: mark one on Check while the model is OLS'].filter(Boolean).join('. ')
+            : (marks ?? 'Mark one in the Bad controls card on Check')
         }
         onClick={() => {
           actions.navigate({ screen: 'estimand', threadId: thread.id, step: 'check' });
@@ -399,7 +404,7 @@ function RobustnessStep({ project, thread, dataset, locked }: Props) {
                     variant="quiet"
                     aria-label={`Retry ${isolated(label, names)}`}
                     // Rows still being added were asked for before the refusal, so they wouldn't include it.
-                    disabled={pending > 0}
+                    off={pending > 0 ? 'Once the rows still being added are in' : null}
                     onClick={(event) => {
                       focusPart(event.currentTarget);
                       askAgain();

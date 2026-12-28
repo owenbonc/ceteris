@@ -301,6 +301,7 @@ test('with no run answered there is no table to copy or expand, and a comparison
   expect(screen.queryByRole('button', { name: /Copy table|Expand/ })).toBeNull();
   const retry = screen.getByRole('button', { name: 'Retry the runs that got no answer' });
   fireEvent.click(retry);
+  expect(screen.getByRole('button', { name: 'Asking…' })).toBe(retry);
   await waitFor(() => { expect(retry.textContent).toBe('Retry'); });
   step.unmount();
 

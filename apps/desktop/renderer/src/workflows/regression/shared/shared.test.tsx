@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { TipProvider } from '../../../ui/buttons';
+import { expectOff } from '../../../ui/tips.testing';
 import { Helpers, type HelperItem } from './helpers';
 import { noSeReasons } from './noSe';
 import { CoefTable, ResultsTable, testsUnderWideTable, type Column, type ResultsTableProps, type RowGroups } from './ResultsTable';
@@ -696,6 +697,37 @@ describe('TestBuilder', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  test('Run test says it is testing while it runs, and with no term to test why it is off (section 10)', async () => {
+    const asked = Promise.withResolvers<undefined>();
+    const builder = (terms: string[]) => (
+      <TipProvider>
+        <TestBuilder terms={terms} seLabel="HC1" binary={new Set()} onRun={() => asked.promise} onClose={() => undefined} />
+      </TipProvider>
+    );
+    const { rerender } = render(builder([]));
+    await expectOff(screen.getByRole('button', { name: 'Run test' }), 'Add a term to the equation to test it.');
+    rerender(builder(['exper', 'tenure']));
+    for (const name of ['exper', 'tenure']) fireEvent.click(screen.getByRole('button', { name }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run test' }));
+    expect((await screen.findByRole('button', { name: 'Testing…' })).getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { asked.resolve(undefined); await asked.promise; });
+  });
+
+  test('Escape in an input method’s composition leaves the builder open', () => {
+    const onClose = vi.fn();
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} ask="value" seLabel="HC1" binary={new Set()} onRun={() => Promise.resolve()} onClose={onClose} />
+      </TipProvider>,
+    );
+    const [field] = screen.getAllByRole('textbox');
+    if (!field) throw new Error('no field');
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('Helpers', () => {
@@ -878,6 +910,17 @@ describe('Helpers', () => {
     shownHelpers(many, { precision: 'full' });
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
     expect(screen.getAllByRole('row')).toHaveLength(7);
+  });
+
+  test('Enter in an input method’s composition reads no effect', () => {
+    const onAt = vi.fn();
+    shownHelpers([quadratic], { onAt });
+    const field = screen.getByRole('textbox', { name: /^Value of exper to read the effect at/ });
+    fireEvent.change(field, { target: { value: '10' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(onAt).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onAt).toHaveBeenCalledOnce();
   });
 
   test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {

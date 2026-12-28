@@ -125,8 +125,9 @@ test('an archived group leaves the sidebar; Search lists it under Archived with 
   expect(within(palette).getAllByRole('option')[1]?.textContent).toContain('Dissertation');
 
   const restore = vi.spyOn(actions, 'archiveGroup').mockResolvedValue();
-  // One that ends an input method's composition is not a press on the row.
+  // The keys of an input method's composition neither press the row nor move from it.
   fireEvent.keyDown(within(palette).getByRole('combobox'), { key: 'Enter', shiftKey: true, isComposing: true });
+  for (const key of ['ArrowLeft', 'ArrowDown']) expect(fireEvent.keyDown(within(palette).getByRole('combobox'), { key, isComposing: true })).toBe(true);
   expect(restore).not.toHaveBeenCalled();
   await user.keyboard('{Shift>}{Enter}{/Shift}');
   expect(restore).toHaveBeenCalledWith('g', false);
