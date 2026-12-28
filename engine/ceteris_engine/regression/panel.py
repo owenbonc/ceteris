@@ -399,8 +399,9 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     if count <= slopes:
         raise EngineError(
             "no-test",
-            f"The Hausman test adds {q} unit average{'s' if q > 1 else ''} to the model, which makes {slopes} slopes, and SEs clustered by "
-            f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
+            f"The Hausman test adds {q} unit average{'s' if q > 1 else ''} to the model, "
+            f"which makes {slopes} slopes, and SEs clustered by {by} need more "
+            f"{'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
     # An average is rounded at its column's level, so those tested are of the columns less their means.
     tested = _averages(regressors[compared] - regressors[compared].mean(), s.units).add_suffix(" average")

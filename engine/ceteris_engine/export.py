@@ -894,8 +894,9 @@ def hausman(run, time=None):
     by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, both.shape[1]
     if count < k:
         raise NoTest(
-            f"The Hausman test adds {q} unit average{"s" if q > 1 else ""} to the model, which makes {k - 1} slopes, and SEs clustered by "
-            f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
+            f"The Hausman test adds {q} unit average{'s' if q > 1 else ''} to the model, "
+            f"which makes {k - 1} slopes, and SEs clustered by {by} need more "
+            f"{'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
     # An average is rounded at its column's level, so those tested are of the columns less their means.
     both = pd.concat([data, _averages(data[compared] - data[compared].mean(), units)], axis=1)

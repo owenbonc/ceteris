@@ -60,7 +60,8 @@ _SAYS = {
 def diagnostic_reading(
     kind: DiagnosticTest, verdict: Conclusion, n: int, groups: np.ndarray | None, se: str, hc3: bool
 ) -> str:
-    """groups: each row's cluster, under cluster SEs. hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
+    """groups: each row's cluster, under cluster SEs. hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on
+    are robust whatever the model's type."""
     says, rejects = _SAYS[kind], verdict.rejects
     reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
     reading += f"{says.rejected if rejects else says.passed}.{verdict.borderline}"
