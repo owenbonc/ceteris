@@ -4,30 +4,33 @@ import * as domain from '@ceteris/project';
 import { engine, theBridge } from './engine';
 import { alternative, askedFor, attempts, plainMessage, trying } from './failure';
 import { actions } from './index';
-import { answered, asksOn, current, estimating, modelOnScreen, newId, now, pin, set, shownOf, state, type Estimating, type State } from './store';
+import { asksOn, current, deskOf, estimating, modelOnScreen, newId, now, putOnScreen, set, setDesk, state, withDesk, type Estimating, type State } from './store';
 import { append, edit, open, persist, saveShown, take, write, type OpenProject } from './writes';
 
-/** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
+/** Runs an estimate, kept on the desk until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId | null, job: () => Promise<T>): Promise<T> {
   const opened = open;
-  const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
-    set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
+  const keep = (asking: Estimating | null, rest: Partial<State> = {}) => {
+    set({ desks: withDesk(state, threadId, { asking }), ...rest });
   };
   // Another asked for since has taken its place.
-  const own = () => (state.estimates[threadId]?.spec === spec ? state.estimates[threadId] : undefined);
-  put({ spec, of: asksOn(state, threadId), error: null, edited: false, changes });
+  const own = () => {
+    const { asking } = deskOf(state, threadId);
+    return asking?.spec === spec ? asking : null;
+  };
+  keep({ spec, of: asksOn(state, threadId), error: null, edited: false, changes });
   try {
     const done = await job();
-    if (own()) put(undefined);
+    if (own()) keep(null);
     return done;
   } catch (error) {
     opened.stillOpen();
     if (!(error instanceof EngineError)) {
-      if (own()) put(undefined);
+      if (own()) keep(null);
       throw error;
     }
     const now = own();
-    if (now) put(now.edited && isRefusal(error) ? undefined : { ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
+    if (now) keep(now.edited && isRefusal(error) ? null : { ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
   }
 }
@@ -135,12 +138,7 @@ export const runActions = {
         const { project: before, log } = current();
         const { run, reopened, ...change } = domain.landRun(before, { asked, dataset: own, n, now: now(), log });
         // A run reopened as it was, with no lock to take off, changes nothing.
-        if (change.entries.length > 0 || replaced !== null) {
-          // The run shown by default is the locked or the latest one, so without this the write itself could put another on screen.
-          const shown = shownOf(state, threadId);
-          if (shown) pin(threadId, shown.id);
-          await saveShown(domain.landing(change, { threadId, replaced, now: now() }));
-        }
+        if (change.entries.length > 0 || replaced !== null) await saveShown(domain.landing(change, { threadId, replaced, now: now() }));
         const { project } = current();
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
         // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
@@ -152,14 +150,14 @@ export const runActions = {
             if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
           }
           if (failed.length > 0) {
-            answered(threadId, run.id);
+            setDesk(threadId, { landed: run.id });
             const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
             // Its own attempt: a change to the equation leaves it true.
             attempts.set(unfitted, `refits ${threadId}`);
             throw unfitted;
           }
         }
-        answered(threadId, run.id);
+        setDesk(threadId, { landed: run.id });
         const number = project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === run.id) + 1;
         return { run, number, view: await theBridge().estimate(project, run.id), warnings: said.warnings, reopened };
       });
@@ -167,9 +165,9 @@ export const runActions = {
 
   /** What the last estimate gave no model for goes with a change to the equation (5.5). */
   equationChanged(threadId: string): void {
-    const now = state.estimates[threadId];
+    const { asking } = deskOf(state, threadId);
     if (state.failure?.attempt === estimating(threadId)) set({ failure: null });
-    if (now) set({ estimates: { ...state.estimates, [threadId]: now.error ? undefined : { ...now, edited: true } } });
+    if (asking) setDesk(threadId, { asking: asking.error ? null : { ...asking, edited: true } });
   },
 
   /**
@@ -261,10 +259,10 @@ export const runActions = {
   lock: (threadId: string, runId: string, openCards: string[], reason?: string): Promise<RunView> =>
     trying(`lock ${threadId}`, async () => {
       const at = now();
-      pin(threadId, runId);
+      putOnScreen(threadId, runId);
       const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
       const { route } = state;
-      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && shownOf(state, threadId)?.id === runId) actions.navigate({ ...route, step: 'result' });
+      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && deskOf(state, threadId).onScreen === runId) actions.navigate({ ...route, step: 'result' });
       return view;
     }),
 
@@ -272,10 +270,10 @@ export const runActions = {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
-  /** Pins the locked run on screen first: with no lock to fall back to, the screen would move to the latest run. */
+  /** Puts the locked run back on screen first, so the next lock locks it unless the user moves on. */
   async unlock(threadId: string): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
-    if (lockedRunId) pin(threadId, lockedRunId);
+    if (lockedRunId) putOnScreen(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

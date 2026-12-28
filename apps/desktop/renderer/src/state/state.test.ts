@@ -2022,15 +2022,17 @@ describe('the run on screen, which Model and Check share', () => {
     expect(shown(threadId)).toBe(a.id);
   });
 
-  it("falls back to the locked run, else the latest, when the run shown isn't in the estimand", async () => {
+  it("stays as it is when asked for a run that isn't in the estimand", async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
     const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
-    store.actions.showRun(threadId, 'gone');
-    expect(shown(threadId)).toBe(b.id);
-    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, a.id);
     store.actions.showRun(threadId, 'gone');
     expect(shown(threadId)).toBe(a.id);
+    await store.actions.lock(threadId, a.id, []);
+    store.actions.showRun(threadId, b.id);
+    store.actions.showRun(threadId, 'gone');
+    expect(shown(threadId)).toBe(b.id);
     // A run of another estimand is never this one's.
     await store.actions.newEstimand(question, session().project.datasets[0]?.meta.hash ?? null);
     const other = session().project.threads[1]?.id ?? '';
