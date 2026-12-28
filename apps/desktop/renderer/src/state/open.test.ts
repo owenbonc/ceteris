@@ -133,6 +133,20 @@ test.each([
   expect(asked('estimate')).toEqual([]);
 });
 
+test('a lock whose project closed before the engine said what it hides says so, and logs no look', async () => {
+  const threadId = await ready(kit);
+  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+  state.opens = { project: project(), path: '/projects/wages.ctrs', log: state.log, warnings: [], place: null };
+  await store.actions.openProject('/projects/wages.ctrs');
+  const hiding = hold('builtFromFocus');
+  const locking = said(store.actions.lock(threadId, run.id, []));
+  await hiding.reached;
+  await store.actions.closeProject();
+  hiding.release();
+  expect(await locking).toBe(CLOSED);
+  expect(state.log.filter((e) => e.type === 'look' || e.type === 'lock')).toEqual([]);
+});
+
 test('a change asked for with no project open says so, and one asked for as the next is made stays out of it', async () => {
   expect(await said(store.actions.noteRun('run', 'a note'))).toBe('No project is open.');
   const creating = hold('project:create');
