@@ -51,14 +51,19 @@ export type State = {
   engineWaiting: Waiting;
   /** An action that failed, in main's words, shown until the user dismisses it or its attempt goes through. */
   failure: { message: string; attempt: string | undefined } | null;
-  /** The run on screen in each estimand, by thread id, which Model and Check share; forgotten when the project closes. */
-  shown: Record<string, string>;
-  /** The run an estimate gave while Model wasn't open, by thread id, until Model opens or the user puts a run on screen (5.6). */
-  ready: Record<string, string | undefined>;
-  /** What each estimand's last estimate is doing, by thread id, until it gives its model; forgotten when the project closes. */
-  estimates: Record<string, Estimating | undefined>;
+  /** Each estimand's desk, by thread id; forgotten when the project closes. */
+  desks: Record<string, Desk>;
   /** The dataset the engine is reading, so the main area shows the Data step's skeleton until it lands (5.1). */
   loading: LoadingDataset | null;
+};
+
+export type Desk = {
+  /** The run on screen, which Model and Check share: held, never worked out again from the lock or the runs, so neither moves it (rule 5). */
+  onScreen: string | null;
+  /** The run an estimate gave while Model wasn't open, until Model opens or the user picks a run themselves (5.6). */
+  landed: string | null;
+  /** What the last estimate is doing, until it gives its model. */
+  asking: Estimating | null;
 };
 
 /** of: the question and data it was asked on; error: why it gave no model, null while it is under way; edited: the user has changed the equation since; changes: the lock the user set out to change with it (4.3). */
@@ -86,9 +91,7 @@ export let state: State = {
   engine: { state: 'starting' },
   engineWaiting: false,
   failure: null,
-  shown: {},
-  ready: {},
-  estimates: {},
+  desks: {},
   loading: null,
 };
 const listeners = new Set<() => void>();
@@ -115,10 +118,8 @@ export const modelOnScreen = ({ route }: State) => (route.screen === 'estimand' 
 /** An estimate asked for on Model takes the screen there and nowhere else, so nothing the user reads or locks on Check changes under them (rule 5). */
 function readyOnModel(next: State): void {
   const on = modelOnScreen(next);
-  const runId = on && next.ready[on];
-  if (!runId) return;
-  next.shown = { ...next.shown, [on]: runId };
-  next.ready = { ...next.ready, [on]: undefined };
+  const landed = on && deskOf(next, on).landed;
+  if (landed) next.desks = withDesk(next, on, { onScreen: landed, landed: null });
 }
 export function asksOn({ session }: State, threadId: string): Asked | null {
   const thread = session?.project.threads.find((t) => t.id === threadId);
@@ -129,13 +130,12 @@ const sameAsked = (then: Asked, now: Asked, spec: ModelSpec) =>
 /** Model says why an estimate gave no model, so no notice over the step does too; a refusal is about its question and data, and goes with either or with Model (5.5). */
 function saidOnModel(next: State): void {
   const on = modelOnScreen(next);
-  if (on && next.failure?.attempt === estimating(on) && next.estimates[on]?.error) next.failure = null;
-  const gone = Object.entries(next.estimates).filter(([threadId, asked]) => {
-    if (!asked || !isRefusal(asked.error)) return false;
+  if (on && next.failure?.attempt === estimating(on) && deskOf(next, on).asking?.error) next.failure = null;
+  for (const [threadId, { asking }] of Object.entries(next.desks)) {
+    if (!asking || !isRefusal(asking.error)) continue;
     const now = asksOn(next, threadId);
-    return threadId !== on || !asked.of || !now || !sameAsked(asked.of, now, asked.spec);
-  });
-  if (gone.length > 0) next.estimates = { ...next.estimates, ...Object.fromEntries(gone.map(([threadId]) => [threadId, undefined])) };
+    if (threadId !== on || !asking.of || !now || !sameAsked(asking.of, now, asking.spec)) next.desks = withDesk(next, threadId, { asking: null });
+  }
 }
 const useStore = <T>(select: (current: State) => T): T => useSyncExternalStore(subscribe, () => select(state));
 
@@ -158,34 +158,47 @@ export const useEngineWaiting = () => useStore((s) => s.engineWaiting);
 export const useFailure = () => useStore((s) => s.failure?.message ?? null);
 export const useLoadingDataset = () => useStore((s) => s.loading);
 
-/**
- * The estimand's run on screen: the one last shown while it is still the estimand's, else the locked run, else the
- * latest that is no robustness row. Never a run the app made for a row, which is never the main model (5.6, 5.8).
- */
-export function shownOf({ session, shown }: State, threadId: string): Run | null {
-  if (!session) return null;
-  const thread = session.project.threads.find((t) => t.id === threadId);
-  const runs = session.project.runs.filter((r) => r.threadId === threadId && !domain.rowMade(session.log, r.id));
-  const rows = new Set(Object.values(thread?.robustness ?? {}).flatMap((row) => row.map((r) => r.runId)));
-  return runs.find((r) => r.id === shown[threadId]) ?? runs.find((r) => r.id === thread?.lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1) ?? null;
+const EMPTY: Desk = { onScreen: null, landed: null, asking: null };
+export const deskOf = ({ desks }: State, threadId: string): Desk => desks[threadId] ?? EMPTY;
+export const withDesk = (now: State, threadId: string, change: Partial<Desk>): State['desks'] => ({ ...now.desks, [threadId]: { ...deskOf(now, threadId), ...change } });
+export function setDesk(threadId: string, change: Partial<Desk>): void {
+  set({ desks: withDesk(state, threadId, change) });
 }
-export const useShownRun = (threadId: string) => useStore((s) => shownOf(s, threadId));
-export const useEstimating = (threadId: string) => useStore((s) => s.estimates[threadId] ?? null);
-export const shownRun = (threadId: string): Run | null => shownOf(state, threadId);
+
+/** The runs that can be on screen: never one the app made for a row, which is never the main model (5.6, 5.8). */
+const ownRuns = ({ project, log }: Session, threadId: string): Run[] => project.runs.filter((r) => r.threadId === threadId && !domain.rowMade(log, r.id));
+
+/**
+ * desks with a run on screen in each estimand that has one and shows none yet: as the project opens, the locked run,
+ * else the latest, a robustness row only when every run is one; after that, its first run. An estimand that shows one keeps it (rule 5).
+ */
+export function seated(desks: State['desks'], session: Session): State['desks'] {
+  const next = { ...desks };
+  for (const { id, lockedRunId, robustness } of session.project.threads) {
+    if (next[id]?.onScreen) continue;
+    const runs = ownRuns(session, id);
+    const rows = new Set(Object.values(robustness).flatMap((row) => row.map((r) => r.runId)));
+    const first = runs.find((r) => r.id === lockedRunId) ?? runs.findLast((r) => !rows.has(r.id)) ?? runs.at(-1);
+    if (first) next[id] = { ...EMPTY, ...next[id], onScreen: first.id };
+  }
+  return next;
+}
+
+/** Puts a run on screen for what the user did: picked it, locked it or unlocked it. One that isn't the user's own in this estimand is passed over. */
+export function putOnScreen(threadId: string, runId: string, change: Partial<Desk> = {}): void {
+  if (state.session && ownRuns(state.session, threadId).some((r) => r.id === runId)) setDesk(threadId, { ...change, onScreen: runId });
+}
+
+const runIn = ({ session }: State, runId: string | null): Run | null => session?.project.runs.find((r) => r.id === runId) ?? null;
+export const shownRun = (threadId: string): Run | null => runIn(state, deskOf(state, threadId).onScreen);
+export const useShownRun = (threadId: string) => useStore((s) => runIn(s, deskOf(s, threadId).onScreen));
+export const useEstimating = (threadId: string) => useStore((s) => deskOf(s, threadId).asking);
 /** The run estimated since, which Check offers beside the one it shows. */
 export const useReadyRun = (threadId: string) =>
-  useStore((s) => (s.ready[threadId] === shownOf(s, threadId)?.id ? null : (s.session?.project.runs.find((r) => r.id === s.ready[threadId]) ?? null)));
-
-export function pin(threadId: string, runId: string): void {
-  set({ shown: { ...state.shown, [threadId]: runId } });
-}
-/** The user's own choice of run, which no estimate that answered before it takes back. */
-function show(threadId: string, runId: string): void {
-  set({ shown: { ...state.shown, [threadId]: runId }, ready: { ...state.ready, [threadId]: undefined } });
-}
-export function answered(threadId: string, runId: string): void {
-  set({ ready: { ...state.ready, [threadId]: runId } });
-}
+  useStore((s) => {
+    const { onScreen, landed } = deskOf(s, threadId);
+    return landed === onScreen ? null : runIn(s, landed);
+  });
 
 export const estimating = (threadId: string): string => `estimate ${threadId}`;
 
@@ -203,5 +216,8 @@ export const screenActions = {
     set({ route });
   },
 
-  showRun: show,
+  /** The user's own choice of run, which no estimate that answered before it takes back. */
+  showRun(threadId: string, runId: string): void {
+    putOnScreen(threadId, runId, { landed: null });
+  },
 };
