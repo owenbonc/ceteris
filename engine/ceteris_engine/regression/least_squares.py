@@ -1,7 +1,7 @@
 """Least squares on an orthonormal basis of the regressors, and what takes a fit's rounding out.
 
-export.py writes these definitions' source into the exported script, so the app and the script share one fit: each
-needs only what the script imports and the constants export.py gives it."""
+export_python writes these definitions' source into the exported script, so the app and the script share one fit: each
+needs only what the script imports and the constants export_python gives it."""
 
 from collections.abc import Callable
 from math import sumprod
