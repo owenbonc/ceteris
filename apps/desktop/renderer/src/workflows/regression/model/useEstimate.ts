@@ -45,8 +45,6 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   const toRefusal = useRef(false);
   // Set by a start from a run, whose button goes if that run comes on screen: focus then goes to the equation (section 10).
   const toEquation = useRef(false);
-  // How many starts from a run there have been: the answer to an estimate asked for before the last leaves focus alone.
-  const starts = useRef(0);
 
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
@@ -106,8 +104,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedAs(asked);
-    const begun = starts.current;
     const edited = edits.current;
+    // The answer to an estimate asked for before a start from a run leaves focus alone. A new question counts as another equation too, but grows from no run.
+    const startedSince = () => {
+      const { of, from } = heldDraft(key).grows;
+      return of !== pressed.grows.of && from !== null;
+    };
     const row = rowOf(heldDraft(key), at);
     try {
       const result = await actions.estimate(thread.id, to, { parentId, changes, onLanded: (as) => { setDraft((now) => landedOn(now, asked, as, at)); } });
@@ -120,7 +122,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       if (rowOf(heldDraft(key), at) === row) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
-      toResults.current = starts.current === begun;
+      toResults.current = !startedSince();
       // History, which an only run doesn't have, says a reopened run itself.
       const landed = !result.reopened ? [`Estimated Run ${String(result.number)}.`] : runs.length < 2 ? [reopenedWords(result.number)] : [];
       announce([...landed, ...result.warnings].join(' '));
@@ -132,10 +134,10 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       const reason = stayed ? await refusedBy(error, to) : null;
       setExplaining(false);
       // On an equation changed since, an instrument's reason never shows; fixed effects' go by the terms still in it (P2.2).
-      const why = reason && 'message' in reason && (edits.current !== edited || starts.current !== begun) ? null : reason;
+      const why = reason && 'message' in reason && (edits.current !== edited || startedSince()) ? null : reason;
       setRefused(why);
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
-      toRefusal.current = why !== null && starts.current === begun && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
+      toRefusal.current = why !== null && !startedSince() && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       const held = heldDraft(key);
       const unmoved = askedOf(held, at);
@@ -168,7 +170,6 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setToRow(false);
     setCompared(null);
     toEquation.current = true;
-    starts.current += 1;
   };
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
