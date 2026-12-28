@@ -708,19 +708,10 @@ class Stata:
         k = design.shape[1]
         if vce:
             groups = clusters.max() + 1
-            scores = np.array([(design * fit.resid[:, None])[clusters == group].sum(axis=0) for group in range(groups)])
-            bread = np.linalg.inv(design.T @ design)
-            v = (
-                bread
-                @ scores.T
-                @ scores
-                @ bread
-                * groups
-                / (groups - 1)
-                * (n - 1)
-                / (n - k)
-                * self.xtreg_factor["cluster"]
-            )
+            # Not by inverting X'X, which squares how nearly a year is its unit's average, and with it the rounding.
+            moves = np.linalg.pinv(design) * fit.resid
+            moves = np.array([moves[:, clusters == group].sum(axis=1) for group in range(groups)])
+            v = moves.T @ moves * groups / (groups - 1) * (n - 1) / (n - k) * self.xtreg_factor["cluster"]
         else:
             v = fit.normalized_cov_params * fit.ssr / (n - count - k + 1 if model == "fe" else n - k)
             v = v * (self.xtreg_factor["conventional"] if model == "re" else 1)
