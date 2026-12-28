@@ -658,6 +658,18 @@ describe('starting a project', () => {
     await slow;
   });
 
+  it('a dataset a new project is started with keeps its skeleton as the open project closes (5.1)', async () => {
+    await store.actions.start({ question, dataset: wage1, groupId: null });
+    const { promise: read, resolve } = Promise.withResolvers<undefined>();
+    engine.intercept((type, payload) => type === 'loadDataset' && payload.name === 'slow.csv', () => read);
+    const started = store.actions.start({ question: 'Another question', dataset: { file: { name: 'slow.csv', format: 'csv', bytes } }, groupId: null });
+    await store.actions.closeProject();
+    expect(store.useLoadingDataset()).toMatchObject({ name: 'slow.csv' });
+    resolve(undefined);
+    await started;
+    expect(store.useLoadingDataset()).toBeNull();
+  });
+
   it('reads the new dataset before closing the open project, so one it can’t read leaves that project open', async () => {
     await store.actions.start({ question, dataset: wage1, groupId: null });
     const open = session();

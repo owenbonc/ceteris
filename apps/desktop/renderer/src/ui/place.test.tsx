@@ -130,4 +130,12 @@ describe('coming back keeps your place', () => {
     expect(next.result.current[0]).toBe('typed');
     expect(draftLeft(model, 'draft')).toBe('typed');
   });
+
+  test('a screen outside the project keeps what is typed on it after a project closes', () => {
+    const start = placeKey(false, 'start');
+    const { result } = renderHook(() => useDraft(start, 'question', ''));
+    forgetProjectPlaces();
+    act(() => { result.current[1]('Does schooling raise wages?'); });
+    expect([result.current[0], draftLeft(start, 'question')]).toEqual(['Does schooling raise wages?', 'Does schooling raise wages?']);
+  });
 });

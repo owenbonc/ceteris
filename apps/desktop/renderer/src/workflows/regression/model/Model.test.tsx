@@ -512,6 +512,25 @@ function drag(chip: HTMLElement, onto: HTMLElement) {
 const landed = () => act(() => new Promise((resolve) => setTimeout(resolve, 150)));
 const Said = () => <p data-testid="said">{store.useFailure()}</p>;
 
+const row = () => screen.getByRole('group', { name: `Instruments for ${focus}` });
+const chip = (name: string) => within(equation()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
+/** From a regressor's details card, by keyboard. */
+async function use(name: string) {
+  chip(name).focus();
+  await userEvent.keyboard('{Enter}');
+  const button = await screen.findByRole('button', { name: `Use instruments for ${name}` });
+  button.focus();
+  await userEvent.keyboard('{Enter}');
+  // The open row takes focus, on its slot.
+  await waitFor(() => { expect(document.activeElement?.getAttribute('aria-label')).toMatch(new RegExp(`^Add an instrument for ${name}`)); });
+}
+/** Enter on a tray variable, which adds to the instruments once focus has been in their row. */
+async function instrument(name: string) {
+  within(tray()).getByRole('button', { name: `${name}. Enter adds it to the instruments for ${focus}` }).focus();
+  await userEvent.keyboard('{Enter}');
+  await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
+}
+
 describe('Model', () => {
   test('rule 5: before the lock no hidden number is in the page; the lock fills them in; a changed model hides them again', async () => {
     const threadId = await ready();
@@ -1584,6 +1603,173 @@ describe('Model', () => {
       await user.click(await screen.findByRole('button', { name: 'Retry' }));
       await onScreen('Run 3:');
       expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    const press = () => user.click(screen.getByRole('button', { name: 'Estimate' }));
+    /** Use an instrument on Check, which shows the run. */
+    const link = async (threadId: string, run: number) => {
+      const { useInstrumentsLink } = await import('./instruments');
+      act(() => { store.actions.navigate({ screen: 'estimand', threadId, step: 'check' }); });
+      const held = renderHook(() => {
+        const { project } = store.useSession() as { project: Project };
+        return useInstrumentsLink(project, project.threads[0] as never, project.runs[run - 1] as never);
+      });
+      return () => { act(() => { held.result.current.open(focus); }); held.unmount(); };
+    };
+    const choose = async (name: string) => {
+      await user.click(screen.getByRole('button', { name: /^(Estimator: |Choose estimator)/ }));
+      fireEvent.click(await screen.findByRole('menuitemradio', { name: new RegExp(`^${name}`) }));
+    };
+    const onPanel = async () => {
+      columns = PANEL;
+      focus = 'union';
+      const threadId = await ready();
+      await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
+      show(threadId);
+      await choose('Pooled OLS');
+      await press();
+      await onScreen('Run 1:');
+      return threadId;
+    };
+
+    test('after Unlock, for an equation with nothing changed but its instruments', async () => {
+      verdict = () => null;
+      const threadId = await ready();
+      show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      await use('educ');
+      await instrument('tenure');
+      const answer = hold();
+      await press();
+      await lock(threadId, 1);
+      await answer();
+      await onScreen('Run 2:');
+      await unlock();
+      await onScreen('Run 1:');
+      await add('exper');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test.each([['landed since', false], ['still being estimated', true]])('Use an instrument on Check keeps the equation’s own model, %s', async (_what, early) => {
+      verdict = () => null;
+      const threadId = await ready();
+      const step = show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      await use('educ');
+      await instrument('tenure');
+      const answer = hold();
+      await press();
+      step.unmount();
+      const open = await link(threadId, 1);
+      if (early) {
+        open();
+        show(threadId);
+        await answer();
+        await onScreen('Run 2:');
+      } else {
+        await answer();
+        open();
+        show(threadId);
+        await onScreen('Run 1:');
+      }
+      await instrument('female');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('Use an instrument on Check while a model of another estimator is estimated keeps the instruments and their estimator', async () => {
+      verdict = () => null;
+      const threadId = await onPanel();
+      await add('exper');
+      await choose('Fixed effects');
+      const answer = hold();
+      await press();
+      cleanup();
+      (await link(threadId, 1))();
+      show(threadId);
+      await instrument('educ');
+      await answer();
+      await onScreen('Run 2:');
+      await press();
+      await onScreen('Run 3:');
+      expect(written?.runs.map((r) => r.spec.estimator.kind)).toEqual(['ols', 'fe', '2sls']);
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('Retry’s model, with a term added while the first answer was awaited, and its SE type', async () => {
+      const threadId = await ready();
+      show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      const gate = Promise.withResolvers<never>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await pickSe('HC3');
+      await add('exper');
+      await act(async () => { gate.reject(await lost()); });
+      heldRequest = null;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await onScreen('Run 2:');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+      expect(written?.runs.map((r) => r.spec.se)).toEqual(['HC1', 'HC3', 'HC3']);
+    });
+
+    test('Retry’s fixed effects model, with a term added while the first answer was awaited', async () => {
+      await onPanel();
+      const gate = Promise.withResolvers<never>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await choose('Fixed effects');
+      await add('exper');
+      await act(async () => { gate.reject(await lost()); });
+      heldRequest = null;
+      await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      await onScreen('Run 2:');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('an equation edited on a run shown beside the locked one, though Unlock brings that one back', async () => {
+      const { threadId } = await twoRuns();
+      await add('tenure');
+      cleanup();
+      await store.actions.openProject('wages.ctrs');
+      await lock(threadId, 1);
+      act(() => { store.actions.showRun(threadId, ids()[1] ?? ''); });
+      show(threadId);
+      await onScreen('Run 2:');
+      chip('exper').focus();
+      await user.keyboard('{Delete}');
+      await unlock();
+      await onScreen('Run 1:');
+      await add('female');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('an estimator chosen for an equation started from another run waits with that start', async () => {
+      await onPanel();
+      await add('exper');
+      await press();
+      await onScreen('Run 2:');
+      await add('educ');
+      const answer = hold();
+      await press();
+      await startFrom(1);
+      await answer();
+      await onScreen('Run 3:');
+      await add('educ');
+      await choose('Fixed effects');
+      await press();
+      await onScreen('Run 4:');
+      expect(parents()).toEqual([null, 1, 2, 1]);
     });
 
     test('the model just estimated, though its own answer was lost once it was kept', async () => {
@@ -4502,26 +4688,8 @@ describe('Model on a declared panel (P2.2)', () => {
 });
 
 describe('instruments (P2.3)', () => {
-  const row = () => screen.getByRole('group', { name: 'Instruments for educ' });
   const held = () => within(row()).queryAllByRole('button', { name: /takes it out of the instruments/ }).map((b) => b.textContent);
   const specs = () => asked.filter((a) => a.type === 'estimate').map((a) => a.payload.spec as ModelSpec);
-  const chip = (name: string) => within(equation()).getByRole('button', { name: new RegExp(`^${name}[,.]`) });
-  /** From a regressor's details card, by keyboard. */
-  async function use(name: string) {
-    chip(name).focus();
-    await userEvent.keyboard('{Enter}');
-    const button = await screen.findByRole('button', { name: `Use instruments for ${name}` });
-    button.focus();
-    await userEvent.keyboard('{Enter}');
-    // The open row takes focus, on its slot.
-    await waitFor(() => { expect(document.activeElement?.getAttribute('aria-label')).toMatch(new RegExp(`^Add an instrument for ${name}`)); });
-  }
-  /** Enter on a tray variable, which adds to the instruments once focus has been in their row. */
-  async function instrument(name: string) {
-    within(tray()).getByRole('button', { name: `${name}. Enter adds it to the instruments for educ` }).focus();
-    await userEvent.keyboard('{Enter}');
-    await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
-  }
   /** Values left on Model by another step or an earlier visit. */
   async function leave(threadId: string, change: Partial<Draft>) {
     const [{ leaveDraft }, { heldDraft }] = await Promise.all([import('../../../ui/place'), import('./useModelDraft')]);
@@ -5316,6 +5484,27 @@ describe('instruments (P2.3)', () => {
     expect(await screen.findByText(new RegExp(FAILS.message))).toBeTruthy();
     await instrument('tenure');
     expect(screen.queryByText(new RegExp(FAILS.message))).toBeNull();
+  });
+
+  test('why the engine refused an instrument shows though another lands first (5.5, P2.3)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await estimateNow();
+    await onScreen('Run 1:');
+    await use('educ');
+    await instrument('tenure');
+    const refusal = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: refusal.promise };
+    await estimateNow();
+    await waitFor(() => { expect(specs().at(-1)?.estimator.kind).toBe('2sls'); });
+    const release = holding();
+    await drop('female');
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure', 'female']); });
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    const message = 'tenure can’t be an instrument.';
+    refusal.reject(new EngineError({ kind: 'bad-instrument', message, terms: ['tenure'] }));
+    await waitFor(() => { expect(document.querySelector('.card-note-warn')?.textContent).toContain(message); });
   });
 
   test('a model with one added while the one before it was estimated comes from that one, whatever is on screen (5.10)', async () => {

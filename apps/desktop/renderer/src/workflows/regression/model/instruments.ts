@@ -25,7 +25,7 @@ export function useInstrumentsLink(project: Project, thread: Thread, run: Run): 
       ...held,
       instruments: kept ? held.instruments : { endogenous, instruments: [] },
       // Only a pooled model takes instruments, and one asked for since can be another by the time Model opens.
-      grows: { ...(unchosen && grows), from: run.id, parent: held.line && parentOf(held.grows, null), chosen: unchosen ? 'ols' : null },
+      grows: { ...(unchosen && grows), from: run.id, parent: held.line && parentOf(held.grows, null), awaits: held.line && (held.grows.awaits ?? held.grows.before ?? held.grows), chosen: unchosen ? 'ols' : null },
     } satisfies Draft);
     leaveDraft(model, 'toInstruments', true);
     // A run that became ready since stays off the screen, or its equation would meet this one's SEs.

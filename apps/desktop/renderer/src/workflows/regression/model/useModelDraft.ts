@@ -97,11 +97,12 @@ export function useModelDraft(props: StepProps) {
   /** The draft becomes another; one that asks for another equation than the locked model's unlocks it (4.3). drop: its number, for a variable dropped among the instruments. */
   const edit = (to: Draft, drop = Infinity) => {
     const was = heldDraft(key);
-    setDraft(ownRun(to, at));
+    // A change of the instruments alone makes the equation the user's own too.
+    setDraft(ownRun({ ...to, line: lineOf(to, at) }, at));
     setRefusedDrops((before) => before.filter((d) => drop <= d.lastDrop));
     // Fixed effects' reasons go one by one, as their terms do (P2.2).
     setRefused((now) => (now && 'message' in now && drop > now.lastDrop ? null : now));
-    // A variable dropped before the reason for no model came is no change after it, and one still to come is after any so far.
+    // An instrument that lands after the reason for no model came is a change since only if it was dropped after it too.
     if (!asked || drop > (asked.error ? reasonedAt.current : drops.current)) {
       edits.current += 1;
       actions.equationChanged(thread.id);

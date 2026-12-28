@@ -290,6 +290,13 @@ describe('the run the next model comes from (5.10)', () => {
     expect(landedOn({ line, grows: waits }, waits, two).grows).toEqual({ from: '2', chosen: 'fe', changes: 4 });
     const pinned = landedOn({ line, grows: { from: '1', chosen: null, before: asked } }, asked, two).grows;
     expect([pinned.from, parentOf(pinned, null), pinned.before]).toEqual(['1', '2', undefined]);
+    const linked = landedOn({ line, grows: { from: '1', chosen: 'ols', awaits: asked } }, asked, two).grows;
+    expect([linked.from, parentOf(linked, null), linked.chosen, linked.awaits]).toEqual(['1', '2', 'ols', undefined]);
+  });
+
+  test('takes with it an estimator that waited once the model is of that one', () => {
+    const met: Grows = { from: '1', chosen: 'ols', changes: 4 };
+    expect(landedOn({ line, grows: met }, met, two).grows).toEqual({ from: '2', chosen: null });
   });
 
   test('is the run on screen for an equation the user hasn’t touched, and stays the one it was once they have', () => {

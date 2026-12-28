@@ -88,7 +88,6 @@ export const unsure = (
 export const Unmatched = ({ saved }: { saved: Saved }) =>
   saved.unmatched && <Notice>Saved under a name alone, so it can’t be matched to your data: {saved.unmatched}. Answer it again, then mark this card as reasoned through.</Notice>;
 
-/** Calls keep as the project is saved or closed and as the field goes, with its card, its step or the project (5.6). */
 function useKeepTyped(keep: () => void): void {
   const latest = useRef(keep);
   latest.current = keep;
@@ -393,7 +392,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
     setNaming(false);
   };
   useKeepTyped(() => {
-    if (naming) add(true);
+    if (naming && name.trim() !== '') add(true);
   });
   // Leaving the naming field closes it, which would move what is under the press away before the release.
   const holdField = (event: MouseEvent) => {

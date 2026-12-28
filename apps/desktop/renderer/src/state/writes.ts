@@ -89,7 +89,6 @@ export function onKeepTyped(keep: () => void): () => void {
     if (typing.delete(keep)) keep();
   };
 }
-/** Asks for the words still in a field to be saved, ahead of whatever is queued next. */
 export function keepTyped(): void {
   for (const keep of [...typing]) keep();
 }

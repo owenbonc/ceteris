@@ -134,12 +134,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
       toRefusal.current = why !== null && starts.current === begun && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
-      if (panel && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
-        const asChosen = { ...started, chosen: to.estimator && chosenIn(to.estimator), changes };
-        setDraft((now) => settled(now, started, asChosen));
-        setAskedAs(asChosen);
-      }
-      setDraft((now) => ownRun(now, { ...at, estimating: null }));
+      const asChosen = panel && (unchosen || to.estimator?.kind !== runNow?.estimator.kind) ? { ...started, chosen: to.estimator && chosenIn(to.estimator), changes } : started;
+      const held = heldDraft(key);
+      const own = ownRun(settled(held, started, asChosen), { ...at, estimating: null });
+      setDraft(own);
+      // Retry's model lands on the draft by the same object.
+      if (held.grows === started) setAskedAs(own.grows);
       // Model says what the engine answered while the user was on it, and the store what it answered once they had left.
       const said = here.current ? why !== null || error instanceof EngineError : !stayed && error instanceof EngineError;
       if (!said) actions.fail(error);

@@ -2245,6 +2245,26 @@ describe('Check', () => {
       expect(setCard).not.toHaveBeenCalled();
     });
 
+    test('a note whose save failed is saved by leaving its field again', async () => {
+      const { user, box } = await typing('Omitted variables', 'Note for the report', 'IQ is noisy');
+      const setCard = vi.spyOn(store.actions, 'setCard').mockRejectedValueOnce(new Error('the disk is full'));
+      await user.tab();
+      expect(setCard).toHaveBeenCalledOnce();
+      expect(note()).toBeUndefined();
+      await user.click(box);
+      await user.tab();
+      await waitFor(() => { expect(note()).toBe('IQ is noisy'); });
+    });
+
+    test('omitted variables: a naming field with nothing in it stays open as the project is saved', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      await user.click(within(peek).getByRole('button', { name: 'Name a variable left out of the model' }));
+      const main = window.ceteris;
+      vi.stubGlobal('ceteris', { ...main, invoke: (...call: Parameters<typeof main.invoke>) => (call[0] === 'project:save' ? Promise.resolve(null) : main.invoke(...call)) });
+      await act(() => store.actions.saveProject(false));
+      expect(within(peek).queryByRole('textbox', { name: 'Name a candidate' })).not.toBeNull();
+    });
+
     test('omitted variables: switching to another app while naming one leaves the name in its field and adds nothing (5.6)', async () => {
       const { user, box } = await typing('Omitted variables', 'Name a candidate', 'abil');
       // The window loses the focus and the field keeps it: a blur with the field still the active element.
@@ -3369,7 +3389,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(draftLeft(`project/estimand/${threadId}/model`, 'draft')).toEqual({
       line,
       instruments: { endogenous: { column: 'educ' }, instruments: kept.map((column) => ({ column })) },
-      grows: { from: store.shownRun(threadId)?.id, chosen: null },
+      grows: { from: store.shownRun(threadId)?.id, awaits: FROM_SCREEN, chosen: null },
     });
   });
 
@@ -3381,7 +3401,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
-    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ from: store.shownRun(threadId)?.id, parent: 'another', chosen: null });
+    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ from: store.shownRun(threadId)?.id, parent: 'another', awaits: { from: 'another', chosen: null }, chosen: null });
   });
 
   test('Use an instrument is for the run’s variable of interest, though another variable has its name since', async () => {
