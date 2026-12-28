@@ -8,6 +8,7 @@ import { Button, Tip } from '../../../ui/buttons';
 import { InfoLink } from '../../../ui/help';
 import { Cut, Name, Sentence } from '../../../ui/name';
 import { CardNote, Retry } from '../shared';
+import { TakeOut } from './Refusal';
 
 /** The end of a regressor's details card (P2.3): instruments for it, or why it can't have them now. */
 export function InstrumentsFor({ name, outcome, own, off, onUse, onStop }: { name: string; outcome: string; own: boolean; off: string | null; onUse: () => void; onStop: () => void }) {
@@ -60,17 +61,7 @@ export function RefusedNotice({ ref, failure, terms, focus, onRemove }: { ref: R
         named && (
           <>
             {removable.map((term) => (
-              <Tip key={term} label={`Leave ${term} out`}>
-                <Button
-                  variant="quiet"
-                  aria-label={`Leave ${term} out`}
-                  onClick={() => {
-                    onRemove(term);
-                  }}
-                >
-                  Leave <Cut className="nm card-note-name" name={term} among={failure.terms} /> out
-                </Button>
-              </Tip>
+              <TakeOut key={term} name={term} among={failure.terms} variant="quiet" onClick={() => { onRemove(term); }} />
             ))}
             {failure.kind === 'collinear' && <InfoLink entry="collinear" />}
           </>
