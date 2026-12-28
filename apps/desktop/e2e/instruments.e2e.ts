@@ -112,7 +112,20 @@ test('a regressor gets its instruments from its details card, one dragged in and
   await page.setViewportSize({ width: 1280, height: 800 });
   await press('No others');
   await press('Next: Model');
-  for (const name of ['exper', 'expersq']) await add(name);
+  // The tray's variables are one Tab stop too: its section heads, one variable, + and search, then Estimate.
+  await tray().getByRole('button', { name: /^Numeric/ }).focus();
+  for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Estimate', exact: true })).toBeFocused();
+  // The arrow keys follow the rows as they wrap, and a variable Enter takes hands focus to the next.
+  const order = await page.evaluate<string[]>(`[...document.querySelectorAll('.tray .var')].map((chip) => chip.title)`);
+  const chip = (name: string | undefined) => tray().locator(`.var[title="${name ?? ''}"]`);
+  await chip(order[0]).focus();
+  await page.keyboard.press('ArrowDown');
+  const [above, below] = await Promise.all([chip(order[0]).boundingBox(), tray().locator('.var:focus').boundingBox()]);
+  expect(below?.y).toBeGreaterThan((above?.y ?? Infinity) + (above?.height ?? 0));
+  await add('exper');
+  await expect(chip(order[order.indexOf('exper') + 1])).toBeFocused();
+  await add('expersq');
   await page.locator('.eq').first().getByRole('button', { name: /^educ, the variable of interest/ }).focus();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('button', { name: 'Use instruments for educ' })).toBeVisible();
