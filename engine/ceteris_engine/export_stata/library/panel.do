@@ -90,7 +90,7 @@ program ceteris_changes
     drop ceteris_low ceteris_high
 end
 
-* ceteris_refused becomes 1, and a line says why, where the most a column changes within a unit is under a 3,000th of its
+* ceteris_refused becomes 1, and a line says why, where the most a column changes within a unit is under a 1,500th of its
 * size: rounding could then make Stata's Hausman tests other numbers than Ceteris's.
 program ceteris_slight
     syntax varlist
@@ -99,7 +99,7 @@ program ceteris_slight
         egen double ceteris_high = max(`column') if ceteris_sample == 1, by(ceteris_unit)
         generate double ceteris_change = ceteris_high - ceteris_low
         egen double ceteris_widest = max(ceteris_change)
-        quietly count if ceteris_sample == 1 & abs(`column') > 3000 * ceteris_widest & ceteris_widest > 0
+        quietly count if ceteris_sample == 1 & abs(`column') > 1500 * ceteris_widest & ceteris_widest > 0
         if r(N) > 0 & ceteris_refused == 0 {
             scalar ceteris_refused = 1
             display "The Hausman tests aren't here: `column' changes so little within a unit, beside its size, that"

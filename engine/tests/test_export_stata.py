@@ -3175,7 +3175,7 @@ def test_a_lone_row_random_effects_can_do_without_is_never_the_reason(tmp_path):
 
 @pytest.mark.parametrize("name", ["x", "y"])
 @pytest.mark.parametrize("kind", ["fe", "re"])
-@pytest.mark.parametrize(("level", "given"), [(2500, True), (-2500, True), (3500, False), (-3500, False)])
+@pytest.mark.parametrize(("level", "given"), [(1250, True), (-1250, True), (1750, False), (-1750, False)])
 def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(tmp_path, kind, name, level, given):
     """level: the column's largest value, in times the most it changes within a unit. The app gives every one of these,
     and the do-file goes on to the next run."""
