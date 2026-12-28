@@ -68,7 +68,7 @@ export function replaceOpen(): void {
   open = new OpenProject();
 }
 
-/** A screen's wait before a change to the open project. Once that has closed, the screen that asked may be gone too, so its refusal is said over the app. */
+/** A screen's wait for a change to the open project, or for what comes before one. Once that has closed, the screen that asked may be gone too, so the refusal is said over the app. */
 export async function whileOpen<T>(asked: Promise<T>): Promise<T> {
   const opened = open;
   try {

@@ -240,14 +240,15 @@ test.each([
   }
 });
 
-test('a file picked once its project has closed and opened again goes into nothing, and says so', async () => {
+test.each(['release', 'fail'] as const)('a file chooser that answers (%s) once its project has closed and opened again adds nothing, and says so', async (settle) => {
   await ready(kit);
   const { addDatasetFromFile } = await import('../shell/Sidebar');
   const picking = hold('dataset:pick');
   const adding = said(addDatasetFromFile());
   await picking.reached;
   await reopen();
-  picking.release();
+  if (settle === 'fail') picking.fail(new Error('no chooser'));
+  else picking.release();
   expect(await adding).toBe(CLOSED);
   expect(store.useFailure()).toBe(CLOSED);
   expect(project().datasets.map((d) => d.meta.hash)).toEqual([hash]);

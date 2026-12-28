@@ -115,7 +115,7 @@ export function BuildForm({
     try {
       const terms = [...dataset.terms.filter((r) => !(editing?.goes && r.id === editing.recipe.id)), recipe];
       await whileOpen(frameOf(dataset, terms));
-      await onSubmit(recipe, dummy);
+      await whileOpen(onSubmit(recipe, dummy));
     } catch (error) {
       setFailure(plainMessage(error));
     } finally {

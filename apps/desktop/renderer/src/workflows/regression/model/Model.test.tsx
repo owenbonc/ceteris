@@ -634,7 +634,7 @@ describe('Model', () => {
     await waitFor(() => { expect(document.activeElement).toBe(tray().querySelector('.var[tabindex="0"]')); });
   });
 
-  test('a variable still being checked as its project closes goes into nothing, the same project opened again included, and says so (5.11)', async () => {
+  test.each(['once it has opened again', 'while it is closing'])('a variable being checked as its project closes, let in %s, goes into nothing and says so (5.11)', async (when) => {
     const user = userEvent.setup();
     const view = show(await ready());
     render(<Said />);
@@ -649,10 +649,20 @@ describe('Model', () => {
     await user.click(form.getByRole('button', { name: 'Add to tray' }));
     await waitFor(() => { expect(asked.slice(before).map((a) => a.type)).toContain('applyPipeline'); });
     heldRequest = null;
+    const main = window.ceteris;
+    const closing = Promise.withResolvers<undefined>();
+    vi.stubGlobal('ceteris', { ...main, invoke: async (...call: Parameters<typeof main.invoke>) => {
+      if (call[0] === 'project:close') await closing.promise;
+      return main.invoke(...call);
+    } });
+    const closed = store.actions.closeProject();
+    const answered = () => act(async () => { gate.resolve(undefined); await settle(); });
+    if (when === 'while it is closing') await answered();
+    closing.resolve(undefined);
+    await act(() => closed);
     view.unmount();
-    await act(() => store.actions.closeProject());
     await act(() => store.actions.openProject('/projects/wages.ctrs'));
-    await act(async () => { gate.resolve(undefined); await settle(); });
+    await answered();
     expect(written?.datasets[0]?.terms.map((t) => t.name)).toEqual(['educsq']);
     expect(screen.getByTestId('said').textContent).toBe('The project was closed before this finished, so nothing was changed.');
   });
