@@ -276,7 +276,7 @@ Beside the cards, an **influential points** check shows leverage and Cook's dist
 
 #### Reasoning cards
 
-**Omitted variables.** The user names a candidate (in Phase 3 the agent suggests some). Enter, or leaving the naming field, adds it and shows its questions; naming one already listed shows that one's. Leaving the field for the questions on screen adds the candidate and leaves them as they are, so a guess is only ever saved on the candidate its question names. The card shows the bias formula with its components written out:
+**Omitted variables.** The user names a candidate (in Phase 3 the agent suggests some). Enter, or leaving the naming field, adds it and shows its questions; naming one already listed shows that one's. A guess is only ever saved on the candidate its question names: clicked while a name is being typed, it leaves the name in its field, and moving from the field into the questions by Tab adds the new candidate without showing it. The card shows the bias formula with its components written out:
 
 $$
 \text{bias}(\tilde\beta_1) = \beta_2 \cdot \frac{\operatorname{Cov}(x_1, x_2)}{\operatorname{Var}(x_1)}
