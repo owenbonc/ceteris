@@ -456,7 +456,10 @@ class Stata:
         self.frame.types[name] = kind
 
     def do_char(self, rest: str) -> None:
-        """[P] char: without text it is deleted."""
+        """[P] char: without text it is deleted. The manual doesn't say whether, without define, a column named like a
+        subcommand is taken for it."""
+        if re.match(r"(list|rename|define)\[", rest):
+            raise StataError(f"char may take {rest} for its subcommand")
         name, char, value = re.fullmatch(r"(?:define )?(\w+)\[(\w+)\] ?(.*)", rest).groups()
         self.frame.chars[name, char] = value
 
@@ -1101,8 +1104,8 @@ GENERAL = {"9": 7, "21": 13}
 
 
 def formatted(number: float, form: str) -> str:
-    width, digits, kind = re.fullmatch(r"%(\d+)\.(\d+)([efg])", form).groups()
-    return format(number, f">{width}.{GENERAL[width] if kind == 'g' else digits}{kind}")
+    width, digits, kind, commas = re.fullmatch(r"%(\d+)\.(\d+)([efg])(c?)", form).groups()
+    return format(number, f">{width}{commas and ','}.{GENERAL[width] if kind == 'g' else digits}{kind}")
 
 
 def held(value):
@@ -1337,7 +1340,8 @@ class Expression:
         return function(x) if np.ndim(x) == 0 else np.array([function(v) for v in x], dtype=kind)
 
     def fn_strofreal(self, x, form):
-        return np.array(["." if np.isnan(v) else formatted(v, form) for v in x], dtype=object)
+        written = ["." if np.isnan(v) else formatted(v, form) for v in np.atleast_1d(x)]
+        return written[0] if np.ndim(x) == 0 else np.array(written, dtype=object)
 
     def fn_real(self, x):
         return self.each(real, x, float)
