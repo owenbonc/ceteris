@@ -1828,20 +1828,22 @@ describe('Model', () => {
     });
 
     test.each([
-      ['gives no model', 'and its instruments stay', true],
-      ['gives its model', 'with the SEs it was opened with', false],
-    ])('an instruments row that Check opened keeps its own estimator, though fixed effects asked for before %s, %s (P2.3)', async (_what, _too, none) => {
+      ['gives no model', 'and its instruments stay', 'none'],
+      ['gives its model', 'with the SEs it was opened with', 'model'],
+      ['gives its model on Retry', 'with the SEs it was opened with', 'retry'],
+    ])('an instruments row that Check opened keeps its own estimator, though fixed effects asked for before %s, %s (P2.3)', async (_what, _too, gives) => {
       verdict = () => null;
       const threadId = await onPanel();
       await pickSe('HC3');
       await onScreen('Run 2:');
-      const answer = none ? await losing(() => choose('Fixed effects')) : hold();
-      if (!none) await choose('Fixed effects');
+      const answer = gives === 'model' ? hold() : await losing(() => choose('Fixed effects'));
+      if (gives === 'model') await choose('Fixed effects');
       cleanup();
       (await link(threadId, 2))();
       show(threadId);
       await answer();
-      if (!none) await onScreen('Run 3:');
+      if (gives === 'retry') await user.click(await screen.findByRole('button', { name: 'Retry' }));
+      if (gives !== 'none') await onScreen('Run 3:');
       await settle();
       chip(focus).focus();
       expect(row()).toBeTruthy();
@@ -1849,9 +1851,9 @@ describe('Model', () => {
       await user.click(await screen.findByRole('button', { name: 'Stop using instruments' }));
       await add('exper');
       await press();
-      await onScreen(none ? 'Run 3:' : 'Run 4:');
+      await onScreen(gives === 'none' ? 'Run 3:' : 'Run 4:');
       expect(written?.runs.at(-1)?.spec).toMatchObject({ estimator: { kind: 'ols' }, se: 'HC3' });
-      expect(parents()?.at(-1)).toBe(none ? 2 : 3);
+      expect(parents()?.at(-1)).toBe(gives === 'none' ? 2 : 3);
     });
 
     test('an estimator changed on the run on screen is a change of that run, though the equation was made the same from another', async () => {
@@ -1930,11 +1932,50 @@ describe('Model', () => {
 
     test('Retry’s model takes with it the estimator that waited, and the lock it was chosen under (4.3)', async () => {
       const threadId = await onPanel();
+      await add('exper');
+      await press();
+      await onScreen('Run 2:');
       await (await losing(() => choose('Fixed effects')))();
       await user.click(screen.getByRole('button', { name: 'Retry' }));
-      await onScreen('Run 2:');
+      await onScreen('Run 3:');
       const { heldDraft } = await import('./useModelDraft');
-      expect(heldDraft(`project/estimand/${threadId}/model`).grows).toEqual({ of: 0, from: null, chosen: null });
+      expect(heldDraft(`project/estimand/${threadId}/model`).grows).toEqual({ of: 0, from: ids()[2], chosen: null });
+    });
+
+    test('the run Check showed at the last Use an instrument, for an equation left as it was', async () => {
+      verdict = () => null;
+      const { threadId } = await twoRuns();
+      cleanup();
+      await store.actions.openProject('wages.ctrs');
+      (await link(threadId, 1))();
+      (await link(threadId, 2))();
+      show(threadId);
+      await instrument('tenure');
+      await press();
+      await onScreen('Run 3:');
+      expect(written?.runs[2]?.spec.regressors).toEqual(['educ', 'exper']);
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('its last model’s SE type, once a model with the instruments from Check is estimated', async () => {
+      verdict = () => null;
+      const threadId = await ready();
+      show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      cleanup();
+      (await link(threadId, 1))();
+      show(threadId);
+      await instrument('tenure');
+      await press();
+      await onScreen('Run 2:');
+      await pickSe('Classical');
+      await onScreen('Run 3:');
+      await add('exper');
+      await press();
+      await onScreen('Run 4:');
+      expect(written?.runs.map((r) => r.spec.se)).toEqual(['HC1', 'HC1', 'classical', 'classical']);
+      expect(parents()).toEqual([null, 1, 2, 3]);
     });
 
     test('the run Model opened on, though Unlock brings the locked one back before anything is changed', async () => {

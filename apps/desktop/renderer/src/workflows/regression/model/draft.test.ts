@@ -268,6 +268,7 @@ describe('the run the next model comes from (5.10)', () => {
 
   test('is the run on screen for an equation the user hasn’t touched, and stays the one it was once they have', () => {
     expect(landed(UNTOUCHED).grows).toEqual(UNTOUCHED.grows);
+    expect(landedOn(UNTOUCHED, { of: 0, kind: 'fe' }, two, at).grows).toEqual(UNTOUCHED.grows);
     expect(ownRun(UNTOUCHED, at)).toBe(UNTOUCHED);
     expect(draft.grows.from).toBe('1');
     expect(ownRun(draft, on([two]))).toBe(draft);
