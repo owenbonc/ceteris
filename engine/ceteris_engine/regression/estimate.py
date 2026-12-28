@@ -1,6 +1,6 @@
 """OLS with the model's SE type (5.5, rule 10): the estimation sample, the fits results need, and the results table."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import NamedTuple
 
 import numpy as np
@@ -456,16 +456,21 @@ def extra_gap(f: Fit, frame: pd.DataFrame, spec: ModelSpec, focus: str, built: B
     return {"term": focus, "of": product[1], "at": product[0]}
 
 
-def at_means(terms: list[str], rows: pd.DataFrame, focus: str, held: list[Held]) -> tuple[np.ndarray, dict[str, float]]:
-    """The weights on the terms' coefficients, in order, that give focus's effect with every variable held at its mean
-    over rows, the estimation sample's, and those means by variable: focus's coefficient alone when nothing is held."""
-    means = {}
+def in_the_data(held: list[Held], columns: Collection[str]) -> None:
+    """Refuses an effect read at the mean of a variable that isn't one of columns, the data's."""
     for h in held:
-        absent = [v for v in h.powers if v not in rows.columns]
-        if absent:
+        if absent := [v for v in h.powers if v not in columns]:
             raise EngineError(
                 "bad-request", f"The recipe of {h.term} names {listed(absent)}, which the data has no variable called."
             )
+
+
+def at_means(terms: list[str], rows: pd.DataFrame, focus: str, held: list[Held]) -> tuple[np.ndarray, dict[str, float]]:
+    """The weights on the terms' coefficients, in order, that give focus's effect with every variable held at its mean
+    over rows, the estimation sample's, and those means by variable: focus's coefficient alone when nothing is held."""
+    in_the_data(held, rows.columns)
+    means = {}
+    for h in held:
         for v in h.powers:
             if not pd.api.types.is_numeric_dtype(rows[v]) or not rows[v].count():
                 raise EngineError(

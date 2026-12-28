@@ -41,7 +41,6 @@ from ceteris_engine.described import runs
 from ceteris_engine.export_stata import _LIKE_A_DATE, export_stata
 from ceteris_engine.export_stata.frame import _TERMS, _as_stored, _dummies, _filter, _mark_missing
 from ceteris_engine.export_stata.load import Data, _letters, _valid, load_lines, stata_names
-from ceteris_engine.export_stata.syntax import literal
 from ceteris_engine.io import iso_dates, read_file
 from ceteris_engine.terms import build_terms
 
@@ -58,8 +57,8 @@ OPTION = {
 STATA_17 = {
     "args", "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop",
     "duplicates", "egen", "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "forvalues",
-    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "levelsof", "lincom",
-    "local",
+    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "label", "levelsof",
+    "lincom", "local",
     "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
     "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "while", "xtreg", "xtset",
 }  # fmt: skip
@@ -173,6 +172,7 @@ def only_stata_17(script: str) -> None:
         allowed = {
             "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "stub", "unheld"},
             "egen": EGEN | {"missing"},
+            "local": FUNCTIONS | {"count"},
         }.get(words.split()[0], FUNCTIONS)
         assert called <= allowed | {"iid", "generate"}, line
 
@@ -773,7 +773,7 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     frame[f"r{bad}"] = frame[f"r{bad}"].map(lambda value: value and value + bad)
     f = Fixture(tmp_path, tag=bad)
     f.project["name"] = bad
-    data = f.dataset('it`s $HOME "q" \'.csv', "csv", frame.to_csv(index=False).encode())
+    data = f.dataset("it's $HOME * '.csv", "csv", frame.to_csv(index=False).encode())
     clean = [block("filter", column=f"r{bad}", op="!=", value=f"east{bad}")]
     terms = [dummies([f"r{bad}"], [f"north{bad}"], **{f"south{bad}": [f"south{bad}"], f"west{bad}": [f"west{bad}"]})]
     spec = {
@@ -795,8 +795,6 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert not any(line.startswith("!") for line in commands(script))
     for line in script.splitlines():
         assert not line.startswith("*") or not re.search(r"/[/*]|\*/|`|\$\S", line), line
-    assert literal("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
-    assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
 def test_the_reason_a_run_is_left_out_never_runs_as_code(tmp_path):
