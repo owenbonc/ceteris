@@ -484,7 +484,8 @@ def test_a_row_far_out_on_one_regressor_names_that_regressor_alone(kind):
         x += (1e8 * rng.normal(size=30) * (np.arange(30) != 1))[units]
     frame = pd.DataFrame({"x": x, "z": z, "y": y, "nr": units})
     error = refused(answers, kind, frame, panel_spec(kind, ["z", "x"], "classical", "y"), "z")
-    assert "Without row 9 the model can't identify x, so" in error.message
+    says = "random effects" if kind == "re" else "the model"
+    assert f"Without row 9 {says} can't identify x, so" in error.message
 
 
 # Random effects
@@ -1073,7 +1074,27 @@ def test_the_hausman_test_is_one_the_data_cant_give_where_only_fixed_effects_can
     error = refused(panel.hausman, frame, fixed, time=None)
     assert error.kind == "no-test"
     assert error.message.startswith("Random effects needs more units than coefficients")
+    assert error.message.endswith("nr has 2 here.")  # no regressor left out would give two units the test
     assert refused(estimated, frame, random, "x").kind == "bad-request"
+
+
+def test_the_hausman_test_suggests_fewer_regressors_only_where_they_would_give_it(wagepan):
+    three = wagepan[wagepan.nr.isin(wagepan.nr.unique()[:3])]
+    error = refused(panel.hausman, three, panel_spec("fe", ["hours", "exper"]), time="year")
+    assert error.kind == "no-test" and error.message.endswith("nr has 3 here. Leave some regressors out.")
+    assert "p" in panel.hausman(three, panel_spec("fe", ["hours"]), time="year")
+
+
+def test_the_hausman_test_is_one_the_data_cant_give_where_a_lone_row_stops_random_effects_alone():
+    """A unit's own effect fits its only row, so fixed effects doesn't rest on it, however far out it is."""
+    rng = np.random.default_rng(4)
+    x, y = rng.normal(size=(2, 121))
+    x[120] = 1e6
+    frame = pd.DataFrame({"nr": [*np.repeat(np.arange(30), 4), 30], "x": x, "lwage": y})
+    assert np.isfinite(estimated(frame, panel_spec("fe", ["x"]), "x")["by"]["x"]["se"])
+    error = refused(panel.hausman, frame, panel_spec("fe", ["x"]), time=None)
+    assert error.kind == "no-test"
+    assert error.message.startswith("Without row 121 random effects can't identify x, so")
 
 
 def test_a_hausman_test_with_nothing_to_compare_says_so(wagepan):

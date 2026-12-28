@@ -19,7 +19,7 @@ from .least_squares import CORRECT, REFIT, Ols, corrected, ols, over, passes, sc
 # From this many rows a test rejects departures too small to matter; under FEW, a pass means little (5.6).
 LARGE = 10_000
 FEW = 100
-# From this many rows classical SEs' tests rest on large-sample results; under it, with no HC3, on normality (P2.1).
+# From this many rows classical SEs' tests rest on large-sample results; under it, without HC3, on normality (P2.1, FE.7).
 ASYMPTOTIC = 250
 # How many of the most correlated pairs of regressors the MLR.3 card lists (5.6).
 CLOSEST_PAIRS = 3
