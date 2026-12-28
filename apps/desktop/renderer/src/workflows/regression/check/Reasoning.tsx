@@ -23,7 +23,9 @@ import type { ControlRow } from './controls';
 import { BadControlDiagram, MeasurementDiagram, OmittedDiagram, ProxyDiagram, SelectionDiagram, short, type Sign } from './diagrams';
 
 type Answers = Record<string, unknown>;
-export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; unmatched: string | null; save: (change: { answers?: Answers; reasoned?: boolean; note?: string }) => void };
+/** answers: a list is changed in a function of the saved answers, since those on screen may miss one still being saved. */
+type Change = { answers?: Answers | ((saved: Answers) => Answers); reasoned?: boolean; note?: string };
+export type Saved = { id: string; answers: Answers; reasoned: boolean; note: string; unmatched: string | null; save: (change: Change) => void };
 
 /** The data's columns for a picker: each as loaded, which its answer keeps, under its name in the run's frame. */
 export type Columns = { value: string; label: string }[];
@@ -43,7 +45,7 @@ export function savedCard(threadId: string, cards: CardState[], id: ReasoningId)
       attempt(
         actions.setCard(threadId, (now) => {
           const { answers, reasoned, note } = read(now);
-          const given = { ...answers, ...change.answers };
+          const given = { ...answers, ...(typeof change.answers === 'function' ? change.answers(answers) : change.answers) };
           const nextNote = (change.note ?? note).trim();
           return {
             card: id,
@@ -331,17 +333,20 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
   const [name, setName, clearName] = useDraft(usePlaceKey(), 'candidate', '');
-  const update = (next: Candidate[], selected = chosen?.name ?? null) => {
-    saved.save({ answers: { candidates: next, selected } });
-  };
   const add = () => {
     const trimmed = name.trim();
-    if (trimmed && !candidates.some((c) => c.name === trimmed)) update([...candidates, { name: trimmed, effect: '?', moves: '?' }], trimmed);
+    if (trimmed)
+      saved.save({
+        answers: (now) => {
+          const named = candidatesOf(now);
+          return named.some((c) => c.name === trimmed) ? {} : { candidates: [...named, { name: trimmed, effect: '?', moves: '?' }], selected: trimmed };
+        },
+      });
     clearName();
     setNaming(false);
   };
   const guess = (change: Partial<Candidate>) => {
-    if (chosen) update(candidates.map((c) => (c === chosen ? { ...c, ...change } : c)));
+    if (chosen) saved.save({ answers: (now) => ({ candidates: candidatesOf(now).map((c) => (c.name === chosen.name ? { ...c, ...change } : c)) }) });
   };
   const bias = chosen && biasOf(chosen.effect, chosen.moves);
   const who = chosen?.name ?? 'the omitted variable';
@@ -357,7 +362,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
             aria-pressed={c === chosen}
             data-checked={c === chosen ? '' : undefined}
             onClick={() => {
-              update(candidates, c.name);
+              saved.save({ answers: { selected: c.name } });
             }}
           >
             {c.name}
@@ -503,7 +508,7 @@ const recordedOptions = RECORDED.map((value) => ({ value, label: value.charAt(0)
 export function Measurement({ saved, estimand, focus, outcome }: { saved: Saved; estimand: Estimand; focus: string; outcome: string }) {
   const how = (variable: VariableRef | null) => variable && pick(answersAbout(saved.answers.recorded, variable).how, RECORDED);
   const set = (variable: VariableRef | null, value: string) => {
-    if (variable) saved.save({ answers: { recorded: withAnswers(saved.answers.recorded, variable, { how: value }) } });
+    if (variable) saved.save({ answers: (now) => ({ recorded: withAnswers(now.recorded, variable, { how: value }) }) });
   };
   const x = how(estimand.focus);
   return (
@@ -651,7 +656,7 @@ const badOptions = [
 export function BadControls({ saved, focus, outcome, controls }: { saved: Saved; focus: string; outcome: string; controls: ControlRow[] }) {
   const answer = (row: ControlRow, question: 'channel' | 'caused') => pick(answersAbout(saved.answers.controls, row.about)[question], BAD);
   const set = (row: ControlRow, question: 'channel' | 'caused', value: string) => {
-    saved.save({ answers: { controls: withAnswers(saved.answers.controls, row.about, { [question]: value }) } });
+    saved.save({ answers: (now) => ({ controls: withAnswers(now.controls, row.about, { [question]: value }) }) });
   };
   const said = (row: ControlRow, options: readonly string[]) =>
     (['channel', 'caused'] as const).some((question) => {
@@ -714,7 +719,12 @@ export function BadControls({ saved, focus, outcome, controls }: { saved: Saved;
               icon="pin"
               aria-pressed={marked(ref)}
               onClick={() => {
-                saved.save({ answers: { debatable: marked(ref) ? debatable.filter((d) => !sameRef(d, ref)) : [...debatable, ref] } });
+                saved.save({
+                  answers: (now) => {
+                    const others = debatableOf(now).filter((d) => !sameRef(d, ref));
+                    return { debatable: marked(ref) ? others : [...others, ref] };
+                  },
+                });
               }}
             >
               Mark {name(row)} as debatable
