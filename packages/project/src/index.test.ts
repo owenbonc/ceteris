@@ -1216,7 +1216,7 @@ describe('a dataset’s panel (P2.2)', () => {
       expect(since()).toEqual({ equation: false, data: true });
       // What the user changes beside it still counts: a term, the estimator, the SE type.
       expect(since({ regressors: ['educ', 'tenure'] })).toEqual({ equation: true, data: true });
-      expect(since({ estimator: made.spec.estimator.kind === 'fe' ? 're' : 'fe' })).toEqual({ equation: true, data: true });
+      expect(since({ estimator: { kind: made.spec.estimator.kind === 'fe' ? 're' : 'fe' } })).toEqual({ equation: true, data: true });
       expect(since({ se: made.spec.se === 'cluster' ? { se: 'classical' } : seStart(data) })).toEqual({ equation: true, data: true });
     }
   });
@@ -1230,10 +1230,10 @@ describe('a dataset’s panel (P2.2)', () => {
 
     it('is OLS with HC1 on a cross-section, then the SE type of the run it grows from', () => {
       const story = new Story().dataset().estimand('t1', 2);
-      expect(start(story)).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
+      expect(start(story)).toEqual({ estimator: { kind: 'ols' }, se: { se: 'HC1' } });
       story.apply(record(story, run('A', ['educ'], { spec: spec(['educ'], { se: 'cluster', clusterBy: 'female' }) })));
-      expect(start(story, 'A')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
-      expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC1' } }, 0)).toEqual({ spec: spec(['educ', 'exper']) });
+      expect(start(story, 'A')).toEqual({ estimator: { kind: 'ols' }, se: { se: 'cluster', clusterBy: 'female' } });
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'ols' }, se: { se: 'HC1' } }, 0)).toEqual({ spec: spec(['educ', 'exper']) });
     });
 
     it('waits for the user’s choice on a declared panel: no estimator, so no model to estimate, and why', () => {
@@ -1242,8 +1242,8 @@ describe('a dataset’s panel (P2.2)', () => {
       story.estimand('t1', 4);
       expect(start(story)).toEqual({ estimator: null, se: byUnit });
       expect(specToEstimate(data(story), { ...draft, estimator: null }, 0)).toEqual({ refused: 'no-estimator' });
-      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'ols' } } });
-      expect(specToEstimate(data(story), { ...draft, estimator: 'fe' }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'fe', unit: 'married' } } });
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'ols' } }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'ols' } } });
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'fe' } }, 0)).toEqual({ spec: { ...draft, se: 'cluster', clusterBy: 'married', estimator: { kind: 'fe', unit: 'married' } } });
     });
 
     it('starts from the estimator last chosen, by the unit declared now', () => {
@@ -1252,10 +1252,10 @@ describe('a dataset’s panel (P2.2)', () => {
       story.estimand('t1', 4);
       for (const kind of ['ols', 'fe', 're'] as const) {
         story.apply(record(story, run(kind, [], { spec: made(kind) })));
-        expect(start(story, kind)).toEqual({ estimator: kind, se: byUnit });
+        expect(start(story, kind)).toEqual({ estimator: { kind }, se: byUnit });
       }
       story.apply(record(story, run('plain', [], { spec: made('fe', { se: 'classical' }) })));
-      expect(start(story, 'plain')).toEqual({ estimator: 'fe', se: { se: 'classical' } });
+      expect(start(story, 'plain')).toEqual({ estimator: { kind: 'fe' }, se: { se: 'classical' } });
       story.apply(record(story, run('own', [], { spec: made('ols', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('above', [], { spec: made('fe', { se: 'cluster', clusterBy: 'tenure' }) })));
       story.apply(record(story, run('iv', [], { spec: made('ols', { se: 'cluster', clusterBy: 'married', estimator: { kind: '2sls', endogenous: 'educ', instruments: ['exper'] } }) })));
@@ -1265,10 +1265,10 @@ describe('a dataset’s panel (P2.2)', () => {
       // Each run's groups are named by the panel it was asked for under.
       expect(words()).toMatchObject({ ols: 'units', fe: 'units', iv: 'units', own: 'clusters' });
       // SEs by the unit follow the new declaration; those the user clustered by another column stay theirs.
-      expect(start(story, 'ols')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'female' } });
-      expect(start(story, 'own')).toEqual({ estimator: 'ols', se: { se: 'cluster', clusterBy: 'tenure' } });
-      expect(start(story, 'fe')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'female' } });
-      expect(start(story, 'above')).toEqual({ estimator: 'fe', se: { se: 'cluster', clusterBy: 'tenure' } });
+      expect(start(story, 'ols')).toEqual({ estimator: { kind: 'ols' }, se: { se: 'cluster', clusterBy: 'female' } });
+      expect(start(story, 'own')).toEqual({ estimator: { kind: 'ols' }, se: { se: 'cluster', clusterBy: 'tenure' } });
+      expect(start(story, 'fe')).toEqual({ estimator: { kind: 'fe' }, se: { se: 'cluster', clusterBy: 'female' } });
+      expect(start(story, 'above')).toEqual({ estimator: { kind: 'fe' }, se: { se: 'cluster', clusterBy: 'tenure' } });
       // So a pooled run by the unit says its data changed, as a fixed effects run does, and one by another column doesn't.
       const moved = (id: string) => {
         const r = story.project.runs.find((r) => r.id === id) as Run;
@@ -1277,7 +1277,7 @@ describe('a dataset’s panel (P2.2)', () => {
       expect((['ols', 'iv', 'own', 'fe', 'plain'] as const).map(moved)).toEqual([true, true, false, true, true]);
       // With the panel removed every model is OLS again, and a panel model's SEs don't carry over.
       declare(story, null, 7);
-      expect(start(story, 'fe')).toEqual({ estimator: 'ols', se: { se: 'HC1' } });
+      expect(start(story, 'fe')).toEqual({ estimator: { kind: 'ols' }, se: { se: 'HC1' } });
     });
 
     it('takes no choice from an OLS run made before the panel was declared, until the user estimates one on it', () => {
@@ -1286,7 +1286,7 @@ describe('a dataset’s panel (P2.2)', () => {
       declare(story, nr, 4);
       expect(start(story, 'A')).toEqual({ estimator: null, se: byUnit });
       story.apply(record(story, run('B', [], { spec: made('ols') })));
-      expect(start(story, 'B')).toEqual({ estimator: 'ols', se: byUnit });
+      expect(start(story, 'B')).toEqual({ estimator: { kind: 'ols' }, se: byUnit });
       // Another dataset's panel says nothing about this one's runs.
       const other = new Story().dataset().dataset({ ...wage1, meta: { ...wage1.meta, hash: hash('f') } }).estimand('t1', 2);
       other.apply(setPanel(other.project, { dataset: hash('f'), panel: nr, now: at(3) }));
@@ -1300,31 +1300,31 @@ describe('a dataset’s panel (P2.2)', () => {
       declare(story, nr);
       const renamed = { ...data(story), clean: [rename('r1', 'married', 'person')] };
       expect(seStart(renamed)).toEqual({ se: 'cluster', clusterBy: 'person' });
-      expect(specToEstimate(renamed, { ...draft, se: seStart(renamed), estimator: 're' }, 0)).toMatchObject({ spec: { estimator: { kind: 're', unit: 'person' }, clusterBy: 'person' } });
+      expect(specToEstimate(renamed, { ...draft, se: seStart(renamed), estimator: { kind: 're' } }, 0)).toMatchObject({ spec: { estimator: { kind: 're', unit: 'person' }, clusterBy: 'person' } });
     });
 
     it('gives fixed and random effects classical SEs or clustered ones, by any column until the engine judges it, and pooled OLS every type', () => {
       const story = new Story().dataset();
       declare(story, nr);
       for (const estimator of ['fe', 're'] as const) {
-        for (const se of ['HC0', 'HC1', 'HC2', 'HC3'] as const) expect(specToEstimate(data(story), { ...draft, estimator, se: { se } }, 0)).toEqual({ refused: 'se-type' });
-        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'cluster', clusterBy: 'female' } }, 0)).toMatchObject({ spec: { estimator: { kind: estimator, unit: 'married' }, clusterBy: 'female' } });
-        expect(specToEstimate(data(story), { ...draft, estimator, se: { se: 'classical' } }, 0)).toHaveProperty('spec');
+        for (const se of ['HC0', 'HC1', 'HC2', 'HC3'] as const) expect(specToEstimate(data(story), { ...draft, estimator: { kind: estimator }, se: { se } }, 0)).toEqual({ refused: 'se-type' });
+        expect(specToEstimate(data(story), { ...draft, estimator: { kind: estimator }, se: { se: 'cluster', clusterBy: 'female' } }, 0)).toMatchObject({ spec: { estimator: { kind: estimator, unit: 'married' }, clusterBy: 'female' } });
+        expect(specToEstimate(data(story), { ...draft, estimator: { kind: estimator }, se: { se: 'classical' } }, 0)).toHaveProperty('spec');
       }
-      expect(specToEstimate(data(story), { ...draft, estimator: 'ols', se: { se: 'HC3' } }, 0)).toHaveProperty('spec');
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'ols' }, se: { se: 'HC3' } }, 0)).toHaveProperty('spec');
     });
 
     it('refuses fixed and random effects with no declared panel, never making them OLS', () => {
       const story = new Story().dataset();
-      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator }, 0)).toEqual({ refused: 'no-panel' });
-      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 0)).toHaveProperty('spec');
+      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator: { kind: estimator } }, 0)).toEqual({ refused: 'no-panel' });
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'ols' } }, 0)).toHaveProperty('spec');
     });
 
     it('refuses fixed and random effects while rows repeat a unit and period, with their count; pooled OLS doesn’t mind', () => {
       const story = new Story().dataset();
       declare(story, nr);
-      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator }, 6)).toEqual({ refused: 'repeated-periods', rows: 6 });
-      expect(specToEstimate(data(story), { ...draft, estimator: 'ols' }, 6)).toHaveProperty('spec');
+      for (const estimator of ['fe', 're'] as const) expect(specToEstimate(data(story), { ...draft, estimator: { kind: estimator } }, 6)).toEqual({ refused: 'repeated-periods', rows: 6 });
+      expect(specToEstimate(data(story), { ...draft, estimator: { kind: 'ols' } }, 6)).toHaveProperty('spec');
     });
   });
 
