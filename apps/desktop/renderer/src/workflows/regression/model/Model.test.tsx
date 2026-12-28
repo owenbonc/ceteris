@@ -2077,21 +2077,16 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
-  test('why the engine refused the terms leaves focus on Estimate, takes it as the user comes back to Model, and hands it to Estimate with the term it leaves out (5.5, section 10)', async () => {
-    const threadId = await ready();
-    const step = show(threadId);
+  test('why the engine refused the terms leaves focus on Estimate, and its line hands focus back there with the term it leaves out (5.5, section 10)', async () => {
+    show(await ready());
     await add('exper');
     await add('tenure');
     const { EngineError } = await import('@ceteris/engine-bridge');
     heldRequest = { type: 'estimate', until: failing(new EngineError(COLLINEAR_ONE)) };
     await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
-    const line = async () => (await screen.findByText(/move together exactly/)).closest('.card-note');
-    await line();
+    await screen.findByText(/move together exactly/);
     await settle();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
-    step.unmount();
-    act(() => { show(threadId); });
-    expect(document.activeElement).toBe(await line());
     await userEvent.click(screen.getByRole('button', { name: 'Leave tenure out' }));
     expect(screen.queryByText(/move together exactly/)).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));

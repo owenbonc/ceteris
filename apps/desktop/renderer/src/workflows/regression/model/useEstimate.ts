@@ -20,8 +20,8 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 
 /**
  * Where focus goes at the next drawing, as the control it was on may go (section 10). A chip: the one that asked, which the
- * new run's card draws anew. refusal: the line while a reason stands, then Estimate, or, when the draft is the shown run
- * again with nothing to estimate, a panel's chip (P2.2), else Next: Check (P2.3).
+ * new run's card draws anew. refusal: the line while a reason stands, then Estimate, or, with no Estimate to press, a
+ * panel's chip (P2.2), else Next: Check (P2.3).
  */
 type FocusNext = 'results' | 'seChip' | 'estimatorChip' | 'refusal' | 'equation' | null;
 
@@ -201,8 +201,8 @@ export function useEstimate(step: Step, take: (run: Run, view: RunView) => void)
   // The line shows while what was refused is still what the next estimate would ask for.
   const why = refusalNow(refused, estimator?.kind ?? null, terms, iv && iv.instruments);
 
-  // The store can also say why there is no model of an estimate asked for before Model was left (5.5). A refused Retry left
-  // its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
+  // The engine's refusals the line above has no reason for, also of an estimate asked for before Model was left (5.5). A refused
+  // Retry left its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
   useEffect(() => {
     if (failure && refusedByEngine && stillHere()) focusNext.current = 'refusal';
   }, [failure, refusedByEngine]);
