@@ -60,7 +60,7 @@ export type State = {
 export type Desk = {
   /** The run on screen, which Model and Check share: held, never worked out again from the lock or the runs, so neither moves it (rule 5). */
   onScreen: string | null;
-  /** The run an estimate gave while Model wasn't open, until Model opens or the user puts a run on screen (5.6). */
+  /** The run an estimate gave while Model wasn't open, until Model opens or the user picks a run themselves (5.6). */
   landed: string | null;
   /** What the last estimate is doing, until it gives its model. */
   asking: Estimating | null;
@@ -170,7 +170,7 @@ const ownRuns = ({ project, log }: Session, threadId: string): Run[] => project.
 
 /**
  * desks with a run on screen in each estimand that has one and shows none yet: as the project opens, the locked run,
- * else the latest that is no robustness row; after that, the first to land. An estimand that shows one keeps it (rule 5).
+ * else the latest, before any robustness row; after that, the first to land. An estimand that shows one keeps it (rule 5).
  */
 export function seated(desks: State['desks'], session: Session): State['desks'] {
   const next = { ...desks };

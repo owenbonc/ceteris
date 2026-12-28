@@ -459,7 +459,7 @@ test('a project that lost runs shows the latest it still has, and one that lost 
   expect(screen()).toEqual([c, null]);
 });
 
-test('a lock the log refuses leaves the run on screen, and an unlock it refuses the locked one', async () => {
+test('a lock the log refuses leaves the run on screen, and an unlock it refuses puts the locked one there', async () => {
   const { threadId, estimate, screen } = await onCheck();
   const a = await estimate(['educ']);
   const b = await estimate(['educ', 'exper']);
@@ -467,9 +467,10 @@ test('a lock the log refuses leaves the run on screen, and an unlock it refuses 
   await expect(store.actions.lock(threadId, a, [])).rejects.toThrow('disk full');
   expect([lockOf(threadId), screen()]).toEqual([null, [a, b]]);
   await store.actions.lock(threadId, a, []);
+  store.actions.showRun(threadId, b);
   hold('project:appendLog').fail(new Error('disk full'));
   await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
-  expect([lockOf(threadId), screen()]).toEqual([a, [a, b]]);
+  expect([lockOf(threadId), screen()]).toEqual([a, [a, null]]);
 });
 
 test('opened with every run a row of an earlier lock, a project shows the latest', async () => {
@@ -513,4 +514,12 @@ test('an estimate that ends once another is asked for leaves what that one is do
   second.release();
   await two;
   expect(store.useEstimating(threadId)).toBeNull();
+});
+
+test('a test on a model not looked at yet leaves its result hidden, and logs no look (rule 5)', async () => {
+  const { threadId } = await onCheck();
+  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+  await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper', 'tenure'] });
+  expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'hidden' });
+  expect(state.log.filter((e) => e.type === 'look')).toEqual([]);
 });
