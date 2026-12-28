@@ -2,9 +2,8 @@ import { SAMPLES, type Analysis, type CleanBlock, type ColumnRecipe, type Datase
 import { wentUnanswered } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { adding, engine, fileFormatOf } from './engine';
-import { plainMessage, trying } from './failure';
-import { actions } from './index';
-import { api, current, newId, now, set, state, type DatasetSource, type LoadingDataset, type Route } from './store';
+import { fail, plainMessage, trying } from './failure';
+import { api, current, navigate, newId, now, set, state, type DatasetSource, type LoadingDataset, type Route } from './store';
 import { edit, open, persist, queued, save, saveShown, type OpenProject } from './writes';
 
 /** The dataset's rows compared both ways with each of the others' (5.4). */
@@ -73,9 +72,9 @@ async function opensEstimand(threadId: string, made: Promise<unknown>): Promise<
   const held = () => state.session?.project.threads.some((t) => t.id === threadId) ?? false;
   await made.catch((error: unknown) => {
     if (!held()) throw error;
-    actions.fail(error);
+    fail(error);
   });
-  if (held()) actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+  if (held()) navigate({ screen: 'estimand', threadId, step: 'estimand' });
 }
 
 export const datasetActions = {
@@ -106,7 +105,7 @@ export const datasetActions = {
         });
         if (!landed) return null;
       }
-      actions.navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
+      navigate({ screen: 'dataset', dataset: meta.hash, step: 'data' });
       return meta.hash;
     }),
 
@@ -232,7 +231,7 @@ export const datasetActions = {
   /** Opens the step a Next button leads to, adding it to the sidebar's reached steps (4.2). */
   async reach(route: Exclude<Route, { screen: 'start' | 'settings' }>): Promise<void> {
     const target = route.screen === 'dataset' ? { dataset: route.dataset, step: route.step } : { threadId: route.threadId, step: route.step };
-    actions.navigate(route);
+    navigate(route);
     await edit((project) => domain.reach(project, target));
   },
 };

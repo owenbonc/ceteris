@@ -2,8 +2,6 @@ import { SIDEBAR_WIDTH, type CeterisApi, type ChannelOutput, type Dataset, type 
 import { EngineError, isRefusal, type Waiting } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
-import { load } from './library';
-
 
 /**
  * Where the main area is. start: the composer for a new project, filed in a group when groupId is set (4.1). settings:
@@ -95,8 +93,15 @@ export let state: State = {
   loading: null,
 };
 const listeners = new Set<() => void>();
+/** What the first screen to subscribe starts, once: set by index, as it reads through parts that stand on this one. */
+let start: (() => void) | null = null;
+export function onFirstScreen(starts: () => void): void {
+  start = starts;
+}
 const subscribe = (listener: () => void) => {
-  load();
+  const starting = start;
+  start = null;
+  starting?.();
   listeners.add(listener);
   return () => listeners.delete(listener);
 };
@@ -211,10 +216,12 @@ export function current(): Session {
   return state.session;
 }
 
+export function navigate(route: Route): void {
+  set({ route });
+}
+
 export const screenActions = {
-  navigate(route: Route): void {
-    set({ route });
-  },
+  navigate,
 
   /** The user's own choice of run, which no estimate that answered before it takes back. */
   showRun(threadId: string, runId: string): void {

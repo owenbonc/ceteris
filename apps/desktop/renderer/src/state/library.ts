@@ -1,11 +1,8 @@
 import type { ProjectGroup, Settings, SidebarLayout } from '@ceteris/contracts';
-import { plainMessage } from './failure';
-import { actions } from './index';
-import { quit } from './session';
+import { fail, plainMessage } from './failure';
 import { api, set, state } from './store';
 import { queue, reader } from './writes';
 
-let loading = false;
 // Whether the layout on screen is main's answer, so a failed read's start layout never overwrites the stored one.
 let sidebarRead = false;
 
@@ -23,18 +20,15 @@ const readSidebar = reader(async () => {
 });
 const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, so it changed nothing: ${plainMessage(error)}`, { cause: error });
 
-/** Settings, the recent list, groups and crash leftovers, read once when the first screen subscribes, each on its own. */
+/** Settings, the recent list, groups and crash leftovers, each read on its own. */
 export function load(): void {
-  if (loading) return;
-  loading = true;
-  api().on('app:closeRequested', () => void quit().catch(actions.fail));
   readSettings().then(() => {
-    void pruneViews().catch(actions.fail);
-  }, actions.fail);
-  readSidebar().catch(actions.fail);
+    void pruneViews().catch(fail);
+  }, fail);
+  readSidebar().catch(fail);
   api().invoke('project:recoverable').then((recoverable) => {
     set({ recoverable });
-  }, actions.fail);
+  }, fail);
   void refreshLibrary();
 }
 
@@ -49,7 +43,7 @@ export async function refreshLibrary(): Promise<void> {
     await pruneViews();
   } catch (error) {
     set({ recent: state.recent ?? [] });
-    actions.fail(error);
+    fail(error);
   }
 }
 
@@ -64,7 +58,7 @@ async function pruneViews(): Promise<void> {
   const listed = new Set([...state.recent.map((r) => r.id), state.session?.project.id]);
   const views = Object.entries(state.settings.projectViews);
   const kept = views.filter(([id]) => listed.has(id));
-  if (kept.length < views.length) await actions.setSettings({ projectViews: Object.fromEntries(kept) });
+  if (kept.length < views.length) await libraryActions.setSettings({ projectViews: Object.fromEntries(kept) });
 }
 const queuedSidebar = queue();
 
@@ -154,6 +148,6 @@ export const libraryActions = {
   /** Retires a how-to hint when its action first happens; retiring it again, or before the settings are read, does nothing. */
   async retireTip(id: string): Promise<void> {
     const tipsDone = state.settings?.tipsDone;
-    if (tipsDone && !tipsDone.includes(id)) await actions.setSettings({ tipsDone: [...tipsDone, id] });
+    if (tipsDone && !tipsDone.includes(id)) await libraryActions.setSettings({ tipsDone: [...tipsDone, id] });
   },
 };
