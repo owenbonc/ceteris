@@ -693,9 +693,10 @@ class Stata:
             kept = [*independent(np.column_stack([np.ones(n), x[:, :-1]]))[1:]]
             kept = [*(i - 1 for i in kept), len(regressors)]
             means = average(x - level)
+            # Of collinear averages one stays, and one that every unit shares, whatever its rounding, is the constant.
+            means = means[:, independent(means, np.ones(means.shape[1]))]
             fit = sm.OLS(average(y), means).fit()
-            # An average that every unit shares is the constant's, whatever scaling rounded into it.
-            left = count - len(independent(means, np.ones(means.shape[1])))
+            left = count - means.shape[1]
             assert left > 0, "the manual doesn't say what xtreg does with no more units than coefficients"
             sigma_u2 = max(0.0, fit.ssr / left - sigma_e2 * np.mean(1 / rows))
             share = (1 - np.sqrt(sigma_e2 / (rows * sigma_u2 + sigma_e2)))[units]

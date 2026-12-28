@@ -3132,6 +3132,15 @@ def test_a_regressor_whose_averages_the_model_holds_is_left_out_of_the_hausman_t
     assert not any("hausman" in entry for entry in stata.runs[1])
 
 
+def test_a_column_of_a_regressors_own_averages_leaves_it_out_though_rounded(tmp_path):
+    """As a file holds them, to 13 decimals. The tests of z are given."""
+    frame = small_panel(3)
+    frame["average"] = frame.groupby("nr").x.transform("mean").round(13)
+    f = hausman_run(tmp_path, frame, ["average", "x", "z"])
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["z"]
+    check(f)
+
+
 def test_a_hausman_test_with_nothing_to_compare_says_so(tmp_path):
     for name, regressors in (("fixed", ["fixed"]), ("period", ["fixed", "trend"])):
         f = hausman_run(tmp_path / name, small_panel(1), regressors)
@@ -3210,6 +3219,15 @@ def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(
             continue
         assert any(f"{name} changes so little within a unit" in e.get("says", "") for e in stata.runs[run])
         assert not any("test" in e or "hausman" in e for e in stata.runs[run])
+
+
+@pytest.mark.parametrize("name", ["x", "y"])
+@pytest.mark.parametrize("level", [3e6, -3e6])
+def test_a_level_all_units_share_leaves_the_hausman_tests_in(tmp_path, name, level):
+    frame = small_panel(3).round(4)
+    f = hausman_run(tmp_path, frame.assign(**{name: frame[name] + level * np.ptp(frame[name])}), ["x"], kind="fe")
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
+    check(f)
 
 
 def shares(decimals: int) -> pd.DataFrame:
