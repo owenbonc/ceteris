@@ -321,7 +321,7 @@ test('a quit asked for while a project opens stays to say why that project could
   await failing.reached;
   failing.fail(new Error('The disk is full.'));
   await vi.waitFor(() => {
-    expect(store.useFailure()).toMatch(/^The disk is full\. Quit again to leave it/);
+    expect(store.useFailure() ?? '').toMatch(/^The disk is full\. Quit again to leave it/);
   });
   expect(sent.filter((s) => s.channel === 'app:quit')).toEqual([]);
 });
