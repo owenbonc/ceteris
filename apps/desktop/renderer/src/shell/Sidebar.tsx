@@ -19,6 +19,7 @@ import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSessio
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
+import { isEnter, isEscape } from '../ui/keys';
 import { ContextMenu, Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
@@ -60,10 +61,10 @@ export function NameField({ icon, value, label, hint, onDone }: { icon?: IconNam
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+            if (!isEnter(event) && !isEscape(event)) return;
             // Consumed, so the same key press can't activate the row that takes the focus next.
             event.preventDefault();
-            finish(event.key === 'Enter' ? text : null, true);
+            finish(isEnter(event) ? text : null, true);
           }}
           onBlur={() => { finish(text, false); }}
         />

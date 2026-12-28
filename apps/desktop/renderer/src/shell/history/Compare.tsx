@@ -14,6 +14,7 @@ import { focusPart } from '../../ui/focus';
 import { formatCount } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEscape } from '../../ui/keys';
 import { ExpandView } from '../../ui/overlays';
 import { ResultsTable, TestList, noSeReasons, type Precision } from '../../workflows/regression/shared';
 import { copyFrom } from '../report/copy';
@@ -257,7 +258,7 @@ function Difference({ project, runs, views, number, onClose }: { project: Projec
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (isEscape(e)) {
           e.stopPropagation();
           onClose();
         }

@@ -399,6 +399,20 @@ describe('History', () => {
     expect(fireEvent.keyDown(screen.getByRole('textbox', { name: 'Note on Run 1' }), { key: 'Enter' })).toBe(false);
   });
 
+  test('Enter and Escape in an input method’s composition stay in the note’s field, which saves nothing and keeps its words', async () => {
+    const threadId = await ready();
+    const r1 = await run(threadId, ['educ']);
+    await run(threadId, ['educ', 'exper'], r1);
+    render(<History threadId={threadId} />);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add a note to Run 1' }));
+    const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Note on Run 1' });
+    fireEvent.change(field, { target: { value: 'きほん' } });
+    for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Note on Run 1' })).toBe(field);
+    expect([document.activeElement, field.value]).toEqual([field, 'きほん']);
+    expect(project().runs[0]?.note).toBeUndefined();
+  });
+
   test('a note is kept on the run', async () => {
     const threadId = await ready();
     const r1 = await run(threadId, ['educ']);

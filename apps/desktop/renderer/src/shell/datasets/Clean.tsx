@@ -13,6 +13,7 @@ import { Select } from '../../ui/fields';
 import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEnter } from '../../ui/keys';
 import { Menu, MenuItem } from '../../ui/menu';
 import { Cut, Line, Name, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
@@ -812,7 +813,7 @@ function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean
         value={text}
         onChange={(event) => { setText(event.target.value); }}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (!isEnter(event)) return;
           event.preventDefault();
           add();
         }}

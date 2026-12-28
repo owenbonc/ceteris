@@ -442,6 +442,13 @@ describe('Data', () => {
       fireEvent.change(field, { target: { value: '' } });
       vi.clearAllMocks();
     }
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    const search = screen.getByRole('textbox', { name: 'Search columns' });
+    fireEvent.change(search, { target: { value: 'l' } });
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBe(search);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBeNull();
   });
 
   test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
@@ -916,6 +923,19 @@ describe('the block editor', () => {
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('15');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(pipeline()).toEqual([rename, { ...filter, enabled: false, params: { ...filter.params, value: 15 } }]);
+  });
+
+  test('Enter in an input method’s composition adds no code that stands for missing, nor empties the field', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a code that stands for missing' });
+    fireEvent.change(field, { target: { value: 'なし' } });
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(field.value).toBe('なし');
+    expect(screen.queryByRole('button', { name: 'Remove なし' })).toBeNull();
   });
 
   test.each([

@@ -10,6 +10,7 @@ import { Panel } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { clock } from '../../ui/format';
 import { Icon } from '../../ui/icons';
+import { isEnter, isEscape } from '../../ui/keys';
 import { Sentence, isolated } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { namesOf } from '../../workflows/regression/shared';
@@ -182,10 +183,10 @@ function NoteField({ run, label, onDone }: { run: Run; label: string; onDone: ()
       autoFocus
       defaultValue={note}
       onKeyDown={(event) => {
-        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (!isEnter(event) && !isEscape(event)) return;
         // The key is spent leaving the field, so it can't also press whatever takes focus next.
         event.preventDefault();
-        if (event.key === 'Escape') event.currentTarget.value = note;
+        if (isEscape(event)) event.currentTarget.value = note;
         event.currentTarget.blur();
       }}
       onBlur={(event) => {

@@ -696,6 +696,21 @@ describe('TestBuilder', () => {
     await user.keyboard('{Escape}');
     expect(onClose).toHaveBeenCalledOnce();
   });
+
+  test('Escape in an input method’s composition leaves the builder open', () => {
+    const onClose = vi.fn();
+    render(
+      <TipProvider>
+        <TestBuilder terms={['exper', 'tenure']} ask="value" seLabel="HC1" binary={new Set()} onRun={() => Promise.resolve()} onClose={onClose} />
+      </TipProvider>,
+    );
+    const [field] = screen.getAllByRole('textbox');
+    if (!field) throw new Error('no field');
+    fireEvent.keyDown(field, { key: 'Escape', isComposing: true });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
 });
 
 describe('Helpers', () => {
@@ -878,6 +893,17 @@ describe('Helpers', () => {
     shownHelpers(many, { precision: 'full' });
     expect(screen.queryByRole('button', { name: /Readings/ })).toBeNull();
     expect(screen.getAllByRole('row')).toHaveLength(7);
+  });
+
+  test('Enter in an input method’s composition reads no effect', () => {
+    const onAt = vi.fn();
+    shownHelpers([quadratic], { onAt });
+    const field = screen.getByRole('textbox', { name: /^Value of exper to read the effect at/ });
+    fireEvent.change(field, { target: { value: '10' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(onAt).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(onAt).toHaveBeenCalledOnce();
   });
 
   test('a quadratic’s marginal effect reads at a value of x: Enter then leaving the field asks once, and text that isn’t a number says so', async () => {

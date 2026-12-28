@@ -12,6 +12,7 @@ import { focusPart } from '../../../ui/focus';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { isEscape } from '../../../ui/keys';
 import { Name, Sentence, isolated } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, seName, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
@@ -214,7 +215,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (isEscape(e)) {
           e.stopPropagation();
           onClose();
         }
