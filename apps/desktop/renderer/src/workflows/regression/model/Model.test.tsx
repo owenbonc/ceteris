@@ -1338,7 +1338,7 @@ describe('Model', () => {
     expect(estimates()).toEqual([{ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }]);
     expect(line()).toEqual(['educ', 'exper', 'tenure']);
     expect(document.querySelector('.card-note-warn')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
   });
 
   test('a Retry refused for terms that move together puts focus on the line that says why (5.5)', async () => {
@@ -1354,6 +1354,61 @@ describe('Model', () => {
     await user.click(retry);
     const line = (await screen.findByText(/move together exactly/)).closest('.card-note');
     await waitFor(() => { expect(document.activeElement).toBe(line); });
+  });
+
+  test('a Retry that gets its model puts focus on the results, and leaves it where the user has moved to (section 10)', async () => {
+    show(await ready());
+    const user = userEvent.setup();
+    const retried = async () => {
+      heldRequest = { type: 'estimate', until: failing(await lost()) };
+      await user.click(screen.getByRole('button', { name: 'Estimate' }));
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await user.click(retry);
+      heldRequest = null;
+      return () => { gate.resolve(undefined); };
+    };
+    (await retried())();
+    await onScreen('Run 1:');
+    await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.res-card')); });
+    await add('exper');
+    const answer = await retried();
+    await user.click(screen.getByRole('searchbox'));
+    answer();
+    await onScreen('Run 2:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  test('History’s start from a run, which takes its own button away, puts focus on the equation (section 10)', async () => {
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    const start = await screen.findByRole('button', { name: 'Start the next change from Run 1' });
+    start.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(start.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+  });
+
+  test('an answer leaves focus on the equation the user has started from another run since (5.5, section 10)', async () => {
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    heldRequest = null;
+    gate.resolve(undefined);
+    await onScreen('Run 3:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
@@ -2420,6 +2475,8 @@ describe('Model', () => {
     expect(line()).toEqual(['educ', 'exper']);
     expect(screen.getByRole('button', { name: /Next: Check/ })).toBeTruthy();
     expect(screen.getByText('Rows left out stay in Robustness. The equation starts from Run 1.')).toBeTruthy();
+    // Its button stays, and so does focus.
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Start the next change from Run 2' }));
     // Run 3 is the locked model under HC0: its SE type comes into the draft, and estimating it makes it the user's own.
     await user.click(screen.getByRole('button', { name: 'Start the next change from Run 3' }));
     expect(screen.queryByText(/Rows left out/)).toBeNull();
@@ -4519,6 +4576,99 @@ describe('instruments (P2.3)', () => {
     expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the instruments for educ');
   });
 
+  test('two refused one after the other each keep their reason in the line and their mark, until the model changes', async () => {
+    verdict = (instrument) => (instrument === 'wage' ? BAD_INSTRUMENT : instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    for (const name of ['wage', 'exper', 'wage']) {
+      inTray(name).focus();
+      await userEvent.keyboard('{Enter}');
+      await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
+    }
+    expect(document.querySelector('.eq-refusal .card-note-text')?.textContent).toBe(`${BAD_INSTRUMENT.message} ${COLLINEAR_ONE.message}`);
+    for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).toMatch(/, refused as an instrument\./);
+    expect(within(document.querySelector<HTMLElement>('.eq-refusal') ?? tray()).getByRole('button', { name: 'Why: What can be an instrument' })).toBeTruthy();
+    expect(said()).toBe(BAD_INSTRUMENT.message);
+    await instrument('tenure');
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).not.toMatch(/refused/);
+  });
+
+  test('one refused while a model is estimated keeps its reason when the answer comes, beside the reason that answer gives', async () => {
+    verdict = (instrument) => (instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'wage']) await instrument(name);
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await drop('exper');
+    await screen.findByRole('group', { name: COLLINEAR_ONE.message });
+    heldRequest = null;
+    gate.resolve(undefined);
+    await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+    expect(inTray('exper').getAttribute('aria-label')).toMatch(/, refused as an instrument\./);
+    // Another refused after it leaves the estimate's reason and its button too.
+    await drop('exper');
+    await settle();
+    await userEvent.click(screen.getByRole('button', { name: 'Take wage out' }));
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    const landing = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: landing.promise };
+    await estimateNow();
+    await drop('exper');
+    await screen.findByRole('group', { name: COLLINEAR_ONE.message });
+    heldRequest = null;
+    landing.resolve(undefined);
+    await onScreen('Run 1:');
+    await settle();
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+  });
+
+  test('an estimate refused once the user has started from another run leaves focus on that run’s equation (5.5, section 10)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    await use('educ');
+    await instrument('wage');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    heldRequest = null;
+    gate.resolve(undefined);
+    await settle();
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+  });
+
+  test('of two refused, the reason goes that came before a variable let in was dropped, and the later one stays', async () => {
+    verdict = (instrument) => (instrument === 'wage' ? BAD_INSTRUMENT : instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    await instrument('wage');
+    const release = holding();
+    for (const name of ['exper', 'tenure']) await drop(name);
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure']); });
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+  });
+
+  test('one taken out of the line that refused it, with nothing left to estimate, hands focus to Next: Check', async () => {
+    verdict = () => null;
+    show(await ready());
+    await estimate();
+    await use('educ');
+    await instrument('wage');
+    await estimateNow();
+    await userEvent.click(await screen.findByRole('button', { name: 'Take wage out' }));
+    expect(screen.queryByRole('button', { name: 'Estimate' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Next: Check/ }));
+  });
+
   test('one being judged stands in the row as no part of the model, Estimate waits, and the next is judged with it in the row', async () => {
     show(await ready());
     await use('educ');
@@ -5048,10 +5198,12 @@ describe('instruments (P2.3)', () => {
     const why = 'tenure is the outcome now, so it is no longer an instrument.';
     expect(screen.getByRole('group', { name: why })).toBeTruthy();
     expect(said()).toBe(why);
+    act(() => { within(row()).getByRole('button', { name: /^female/ }).focus(); });
+    await instrument('lwage');
+    expect(screen.queryByRole('group', { name: why })).toBeNull();
     await estimateNow();
     await onScreen('Run 1:');
-    expect(specs()).toEqual([{ outcome: 'tenure', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] }, se: 'HC1' }]);
-    expect(screen.queryByRole('group', { name: why })).toBeNull();
+    expect(specs()).toEqual([{ outcome: 'tenure', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female', 'lwage'] }, se: 'HC1' }]);
   });
 
   test('go once the question makes a term beside them the outcome, with that term', async () => {

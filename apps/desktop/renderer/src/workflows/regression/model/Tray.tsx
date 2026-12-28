@@ -1,10 +1,11 @@
 // The tray under the equation (5.5): the dataset's variables not in it, in folding sections by type under a search pill,
 // with the small plus that builds a new variable. Enter on a variable adds it; "/" opens search and Enter there adds
-// the top match; a click or a 2-second hover opens its details card. Its variables are one Tab stop (section 10).
+// the top match drawn; a click or a 2-second hover opens its details card. Its variables are one Tab stop (section 10).
 import { useDraggable, useDroppable } from '@dnd-kit/core';
 import type { Dataset, VariableRef } from '@ceteris/contracts';
 import { refOf } from '@ceteris/project';
 import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react';
+import { flushSync } from 'react-dom';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
@@ -167,7 +168,9 @@ export function Tray({
 }) {
   const place = usePlaceKey();
   const [query, setQuery] = useState('');
-  const [folded, setFolded] = useDraft<Section[]>(place, 'tray:folded', []);
+  const [kept, setKept] = useDraft<Section[]>(place, 'tray:folded', []);
+  // A search opens every section with a match, and what is folded meanwhile lasts until it changes (5.5).
+  const [foldedInSearch, setFoldedInSearch] = useState<Section[]>([]);
   // The key, and whether it still has focus.
   const [lastFocused, setLastFocused] = useDraft<string | null>(place, 'tray:last', null);
   const focused = useRef(false);
@@ -188,6 +191,13 @@ export function Tray({
 
   const names = items.map((item) => item.name);
   const needle = query.trim().toLowerCase();
+  const [folded, setFolded] = needle ? [foldedInSearch, setFoldedInSearch] : [kept, setKept];
+  const searchFor = (text: string) => {
+    setQuery(text);
+    setFoldedInSearch([]);
+    // The top match is the first one drawn, so it has to be in view.
+    if (secs.current) secs.current.scrollTop = 0;
+  };
   const shown = needle ? items.filter((item) => item.name.toLowerCase().includes(needle)) : items;
   const sections = SECTIONS.map((s) => ({
     ...s,
@@ -273,22 +283,26 @@ export function Tray({
           autoComplete="off"
           value={query}
           onChange={(e) => {
-            setQuery(e.target.value);
+            searchFor(e.target.value);
           }}
           onKeyDown={(e) => {
+            // Enter and Escape then belong to the input method.
+            if (e.nativeEvent.isComposing) return;
             if (e.key === 'Enter') {
               e.preventDefault();
-              const top = shown[0];
+              const top = items.find((item) => item.key === drawn[0]);
               // The key that took the tray's last variable can still be down as focus comes here, or be pressed again.
               if (top && needle && !e.repeat) {
                 onAdd(top);
-                setQuery('');
+                searchFor('');
               }
             }
             if (e.key === 'Escape') {
               e.preventDefault();
-              setQuery('');
-              e.currentTarget.blur();
+              flushSync(() => {
+                searchFor('');
+              });
+              secs.current?.querySelector<HTMLElement>('.var[tabindex="0"]')?.focus();
             }
           }}
         />

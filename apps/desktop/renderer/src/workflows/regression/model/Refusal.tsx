@@ -15,9 +15,9 @@ import type { PeriodSet } from './panel';
 export type RefusedInstrument = {
   message: string;
   terms: string[];
-  /** Dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks, and the number how many drops there had been. */
-  dropped?: number;
 };
+/** One refused as it was dropped on the row, which stayed as it was, so there is nothing to take out. terms: those the tray marks; lastDrop: the number of the latest drop by then. */
+export type RefusedDrop = RefusedInstrument & { lastDrop: number };
 export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
 
 /** The reasons that still stand: a term taken out resolves its own, and any term of a set resolves the set's. */
@@ -28,18 +28,18 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
   };
 }
 
-/** The refusal while what was refused is still what the next estimate would ask for, or null; one of a drop stands until the model changes. */
+/** The refusal while what was refused is still what the next estimate would ask for, or null. */
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
   if (!refused) return null;
   if ('repeats' in refused) return estimator && ESTIMATORS[estimator].byUnit ? refused : null;
-  if ('message' in refused) return refused.dropped !== undefined || (instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t))) ? refused : null;
+  if ('message' in refused) return instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)) ? refused : null;
   if (estimator !== 'fe') return null;
   const left = standing(refused, terms);
   return left.neverChange.length + left.collinear.length > 0 ? left : null;
 }
 
 export function marksOf(refused: Refused | null, focus: string): Set<string> {
-  if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped !== undefined)) return new Set();
+  if (!refused || 'repeats' in refused) return new Set();
   return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));
 }
 
@@ -107,14 +107,13 @@ export function Refusal({
     );
   }
   if ('message' in refused) {
-    const dropped = refused.dropped !== undefined;
-    const out = dropped ? [] : refused.terms.filter((t) => t !== focus);
+    const out = refused.terms.filter((t) => t !== focus);
     return (
       <Shell ref={ref} id={id} sentences={[[refused.message]]}>
         {out.map((term) => (
           <TakeOut key={term} name={term} among={out} verb={instruments.includes(term) ? 'Take' : 'Leave'} onClick={() => { onLeaveOut([term], term); }} />
         ))}
-        {!dropped && !refused.terms.every((t) => instruments.includes(t)) && (
+        {!refused.terms.every((t) => instruments.includes(t)) && (
           <Button onClick={onWithoutInstruments}>
             Estimate without instruments
           </Button>
@@ -142,6 +141,13 @@ export function Refusal({
   );
 }
 
+/** Why the variables dropped among the instruments aren't there, each reason once. */
+export const RefusedDrops = ({ drops }: { drops: RefusedDrop[] }) => (
+  <Shell id="eq-refused-drops" sentences={[...new Set(drops.map((d) => d.message))].map((message) => [message])}>
+    <InfoLink entry="instruments" />
+  </Shell>
+);
+
 function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among: string[]; verb?: 'Leave' | 'Take'; onClick: () => void }) {
   return (
     <Tip label={`${verb} ${name} out`}>
@@ -153,7 +159,7 @@ function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among
 }
 
 /** Takes focus when it answers a press on Estimate, so it is named by its words for screen readers; Tab goes on to its buttons. */
-function Shell({ ref, id, sentences, children }: { ref: Ref<HTMLDivElement>; id: string; sentences: Words[]; children: React.ReactNode }) {
+function Shell({ ref, id, sentences, children }: { ref?: Ref<HTMLDivElement>; id: string; sentences: Words[]; children: React.ReactNode }) {
   return (
     <div ref={ref} tabIndex={-1} className="card-note card-note-warn eq-refusal" role="group" aria-labelledby={id}>
       <Icon name="alert" small />
