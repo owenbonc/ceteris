@@ -2687,6 +2687,42 @@ describe('log first', () => {
       expect(store.useFailure()).toContain('disk full');
     }
 
+    it.each(['lock', 'promote', 'estimate', 'alternative'] as const)('is left to the screen that asked when the log refuses the %s', async (action) => {
+      const threadId = await ready();
+      const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
+      const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run.id;
+      if (action === 'promote' || action === 'alternative') await store.actions.lock(threadId, a, []);
+      const asked = main.sent('project:appendLog').length;
+      const release = main.hold('project:appendLog', () => true);
+      const hc3 = { ...spec(['educ']), se: 'HC3' as const };
+      const acting = {
+        lock: () => store.actions.lock(threadId, b, []),
+        promote: () => store.actions.promote(threadId, a, b),
+        estimate: () => store.actions.estimate(threadId, draftOf(hc3)),
+        alternative: () => store.actions.estimateAlternative(threadId, a, hc3),
+      }[action]().then(() => 'went through', (error: unknown) => (error as Error).message);
+      await vi.waitFor(() => { expect(main.sent('project:appendLog')).toHaveLength(asked + 1); });
+      release(new Error('disk full'));
+      expect(await acting).toContain('disk full');
+      expect(store.useFailure()).toBeNull();
+    });
+
+    it.each(['view', 'test', 'helper'] as const)('is left to the screen that asked when a run’s %s gets no answer', async (what) => {
+      const threadId = await ready();
+      const { id } = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
+      await store.actions.lock(threadId, id, []);
+      // Restored, the run has to be fitted again.
+      if (what === 'view') await crashAndRestore();
+      engine.intercept((type) => type === { view: 'estimate', test: 'runTest', helper: 'helper' }[what], () => Promise.reject(new EngineError({ kind: 'internal', message: 'No answer.' })));
+      const act = {
+        view: () => store.actions.runView(id),
+        test: () => store.actions.runTest(id, { kind: 'reset' }),
+        helper: () => store.actions.runHelper(id, { kind: 'logs', term: 'exper' }),
+      }[what];
+      await expect(act()).rejects.toThrow('No answer.');
+      expect(store.useFailure()).toBeNull();
+    });
+
     it.each(['lock', 'promote', 'estimate'] as const)('goes once the %s it is about goes through on another try', async (action) => {
       const threadId = await ready();
       const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run.id;
