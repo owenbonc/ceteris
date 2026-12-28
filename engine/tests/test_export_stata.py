@@ -41,7 +41,6 @@ from ceteris_engine.described import runs
 from ceteris_engine.export_stata import _LIKE_A_DATE, export_stata
 from ceteris_engine.export_stata.frame import _TERMS, _as_stored, _dummies, _filter, _mark_missing
 from ceteris_engine.export_stata.load import Data, _letters, _valid, load_lines, stata_names
-from ceteris_engine.export_stata.syntax import literal
 from ceteris_engine.io import iso_dates, read_file
 from ceteris_engine.terms import build_terms
 
@@ -796,8 +795,6 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     assert not any(line.startswith("!") for line in commands(script))
     for line in script.splitlines():
         assert not line.startswith("*") or not re.search(r"/[/*]|\*/|`|\$\S", line), line
-    assert literal("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
-    assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
 def test_the_reason_a_run_is_left_out_never_runs_as_code(tmp_path):

@@ -20,6 +20,7 @@ from ceteris_engine.described import runs
 from ceteris_engine.export import export_python
 from ceteris_engine.export_stata import export_stata
 from ceteris_engine.export_stata.load import stata_names
+from ceteris_engine.export_stata.syntax import literal
 
 AGE = {"outcome": "wage", "estimator": {"kind": "ols"}, "regressors": ["age"], "se": "HC1"}
 MARK = 'display "X"'
@@ -80,6 +81,11 @@ def test_a_file_name_with_every_other_mark_loads(tmp_path):
     data = f.dataset(name, "csv", two_columns().to_csv(index=False).encode())
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
     check(f)
+
+
+def test_a_mark_stata_could_read_in_a_string_is_written_by_its_code():
+    assert literal("a\n\u202e$`") == '"a" + char(10) + uchar(8238) + char(36) + char(96)'
+    assert literal("é\x85'\\/\"") == '"é" + uchar(133) + char(39) + char(92) + char(47) + char(34)'
 
 
 class Watched(Stata):
