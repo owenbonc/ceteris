@@ -253,6 +253,17 @@ test('a file picked once its project has closed and opened again goes into nothi
   expect(project().datasets.map((d) => d.meta.hash)).toEqual([hash]);
 });
 
+test('a chooser that fails with its project still open is said only where the file was asked for', async () => {
+  await ready(kit);
+  const { addDatasetFromFile } = await import('../shell/Sidebar');
+  const picking = hold('dataset:pick');
+  const adding = said(addDatasetFromFile());
+  await picking.reached;
+  picking.fail(new Error('no chooser'));
+  expect(await adding).toBe('no chooser');
+  expect(store.useFailure()).toBeNull();
+});
+
 test('a model fitted to be shown whose project closed meanwhile says so', async () => {
   const threadId = await ready(kit);
   const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
