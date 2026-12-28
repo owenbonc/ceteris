@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A project saved between a run's look and its lookedAt reopens with the run looked at on Model (rule 6, 5.11).
+// Looks the store keeps: one the file lacks comes back from the log (rule 6, 5.11), and a row's model has none until it is shown (rule 5).
 import { draftOf } from '@ceteris/project';
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
@@ -26,4 +26,19 @@ test('Model marks the locked run looked at once the reopened log says so, though
   await waitFor(() => {
     expect(screen.getByText(/^Locked/)).toBeTruthy();
   });
+});
+
+test('a robustness row’s model is estimated with its result hidden, and no look is logged until it is promoted', async () => {
+  const kit = await setUp();
+  const threadId = await ready(kit);
+  const { run } = await kit.store.actions.estimate(threadId, draftOf(MAIN));
+  await kit.store.actions.lock(threadId, run.id, []);
+  const row = await kit.store.actions.estimateAlternative(threadId, run.id, { ...MAIN, regressors: ['educ', 'exper'] });
+  const id = row?.id ?? '';
+  const looks = () => state.log.flatMap((e) => (e.type === 'look' ? [e.runId] : []));
+  expect(await kit.store.actions.runView(id)).toMatchObject({ visibility: 'hidden' });
+  expect(looks()).toEqual([run.id]);
+  await kit.store.actions.promote(threadId, run.id, id);
+  expect(await kit.store.actions.runView(id)).toMatchObject({ visibility: 'revealed' });
+  expect(looks()).toEqual([run.id, id]);
 });
