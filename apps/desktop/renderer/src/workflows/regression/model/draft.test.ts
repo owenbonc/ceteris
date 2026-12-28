@@ -6,6 +6,7 @@ import {
   UNTOUCHED,
   add,
   addInstruments,
+  answers,
   changedFrom,
   chooseEstimator,
   instrumentsOf,
@@ -102,6 +103,10 @@ describe('what Estimate asks for', () => {
     expect(instrumentsOf(fixed, at)).toBeNull();
   });
 
+  test('an estimator chosen on a panel goes with the panel', () => {
+    expect(asks({ grows: { from: null, chosen: 'fe' } }, on())).toMatchObject({ estimator: OLS });
+  });
+
   test('a model started from another run grows from that one', () => {
     const at = on([run('1', ['educ', 'tenure'], { se: 'classical' }), run('2', ['educ'])]);
     const first = at.project.runs[0];
@@ -118,6 +123,12 @@ describe('what Estimate asks for', () => {
     expect(from(null)).toBeNull();
     expect(from(PANEL)).toEqual(OLS);
   });
+});
+
+test('a line is of the question with its variable of interest first and its outcome nowhere in it', () => {
+  expect(answers(['educ', 'exper'].map(col), QUESTION)).toBe(true);
+  expect(answers(['exper', 'educ'].map(col), QUESTION)).toBe(false);
+  expect(answers(['educ', 'lwage'].map(col), QUESTION)).toBe(false);
 });
 
 describe('a change to the equation', () => {
@@ -145,6 +156,7 @@ describe('a change to the equation', () => {
   test('moves a term, never before the variable of interest', () => {
     expect(line(place(UNTOUCHED, 'tenure', 1, at))).toEqual(['educ', 'tenure', 'exper']);
     expect(line(place(UNTOUCHED, 'tenure', 0, at))).toEqual(['educ', 'tenure', 'exper']);
+    expect(line(place(add(UNTOUCHED, ['educsq'], at), 'tenure', 1, at))).toEqual(['educ', 'educsq', 'tenure', 'exper']);
     expect(place(UNTOUCHED, 'exper', 1, at)).toBe(UNTOUCHED);
   });
 
@@ -179,6 +191,14 @@ describe('a change to the instruments (P2.3)', () => {
     expect(addInstruments(UNTOUCHED, ['motheduc'], at)).toBeNull();
   });
 
+  test('takes one out by its name now, whether renamed since or built', () => {
+    const renamed = on([run('1', ['exper'], { estimator: { ...iv('motheduc', 'fatheduc'), endogenous: 'exper' } })], { question: { ...QUESTION, focus: col('exper') }, clean: [{ id: 'b', enabled: true, kind: 'rename', params: { from: 'motheduc', to: 'mother' } }] });
+    expect(instruments(removeInstrument(UNTOUCHED, 'mother', renamed), renamed)).toEqual(['fatheduc']);
+    const built = addInstruments(openInstruments(UNTOUCHED, 'exper', at), ['educsq', 'motheduc'], at)?.draft ?? UNTOUCHED;
+    expect(instruments(built, at)).toEqual(['educsq', 'motheduc']);
+    expect(instruments(removeInstrument(built, 'educsq', at), at)).toEqual(['motheduc']);
+  });
+
   test('closes the row once its regressor leaves the equation', () => {
     const open = openInstruments(UNTOUCHED, 'exper', at);
     expect(remove(open, ['exper'], at)).toEqual({ line: [col('educ')], instruments: 'none', grows: FROM_SCREEN });
@@ -196,6 +216,17 @@ describe('what the next model grows from while one is estimated', () => {
     expect(one.grows).toEqual({ from: '1', chosen: null, changes: 4, before: asked });
     expect(addInstruments(one, ['fatheduc'], at)?.draft.grows).toBe(one.grows);
     expect(removeInstrument(one, 'motheduc', at).grows).toBe(asked);
+  });
+
+  test('is pinned to the run the equation was started from, not the one on screen', () => {
+    const started: Grows = { from: '1', chosen: null };
+    const two = on([run('1', ['educ', 'exper']), run('2', ['educ'])], { estimating: started });
+    expect(withIv({ grows: started }, two, 'motheduc').grows.from).toBe('1');
+  });
+
+  test('is pinned again once what the row had pinned is itself being estimated', () => {
+    const pinned: Grows = { from: '1', chosen: null, before: asked };
+    expect(withIv({ grows: pinned }, { ...at, estimating: pinned }, 'motheduc').grows).toEqual({ from: '1', chosen: null, before: pinned });
   });
 
   test('stays by any other change, and by the row once nothing is being estimated', () => {
@@ -232,5 +263,14 @@ describe('unlocking the locked model (4.3)', () => {
     expect(changedFrom(locked, UNTOUCHED, since).equation).toBe(false);
     expect(changedFrom(locked, add(UNTOUCHED, ['nr'], since), since).equation).toBe(true);
     expect(changedFrom(locked, chooseEstimator(UNTOUCHED, { from: null, chosen: 'fe' }), since).equation).toBe(true);
+  });
+
+  test('instruments not yet estimated change the equation once a panel is declared, though 2SLS can’t take the run’s SEs, and the data only as they did (P2.2)', () => {
+    const hc3 = run('1', ['educ', 'exper'], { se: 'HC3' });
+    const since = on([hc3], { panel: PANEL });
+    const draft: Draft = { instruments: { endogenous: col('educ'), instruments: [col('motheduc')] }, grows: FROM_SCREEN };
+    expect(changedFrom(hc3, draft, since)).toEqual({ equation: true, data: false });
+    const filtered = on([{ ...hc3, pipelineHash: 'q' }], { panel: PANEL });
+    expect(changedFrom({ ...hc3, pipelineHash: 'q' }, draft, filtered)).toEqual({ equation: true, data: true });
   });
 });
