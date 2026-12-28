@@ -57,8 +57,8 @@ OPTION = {
 STATA_17 = {
     "args", "assert", "bysort", "capture", "char", "clear", "confirm", "count", "decode", "display", "drop",
     "duplicates", "egen", "else", "end", "ereturn", "estat", "estimates", "exit", "foreach", "format", "forvalues",
-    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "levelsof", "lincom",
-    "local",
+    "frame", "frlink", "generate", "gettoken", "hausman", "if", "import", "ivregress", "keep", "label", "levelsof",
+    "lincom", "local",
     "matrix", "predict", "program", "quietly", "recast", "regress", "rename", "replace", "scalar", "set",
     "sort", "summarize", "syntax", "tempname", "tempvar", "test", "use", "version", "while", "xtreg", "xtset",
 }  # fmt: skip
@@ -773,7 +773,7 @@ def test_text_from_the_project_never_runs_as_code(tmp_path):
     frame[f"r{bad}"] = frame[f"r{bad}"].map(lambda value: value and value + bad)
     f = Fixture(tmp_path, tag=bad)
     f.project["name"] = bad
-    data = f.dataset('it`s $HOME "q" \'.csv', "csv", frame.to_csv(index=False).encode())
+    data = f.dataset("it's $HOME * '.csv", "csv", frame.to_csv(index=False).encode())
     clean = [block("filter", column=f"r{bad}", op="!=", value=f"east{bad}")]
     terms = [dummies([f"r{bad}"], [f"north{bad}"], **{f"south{bad}": [f"south{bad}"], f"west{bad}": [f"west{bad}"]})]
     spec = {

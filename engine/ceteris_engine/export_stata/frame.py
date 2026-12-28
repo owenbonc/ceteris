@@ -1,6 +1,7 @@
 """A run's data in the do-file: its dataset through its Clean steps, then its built terms."""
 
 import math
+import re
 from typing import Any
 
 import pandas as pd
@@ -17,6 +18,8 @@ _SINGLE_WHOLE = 2**24
 # How Read as number's marks and separators are written in a regular expression.
 _MARKS = {".": "[.]", ",": ","}
 _GROUPS = _MARKS | {" ": "[ \\u00a0\\u2009\\u202f]", "'": "['\\u2019]"}
+# The characters of a number, of true and of false.
+_PLAIN = re.compile(r"[0-9A-Za-z.+\t -]*")
 
 
 def frame_lines(data: Data, clean: list[CleanBlock], terms: list[TermRecipe]) -> list[str]:
@@ -58,7 +61,9 @@ def _meant(data: Data, x: str, value: str | float, place: int = 1) -> tuple[list
     Mark as missing has left the column numbers."""
     if not isinstance(value, str):
         return [], _as_stored(data, x, value)
-    if (number := _number_in(value)) is None:
+    number = _number_in(value)
+    # The macro below puts the text itself in a line, and pandas reads a number in text that goes on after a NUL.
+    if number is None or not _PLAIN.fullmatch(value):
         return [], literal(value)
     lines = [f"capture confirm string variable {x}"]
     if data.format in TYPED:

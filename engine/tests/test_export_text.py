@@ -63,9 +63,7 @@ def test_a_dta_column_name_that_is_letters_and_accents_is_renamed(tmp_path, name
     assert f"rename ({name}) (" in export_stata(f.project)
 
 
-@pytest.mark.parametrize(
-    "name", ["a\"', clear " + MARK + ".csv", 'a`"b.csv', "a.csv`", "a\n" + MARK + ".csv", "a\rb.csv"]
-)
+@pytest.mark.parametrize("name", ['a"b.csv', "a`b.csv", "a\n" + MARK + ".csv", "a\rb.csv"])
 def test_a_file_name_that_would_end_or_start_a_string_in_stata_leaves_its_runs_out(tmp_path, name):
     f = Fixture(tmp_path)
     data = f.dataset(name, "csv", two_columns().to_csv(index=False).encode())
@@ -77,7 +75,7 @@ def test_a_file_name_that_would_end_or_start_a_string_in_stata_leaves_its_runs_o
 
 def test_a_file_name_with_every_other_mark_loads(tmp_path):
     f = Fixture(tmp_path)
-    name = "it's `x' $S_DATE \"q\" ' \" ` {*} " + MARK + ".csv"
+    name = "it's $S_DATE ' {*} (x), clear; display 1.csv"
     data = f.dataset(name, "csv", two_columns().to_csv(index=False).encode())
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", AGE)
     check(f)
@@ -116,10 +114,10 @@ def carrying(data: bytes, column: str, place: int, form: str, characteristics: d
 
 
 @pytest.mark.parametrize(("groups", "missing"), [([0, 1, 2], [7, "inf"]), (["a", "b", "c"], ["7"])])
-def test_the_formats_and_characteristics_a_dta_file_carries_never_reach_a_line(tmp_path, groups, missing):
+def test_the_formats_labels_and_characteristics_a_dta_file_carries_never_reach_a_line(tmp_path, groups, missing):
     """Stata puts their text in the line that asks for them, where a quotation mark ends the string around it."""
     hostile = f'any" | "{MARK}'
-    data = stored(two_columns().assign(group=np.resize(groups, 300)), version=118)
+    data = stored(two_columns().assign(group=np.resize(groups, 300)), version=118, variable_labels={"group": hostile})
     carried = {"ceteris_unsure": hostile, "ceteris_stored": hostile}
     f = Fixture(tmp_path)
     kept = f.dataset("d.dta", "dta", carrying(data, "group", 2, hostile, carried))
@@ -136,7 +134,26 @@ def test_the_formats_and_characteristics_a_dta_file_carries_never_reach_a_line(t
     with contextlib.suppress(AssertionError):
         stata.run(export_stata(f.project))
     assert not [line for line in stata.read if MARK in line]
+    assert not any(stata.frames["dataset_1"].titles.values())
     assert next(e for e in stata.runs[1] if "coefs" in e)["n"] == 200
+
+
+def test_text_that_pandas_reads_a_number_at_the_start_of_never_reaches_a_line(tmp_path):
+    """pandas reads such text to its first NUL, which a long string in a .dta file can hold."""
+    hostile = f'1e5\0" | "{MARK}" == "{MARK}'
+    frame = two_columns().assign(group=np.resize([hostile, "b", "c"], 300))
+    f = Fixture(tmp_path)
+    data = f.dataset("d.dta", "dta", stored(frame, version=118, convert_strl=["group"]))
+    clean = [block("filter", column="group", op="!=", value="c")]
+    terms = [dummies(["group"], ["b"], one=[hostile])]
+    model = AGE | {"regressors": ["age", "one"]}
+    f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", model, clean=clean, terms=terms)
+    stata = Watched(tmp_path)
+    # The small Stata can't read a line the text has reached.
+    with contextlib.suppress(AssertionError):
+        stata.run(export_stata(f.project))
+    assert not [line for line in stata.read if MARK in line]
+    check(f)
 
 
 @pytest.mark.parametrize("form", ["%td", "%-td", "%d", "%-d", "%tcHH:MM"])
@@ -219,7 +236,7 @@ def every_text(text: Callable[[str], str], fmt: str) -> dict:
     # A .dta file's own names are tested above, and a file's name never holds a path.
     column = (lambda name: name) if fmt == "dta" else text
     y, x, z, w, unit, year, firm, kind, copy, level = map(column, names)
-    file = re.sub('"\'|`"|[\r\n/\\\\]', "-", text("file")) + f".{fmt}"
+    file = re.sub(r'["`\r\n/\\]', "-", text("file")) + f".{fmt}"
     csv = {"separator": ",", "encoding": "utf-8-sig"} if fmt == "csv" else None
     meta = {"name": file, "format": fmt, "hash": "0" * 64, "rows": 90, "columns": []}
     meta["columns"] = [{"name": column(name), "kind": "text" if name == "kind" else "numeric"} for name in names]

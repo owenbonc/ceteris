@@ -1,9 +1,8 @@
 """The Stata do-file of a project (SPEC P2.4): it loads each dataset as the app reads it, rebuilds each run's Clean
 pipeline and terms from the recipes that run used, and estimates and tests every run in the order it was made.
 
-It holds the project's recipes and specs, never a fitted number (rule 5). Text from the project reaches the file only
-through stata_names and syntax.py's note, literal, bare and file_name, and numbers through its numeral, for the reason
-given there.
+It holds the project's recipes and specs, never a fitted number (rule 5). Text the user or a file wrote reaches the
+do-file only through stata_names and syntax.py's note, literal, bare and file_name, for the reason given there.
 """
 
 from dataclasses import replace

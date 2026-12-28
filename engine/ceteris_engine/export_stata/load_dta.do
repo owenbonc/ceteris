@@ -6,11 +6,13 @@ rename (@changed) (@renamed)
 generate long ceteris_row = _n
 * Files older than Stata 14's hold text in Latin-1, which is how Ceteris reads it.
 local old = !inlist(substr(fileread(@file), 1, 31), "<stata_dta><header><release>118", "<stata_dta><header><release>119")
-* The file's own characteristics and display formats are text, which Stata would read as code where a line below asks a
-* column for them. None is kept but whether the column holds dates, found without putting the text in a line.
+* The file's own variable labels, characteristics and display formats are text, which Stata would read as code where a
+* command puts them in a line. So the labels go, with the characteristics this do-file reads, and of a format only
+* whether the column holds dates is kept, found without putting the format in a line.
 foreach column in @names {
-    char `column'[ceteris_stored]
-    char `column'[ceteris_unsure]
+    label variable `column' ""
+    char define `column'[ceteris_stored]
+    char define `column'[ceteris_unsure]
     local format : format `column'
     local dates = 0
     foreach kind in "%t" "%-t" "%d" "%-d" {

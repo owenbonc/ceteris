@@ -47,10 +47,10 @@ def bare(name: str) -> str:
 
 def file_name(name: str) -> str:
     """The name of a file that the do-file opens between compound quotes, as an expression."""
-    if re.search('"\'|`"|`$|[\r\n]', name):
+    if re.search('["`\r\n]', name):
         raise CannotWrite(
-            f"its file is called {name}, and Stata may take a line break there, a quotation mark beside a ' or a "
-            "backtick, or a backtick at its end, for the end of the name."
+            f"its file is called {name}, and Stata may take a quotation mark, a backtick or a line break in it for the "
+            "end of the name."
         )
     return literal(name)
 
