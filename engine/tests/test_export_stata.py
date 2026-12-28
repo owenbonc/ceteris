@@ -3130,7 +3130,7 @@ def test_a_hausman_test_with_nothing_to_compare_says_so(tmp_path):
 
 
 def test_a_hausman_test_a_lone_row_stops_random_effects_from_giving_is_refused_as_in_the_app(tmp_path):
-    f = hausman_run(tmp_path, lone_row().rename(columns={"lwage": "y"}), ["x"], kind="fe", time=None)
+    f = hausman_run(tmp_path, lone_row(3e5).rename(columns={"lwage": "y"}), ["x"], kind="fe", time=None)
     (test,) = f.expected["run-0"]["tests"]
     assert test["unavailable"].startswith("Without row 121 random effects can't identify x, so")
     check(f)
