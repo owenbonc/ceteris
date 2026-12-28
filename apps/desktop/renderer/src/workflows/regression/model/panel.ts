@@ -1,22 +1,21 @@
 // What Model needs of a dataset declared as a panel (P2.2): its periods, whether the variable of interest can change
 // within a unit, and its period dummies as one set, whether the file holds them, the builder made them, or both.
 import type { Cell, Dataset, TermRecipe } from '@ceteris/contracts';
-import { columnRecipes, panelNow, readAs } from '@ceteris/project';
-import { useRequest } from '../../../shell/datasets/requests';
+import { columnRecipes, panelNow } from '@ceteris/project';
+import { usePipeline, useRequest } from '../../../shell/datasets/requests';
 import { byValue, variablesOf } from './terms/recipes';
 
 /** periods: in order, over the cleaned data, empty until the engine has said or without a time column. */
 export function usePanelFacts(dataset: Dataset, focus: string): { periods: Cell[]; focusNeverChanges: boolean } {
   const panel = panelNow(dataset);
-  const { hash } = dataset.meta;
-  const frame = useRequest('applyPipeline', panel && { ...readAs(dataset.meta), clean: dataset.clean, terms: dataset.terms }).data;
+  const frame = usePipeline(panel ? dataset.meta : undefined, dataset.clean, dataset.terms).data;
   const variable = variablesOf(dataset).find((v) => v.name === focus);
   const kind = variable?.kind === 'built' ? (variable.dummy ? 'binary' : 'numeric') : (variable?.kind ?? 'numeric');
   const summary = useRequest(
     'summarize',
     panel &&
       frame && {
-        key: { dataset: hash, pipeline: frame.pipelineHash, recipes: frame.recipeHash },
+        key: frame.key,
         columns: [{ name: focus, kind }, ...(panel.time === null ? [] : [{ name: panel.time, kind: 'categorical' as const }])],
         correlate: [],
         scatter: [],
