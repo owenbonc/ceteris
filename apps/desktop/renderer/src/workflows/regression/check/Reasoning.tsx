@@ -402,6 +402,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
               setName(event.target.value);
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
               if (event.key === 'Enter') add(true);
               if (event.key === 'Escape') {
                 event.stopPropagation();
@@ -409,7 +410,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
               }
             }}
             onBlur={(event) => {
-              // A press on a question leaves the field first, and its answer is about the candidate on screen.
+              // Going on to the questions, the user answers them about the candidate on screen.
               add(!questions.current?.contains(event.relatedTarget));
             }}
           />
@@ -435,7 +436,15 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
         <>
           <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
           {/* The key: a press begun on one candidate's question never ends on another's. */}
-          <div key={chosen.name} ref={questions} className="duo">
+          <div
+            key={chosen.name}
+            ref={questions}
+            className="duo"
+            onMouseDown={(event) => {
+              // The naming field closing under the press would move the questions away before the release.
+              if (naming) event.preventDefault();
+            }}
+          >
             <Question
               label={sentence(`${chosen.name}'s effect on ${outcome}`)}
               value={chosen.effect}

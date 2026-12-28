@@ -116,8 +116,10 @@ const ANSWERS = [
   { value: 'unsure', label: unsure },
 ] as const;
 
-function Ask({ id, label, saved, about }: { id: string; label: string; saved: InstrumentSaved; about: 'only' | 'unrelated' }) {
-  const why = useLine(id, saved.answer[`${about}Why`] ?? '', (text) => {
+function Ask({ label, saved, about }: { label: string; saved: InstrumentSaved; about: 'only' | 'unrelated' }) {
+  const { instrument, endogenous } = saved.answer;
+  // By their refs, as the answer is saved: a Rename can give an instrument's name to another.
+  const why = useLine(JSON.stringify([about, instrument, endogenous]), saved.answer[`${about}Why`] ?? '', (text) => {
     saved.save({ [`${about}Why`]: text });
   });
   return (
@@ -190,8 +192,8 @@ export function Exclusion({ evidence, model, each, precision }: { evidence: Evid
           {each.map((saved) => (
             <section key={saved.name} className="iv-ask" aria-label={saved.name}>
               <h3 className="check-lab">{saved.name}</h3>
-              <Ask id={`only:${saved.name}:${endogenous.name}`} about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
-              <Ask id={`unrelated:${saved.name}:${endogenous.name}`} about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
+              <Ask about="only" saved={saved} label={INSTRUMENT_QUESTIONS.only(saved.name, evidence.outcome, endogenous.name)} />
+              <Ask about="unrelated" saved={saved} label={INSTRUMENT_QUESTIONS.unrelated(saved.name)} />
             </section>
           ))}
         </div>

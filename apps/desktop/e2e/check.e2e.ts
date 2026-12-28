@@ -605,11 +605,9 @@ test('a guess clicked with a candidate still in the naming field is about the on
   const effect = (candidate: string) => peek().getByRole('radiogroup', { name: `${candidate}'s effect on lwage` });
   await expect(effect('Motivation')).toBeVisible();
   await name('ability');
-  // The naming field closes under the press and the questions move up, so this click can land on none of them.
   await effect('Motivation').getByRole('radio', { name: 'Raises it' }).click();
-  await expect(peek().getByRole('button', { name: 'ability' })).toBeVisible();
-  await expect(effect('Motivation')).toBeVisible();
-  await effect('Motivation').getByRole('radio', { name: 'Raises it' }).click();
+  await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
+  await peek().getByRole('textbox', { name: 'Name a candidate' }).press('Enter');
   await peek().getByRole('button', { name: 'ability' }).click();
   await expect(effect('Ability').getByRole('radio', { name: 'Unsure' })).toBeChecked();
   await peek().getByRole('button', { name: 'motivation' }).click();

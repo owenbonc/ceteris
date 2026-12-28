@@ -2037,11 +2037,35 @@ describe('Check', () => {
       const { user, peek } = await holding('Omitted variables');
       await name(user, peek, 'motivation{Enter}');
       await name(user, peek, 'ability');
-      const guess = () => within(peek).getByRole('radio', { name: 'Raises it' });
-      // The press leaves the naming field, and what that saves is drawn before the release.
-      await user.pointer({ keys: '[MouseLeft>]', target: guess() });
+      // The field stays open under the press, so nothing moves before the release.
+      const box = () => within(peek).getByRole<HTMLInputElement>('textbox', { name: 'Name a candidate' });
+      const guess = within(peek).getByRole('radio', { name: 'Raises it' });
+      await user.pointer({ keys: '[MouseLeft>]', target: guess });
+      expect(box().value).toBe('ability');
+      await user.pointer({ keys: '[/MouseLeft]', target: guess });
+      await waitFor(() => {
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '+', moves: '?' }], selected: 'motivation' });
+      });
+      expect(box().value).toBe('ability');
+    });
+
+    test('omitted variables: a guess clicked straight after a note is typed saves both', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      await name(user, peek, 'motivation{Enter}');
+      await user.type(within(peek).getByRole('textbox', { name: 'Note for the report' }), 'IQ is noisy');
+      await user.click(within(peek).getByRole('radio', { name: 'Raises it' }));
+      await waitFor(() => {
+        expect(answered()?.find((c) => c.card === 'mlr4-omitted')).toMatchObject({ answers: { candidates: [{ name: 'motivation', effect: '+' }] }, note: 'IQ is noisy' });
+      });
+    });
+
+    test('omitted variables: Tab from the naming field into the questions adds the candidate, and they stay about the one on screen', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      await name(user, peek, 'motivation{Enter}');
+      await name(user, peek, 'ability');
+      await user.tab();
       await within(peek).findByRole('button', { name: 'ability' });
-      await user.pointer({ keys: '[/MouseLeft]', target: guess() });
+      await user.keyboard('{ArrowRight}');
       await waitFor(() => {
         expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '+', moves: '?' }, { name: 'ability', effect: '?', moves: '?' }], selected: 'motivation' });
       });
@@ -2059,6 +2083,20 @@ describe('Check', () => {
       await user.pointer({ keys: '[/MouseLeft]', target: guess() });
       await act(() => store.actions.setCard(written?.threads[0]?.id ?? '', () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
       expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '?', moves: '?' }, { name: 'ability', effect: '?', moves: '?' }], selected: 'ability' });
+    });
+
+    test('omitted variables: the naming field adds nothing when left empty or while an input method is composing, and Escape closes it alone', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      const box = () => within(peek).queryByRole('textbox', { name: 'Name a candidate' });
+      await name(user, peek, '{Enter}');
+      await name(user, peek, 'neng');
+      fireEvent.keyDown(within(peek).getByRole('textbox', { name: 'Name a candidate' }), { key: 'Enter', isComposing: true });
+      expect(box()).not.toBeNull();
+      await user.keyboard('{Escape}');
+      expect(box()).toBeNull();
+      expect(screen.queryByRole('dialog')).not.toBeNull();
+      await act(() => store.actions.setCard(written?.threads[0]?.id ?? '', () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
+      expect(answered()?.map((c) => c.card)).toEqual(['mlr2']);
     });
 
     test('omitted variables: naming one already listed picks it, by Enter or by leaving the field', async () => {
@@ -3016,11 +3054,11 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     const user = userEvent.setup();
     const why = within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY('tenure')}` });
     const kept = () => (answered()?.find((c) => c.card === 'iv4')?.answers.instruments as { onlyWhy?: string }[] | undefined)?.[0]?.onlyWhy;
-    await user.type(why, 'No other route');
+    await user.type(why, 'No other route ');
     await user.tab();
     await waitFor(() => { expect(kept()).toBe('No other route'); });
     await user.type(why, ', I think{Escape}');
-    expect(why.value).toBe('No other route');
+    expect(why.value).toBe('No other route ');
     await user.clear(why);
     await user.tab();
     await waitFor(() => { expect(kept()).toBe(''); });
@@ -3036,6 +3074,31 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     await act(() => earlier);
     await act(() => store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: {} })));
     expect(kept()).toBe('');
+  });
+
+  test('exclusion: a Why? stays with its instrument when a Rename gives that name to another, and shows again once the project is reopened', async () => {
+    const threadId = await iv(['tenure', 'female']);
+    const user = userEvent.setup();
+    const first = show(threadId);
+    const why = (card: HTMLElement, instrument: string) => within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY(instrument)}` });
+    let card = await openRow(/2SLS\.4/);
+    await user.type(why(card, 'tenure'), 'About tenure');
+    await user.type(why(card, 'female'), 'About female');
+    await user.tab();
+    first.unmount();
+    await act(async () => {
+      await store.actions.changeClean(hash, () => Object.entries({ tenure: 'years', female: 'tenure' }).map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } })));
+      const spec = { outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['years', 'tenure'] }, se: 'HC1' } as ModelSpec;
+      await store.actions.estimate(threadId, draftOf(spec));
+    });
+    const renamed = show(threadId);
+    card = await openRow(/2SLS\.4/);
+    expect([why(card, 'years').value, why(card, 'tenure').value]).toEqual(['About tenure', 'About female']);
+    renamed.unmount();
+    (await import('../../../ui/place')).forgetProjectPlaces();
+    show(threadId);
+    card = await openRow(/2SLS\.4/);
+    expect([why(card, 'years').value, why(card, 'tenure').value]).toEqual(['About tenure', 'About female']);
   });
 
   test('exclusion reads as valid only by the user’s own Yes to both questions about every instrument (rule 7)', async () => {
