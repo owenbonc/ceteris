@@ -1,27 +1,15 @@
 // The instruments of one regressor (P2.3), under the equation and written as the first-stage equation: the regressor on its
 // instruments and, as quiet text, the equation's other regressors. An empty row leaves the model OLS.
 import { useDraggable, useDroppable } from '@dnd-kit/core';
-import type { Dataset, TermRecipe, VariableRef } from '@ceteris/contracts';
-import { variableName } from '@ceteris/project';
+import type { TermRecipe, VariableRef } from '@ceteris/contracts';
 import type { FocusEvent, KeyboardEvent, PointerEvent, Ref } from 'react';
 import { cx } from '../../../ui/buttons';
 import { Icon } from '../../../ui/icons';
 import { Cut, Name } from '../../../ui/name';
+import type { Instruments } from './draft';
 import { groupsOf } from './line';
 import type { PeriodSet } from './panel';
 import type { DetailsHandlers, TrayItem } from './Tray';
-
-/** The row as the draft holds it, so a Rename since leaves it on the same variables. */
-export type InstrumentDraft = { endogenous: VariableRef; instruments: VariableRef[] };
-export type Instruments = { endogenous: string; instruments: string[] };
-
-/** Null while no row is open, or once its regressor has left the equation; a deleted variable leaves the row. */
-export function instrumentsNow(draft: InstrumentDraft | 'none', terms: string[], frame: Pick<Dataset, 'clean' | 'terms'>): Instruments | null {
-  const named = (ref: VariableRef) => variableName(ref, frame.clean, frame.terms);
-  const endogenous = draft === 'none' ? null : named(draft.endogenous);
-  if (draft === 'none' || endogenous === null || !terms.includes(endogenous)) return null;
-  return { endogenous, instruments: draft.instruments.flatMap((ref) => named(ref) ?? []) };
-}
 
 type Props = Instruments & {
   ref: Ref<HTMLDivElement>;

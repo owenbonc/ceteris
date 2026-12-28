@@ -1,0 +1,100 @@
+// Model's draft as the screen holds it, kept while the project is open (section 10), and what stands on it: the model the
+// next Estimate asks for, how that differs from the run on screen, and the one way a change is made.
+import type { Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
+import { builtFrom, datasetColumns, panelNow, sameValue, specNow, startingModel } from '@ceteris/project';
+import { useEffect, useRef, useState } from 'react';
+import { actions, useEstimating, useShownRun } from '../../../state';
+import { attempt } from '../../../ui/failure';
+import { draftLeft, useDraft, usePlaceKey } from '../../../ui/place';
+import { FROM_SCREEN, UNTOUCHED, answers, changedFrom, instrumentsOf, lineOf, modelOf, opening, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
+import type { Refused } from './Refusal';
+
+export const useDraftAt = (key: string) => useDraft<Draft>(key, 'draft', UNTOUCHED);
+
+/** The draft as last set, which a callback that lands between two drawings changes. */
+export const heldDraft = (key: string): Draft => (draftLeft(key, 'draft') as Draft | undefined) ?? UNTOUCHED;
+
+export type StepProps = {
+  project: Project;
+  log: LogEntry[];
+  thread: Thread;
+  dataset: Dataset;
+  outcome: string;
+  focus: string;
+};
+
+/** The step's draft with what stands on it, which its hooks and its equation card share. */
+export type Step = ReturnType<typeof useModelDraft>;
+
+export function useModelDraft(props: StepProps) {
+  const { project, log, thread, dataset, outcome, focus } = props;
+  const key = usePlaceKey();
+  const runs = project.runs.filter((r) => r.threadId === thread.id);
+  const locked = runs.find((r) => r.id === thread.lockedRunId) ?? null;
+  const run = useShownRun(thread.id);
+  // The run on screen under today's names, for what is estimated next from it.
+  const runNow = run && specNow(project, dataset, run);
+  const asked = useEstimating(thread.id);
+  // While what a panel estimator can't take is being asked, so its line is the first the user reads of it.
+  const [explaining, setExplaining] = useState(false);
+  const busy = explaining || (asked !== null && asked.error === null);
+  const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
+  const [draft, setDraft] = useDraftAt(key);
+  // What the next model grew from as the last one was asked for, which its Retry goes by.
+  const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
+  const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
+  const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
+  const line = lineOf(draft, at);
+  const terms = regressorsOf(draft, at);
+  const iv = instrumentsOf(draft, at);
+  const next = modelOf(draft, at);
+  const { estimator } = next;
+  const panel = panelNow(dataset);
+  // A line from before the estimand's outcome or variable of interest changed starts again.
+  if (!answers(line, thread.estimand)) {
+    const { line: fresh } = opening(project, dataset, run, thread.estimand);
+    if (!sameValue(line, fresh)) setDraft({ line: fresh, instruments: 'none', grows: FROM_SCREEN });
+  }
+  // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
+  const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
+  const nowChosen = unchosen && estimator !== null;
+  const from = run && changedFrom(run, draft, at);
+  const since = from && { ...from, equation: from.equation || nowChosen };
+  const stale = !since || since.equation || since.data;
+  const [toInstruments, , openedRow] = useDraft(key, 'toInstruments', false);
+  // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
+  const [toRow, setToRow] = useState(toInstruments);
+  const [refused, setRefused] = useState<Refused | null>(null);
+  const [said, setSaid] = useState('');
+  const here = useRef(true);
+
+  useEffect(() => {
+    here.current = true;
+    return () => {
+      here.current = false;
+    };
+  }, []);
+
+  const announce = (words: string) => {
+    // A repeated message is still read out: the region's text changes each time.
+    setSaid(said === words ? `${words}\u00a0` : words);
+  };
+
+  // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
+  const stillRefused = (was: Refused | null, drop = Infinity) => (was && 'message' in was && was.dropped !== undefined && drop > was.dropped ? null : was);
+
+  /** The draft becomes another; one that asks for another equation than the locked model's unlocks it (4.3). drop: its number, for a variable dropped among the instruments. */
+  const edit = (to: Draft, drop?: number) => {
+    const was = heldDraft(key);
+    setDraft(to);
+    setRefused((r) => stillRefused(r, drop));
+    actions.equationChanged(thread.id);
+    if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
+    if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id));
+  };
+
+  return {
+    ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel,
+    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, said, announce, here, edit,
+  };
+}
