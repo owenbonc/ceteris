@@ -1,6 +1,6 @@
 // The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this folder: steps get
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
-// The parts import one way, each only from those before it: store, failure, writes, engine, library, datasets, runs, session.
+// The parts import one way, in the order layers.test.ts gives.
 import { datasetActions } from './datasets';
 import { fail, failureActions } from './failure';
 import { libraryActions, load } from './library';

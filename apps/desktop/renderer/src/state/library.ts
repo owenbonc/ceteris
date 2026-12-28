@@ -20,7 +20,7 @@ const readSidebar = reader(async () => {
 });
 const unread = (what: string, error: unknown) => new Error(`Ceteris couldn’t read your ${what}, so it changed nothing: ${plainMessage(error)}`, { cause: error });
 
-/** Settings, the recent list, groups and crash leftovers, each read on its own. */
+/** Settings, the sidebar’s layout, the library’s lists and crash leftovers, each read on its own. */
 export function load(): void {
   readSettings().then(() => {
     void pruneViews().catch(fail);
