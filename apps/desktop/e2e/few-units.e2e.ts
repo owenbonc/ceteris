@@ -207,5 +207,22 @@ test.describe('25 workers', () => {
     await page.getByRole('button', { name: /FE\.5/ }).click();
     await expect(page.getByRole('dialog').locator('.res-few')).toHaveText(FEW_WORKERS);
     await shoot('under-40-check', '[role=dialog] .res-few');
+    await page.keyboard.press('Escape');
+  });
+
+  test('with classical SEs and 200 rows, FE.7’s card and the engine’s own sentence in Detailed both rest the tests on normality', async () => {
+    await page.locator('.steps').getByRole('button', { name: 'Model', exact: true }).click();
+    await page.getByRole('button', { name: /^Standard error type/ }).click();
+    await page.getByRole('menuitemradio', { name: /^Classical/ }).click();
+    await expect(page.locator('.res-run')).toContainText(/classical/i, { timeout: 60_000 });
+    await page.getByRole('button', { name: /Next: Check/ }).click();
+    const card = page.locator('.check-item').filter({ hasText: 'FE.7' });
+    await expect(card.locator('.check-found')).toContainText(/^Jarque-Bera p/, { timeout: 60_000 });
+    await press('Detailed explanations');
+    await card.click();
+    const open = page.getByRole('dialog');
+    await expect(open).toContainText('With classical SEs and 200 rows, the t and F tests rest on normality.');
+    await expect(open).not.toContainText('inference rests on large-sample results');
+    await expect(open).not.toContainText('Not needed');
   });
 });

@@ -75,6 +75,12 @@ describe('Help', () => {
     expect(text).toMatch(/under about 40/);
   });
 
+  test('the statuses entry says where Normality can read violated: only where the result rests on it (P2.2)', () => {
+    const rule = WHY.find((entry) => entry.id === 'status')?.rule ?? '';
+    expect(rule).toMatch(/Normality is violated only where your result rests on it: under fixed effects with classical SEs and under 250 rows\./);
+    expect(rule).toMatch(/Otherwise it looks fine on a rejection too: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results\./);
+  });
+
   test('P2-27: what fixed effects can’t estimate, and why no test chooses the estimator, each have an entry', () => {
     const text = (id: string) => Object.values(WHY.find((entry) => entry.id === id) ?? {}).join(' ');
     expect(text('within')).toMatch(/never changes within a unit/);

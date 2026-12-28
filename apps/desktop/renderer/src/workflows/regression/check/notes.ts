@@ -176,8 +176,11 @@ export const ivNotes = ({ focus, outcome, endogenous }: Names & { endogenous: st
     ],
   }) satisfies Notes;
 
-/** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone, which means 250 rows or more. */
+/** What inference rests on: robust SEs, classical SEs whose conclusion follows HC3 (rule 10), or classical SEs alone. */
 export type Ses = 'robust' | 'hc3' | 'classical';
+
+/** Whether a model's tests rest on normality. Fixed effects with classical SEs has no HC3 to fall back on (rule 10), so its small samples do. */
+export const restsOnNormality = (ses: Ses, n: number) => ses === 'classical' && n < 250;
 
 /**
  * A testable card's lead in Concise: its tests' verdicts at 5 percent in words, then what the model's SEs make of a
@@ -211,8 +214,7 @@ export function testLead(card: 'mlr1' | 'mlr5' | 'mlr6', verdicts: Verdicts, ses
       const jb = verdicts.jarqueBera;
       if (typeof jb !== 'boolean') return null;
       const verdict = jb ? 'Jarque-Bera rejects normal residuals.' : 'No evidence against normal residuals.';
-      // Fixed effects with classical SEs has no HC3 to fall back on (rule 10), so its small samples rest on normality.
-      if (ses === 'classical' && n < 250) return { verdict, then: jb ? `With classical SEs and ${formatCount(n)} rows, the t and F tests rest on it.` : '' };
+      if (restsOnNormality(ses, n)) return { verdict, then: jb ? `With classical SEs and ${formatCount(n)} rows, the t and F tests rest on it.` : '' };
       const then = { robust: 'Not needed: robust SEs.', hc3: 'Not needed: the conclusion follows the HC3 SEs.', classical: `Not needed: with ${formatCount(n)} rows the tests rest on large-sample results.` }[ses];
       return { verdict, then };
     }

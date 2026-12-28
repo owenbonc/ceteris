@@ -55,7 +55,7 @@ export const WHY: HelpEntry[] = [
   {
     id: 'status',
     title: "Assumption statuses",
-    rule: "A testable assumption looks fine when its tests don't reject at 5 percent, and is violated when they do, except Normality, which looks fine on a rejection too, because your result never rests on it: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results. One the data can't test never shows looks fine; its best status is reasoned through.",
+    rule: "A testable assumption looks fine when its tests don't reject at 5 percent, and is violated when they do. Normality is violated only where your result rests on it: under fixed effects with classical SEs and under 250 rows. Otherwise it looks fine on a rejection too: the SEs are robust, the conclusion follows HC3, or there are 250 rows or more and the tests rest on large-sample results. One the data can't test never shows looks fine; its best status is reasoned through.",
     why: "A pass on something that was never tested would be a fake test.",
     means: "Looks fine means no evidence against, not confirmed. Open assumptions never block the lock; the report lists them.",
     source: "Wooldridge, Introductory Econometrics, assumptions MLR.1 to MLR.6.",
