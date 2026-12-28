@@ -786,6 +786,13 @@ describe('the engine in Pyodide', () => {
     const nothing = { ...model, spec: fixed(years), test: { kind: 'hausman' as const, time: 'year' } };
     await expect(engineClient.request('runTest', { key, ...nothing, recipes: {} })).rejects.toMatchObject({ failure: { kind: 'nothing-to-compare' } });
     await expect(engineClient.request('panelShape', { key, panel: { unit: 'nr', time: 'lwage' } })).rejects.toMatchObject({ failure: { kind: 'not-a-time', column: 'lwage' } });
+    // The first three workers: fixed effects estimates on them, and random effects has none to spare.
+    const three = await keyOf([{ id: 'b3', enabled: true, kind: 'filter', params: { column: 'nr', op: '<=', value: 18 } }]);
+    const few = { ...model, spec: fixed(['hours', 'exper']) };
+    expect((await engineClient.request('estimate', { key: three, ...few, focus: 'hours', recipes: {} })).n).toBe(24);
+    await expect(engineClient.request('runTest', { key: three, ...few, test: { kind: 'hausman', time: 'year' }, recipes: {} })).rejects.toMatchObject({
+      failure: { kind: 'no-test', message: expect.stringContaining('nr has 3 here') as string },
+    });
     const reset = { spec: { outcome: 'lwage', regressors: ['exper'], estimator: { kind: 'ols' as const }, ...byUnit }, smallSample: false, test: { kind: 'reset' as const } };
     await expect(engineClient.request('runTest', { key: await keyOf([two]), ...reset, recipes: {} })).rejects.toMatchObject({ failure: { kind: 'no-test', message: expect.stringContaining('only with more than 2 clusters') as string } });
   });
