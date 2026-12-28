@@ -235,6 +235,18 @@ test.each([
   }
 });
 
+test('a model fitted to be shown whose project closed meanwhile says so', async () => {
+  const threadId = await ready(kit);
+  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+  await reopen();
+  const fitting = hold('estimate');
+  const showing = said(store.actions.runView(run.id));
+  await fitting.reached;
+  await store.actions.closeProject();
+  fitting.release();
+  expect(await showing).toBe(CLOSED);
+});
+
 test('the warning about answers saved under a name alone isolates a right-to-left name', async () => {
   const threadId = await ready(kit);
   await store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: { groups: 'منطقة' } }));
