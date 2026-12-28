@@ -10,7 +10,7 @@ import { frameOf as currentFrame } from './terms/frame';
 import type { TrayItem } from './Tray';
 import { heldDraft, type Step } from './useModelDraft';
 
-export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefused, setToRow, toInstruments, openedRow }: Step) {
+export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefusedDrops, setToRow, toInstruments, openedRow }: Step) {
   // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
   const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
   const drops = useRef(0);
@@ -59,10 +59,10 @@ export function useInstruments({ key, project, thread, dataset, at, panel, edit,
     }
     return null;
   };
-  /** Says why a variable dropped among the instruments isn't one, beside the reasons that still stand. */
+  /** Says why a variable dropped among the instruments isn't one. */
   const refuse = (why: RefusedInstrument) => {
-    const drop = { ...why, dropped: drops.current };
-    setRefused((was) => ({ drops: [...(was && 'drops' in was ? was.drops : []), drop] }));
+    const refused = { ...why, lastDrop: drops.current };
+    setRefusedDrops((before) => [...before, refused]);
     announce(why.message);
   };
   /** endogenous: whose instruments it was dropped among; a row opened since for another regressor doesn't get it. */

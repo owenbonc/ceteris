@@ -21,7 +21,7 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 /** shown, take: the masked view of the run on screen, and how one that landed is put there. */
 export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
-  const { unchosen, since, setToRow, refused, setRefused, stillRefused, announce, here } = step;
+  const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, announce, here } = step;
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const failure = explaining ? undefined : asked?.error?.failure;
@@ -41,10 +41,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   const estimateButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
   // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or, when the draft
-  // is the shown run again with nothing to estimate, to the chip (P2.2), or to Next: Check where there is none (P2.3).
+  // is the shown run again with nothing to estimate, to a panel's chip (P2.2), else to Next: Check (P2.3).
   const toRefusal = useRef(false);
-  // Set by a start from a run, whose button goes as that run comes on screen: focus goes to the equation (section 10).
+  // Set by a start from a run, whose button goes if that run comes on screen: focus then goes to the equation (section 10).
   const toEquation = useRef(false);
+  // How many starts from a run there have been: the answer to an estimate asked for before the last leaves focus alone.
+  const starts = useRef(0);
 
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
@@ -101,6 +103,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedAs(started);
+    const begun = starts.current;
     const row = rowOf(heldDraft(key), at);
     try {
       const result = await actions.estimate(thread.id, to, { parentId: run?.id, changes });
@@ -108,12 +111,14 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       take(result.run, result.view);
       setWarnings(result.warnings);
       setRefused(null);
+      // One refused while the model was estimated keeps its reason.
+      setRefusedDrops((now) => now.filter((d) => !refusedDrops.includes(d)));
       // The next model grows from this run, unless the user has moved on since or another estimator waits for Estimate.
       if (to.estimator?.kind === estimator?.kind) setDraft((now) => settled(now, started, FROM_SCREEN));
       if (rowOf(heldDraft(key), at) === row) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
-      toResults.current = true;
+      toResults.current = starts.current === begun;
       // History, which an only run doesn't have, says a reopened run itself.
       const landed = !result.reopened ? [`Estimated Run ${String(result.number)}.`] : runs.length < 2 ? [reopenedWords(result.number)] : [];
       announce([...landed, ...result.warnings].join(' '));
@@ -126,7 +131,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       setExplaining(false);
       setRefused(why);
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
-      toRefusal.current = why !== null && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
+      toRefusal.current = why !== null && starts.current === begun && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       if (panel && (unchosen || to.estimator?.kind !== runNow?.estimator.kind)) {
         const asChosen = { ...started, chosen: to.estimator && chosenIn(to.estimator), changes };
@@ -153,9 +158,11 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setWarnings([]);
     actions.equationChanged(thread.id);
     setRefused(null);
+    setRefusedDrops([]);
     setToRow(false);
     setCompared(null);
     toEquation.current = true;
+    starts.current += 1;
   };
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
@@ -172,7 +179,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
    */
   const changeEstimator = async (kind: PanelChoice) => {
     setToRow(false);
-    setRefused((r) => stillRefused(r));
+    setRefusedDrops([]);
     if (!runNow || since?.equation) {
       setDraft((now) => chooseEstimator(now, { from: null, chosen: kind, changes: lockInForce(thread) }));
       actions.equationChanged(thread.id);

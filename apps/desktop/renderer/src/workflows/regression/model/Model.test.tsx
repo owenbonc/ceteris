@@ -1393,6 +1393,24 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
+  test('an answer leaves focus on the equation the user has started from another run since (5.5, section 10)', async () => {
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    await add('tenure');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Estimate' }));
+    await user.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    heldRequest = null;
+    gate.resolve(undefined);
+    await onScreen('Run 3:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+  });
+
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
     show(await ready());
     await add('exper');
@@ -4569,10 +4587,62 @@ describe('instruments (P2.3)', () => {
     }
     expect(document.querySelector('.eq-refusal .card-note-text')?.textContent).toBe(`${BAD_INSTRUMENT.message} ${COLLINEAR_ONE.message}`);
     for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).toMatch(/, refused as an instrument\./);
+    expect(within(document.querySelector<HTMLElement>('.eq-refusal') ?? tray()).getByRole('button', { name: 'Why: What can be an instrument' })).toBeTruthy();
     expect(said()).toBe(BAD_INSTRUMENT.message);
     await instrument('tenure');
     expect(document.querySelector('.eq-refusal')).toBeNull();
     for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).not.toMatch(/refused/);
+  });
+
+  test('one refused while a model is estimated keeps its reason when the answer comes, beside the reason that answer gives', async () => {
+    verdict = (instrument) => (instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'wage']) await instrument(name);
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await drop('exper');
+    await screen.findByRole('group', { name: COLLINEAR_ONE.message });
+    heldRequest = null;
+    gate.resolve(undefined);
+    await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+    expect(inTray('exper').getAttribute('aria-label')).toMatch(/, refused as an instrument\./);
+    // Another refused after it leaves the estimate's reason and its button too.
+    await drop('exper');
+    await settle();
+    await userEvent.click(screen.getByRole('button', { name: 'Take wage out' }));
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    const landing = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: landing.promise };
+    await estimateNow();
+    await drop('exper');
+    await screen.findByRole('group', { name: COLLINEAR_ONE.message });
+    heldRequest = null;
+    landing.resolve(undefined);
+    await onScreen('Run 1:');
+    await settle();
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+  });
+
+  test('an estimate refused once the user has started from another run leaves focus on that run’s equation (5.5, section 10)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    await use('educ');
+    await instrument('wage');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    await userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    heldRequest = null;
+    gate.resolve(undefined);
+    await settle();
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
   test('of two refused, the reason goes that came before a variable let in was dropped, and the later one stays', async () => {

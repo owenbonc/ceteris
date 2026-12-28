@@ -7,7 +7,7 @@ import { actions, useEstimating, useShownRun } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { draftLeft, useDraft, usePlaceKey } from '../../../ui/place';
 import { FROM_SCREEN, UNTOUCHED, answering, changedFrom, instrumentsOf, lineOf, modelOf, opening, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
-import type { Refused } from './Refusal';
+import type { Refused, RefusedDrop } from './Refusal';
 
 export const useDraftAt = (key: string) => useDraft<Draft>(key, 'draft', UNTOUCHED);
 
@@ -43,6 +43,7 @@ export function useModelDraft(props: StepProps) {
   // What the next model grew from as the last one was asked for, which its Retry goes by.
   const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
   const [refused, setRefused] = useState<Refused | null>(null);
+  const [refusedDrops, setRefusedDrops] = useState<RefusedDrop[]>([]);
   const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
   const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
   const line = lineOf(draft, at);
@@ -55,7 +56,7 @@ export function useModelDraft(props: StepProps) {
   const now = answering(draft, at, thread.estimand);
   if (now !== draft) {
     setDraft(now);
-    if (rowOf(now, at) !== 'none') setRefused({ drops: [{ message: `${outcome} is the outcome now, so it is no longer an instrument.`, terms: [], dropped: 0 }] });
+    if (rowOf(now, at) !== 'none') setRefusedDrops([{ message: `${outcome} is the outcome now, so it is no longer an instrument.`, terms: [], lastDrop: 0 }]);
   }
   // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
   const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
@@ -83,21 +84,15 @@ export function useModelDraft(props: StepProps) {
 
   // What the question took out of the row as Model opened, once there is a region to read it out.
   useEffect(() => {
-    if (refused && 'drops' in refused) announce(refused.drops.map((d) => d.message).join(' '));
+    if (refusedDrops.length > 0) announce(refusedDrops.map((d) => d.message).join(' '));
   }, []);
 
-  // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
-  const stillRefused = (was: Refused | null, drop = Infinity): Refused | null => {
-    if (!was || !('drops' in was)) return was;
-    const drops = was.drops.filter((d) => drop <= d.dropped);
-    return drops.length > 0 ? { drops } : null;
-  };
-
   /** The draft becomes another; one that asks for another equation than the locked model's unlocks it (4.3). drop: its number, for a variable dropped among the instruments. */
-  const edit = (to: Draft, drop?: number) => {
+  const edit = (to: Draft, drop = Infinity) => {
     const was = heldDraft(key);
     setDraft(to);
-    setRefused((r) => stillRefused(r, drop));
+    // A variable dropped before a refusal came is no change after it.
+    setRefusedDrops((drops) => drops.filter((d) => drop <= d.lastDrop));
     actions.equationChanged(thread.id);
     if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
     if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id));
@@ -105,6 +100,6 @@ export function useModelDraft(props: StepProps) {
 
   return {
     ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel,
-    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, stillRefused, said, announce, here, edit,
+    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, said, announce, here, edit,
   };
 }

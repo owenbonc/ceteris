@@ -16,9 +16,9 @@ export type RefusedInstrument = {
   message: string;
   terms: string[];
 };
-/** One refused as it was dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks, and dropped how many drops there had been. */
-type RefusedDrop = RefusedInstrument & { dropped: number };
-export type Refused = { repeats: number } | RefusedInstrument | { drops: RefusedDrop[] } | FixedEffectsTerms;
+/** One refused as it was dropped on the row, which stayed as it was, so there is nothing to take out. terms: those the tray marks; lastDrop: the number of the latest drop by then. */
+export type RefusedDrop = RefusedInstrument & { lastDrop: number };
+export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
 
 /** The reasons that still stand: a term taken out resolves its own, and any term of a set resolves the set's. */
 export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffectsTerms {
@@ -28,9 +28,9 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
   };
 }
 
-/** The refusal while what was refused is still what the next estimate would ask for, or null; those of drops stand until the model changes. */
+/** The refusal while what was refused is still what the next estimate would ask for, or null. */
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
-  if (!refused || 'drops' in refused) return refused;
+  if (!refused) return null;
   if ('repeats' in refused) return estimator && ESTIMATORS[estimator].byUnit ? refused : null;
   if ('message' in refused) return instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)) ? refused : null;
   if (estimator !== 'fe') return null;
@@ -39,7 +39,7 @@ export function refusalNow(refused: Refused | null, estimator: Estimator['kind']
 }
 
 export function marksOf(refused: Refused | null, focus: string): Set<string> {
-  if (!refused || 'repeats' in refused || 'drops' in refused) return new Set();
+  if (!refused || 'repeats' in refused) return new Set();
   return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));
 }
 
@@ -106,12 +106,6 @@ export function Refusal({
       </Shell>
     );
   }
-  if ('drops' in refused)
-    return (
-      <Shell ref={ref} id={id} sentences={[...new Set(refused.drops.map((d) => d.message))].map((message) => [message])}>
-        <InfoLink entry="instruments" />
-      </Shell>
-    );
   if ('message' in refused) {
     const out = refused.terms.filter((t) => t !== focus);
     return (
@@ -147,6 +141,13 @@ export function Refusal({
   );
 }
 
+/** Why the variables dropped among the instruments aren't there, each reason once. */
+export const RefusedDrops = ({ drops }: { drops: RefusedDrop[] }) => (
+  <Shell id="eq-refused-drops" sentences={[...new Set(drops.map((d) => d.message))].map((message) => [message])}>
+    <InfoLink entry="instruments" />
+  </Shell>
+);
+
 function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among: string[]; verb?: 'Leave' | 'Take'; onClick: () => void }) {
   return (
     <Tip label={`${verb} ${name} out`}>
@@ -158,7 +159,7 @@ function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among
 }
 
 /** Takes focus when it answers a press on Estimate, so it is named by its words for screen readers; Tab goes on to its buttons. */
-function Shell({ ref, id, sentences, children }: { ref: Ref<HTMLDivElement>; id: string; sentences: Words[]; children: React.ReactNode }) {
+function Shell({ ref, id, sentences, children }: { ref?: Ref<HTMLDivElement>; id: string; sentences: Words[]; children: React.ReactNode }) {
   return (
     <div ref={ref} tabIndex={-1} className="card-note card-note-warn eq-refusal" role="group" aria-labelledby={id}>
       <Icon name="alert" small />

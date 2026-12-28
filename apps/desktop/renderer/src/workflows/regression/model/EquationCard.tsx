@@ -10,7 +10,7 @@ import { Equation } from './Equation';
 import { InstrumentRow } from './InstrumentRow';
 import { RefusedNotice, UnansweredNotice } from './notices';
 import { periodSet } from './panel';
-import { marksOf, Refusal } from './Refusal';
+import { marksOf, Refusal, RefusedDrops } from './Refusal';
 import type { useVariableDetails } from './terms';
 import { Tray, trayItems, type DetailsHandlers, type TrayItem } from './Tray';
 import type { useEstimate } from './useEstimate';
@@ -43,7 +43,7 @@ type Props = {
 };
 
 export function EquationCard({ step, instruments, estimating, periods, details, onBuild, children }: Props) {
-  const { key, dataset, outcome, focus, focusTerms, setDraft, askedAs, at, terms, iv, panel, asked, toRow, setToRow, announce, edit } = step;
+  const { key, dataset, outcome, focus, focusTerms, setDraft, askedAs, at, terms, iv, panel, asked, toRow, setToRow, refusedDrops, announce, edit } = step;
   const { judging, refuse, rowCard, judgeInstrument, takeInstrument, stopRow } = instruments;
   const { estimate, changeEstimator, noRetry, failure, refusedByEngine, why, card, refusal, toRefusal } = estimating;
   const marked = marksOf(why, focus);
@@ -191,6 +191,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
             }}
           />
         )}
+        {refusedDrops.length > 0 && <RefusedDrops drops={refusedDrops} />}
         {failure && refusedByEngine && !why && <RefusedNotice ref={refusal} failure={failure} terms={terms} focus={focus} onRemove={removeTerm} />}
         <div
           className="eq-line"
@@ -252,7 +253,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
         <Tray
           items={items}
           target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
-          refused={why && 'drops' in why ? why.drops.flatMap((d) => d.terms) : []}
+          refused={refusedDrops.flatMap((d) => d.terms)}
           search={search}
           onAdd={iv && toRow ? judgeInstrument : addItem}
           onBuild={onBuild}
