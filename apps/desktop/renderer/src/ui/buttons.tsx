@@ -47,8 +47,8 @@ export function TipProvider({ children }: { children: ReactNode }) {
 export function OffButton({ off, type = 'button', ...rest }: ComponentProps<'button'> & { off: string | null }) {
   return (
     <Tooltip.Root disabled={off === null} onOpenChange={letEscapeThrough}>
-      {/* A description by id would be read in the reason's place. */}
-      <Tooltip.Trigger closeOnClick={off === null} aria-disabled={off !== null} {...rest} type={type} {...(off !== null && { 'aria-disabled': true, 'aria-description': off, 'aria-describedby': undefined, onClick: undefined })} />
+      {/* A description by id would be read in the reason's place. A menu opens a frame after the mouse goes down, by when the button may be on. */}
+      <Tooltip.Trigger closeOnClick={off === null} aria-disabled={off !== null} {...rest} type={type} {...(off !== null && { 'aria-disabled': true, 'aria-description': off, 'aria-describedby': undefined, onClick: undefined, onMouseDown: undefined })} />
       <TipPopup>{off}</TipPopup>
     </Tooltip.Root>
   );

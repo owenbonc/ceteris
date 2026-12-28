@@ -2,7 +2,7 @@
 // so a run not looked at carries no hidden number into the report or its file (rule 5).
 import type { Dataset, LogEntry, Panel, Project, Run, RunView, Thread } from '@ceteris/contracts';
 import { EngineError } from '@ceteris/engine-bridge';
-import { frameOf, panelNow, readAs, reportsHausman, threadOf, type ReportedResult } from '@ceteris/project';
+import { frameOf, panelNow, reportsHausman, threadOf, type ReportedResult } from '@ceteris/project';
 import { actions, engine } from '../../state';
 import { judgedIn, readings, readsIn, unread, type Judged, type Readings, type TestItem } from '../../workflows/regression/shared';
 import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
@@ -86,8 +86,8 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
   if (!panel) return [];
   const { hash } = dataset.meta;
   try {
-    const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { ...readAs(dataset.meta), clean: dataset.clean, terms: [] });
-    const shape = await engine.request('panelShape', { key: { dataset: hash, pipeline: pipelineHash, recipes: recipeHash }, panel });
+    const { key } = await engine.frame({ ...dataset, terms: [] });
+    const shape = await engine.request('panelShape', { key, panel });
     return [[hash, { ...panel, shape: shapeWords(shape) }]];
   } catch (error) {
     return [[hash, { ...panel, shape: unreadPanel(error) }]];

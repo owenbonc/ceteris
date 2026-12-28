@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -7,6 +7,7 @@ import { Button, IconButton, Tip, TipProvider } from './buttons';
 import { EmptyState, Panel } from './card';
 import { Hint, useHintDone } from './explain';
 import { ChoiceGroup, Select, TextField } from './fields';
+import { Menu, MenuItem } from './menu';
 import { Name } from './name';
 import { ExpandView, SidePeek } from './overlays';
 import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
@@ -57,6 +58,28 @@ test('a button that is off takes no press, keeps its focus and its reason throug
   await waitFor(() => { expect(document.querySelector('.tip')).toBeNull(); });
   await user.keyboard('{Enter}');
   expect(pressed).toHaveBeenCalledOnce();
+});
+
+test('a press on a menu button that is off never opens its menu, though it turns on before the next frame (section 10)', async () => {
+  function AddRow({ off }: { off: string | null }) {
+    const [open, setOpen] = useState(false);
+    return (
+      <Menu label="Add a row" open={open} onOpenChange={(next) => { setOpen(next && off === null); }} trigger={<Button off={off}>Add row</Button>}>
+        <MenuItem onClick={vi.fn()}>A run</MenuItem>
+      </Menu>
+    );
+  }
+  const { rerender } = render(<AddRow off="Once the result shows" />);
+  const button = screen.getByRole('button', { name: 'Add row' });
+  fireEvent.mouseDown(button);
+  fireEvent.mouseUp(button);
+  fireEvent.click(button);
+  rerender(<AddRow off={null} />);
+  // Two frames: base-ui opens a pressed menu in the next one.
+  await act(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  await userEvent.setup().click(button);
+  expect(await screen.findByRole('menu', { name: 'Add a row' })).toBeTruthy();
 });
 
 describe('Select', () => {

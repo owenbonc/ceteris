@@ -25,7 +25,7 @@ vi.mock('../../../state', () => ({
   plainMessage: (error: unknown) => String(error),
   failureKind: () => undefined,
   actions: store.actions,
-  engine: { request: store.request },
+  engine: { request: store.request, frame: () => store.request('applyPipeline') },
 }));
 
 const { TipProvider } = await import('../../../ui/buttons');

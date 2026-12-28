@@ -1,6 +1,6 @@
 // Everything Check asks the engine about a run.
 import type { CleanBlock, Dataset, DiagnoseResult, Run, RunView, TermRecipe, TestRequest } from '@ceteris/contracts';
-import { hausmanOf, readAs } from '@ceteris/project';
+import { hausmanOf } from '@ceteris/project';
 import { useEffect, useState } from 'react';
 import { actions, engine, failureKind, plainMessage } from '../../../state';
 import { testsOf, type Diagnosed, type Failed, type Tests } from './cards';
@@ -77,9 +77,9 @@ export function useAnswers(run: Run, dataset: Dataset, clean: CleanBlock[], reci
         if (live) setDiagnosed({ state: 'failed', message: plainMessage(error) });
       },
     );
-    engine.request('applyPipeline', { ...readAs(dataset.meta), clean, terms: recipes }).then(
-      (next) => {
-        if (live) setCleaned(next.meta.rows);
+    engine.frame({ meta: dataset.meta, clean, terms: recipes }).then(
+      ({ said }) => {
+        if (live) setCleaned(said.meta.rows);
       },
       (error: unknown) => {
         if (live) actions.fail(error);
