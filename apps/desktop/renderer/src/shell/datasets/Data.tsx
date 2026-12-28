@@ -13,6 +13,7 @@ import { formatCount, formatPercent } from '../../ui/format';
 import { oneTabStop } from '../../ui/grid';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEnter, isEscape } from '../../ui/keys';
 import { Table, Td, Th } from '../../ui/table';
 import { isNumberKind, overlapLines, pastTarget, typeOptions, type OverlapLine } from './logic';
 import { useAsLoaded, usePipeline, useRequest } from './requests';
@@ -158,7 +159,7 @@ function SourceLine({ hash, source }: { hash: string; source: string }) {
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (!isEnter(event)) return;
           // The key is spent committing, so it can't also press whatever takes focus next.
           event.preventDefault();
           event.currentTarget.blur();
@@ -198,7 +199,7 @@ function Variables({ dataset, counts, heldKinds }: { dataset: Dataset; counts: M
                     value={search}
                     onChange={(event) => { setSearch(event.target.value); }}
                     onBlur={() => { if (search === '') setSearch(null); }}
-                    onKeyDown={(event) => { if (event.key === 'Escape') setSearch(null); }}
+                    onKeyDown={(event) => { if (isEscape(event)) setSearch(null); }}
                   />
                 )}
               </span>
@@ -310,11 +311,11 @@ function TypePicker({ dataset, column, heldKinds }: { dataset: Dataset; column: 
           value={typing}
           onChange={(event) => { setTyping(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && typing.trim()) {
+            if (isEnter(event) && typing.trim()) {
               event.preventDefault();
               setLog(typing.trim());
             }
-            if (event.key === 'Escape') setTyping(null);
+            if (isEscape(event)) setTyping(null);
           }}
           onBlur={() => {
             if (typing.trim()) setLog(typing.trim());
@@ -399,7 +400,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
                     onChange={(event) => { setDraft({ ...draft, values: Object.assign([...draft.values], { [i]: event.target.value }) }); }}
                     onBlur={() => { change(draft); }}
                     onKeyDown={(event) => {
-                      if (event.key !== 'Enter') return;
+                      if (!isEnter(event)) return;
                       event.preventDefault();
                       change(draft);
                     }}
@@ -433,7 +434,7 @@ function BuiltFrom({ dataset, column }: { dataset: Dataset; column: ColumnMeta }
           onChange={(event) => { setFactor(event.target.value); }}
           onBlur={() => { change({ ...draft, factor }); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') {
+            if (isEnter(event)) {
               event.preventDefault();
               change({ ...draft, factor });
             }
@@ -463,10 +464,10 @@ function Description({ hash, column, describedBy }: { hash: string; column: Colu
         if (text.trim() !== saved) attempt(actions.describeColumn(hash, column.name, text));
       }}
       onKeyDown={(event) => {
-        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (!isEnter(event) && !isEscape(event)) return;
         // The key is spent leaving the field, so it can't also press whatever takes focus next.
         event.preventDefault();
-        if (event.key === 'Escape') event.currentTarget.value = saved;
+        if (isEscape(event)) event.currentTarget.value = saved;
         event.currentTarget.blur();
         event.currentTarget.closest('tr')?.querySelector('button')?.focus();
       }}

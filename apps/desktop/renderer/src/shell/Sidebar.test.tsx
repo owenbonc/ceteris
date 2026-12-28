@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { ProjectGroup, RecentProject } from '@ceteris/contracts';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { actions } from '../state';
@@ -170,6 +170,22 @@ test('Enter that renames an unopened project hands focus to its row without open
   expect(rename).toHaveBeenCalledWith('w', 'Wages');
   await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Returns to education' })); });
   expect(open).not.toHaveBeenCalled();
+});
+
+test('the Enter and Escape that end an input method’s composition leave a name being typed', async () => {
+  const user = userEvent.setup();
+  const rename = vi.spyOn(actions, 'renameListedProject').mockResolvedValue();
+  rename.mockClear();
+  await user.click(screen.getByRole('button', { name: 'Returns to education: project menu' }));
+  await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+  const field = screen.getByRole<HTMLInputElement>('textbox', { name: 'Rename the project Returns to education' });
+  await user.clear(field);
+  await user.type(field, 'Wages');
+  for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+  expect(rename).not.toHaveBeenCalled();
+  expect(field.isConnected).toBe(true);
+  await user.keyboard('{Enter}');
+  expect(rename).toHaveBeenCalledWith('w', 'Wages');
 });
 
 test('a press on the resize handle starts no selection and no native drag, and focuses the handle for the arrows', () => {

@@ -7,6 +7,7 @@ import { draftOf } from '@ceteris/project';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../ui/tips.testing';
 import { MAIN, fakeBridge, hash, page, ready, setUp, show, state, type Kit } from '../result/fake.test-util';
 
 vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
@@ -254,6 +255,29 @@ describe('Robustness', () => {
     // Rule 10 puts the HC3 column beside every unclustered model: the main row's is HC3's own.
     expect([cell(/^Main result/, 'HC3 SE'), cell(/^Main result/, 'HC3 p')]).toEqual(['0.008', '0.033']);
     expect(page()).not.toContain('0.301');
+  });
+
+  test('Add row is off until the result shows, says what it waits for, and opens no menu (section 10)', async () => {
+    const { threadId } = await locked();
+    const reading = Promise.withResolvers<undefined>();
+    const { runView } = kit.store.actions;
+    vi.spyOn(kit.store.actions, 'runView').mockImplementation(async (id) => {
+      await reading.promise;
+      return runView(id);
+    });
+    showRobustness(threadId);
+    const user = userEvent.setup();
+    const add = await screen.findByRole('button', { name: 'Add row' });
+    await expectOff(add, 'Once the result on educ shows');
+    await user.click(add);
+    act(() => { add.focus(); });
+    await user.keyboard('{Enter}{ArrowDown}');
+    expect(screen.queryByRole('menu')).toBeNull();
+    reading.resolve(undefined);
+    await waitFor(() => { expect(add.getAttribute('aria-disabled')).toBe('false'); });
+    expect(document.activeElement).toBe(add);
+    await user.click(add);
+    expect(await screen.findByRole('menu')).toBeTruthy();
   });
 
   test('P2.1: in a small-sample estimand a row under another SE type fails by its own p while the main result, led by HC3, holds', async () => {
@@ -636,10 +660,11 @@ describe('Robustness', () => {
     };
     showRobustness(threadId);
     // Pressed now, it would be answered by the filling under way, which never comes back to the row.
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(true); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry SE: classical' }).getAttribute('aria-disabled')).toBe('true'); });
+    await expectOff(screen.getByRole('button', { name: 'Retry SE: classical' }), 'Once the rows still being added are in');
     resolve(undefined);
     await rowsIn(4);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry SE: classical' }).getAttribute('aria-disabled')).toBe('false'); });
     expect(rowNames()).not.toContain('SE: classical');
     expect(screen.getByText(/Couldn’t add SE: classical/).textContent).toContain('disk full');
     // Every line shows its result, so the summary counts them.
@@ -738,7 +763,7 @@ describe('Robustness', () => {
     await waitFor(() => { expect(refusals()).toHaveLength(1); });
     await pickEarlier(/^Run 2/);
     await waitFor(() => { expect(refusals()).toEqual(['Without tenure', 'Clean changed']); });
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Retry Without tenure' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Retry Without tenure' }).getAttribute('aria-disabled')).toBe('false'); });
     state.logs = () => undefined;
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry Without tenure' }));
     await rowsIn(6);
@@ -797,7 +822,7 @@ describe('Robustness', () => {
     const { promise, resolve } = Promise.withResolvers<undefined>();
     state.looking = promise;
     const step = showRobustness(threadId);
-    const retry = () => screen.queryByRole<HTMLButtonElement>('button', { name: 'Retry SE: classical' })?.disabled;
+    const retry = () => screen.queryByRole('button', { name: 'Retry SE: classical' })?.getAttribute('aria-disabled') === 'true';
     await waitFor(() => { expect(retry()).toBe(true); });
     step.unmount();
     const found = Promise.withResolvers<undefined>();
@@ -1003,7 +1028,7 @@ describe('Robustness', () => {
     if (which === 'a run from History') await pickEarlier();
     else await filled(threadId, 4);
     const retry = await screen.findByRole<HTMLButtonElement>('button', { name: /^Retry / });
-    await waitFor(() => { expect(retry.disabled).toBe(false); });
+    await waitFor(() => { expect(retry.getAttribute('aria-disabled')).toBe('false'); });
     act(() => { retry.focus(); });
     await userEvent.setup().keyboard('{Enter}');
     await rowsIn(which === 'a run from History' ? 6 : 5);
@@ -1329,7 +1354,7 @@ describe('Robustness', () => {
     });
     const promote = vi.spyOn(kit.store.actions, 'promote');
     showRobustness(threadId);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Add row' }).getAttribute('aria-disabled')).toBe('false'); });
     await pickEarlier();
     await settle();
     expect(promote).not.toHaveBeenCalled();
@@ -1448,7 +1473,7 @@ describe('Robustness', () => {
       throw error;
     });
     showRobustness(threadId);
-    await waitFor(() => { expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add row' }).disabled).toBe(false); });
+    await waitFor(() => { expect(screen.getByRole('button', { name: 'Add row' }).getAttribute('aria-disabled')).toBe('false'); });
     await pickEarlier();
     looking.resolve(undefined);
     await settle();
@@ -1807,6 +1832,18 @@ describe('a locked 2SLS model (P2.3, P2-21)', () => {
     expect(debatable.getAttribute('aria-disabled')).toBe('true');
     expect(debatable.textContent).toContain('mark one on Check while the model is OLS');
     expect(state.asked.map((a) => a.type)).not.toContain('fixedEffectsTerms');
+  });
+
+  test('a control marked while the model was OLS is named, and the menu still says why its line is off (section 10)', async () => {
+    const threadId = await lockedIv();
+    await kit.store.actions.setCard(threadId, () => ({ card: 'mlr4-bad', status: 'reasoned', answers: { debatable: [{ column: 'exper' }] } }));
+    await filled(threadId, 3);
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Add row' }));
+    const debatable = await screen.findByRole('menuitem', { name: /^With and without a debatable control/ });
+    expect([debatable.getAttribute('aria-disabled'), debatable.textContent]).toEqual([
+      'true',
+      'With and without a debatable controlMarked in the Bad controls card: exper. 2SLS has no Bad controls card: mark one on Check while the model is OLS',
+    ]);
   });
 
   test('a row whose own first-stage F is under 10 says its instruments are weak, and one line says what that means (P2.3)', async () => {

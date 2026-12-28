@@ -21,7 +21,7 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
 /** shown, take: the masked view of the run on screen, and how one that landed is put there. */
 export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
-  const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, announce, here } = step;
+  const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, edits, announce, here } = step;
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
   const [reopened, setReopened] = useState<string | null>(null);
   const failure = explaining ? undefined : asked?.error?.failure;
@@ -79,7 +79,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     if (error instanceof DraftRefusedError && error.refusal.refused === 'repeated-periods') return { repeats: error.refusal.rows };
     if (error instanceof EngineError && to.estimator?.kind === '2sls' && (error.failure.kind === 'bad-instrument' || error.failure.kind === 'collinear')) {
       // The constant can be in a collinear set, but nobody can take it out.
-      return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const') };
+      return { message: error.failure.message, terms: error.failure.terms.filter((t) => t !== 'const'), lastDrop: drops.current };
     }
     if (!(error instanceof EngineError) || to.estimator?.kind !== 'fe' || (error.failure.kind !== 'never-changes' && error.failure.kind !== 'collinear')) return null;
     const made = specToEstimate(dataset, to, 0);
@@ -104,6 +104,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedAs(started);
     const begun = starts.current;
+    const edited = edits.current;
     const row = rowOf(heldDraft(key), at);
     try {
       const result = await actions.estimate(thread.id, to, { parentId: run?.id, changes });
@@ -127,8 +128,10 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       top.current = null;
       const stayed = here.current;
       setExplaining(true);
-      const why = stayed ? await refusedBy(error, to) : null;
+      const reason = stayed ? await refusedBy(error, to) : null;
       setExplaining(false);
+      // On an equation changed since, an instrument's reason never shows; fixed effects' go by the terms still in it (P2.2).
+      const why = reason && 'message' in reason && (edits.current !== edited || starts.current !== begun) ? null : reason;
       setRefused(why);
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
       toRefusal.current = why !== null && starts.current === begun && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);

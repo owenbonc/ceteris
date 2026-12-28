@@ -10,10 +10,9 @@ import { frameOf as currentFrame } from './terms/frame';
 import type { TrayItem } from './Tray';
 import { heldDraft, type Step } from './useModelDraft';
 
-export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefusedDrops, setToRow, toInstruments, openedRow }: Step) {
+export function useInstruments({ key, project, thread, dataset, at, panel, edit, announce, here, setRefusedDrops, drops, setToRow, toInstruments, openedRow }: Step) {
   // The variables the engine is judging as instruments for a regressor, each after the one before it has landed.
   const [judging, setJudging] = useState<{ key: string; name: string; endogenous: string }[]>([]);
-  const drops = useRef(0);
   const judged = useRef(Promise.resolve());
   const rowCard = useRef<HTMLDivElement>(null);
   const dragged = useHintDone('model-drag');

@@ -12,7 +12,7 @@ import { attempt } from '../../../ui/failure';
 import { clock } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
-import { Sentence } from '../../../ui/name';
+import { Sentence, isolated } from '../../../ui/name';
 import { ExpandView } from '../../../ui/overlays';
 import { useDraft } from '../../../ui/place';
 import { Compare } from '../../../shell/history/Compare';
@@ -128,11 +128,12 @@ function ModelStep(props: StepProps) {
   const change = runNow && describeChange(next, runNow, panel !== null, nowChosen);
   // Which it will be, beside Estimate; a panel's chip says 2SLS itself.
   const willBe = iv && (iv.instruments.length === 0 ? `${panel ? 'Pooled OLS' : 'OLS'} until the row holds an instrument` : !panel && '2SLS');
+  const checking = judging.length > 0 ? `Checking ${judging.map(({ name }) => isolated(name, [name])).join(', ')}` : null;
   const estimateAction = (
     <>
       {willBe && <span className="small muted">{willBe}</span>}
       {/* Keyed, or React would turn it, still focused, into the Next: Check that takes its place. */}
-      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy || judging.length > 0} onClick={judging.length > 0 ? undefined : () => void estimate(next, draft.grows.changes)}>
+      <Button key="estimate" ref={estimateButton} variant="primary" icon="play" aria-disabled={busy} off={checking} onClick={() => void estimate(next, draft.grows.changes)}>
         {busy ? 'Estimating…' : 'Estimate'}
       </Button>
     </>
@@ -394,9 +395,8 @@ function ModelStep(props: StepProps) {
               ref={checkButton}
               variant="primary"
               trailingIcon="arrowr"
-              aria-disabled={judging.length > 0}
+              off={checking}
               onClick={() => {
-                if (judging.length > 0) return;
                 attempt(
                   actions.reach({
                     screen: 'estimand',

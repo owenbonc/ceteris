@@ -6,7 +6,7 @@ import { theBridge, versions } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
 import { refreshLibrary } from './library';
-import { api, current, newId, now, set, state, type Route, type Session, type StartInput } from './store';
+import { api, current, newId, now, seated, set, state, type Route, type Session, type StartInput } from './store';
 import { catchUp, CLOSED, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
 
 const closedListeners = new Set<() => void>();
@@ -66,7 +66,7 @@ function enter(saved: OpenedProject, route?: Route): void {
   ];
   const opened = { ...saved, project, warnings };
   theBridge().open(project);
-  set({ session: opened, route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
+  set({ session: opened, desks: seated({}, opened), route: route ?? landing(project, saved.place), recoverable: state.recoverable.filter((r) => r.projectId !== opened.project.id) });
   void refreshLibrary();
 }
 
@@ -93,7 +93,7 @@ export async function close(): Promise<void> {
     await api().invoke('project:close', { projectId: project.id, file, place });
     closing.closedAs = project.id;
     replaceOpen();
-    set({ session: null, shown: {}, ready: {}, estimates: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, desks: {}, route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();

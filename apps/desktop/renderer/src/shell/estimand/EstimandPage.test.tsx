@@ -3,7 +3,7 @@ import { READING } from '@ceteris/contracts/reading.test-util';
 import type { Dataset, Estimand, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, unlock, type Change } from '@ceteris/project';
 import { EngineError } from '@ceteris/engine-bridge';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import * as store from '../../workflows/regression/model/terms/fake-state.test-util';
@@ -484,6 +484,20 @@ describe('other terms built from the variable of interest', () => {
     land();
     await waitFor(() => { expect(store.project().threads[0]?.estimand.unit).toBe('person'); });
     expect(store.project().threads[0]?.estimand).toMatchObject({ reading: 'causal', expected: { sign: '+', why: 'human capital' } });
+  });
+
+  test.each([
+    ['Question', 'textbox', 'text'],
+    ['Unit of observation', 'combobox', 'unit'],
+  ] as const)('Enter in an input method’s composition saves nothing from %s', async (name, role, key) => {
+    page({ ...filled, unit: null });
+    const before = store.project().threads[0]?.estimand;
+    const field = screen.getByRole(role, { name });
+    fireEvent.change(field, { target: { value: 'がくせい' } });
+    fireEvent.keyDown(field, { key: 'Enter', isComposing: true });
+    expect(store.project().threads[0]?.estimand).toEqual(before);
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => { expect(store.project().threads[0]?.estimand).toMatchObject({ [key]: 'がくせい' }); });
   });
 
   test('an edit whose save failed is saved by the next Enter, and never by an edit to another field', async () => {

@@ -556,6 +556,26 @@ describe('Result', () => {
     expect(page()).not.toContain('disagree');
   });
 
+  test('New test is off until the result shows, takes focus, and its tooltip and name say what it waits for (5.7)', async () => {
+    const { threadId } = await locked();
+    const { EngineError } = await import('@ceteris/engine-bridge');
+    vi.spyOn(kit.store.actions, 'runView').mockRejectedValueOnce(new EngineError({ kind: 'stopped', message: 'No answer came.' }));
+    showResult(threadId);
+    const user = userEvent.setup();
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    const add = screen.getByRole('button', { name: 'New test, once the result on educ shows' });
+    expect(add.getAttribute('aria-disabled')).toBe('true');
+    act(() => { add.focus(); });
+    expect(document.activeElement).toBe(add);
+    expect((await screen.findAllByText('New test, once the result on educ shows')).some((tip) => tip.closest('.tip'))).toBe(true);
+    await user.keyboard('{Enter}');
+    await user.click(add);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(retry);
+    await user.click(await screen.findByRole('button', { name: 'New test' }));
+    expect(screen.getByRole('dialog', { name: 'New test' })).toBeTruthy();
+  });
+
   test('the button for the classical SEs waits for results that got no answer (5.5, section 8)', async () => {
     const { threadId } = await locked();
     const { EngineError } = await import('@ceteris/engine-bridge');

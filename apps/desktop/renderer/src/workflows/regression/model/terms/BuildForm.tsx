@@ -3,7 +3,7 @@
 import type { Cell, Dataset, Project, TermRecipe, VariableRef } from '@ceteris/contracts';
 import { builtFrom, datasetColumns, panelNow, refOf, sameRef, sameValue, termNames } from '@ceteris/project';
 import { useEffect, useId, useState } from 'react';
-import { plainMessage } from '../../../../state';
+import { plainMessage, whileOpen } from '../../../../state';
 import { Button, IconButton } from '../../../../ui/buttons';
 import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { Teach } from '../../../../ui/explain';
@@ -114,8 +114,8 @@ export function BuildForm({
     setFailure(null);
     try {
       const terms = [...dataset.terms.filter((r) => !(editing?.goes && r.id === editing.recipe.id)), recipe];
-      await frameOf(dataset, terms);
-      await onSubmit(recipe, dummy);
+      await whileOpen(frameOf(dataset, terms));
+      await whileOpen(onSubmit(recipe, dummy));
     } catch (error) {
       setFailure(plainMessage(error));
     } finally {
@@ -173,6 +173,8 @@ export function BuildForm({
 
 /** busy: the variable is being made; unchanged: an edit that changes nothing, which has nothing to submit. */
 type SubmitState = { busy: boolean; unchanged: boolean };
+const MAKING = 'Making the variable…';
+const UNCHANGED = 'Nothing has changed yet.';
 
 function SingleForm({
   project,
@@ -321,7 +323,7 @@ function SingleForm({
             error={problem}
             onChange={(event) => { onName(event.target.value.trim()); }}
           />
-          <Button variant="primary" icon={submitIcon} disabled={unchanged || problem !== null || refused === 'checking'} aria-disabled={busy} onClick={() => { onSubmit(recipe); }}>
+          <Button variant="primary" icon={submitIcon} off={busy ? MAKING : unchanged ? UNCHANGED : (problem ?? (refused === 'checking' ? 'Checking for values of zero or less' : null))} onClick={() => { onSubmit(recipe); }}>
             {submitLabel}
           </Button>
         </div>
@@ -448,6 +450,8 @@ function DummiesForm({
   // The dummy chosen as the variable of interest, while it is still one of the set's dummies.
   const focus = dummies.find((g) => groupKey(g.values) === chosen);
   const heldFocus = focus && held.get(groupKey(focus.values));
+  const missing = dummies.length === 0 ? 'Every row is in the base group.' : asFocus && !focus ? 'Pick one in the table' : null;
+  const off = busy ? MAKING : unchanged ? UNCHANGED : ([...problems.values()].find((problem) => problem !== null) ?? missing);
   const recipe = (rows: { values: Cell[] }[], chosenBase: Cell[]) =>
     dummiesRecipe({ id: newId(), inputs: draft.inputs, groups: rows.map((g) => g.values), base: chosenBase, names, newId, note });
 
@@ -603,8 +607,7 @@ function DummiesForm({
             <Button
               variant="primary"
               icon={submitIcon}
-              disabled={unchanged || dummies.length === 0 || [...problems.values()].some(Boolean) || (asFocus && !focus)}
-              aria-disabled={busy}
+              off={off}
               onClick={() => {
                 const ref = heldFocus && refOf(heldFocus.name, dataset.meta.columns, dataset.clean, dataset.terms);
                 if (ref) {

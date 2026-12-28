@@ -2,7 +2,7 @@ import type { Project } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
-import { api, current, set, state } from './store';
+import { api, current, seated, set, state } from './store';
 
 /** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
 export function reader<T>(read: () => Promise<T>): () => Promise<T> {
@@ -68,6 +68,17 @@ export function replaceOpen(): void {
   open = new OpenProject();
 }
 
+/** A screen's wait for a change to the open project, or for what comes before one. Once that has closed, the screen that asked may be gone too, so the refusal is said over the app. */
+export async function whileOpen<T>(asked: Promise<T>): Promise<T> {
+  const opened = open;
+  try {
+    return await opened.answer(asked);
+  } catch (error) {
+    if (opened !== open) actions.fail(error);
+    throw error;
+  }
+}
+
 /** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
 export async function settled(): Promise<Project> {
   await open.saving;
@@ -127,8 +138,9 @@ export async function append({ project, entries }: domain.Change, failed = 'noth
 }
 
 export function take({ project, entries }: domain.Change): void {
-  const session = current();
-  set({ session: { ...session, project, log: [...session.log, ...entries] } });
+  const before = current();
+  const session = { ...before, project, log: [...before.log, ...entries] };
+  set({ session, desks: seated(state.desks, session) });
 }
 
 /** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */

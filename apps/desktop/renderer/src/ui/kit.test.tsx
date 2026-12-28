@@ -11,6 +11,7 @@ import { Name } from './name';
 import { ExpandView, SidePeek } from './overlays';
 import { forgetProjectPlaces, PlaceContext, placeKey } from './place';
 import { Table, Td, Th } from './table';
+import { expectOff } from './tips.testing';
 
 afterEach(() => {
   cleanup();
@@ -32,6 +33,30 @@ test('a cut name is heard whole, though it is drawn in parts', () => {
   render(<button><Name among={['hours_main', 'hours_main_sq']}>hours_main</Name>: 10 missing</button>);
   const name = screen.getByText('main').parentElement;
   expect([name?.children.length, name?.getAttribute('aria-label')]).toEqual([2, 'hours_main']);
+});
+
+test('a button that is off takes no press, keeps its focus and its reason through one, and both as it turns on (section 10)', async () => {
+  const pressed = vi.fn();
+  const draw = (off: string | null) => (
+    <TipProvider>
+      <Button off={off} onClick={pressed}>
+        Add row
+      </Button>
+    </TipProvider>
+  );
+  const { rerender } = render(draw('Once the result shows'));
+  const button = screen.getByRole('button', { name: 'Add row' });
+  await expectOff(button, 'Once the result shows');
+  const user = userEvent.setup();
+  await user.click(button);
+  await user.keyboard('{Enter} ');
+  expect(pressed).not.toHaveBeenCalled();
+  await waitFor(() => { expect(document.querySelector('.tip')?.textContent).toBe('Once the result shows'); });
+  rerender(draw(null));
+  expect([document.activeElement, button.getAttribute('aria-disabled'), button.getAttribute('aria-description')]).toEqual([button, 'false', null]);
+  await waitFor(() => { expect(document.querySelector('.tip')).toBeNull(); });
+  await user.keyboard('{Enter}');
+  expect(pressed).toHaveBeenCalledOnce();
 });
 
 describe('Select', () => {

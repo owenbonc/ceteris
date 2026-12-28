@@ -50,7 +50,7 @@ vi.mock('../../state', () => ({
 }));
 
 const { PlaceContext, placeKey, stepScreen } = await import('../../ui/place');
-const { expectIconButtonsTipped } = await import('../../ui/tips.testing');
+const { expectIconButtonsTipped, expectOff } = await import('../../ui/tips.testing');
 const { Data } = await import('./Data');
 const { RowsGrid } = await import('./RowsGrid');
 const { showRepeats } = await import('./RowsAre');
@@ -415,6 +415,42 @@ describe('Data', () => {
     }
   });
 
+  test('the Enter and Escape that end an input method’s composition leave a field on Data as typed', async () => {
+    const user = userEvent.setup();
+    open([]);
+    const meta = store.session?.project.datasets[0]?.meta;
+    if (meta) {
+      meta.columns[2] = { name: 'educ', kind: 'numeric', recipe: { kind: 'rescale', inputs: ['wage'], params: { factor: 2 } } };
+      meta.columns[3] = { name: 'nonwhite', kind: 'binary', recipe: { kind: 'dummies', inputs: ['wage'], params: { values: [1] } } };
+    }
+    show(<Data dataset={hash} />);
+    await user.click(await screen.findByRole('combobox', { name: 'Type of lwage' }));
+    await user.click(await screen.findByRole('option', { name: 'log' }));
+    await user.click(screen.getByRole('combobox', { name: 'lwage is the log of' }));
+    await user.click(await screen.findByRole('option', { name: /^Not in this file/ }));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    vi.clearAllMocks();
+    // The log's field closes once it is left empty.
+    const names = ['lwage is the log of', /Where is this data from/, 'Description of lwage', /^educ is how many times/, /^nonwhite is 1 where/, 'First data row'];
+    for (const name of names) {
+      const field = screen.getByRole<HTMLInputElement>('textbox', { name });
+      act(() => { field.focus(); });
+      fireEvent.change(field, { target: { value: '3' } });
+      for (const key of ['Enter', 'Escape']) expect(fireEvent.keyDown(field, { key, isComposing: true })).toBe(true);
+      expect([document.activeElement, field.value]).toEqual([field, '3']);
+      for (const save of Object.values(store.actions)) if (vi.isMockFunction(save)) expect(save).not.toHaveBeenCalled();
+      fireEvent.change(field, { target: { value: '' } });
+      vi.clearAllMocks();
+    }
+    await user.click(screen.getByRole('button', { name: 'Search columns' }));
+    const search = screen.getByRole('textbox', { name: 'Search columns' });
+    fireEvent.change(search, { target: { value: 'l' } });
+    fireEvent.keyDown(search, { key: 'Escape', isComposing: true });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBe(search);
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByRole('textbox', { name: 'Search columns' })).toBeNull();
+  });
+
   test('the file name keeps its whole text in a tooltip, and one shared column that can’t tell rows apart reads in the singular', async () => {
     open([]);
     const datasets = store.session?.project.datasets ?? [];
@@ -605,7 +641,7 @@ describe('how the file was read (5.1)', () => {
     const editor = await screen.findByRole('button', { name: 'Remove hourly_wage' });
     expect(editor).toBeTruthy();
     // The decimal mark is the user's to say: 1.234 is one number or another.
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add block' }).disabled).toBe(true);
+    await expectOff(screen.getByRole('button', { name: 'Add block' }), 'Say which mark is the decimal');
     clean.unmount();
     open([rename, { id: 'n', enabled: true, kind: 'readNumber', params: { columns: ['hourly_wage'], decimal: '.', thousands: null, currency: false, percent: false } }]);
     show(<Data dataset={hash} />);
@@ -887,6 +923,55 @@ describe('the block editor', () => {
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Value' })).value).toBe('15');
     await user.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(pipeline()).toEqual([rename, { ...filter, enabled: false, params: { ...filter.params, value: 15 } }]);
+  });
+
+  test('Add block is off until its settings are filled, and says what each kind still needs (section 10)', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    const start = async (kind: RegExp) => {
+      await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+      await user.click(await screen.findByRole('menuitem', { name: kind }));
+    };
+    const pick = async (label: string, option: string) => {
+      await user.click(screen.getByRole('combobox', { name: label }));
+      await user.click(await screen.findByRole('option', { name: option }));
+    };
+    const button = () => screen.getByRole('button', { name: 'Add block' });
+    await start(/^Filter/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Column', 'educ');
+    await expectOff(button(), 'Give a value');
+    await user.type(screen.getByRole('textbox', { name: 'Value' }), '8');
+    expect(button().getAttribute('aria-disabled')).toBe('false');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Rename/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Column to rename', 'educ');
+    await expectOff(button(), 'Give a new name');
+    await user.type(screen.getByRole('textbox', { name: 'New name' }), 'educ');
+    await expectOff(button(), 'educ is its name already');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Mark as missing/);
+    await expectOff(button(), 'Choose a column');
+    await pick('Add a column to columns', 'educ');
+    await expectOff(button(), 'Give a code');
+    await user.click(screen.getByRole('button', { name: 'Close' }));
+    await start(/^Drop missing/);
+    await expectOff(button(), 'Choose a column');
+  });
+
+  test('Enter in an input method’s composition adds no code that stands for missing, nor empties the field', async () => {
+    const user = userEvent.setup();
+    open([]);
+    show(<Clean dataset={hash} />);
+    await user.click(await screen.findByRole('button', { name: 'Add a block' }));
+    await user.click(await screen.findByRole('menuitem', { name: /^Mark as missing/ }));
+    const field = await screen.findByRole<HTMLInputElement>('textbox', { name: 'Add a code that stands for missing' });
+    fireEvent.change(field, { target: { value: 'なし' } });
+    expect(fireEvent.keyDown(field, { key: 'Enter', isComposing: true })).toBe(true);
+    expect(field.value).toBe('なし');
+    expect(screen.queryByRole('button', { name: 'Remove なし' })).toBeNull();
   });
 
   test.each([

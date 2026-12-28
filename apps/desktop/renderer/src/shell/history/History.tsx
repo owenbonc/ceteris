@@ -5,11 +5,12 @@ import type { Run } from '@ceteris/contracts';
 import { runName } from '@ceteris/project';
 import { useState } from 'react';
 import { actions, useSession } from '../../state';
-import { Button, IconButton, cx } from '../../ui/buttons';
+import { Button, IconButton, Tip, cx } from '../../ui/buttons';
 import { Panel } from '../../ui/card';
 import { attempt } from '../../ui/failure';
 import { clock } from '../../ui/format';
 import { Icon } from '../../ui/icons';
+import { isEnter, isEscape } from '../../ui/keys';
 import { Sentence, isolated } from '../../ui/name';
 import { useDraft, usePlaceKey } from '../../ui/place';
 import { namesOf } from '../../workflows/regression/shared';
@@ -62,8 +63,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
           variant="quiet"
           icon="cols"
           aria-pressed={compared !== null}
-          disabled={compared === null && picked.length < 2}
-          title={picked.length < 2 ? 'Tick two to four runs to compare them' : undefined}
+          off={compared === null && picked.length < 2 ? 'Tick two to four runs to compare them' : null}
           onClick={() => {
             onCompare(compared ? null : picked);
           }}
@@ -80,22 +80,25 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
         {[...runs].reverse().map((run) => {
           const n = String(number(run));
           const isCurrent = run.id === current;
-          const full = picked.length >= MAX_COMPARED && !picked.includes(run.id);
+          const full = picked.length >= MAX_COMPARED && !picked.includes(run.id) ? `Up to ${String(MAX_COMPARED)} runs side by side` : null;
           const lockedAt = thread.lockLog.filter((e) => e.runId === run.id).at(-1)?.at;
           return (
             <li key={run.id} className="hist-row">
               <div className="hist-line">
-                <label className="tick-box" title={full ? `Up to ${String(MAX_COMPARED)} runs side by side` : undefined}>
-                  <input
-                    type="checkbox"
-                    aria-label={`Compare Run ${n}`}
-                    checked={picked.includes(run.id)}
-                    disabled={full}
-                    onChange={(event) => {
-                      pick(run.id, event.currentTarget.checked);
-                    }}
-                  />
-                </label>
+                <Tip label={full} closeOnClick={false}>
+                  <label className="tick-box">
+                    <input
+                      type="checkbox"
+                      aria-label={`Compare Run ${n}`}
+                      checked={picked.includes(run.id)}
+                      aria-disabled={full !== null}
+                      aria-description={full ?? undefined}
+                      onChange={(event) => {
+                        if (full === null) pick(run.id, event.currentTarget.checked);
+                      }}
+                    />
+                  </label>
+                </Tip>
                 <span className={cx('hist-name small', isCurrent && 'hist-current')} title={isolated(runName(project, run), names)}>
                   <Sentence text={runName(project, run)} names={names} />
                 </span>
@@ -182,10 +185,10 @@ function NoteField({ run, label, onDone }: { run: Run; label: string; onDone: ()
       autoFocus
       defaultValue={note}
       onKeyDown={(event) => {
-        if (event.key !== 'Enter' && event.key !== 'Escape') return;
+        if (!isEnter(event) && !isEscape(event)) return;
         // The key is spent leaving the field, so it can't also press whatever takes focus next.
         event.preventDefault();
-        if (event.key === 'Escape') event.currentTarget.value = note;
+        if (isEscape(event)) event.currentTarget.value = note;
         event.currentTarget.blur();
       }}
       onBlur={(event) => {

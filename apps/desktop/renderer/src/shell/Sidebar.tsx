@@ -15,10 +15,11 @@ import {
 import { SIDEBAR_WIDTH, menuCommand, type DatasetStep, type EstimandStep, type ProjectGroup, type ProjectView, type SidebarLayout, type SidebarSort } from '@ceteris/contracts';
 import { projectSummary } from '@ceteris/project';
 import { cloneElement, useEffect, useId, useMemo, useRef, useState, type ReactElement, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type Ref } from 'react';
-import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSettings, useSettingsLoaded, useSidebarLayout, type Route } from '../state';
+import { actions, useArchived, useGroups, useRecentProjects, useRoute, useSession, useSettings, useSettingsLoaded, useSidebarLayout, whileOpen, type Route } from '../state';
 import { IconButton, Tip, cx } from '../ui/buttons';
 import { ConfirmDialog } from '../ui/overlays';
 import { Icon, type IconName } from '../ui/icons';
+import { isEnter, isEscape } from '../ui/keys';
 import { ContextMenu, Menu, MenuChoices, MenuItem, MenuSeparator, SubMenu } from '../ui/menu';
 import { transition } from '../ui/transition';
 import appIcon from '../../../../../docs/design/app-icon.svg';
@@ -34,7 +35,7 @@ export const IMPORT_TIP = 'Open a saved Ceteris file (.ctrs)';
 
 /** Picks a file in the system chooser and adds it to the open project (5.1). */
 export async function addDatasetFromFile(): Promise<string | null> {
-  const file = await window.ceteris.invoke('dataset:pick');
+  const file = await whileOpen(window.ceteris.invoke('dataset:pick'));
   return file ? actions.addDataset({ file }) : null;
 }
 
@@ -60,10 +61,10 @@ export function NameField({ icon, value, label, hint, onDone }: { icon?: IconNam
           onFocus={(event) => { event.currentTarget.select(); }}
           onChange={(event) => { setText(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            if (!isEnter(event) && !isEscape(event)) return;
             // Consumed, so the same key press can't activate the row that takes the focus next.
             event.preventDefault();
-            finish(event.key === 'Enter' ? text : null, true);
+            finish(isEnter(event) ? text : null, true);
           }}
           onBlur={() => { finish(text, false); }}
         />

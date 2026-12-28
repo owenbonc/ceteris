@@ -6,6 +6,7 @@ import { addDataset, createProject } from '@ceteris/project';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../../ui/tips.testing';
 import * as store from './fake-state.test-util';
 import { BuildForm } from './BuildForm';
 import { TermBuilder } from './index';
@@ -137,7 +138,7 @@ describe('the term builder', () => {
     await user.clear(name);
     await user.type(name, 'educ');
     expect(within(panel('Rescale')).getByText('educ is already a variable.')).toBeTruthy();
-    expect(within(panel('Rescale')).getByRole('button', { name: 'Add to tray' })).toHaveProperty('disabled', true);
+    await expectOff(within(panel('Rescale')).getByRole('button', { name: 'Add to tray' }), 'educ is already a variable.');
   });
 
   test('a log refused on one row, then left out, speaks of one row', async () => {
@@ -244,9 +245,11 @@ describe('the term builder', () => {
     const user = userEvent.setup();
     render(<BuildForm project={store.project()} dataset={dataset} kind="dummies" editing={{ recipe: marital, goes: true }} submitLabel="Save" submitIcon="check" onSubmit={() => Promise.resolve()} onLevels={() => undefined} />);
     const field = await screen.findByRole('textbox', { name: 'Name of the dummy for female = 1, married = 0' });
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    await expectOff(screen.getByRole('button', { name: 'Save' }), 'Nothing has changed yet.');
     await user.type(field, '_x');
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: 'Save' }).getAttribute('aria-disabled')).toBe('false');
+    await user.clear(field);
+    await expectOff(screen.getByRole('button', { name: 'Save' }), 'A variable needs a name.');
   });
 
   test.each([
@@ -283,7 +286,7 @@ describe('the term builder', () => {
     await user.click(await screen.findByRole('menuitem', { name: 'married' }));
     await within(dummies).findByRole('table');
     expect(within(dummies).queryByRole('button', { name: 'Use as variable of interest' })).toBeNull();
-    expect(within(dummies).getByRole('button', { name: 'Choose the variable of interest' })).toHaveProperty('disabled', true);
+    await expectOff(within(dummies).getByRole('button', { name: 'Choose the variable of interest' }), 'Pick one in the table');
     await user.click(within(dummies).getByRole('radio', { name: 'female1_married1 as the variable of interest' }));
     await user.click(within(dummies).getByRole('button', { name: 'Use as variable of interest' }));
     await waitFor(() => {
@@ -321,6 +324,7 @@ describe('the term builder while a variable is made', () => {
     const add = within(form).getByRole('button', { name: 'Add to tray' });
     await user.click(add);
     expect(add.getAttribute('aria-disabled')).toBe('true');
+    expect(add.getAttribute('aria-description')).toBe('Making the variable…');
     // jsdom keeps focus on a button disabled inside this dialog, where a browser drops it: so the button must stay enabled.
     expect(add).toHaveProperty('disabled', false);
     expect(document.activeElement).toBe(add);

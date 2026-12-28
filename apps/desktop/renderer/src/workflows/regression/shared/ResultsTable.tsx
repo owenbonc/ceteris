@@ -468,10 +468,10 @@ function Compared({ columns, precision }: Pick<ResultsTableProps, 'columns' | 'p
   const others = constLast([...called].map(([key, terms]) => ({ key, label: labelled([...terms].map(termLabel)) })), ({ key }) => (key === '' ? 'const' : ''));
   const focusLabel = labelled([...new Set(columns.flatMap(({ focus }) => focus ?? []))]);
   const names = [focusLabel, ...others.map(({ label }) => label)];
-  const termRow = (key: string, title: string, coefOf: (column: Column) => CoefView | undefined, className?: string) => (
-    <tr key={key} className={className}>
+  const termRow = (key: string, title: string, coefOf: (column: Column) => CoefView | undefined, isFocus = false) => (
+    <tr key={key} className={isFocus ? 'res-focus' : undefined}>
       <th scope="row" className="nm" title={title} aria-label={title}>
-        {key === 'focus' ? <FocusName name={title} among={names} /> : <Cut name={title} among={names} />}
+        {isFocus ? <FocusName name={title} among={names} /> : <Cut name={title} among={names} />}
       </th>
       {columns.map((column) => (
         <Td key={column.view.runId} num>
@@ -512,7 +512,7 @@ function Compared({ columns, precision }: Pick<ResultsTableProps, 'columns' | 'p
                 'focus',
                 focusLabel,
                 ({ view, focus }) => view.coefs.find((c) => c.term === focus),
-                'res-focus',
+                true,
               )}
           </thead>
           <tbody>

@@ -10,6 +10,7 @@ import { screenActions } from './store';
 export { engine } from './engine';
 export { plainMessage, failureKind, askedFor } from './failure';
 export { onProjectClosed } from './session';
+export { whileOpen } from './writes';
 export {
   useRoute,
   useSession,

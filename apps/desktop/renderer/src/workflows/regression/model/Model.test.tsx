@@ -8,6 +8,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from '@testing-library/user-event';
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../ui/tips.testing';
 import type { Draft } from './draft';
 
 const hash = 'a'.repeat(64);
@@ -634,6 +635,39 @@ describe('Model', () => {
     await waitFor(() => { expect(document.activeElement).toBe(tray().querySelector('.var[tabindex="0"]')); });
   });
 
+  test.each(['once it has opened again', 'while it is closing'])('a variable being checked as its project closes, let in %s, goes into nothing and says so (5.11)', async (when) => {
+    const user = userEvent.setup();
+    const view = show(await ready());
+    render(<Said />);
+    await user.click(screen.getByRole('button', { name: 'Build a new variable' }));
+    await user.click(await screen.findByRole('tab', { name: 'Power' }));
+    const form = within(screen.getByRole('tabpanel', { name: 'Power' }));
+    await user.click(form.getByRole('combobox', { name: 'Variable to raise to the power' }));
+    await user.click(await screen.findByRole('option', { name: /^exper/ }));
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'applyPipeline', until: gate.promise };
+    const before = asked.length;
+    await user.click(form.getByRole('button', { name: 'Add to tray' }));
+    await waitFor(() => { expect(asked.slice(before).map((a) => a.type)).toContain('applyPipeline'); });
+    heldRequest = null;
+    const main = window.ceteris;
+    const closing = Promise.withResolvers<undefined>();
+    vi.stubGlobal('ceteris', { ...main, invoke: async (...call: Parameters<typeof main.invoke>) => {
+      if (call[0] === 'project:close') await closing.promise;
+      return main.invoke(...call);
+    } });
+    const closed = store.actions.closeProject();
+    const answered = () => act(async () => { gate.resolve(undefined); await settle(); });
+    if (when === 'while it is closing') await answered();
+    closing.resolve(undefined);
+    await act(() => closed);
+    view.unmount();
+    await act(() => store.actions.openProject('/projects/wages.ctrs'));
+    await answered();
+    expect(written?.datasets[0]?.terms.map((t) => t.name)).toEqual(['educsq']);
+    expect(screen.getByTestId('said').textContent).toBe('The project was closed before this finished, so nothing was changed.');
+  });
+
   test('the specification test builder never offers the variable of interest or a term built from it', async () => {
     show(await ready());
     await add('educsq');
@@ -898,6 +932,8 @@ describe('Model', () => {
     await waitFor(() => {
       expect(line()).toEqual(['educ', 'exper']);
     });
+    expect(screen.queryByText(NEVER.message)).toBeNull();
+    await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' })); });
   });
 
   test('an estimate on changed data that fails leaves the lock as it was, from Estimate and from the SE chip (5.5)', async () => {
@@ -1215,6 +1251,7 @@ describe('Model', () => {
       expect(chip.getAttribute('aria-disabled')).toBe('true');
     });
     expect(document.activeElement).toBe(chip);
+    expect(chip.getAttribute('aria-description')).toBe('Estimating…');
     const user = userEvent.setup();
     await user.click(chip);
     await user.keyboard('{Enter}');
@@ -1391,6 +1428,28 @@ describe('Model', () => {
     await userEvent.keyboard('{Enter}');
     expect(start.isConnected).toBe(false);
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+  });
+
+  test.each([
+    ['another run is locked', 1, 0],
+    ['the first is locked, and the later run is the one started from', 0, 1],
+  ])('a changed equation comes from the run it was started from while %s, which stays on screen as the change unlocks it (4.3, 5.10)', async (_, locked, from) => {
+    const threadId = await ready();
+    show(threadId);
+    await estimate();
+    await add('exper');
+    await estimate();
+    const ids = written?.runs.map((r) => r.id) ?? [];
+    await act(() => store.actions.lock(threadId, ids[locked] ?? '', []));
+    act(() => { store.actions.showRun(threadId, ids[locked] ?? ''); });
+    await userEvent.click(await screen.findByRole('button', { name: `Start the next change from Run ${String(from + 1)}` }));
+    await onScreen(`Run ${String(from + 1)}:`);
+    await add('tenure');
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
+    await onScreen(`Run ${String(from + 1)}:`);
+    await estimate();
+    await onScreen('Run 3:');
+    expect(written?.runs[2]?.parentId).toBe(ids[from]);
   });
 
   test('an answer leaves focus on the equation the user has started from another run since (5.5, section 10)', async () => {
@@ -4683,8 +4742,7 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual([]);
     expect(screen.getByText('OLS until the row holds an instrument')).toBeTruthy();
     const button = screen.getByRole('button', { name: 'Estimate' });
-    expect(button.getAttribute('aria-disabled')).toBe('true');
-    await userEvent.click(button);
+    await expectOff(button, 'Checking tenure, female');
     expect(specs()).toEqual([]);
     heldRequest = null;
     await act(async () => { gate.resolve(undefined); await gate.promise; });
@@ -4926,7 +4984,7 @@ describe('instruments (P2.3)', () => {
     act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); });
     const release = holding();
     await drop('female');
-    expect(next.getAttribute('aria-disabled')).toBe('true');
+    await expectOff(next, 'Checking female');
     unmount();
     await release();
     expect(written?.threads[0]?.lockedRunId).toBe(written?.runs[0]?.id);
@@ -4949,6 +5007,96 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(['tenure']);
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Estimate' }));
+  });
+
+  test.each([
+    ['an instrument is added', () => instrument('female'), ['tenure', 'wage', 'female']],
+    ['another instrument is taken out', async () => { act(() => { within(row()).getByRole('button', { name: /^tenure/ }).focus(); }); await userEvent.keyboard('{Delete}'); }, ['wage']],
+    ['a control is added', async () => { act(() => { chip('educ').focus(); }); await add('exper'); }, ['tenure', 'wage']],
+  ] as const)('the reason and the mark of one that Estimate refused go when %s (5.5)', async (_, change, left) => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['tenure', 'wage']) await instrument(name);
+    await estimateNow();
+    await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await change();
+    await waitFor(() => { expect(held()).toEqual(left); });
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+    expect(within(row()).getByRole('button', { name: /^wage/ }).getAttribute('aria-label')).toBe('wage. Delete takes it out of the instruments');
+    // Estimate judges the whole model again.
+    await estimateNow();
+    expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
+  });
+
+  test('the reason Estimate refused for never shows on an equation changed, or started from another run, while it was estimated (5.5)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['female', 'tenure']) await instrument(name);
+    await estimateNow();
+    await onScreen('Run 1:');
+    act(() => { chip('educ').focus(); });
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 2:');
+    withConstant = true;
+    const refusedAfter = async (change: () => Promise<void>) => {
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await estimateNow();
+      await change();
+      heldRequest = null;
+      gate.resolve(undefined);
+      await settle();
+      expect(held()).toEqual(['female', 'tenure']);
+      expect(document.querySelector('.eq-refusal, .term-refused')).toBeNull();
+    };
+    await add('leduc');
+    await refusedAfter(() => add('wage'));
+    await refusedAfter(() => userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' })));
+  });
+
+  test('the reason Estimate refused for stays, with the keyboard on it, when an instrument dropped before it came lands', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    await instrument('wage');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    const release = holding();
+    await drop('female');
+    act(() => { screen.getByRole('button', { name: 'Estimating…' }).focus(); });
+    gate.resolve(undefined);
+    const refusal = await screen.findByRole('group', { name: BAD_INSTRUMENT.message });
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['wage', 'female']); });
+    expect(screen.getByRole('group', { name: BAD_INSTRUMENT.message })).toBe(refusal);
+    expect(document.activeElement).toBe(refusal);
+    await instrument('tenure');
+    expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
+  });
+
+  test.each([
+    ['refused', () => import('@ceteris/engine-bridge').then(({ EngineError }) => new EngineError(COLLINEAR_ONE)), COLLINEAR_ONE.message],
+    ['no answer', lost, 'No answer came.'],
+  ])('why OLS gave no model (%s) stays when an instrument dropped before that came lands, and goes with one dropped since (5.5)', async (_, failure, why) => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    const release = holding();
+    await drop('female');
+    gate.reject(await failure());
+    await screen.findByText(new RegExp(why));
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['female']); });
+    expect(screen.queryByText(new RegExp(why))).toBeTruthy();
+    await instrument('tenure');
+    expect(screen.queryByText(new RegExp(why))).toBeNull();
   });
 
   test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {

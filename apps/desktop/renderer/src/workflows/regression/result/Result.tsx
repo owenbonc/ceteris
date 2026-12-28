@@ -277,11 +277,11 @@ function ResultStep({ project, thread, dataset, locked, focus, label }: Props) {
                 actions={
                   <IconButton
                     icon="plus"
-                    label="New test"
+                    label={coef ? 'New test' : `New test, once the result on ${isolated(focus, [focus])} shows`}
                     aria-haspopup="dialog"
-                    disabled={!coef}
+                    aria-disabled={!coef}
                     onClick={() => {
-                      setBuilder('value');
+                      if (coef) setBuilder('value');
                     }}
                   />
                 }

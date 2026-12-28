@@ -45,6 +45,7 @@ export const useSettings = () => ({ explanations: 'concise' as const, tipsDone: 
 export const useTipsDone = () => [];
 export const plainMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const onProjectClosed = () => undefined;
+export const whileOpen = <T>(asked: Promise<T>) => asked;
 export const engine = { request: vi.fn((type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => handler(type, payload))) };
 
 /** Runs a domain operation as the store does: a refused change rejects, and nothing changes. */
