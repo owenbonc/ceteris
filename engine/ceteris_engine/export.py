@@ -73,10 +73,15 @@ from .regression.added_terms import (
 from .regression.estimate import (
     COLLINEAR,
     LAST_DIGITS,
+    Sample,
+    _named,
+    collinear_error,
     collinear_sets,
     collinear_within,
+    farthest,
     independent,
     listed,
+    listed_rows,
     standardized,
 )
 from .regression.identifying_units import identifying_units
@@ -118,7 +123,17 @@ from .regression.least_squares import (
     scaled,
     settled,
 )
-from .regression.panel import between_units, scaled_frame, within_ols
+from .regression.panel import (
+    _averages,
+    _random_spread,
+    _refuse_lone_rows,
+    _results,
+    _slopes,
+    _unheld,
+    between_units,
+    scaled_frame,
+    within_ols,
+)
 from .regression.panel_ols import (
     between_ols,
     by_term,
@@ -159,6 +174,9 @@ _RULE += [exact_sum, pivots, many_valued, exactly_added, powers_of_fitted, with_
 _RULE += [lm_statistic, almost_a_copy, no_f, no_se]
 _RULE += [standardized, collinear_sets, collinear_within, independent, listed, within_ols, scaled_frame, between_units]
 _RULE += [identifying_units]
+# Random effects' refusals, which stop a Hausman test of a model that fixed effects can estimate.
+_RULE += [EngineError, Sample, listed_rows, farthest, _named, collinear_error, _slopes, _averages, _unheld, _results]
+_RULE += [_random_spread, _refuse_lone_rows]
 _READING = [
     read_separated,
     without_returns,
@@ -365,11 +383,6 @@ def iv_fit(frame, endogenous, instruments, outcome, regressors, se, cluster=None
     )
 
 
-def averages(data, units):
-    """Each row's average over its unit."""
-    return data.groupby(units).transform("mean")
-
-
 def changing(x, units):
     """The columns that change within a unit."""
     return [name for name, changes in x.groupby(units).nunique().gt(1).any().items() if changes]
@@ -403,14 +416,12 @@ def panel_fit(frame, estimator, unit, outcome, regressors, se, cluster=None, exc
         run.classical = within
         run.spread = fixed_spread(within, y.to_numpy(), slopes.to_numpy(), units)
     else:
-        between = between_units(y, run.x, units)
-        if between.left < 1:
-            raise NoTest(
-                f"Random effects needs more units than coefficients to tell the units' own variance from the rows': "
-                f"{unit} has {len(between.x)} here. Leave some regressors out."
-            )
-        run.spread = unit_spread(within, between, units)
-        run.classical = panel_ols(run.y, run.x, units, shares_kept(units, run.spread))
+        sample = Sample(y, run.x, None, run.lost, units=units)
+        if collinear := collinear_sets(run.x):
+            raise collinear_error(collinear, assumption="RE.3")
+        run.spread = _random_spread(sample, within, unit)
+        run.classical = _results(sample, shares_kept(units, run.spread))
+        _refuse_lone_rows(sample, run.classical)
     run.model = run.classical._replace(se=se, groups=run.groups)
     return run
 
@@ -504,7 +515,7 @@ def tested(name, test, *arguments, **options):
     try:
         with np.errstate(all="ignore"):
             result = test(*arguments, **options)
-    except NoTest as reason:
+    except (NoTest, EngineError) as reason:
         return {"test": name, "unavailable": str(reason)}
     try:
         json.dumps(result, allow_nan=False)
@@ -869,7 +880,7 @@ def hausman(run, time=None):
         if shared.any():
             own = [name for name in own if name in changing(x.loc[shared, own], periods[shared].to_numpy())]
     data, compared = scaled_frame(x), []  # whose units no F depends on
-    both, means = data, averages(data[own], units)
+    both, means = data, _averages(data[own], units)
     for name in own:
         added = pd.concat([both, means[name]], axis=1)
         if not collinear_sets(added):
@@ -883,11 +894,11 @@ def hausman(run, time=None):
     by, q, count, k = run.cluster or run.unit, len(compared), int(random.groups.max()) + 1, both.shape[1]
     if count < k:
         raise NoTest(
-            f"The Hausman test adds {q} unit averages to the model, which makes {k - 1} slopes, and SEs clustered by "
+            f"The Hausman test adds {q} unit average{"s" if q > 1 else ""} to the model, which makes {k - 1} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == run.unit else 'groups'} than that: {by} has {count} here."
         )
     # An average is rounded at its column's level, so those tested are of the columns less their means.
-    both = pd.concat([data, averages(data[compared] - data[compared].mean(), units)], axis=1)
+    both = pd.concat([data, _averages(data[compared] - data[compared].mean(), units)], axis=1)
     robust = panel_ols(random.y, both, units, shares_kept(units, random.spread))
     robust = robust._replace(se="cluster", groups=random.groups)
     result = {"test": "hausman", **wald(robust, np.eye(k)[-q:]), "terms": compared}

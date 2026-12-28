@@ -22,7 +22,19 @@ import patsy
 import pytest
 import scipy
 import statsmodels
-from regression.reference import CHANGING, EXAMPLE_76, EXAMPLE_144, YEARS, panel_spec, regions, trended, unbalanced
+from regression.reference import (
+    CHANGING,
+    EXAMPLE_76,
+    EXAMPLE_144,
+    YEARS,
+    far_units,
+    lone_row,
+    panel_spec,
+    regions,
+    trended,
+    two_units,
+    unbalanced,
+)
 from test_io import READINGS, XLS, dta, xlsx
 
 from ceteris_engine import EngineError, export, protocol
@@ -57,9 +69,9 @@ GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
 # UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
 # double in two.
 GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
-# The sections the reading rules cite, their code points and digits, the rows read at a time, the sizes of the whole
+# The sections the shared rules cite, their code points and digits, the rows read at a time, the sizes of the whole
 # numbers csv and an integer column take, the longest an integer column's is written, and the two digits of an hour.
-GENERATOR |= {"5.1", "5.2", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63", "21", "02"}
+GENERATOR |= {"5.1", "5.2", "5.5", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63", "21", "02"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
 
@@ -813,6 +825,36 @@ def test_the_script_says_why_the_units_cannot_give_a_hausman_test(tmp_path, wool
     for line, (*_, start) in zip(said, cases, strict=True):
         assert line.startswith(f"hausman: {start}"), line
     assert above.endswith("SEs clustered by region need more groups than that: region has 6 here.")
+
+
+def test_a_hausman_test_that_adds_one_average_says_so(tmp_path):
+    f = Fixture(tmp_path)
+    frame = far_units(1).assign(half=lambda rows: rows.nr % 2)
+    thread = f.thread(
+        f.dataset("x.csv", "csv", frame.to_csv(index=False).encode()), {"column": "x"}, small_sample=False
+    )
+    f.run(thread, "x", panel_spec("fe", ["x"], "cluster") | {"clusterBy": "half"}, tests=[{"kind": "hausman"}])
+    (test,) = f.rerun()[1]["run-0"]["tests"]
+    assert test == f.expected["run-0"]["tests"][0]
+    assert test["unavailable"].startswith("The Hausman test adds 1 unit average to the model, which makes 2 slopes,")
+
+
+def test_a_rerun_hausman_test_is_refused_where_the_app_cannot_estimate_random_effects(tmp_path):
+    """The engine's own words, where fixed effects alone can be estimated: a lone row far out, two units,
+    and regressors that only the changes within a unit tell apart."""
+    for name, frame, start, end in (
+        ("lone", lone_row(), "Without row 121 random effects can't identify x, so", "filter the row out."),
+        ("two", two_units(), "Random effects needs more units than coefficients", "nr has 2 here."),
+        ("collinear", far_units(1e15), "Perfectly collinear: x and z.", ""),
+    ):
+        f = Fixture(tmp_path / name)
+        data = f.dataset("x.csv", "csv", frame.to_csv(index=False).encode())
+        thread = f.thread(data, {"column": "x"}, small_sample=False)
+        regressors = ["x", "z"] if "z" in frame else ["x"]
+        f.run(thread, "x", panel_spec("fe", regressors, "classical"), tests=[{"kind": "hausman"}])
+        (test,) = f.rerun()[1]["run-0"]["tests"]
+        assert test == f.expected["run-0"]["tests"][0]
+        assert test["unavailable"].startswith(start) and test["unavailable"].endswith(end)
 
 
 def test_the_script_prints_the_textbook_hausman_test_beside_the_robust_one(tmp_path):
