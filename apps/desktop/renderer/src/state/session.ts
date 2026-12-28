@@ -119,16 +119,19 @@ export async function quit(): Promise<void> {
       open.warned = null;
       actions.fail(new Error(stillWaiting()));
     }, QUIT_WAIT_MS);
+    let closing = open;
     try {
       // A project still starting or opening is open once its turn is done, so the close waits for it.
       await queuedOpen(() => Promise.resolve());
       await queued(() => Promise.resolve());
+      closing = open;
       await close();
     } catch (error) {
       // An edit made while the close was under way is queued behind it, and has to land before the app can leave it.
       await queued(() => Promise.resolve());
-      const { project } = current();
-      if (open.warned !== project) {
+      // Closed by another close meanwhile, the project has nothing left to say.
+      const project = closing === open ? current().project : null;
+      if (project && open.warned !== project) {
         open.warned = project;
         actions.fail(unclosed(error));
         return;
