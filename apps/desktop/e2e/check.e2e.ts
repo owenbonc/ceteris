@@ -592,7 +592,7 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
   }
 });
 
-test('a guess clicked with a candidate still in the naming field is about the one on screen', async () => {
+test('a click made with a candidate still in the naming field lands: a guess on the one on screen, and on another candidate', async () => {
   await open(await seed('naming', 'regions'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
   await row('MLR.4 Zero').click();
@@ -610,6 +610,7 @@ test('a guess clicked with a candidate still in the naming field is about the on
   await peek().getByRole('textbox', { name: 'Name a candidate' }).press('Enter');
   await peek().getByRole('button', { name: 'ability' }).click();
   await expect(effect('Ability').getByRole('radio', { name: 'Unsure' })).toBeChecked();
+  await name('grit');
   await peek().getByRole('button', { name: 'motivation' }).click();
   await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
 });

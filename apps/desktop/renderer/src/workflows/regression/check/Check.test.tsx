@@ -2047,6 +2047,10 @@ describe('Check', () => {
         expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '+', moves: '?' }], selected: 'motivation' });
       });
       expect(box().value).toBe('ability');
+      await user.type(box(), '{Enter}');
+      await name(user, peek, 'grit');
+      await user.pointer({ keys: '[MouseLeft>]', target: within(peek).getByRole('button', { name: 'motivation' }) });
+      expect(box().value).toBe('grit');
     });
 
     test('omitted variables: a guess clicked straight after a note is typed saves both', async () => {

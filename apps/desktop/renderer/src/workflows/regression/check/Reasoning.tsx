@@ -3,7 +3,7 @@
 // when the user marks it (rule 7).
 import { ESTIMATORS, type CardState, type Estimand, type RunView, type VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
-import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Notice } from '../../../ui/card';
@@ -369,6 +369,10 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
     clearName();
     setNaming(false);
   };
+  // Leaving the naming field closes it, which would move what is under the press away before the release.
+  const holdField = (event: MouseEvent) => {
+    if (naming) event.preventDefault();
+  };
   const guess = (change: Partial<Candidate>) => {
     if (chosen) saved.save({ answers: (now) => ({ candidates: candidatesOf(now).map((c) => (c.name === chosen.name ? { ...c, ...change } : c)) }) });
   };
@@ -385,6 +389,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
             className="chip chip-choice"
             aria-pressed={c === chosen}
             data-checked={c === chosen ? '' : undefined}
+            onMouseDown={holdField}
             onClick={() => {
               saved.save({ answers: { selected: c.name } });
             }}
@@ -440,10 +445,7 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
             key={chosen.name}
             ref={questions}
             className="duo"
-            onMouseDown={(event) => {
-              // The naming field closing under the press would move the questions away before the release.
-              if (naming) event.preventDefault();
-            }}
+            onMouseDown={holdField}
           >
             <Question
               label={sentence(`${chosen.name}'s effect on ${outcome}`)}
