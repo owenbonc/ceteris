@@ -3150,6 +3150,7 @@ def test_a_hausman_test_a_lone_row_stops_random_effects_from_giving_is_refused_a
     stata = Stata(f.folder)
     stata.run(export_stata(f.project))
     same_hausman(stata.runs[2], test)
+    assert sum("Hausman tests aren't here" in e.get("says", "") for e in stata.runs[2]) == 1
 
 
 def test_a_hausman_test_names_every_lone_row_as_the_app_does(tmp_path):
@@ -3200,7 +3201,7 @@ def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(
 def test_a_hausman_test_left_out_of_far_apart_units_never_stops_the_do_file(tmp_path):
     """Stata's random effects of such an outcome are other numbers than the app's, which stops the do-file elsewhere."""
     frame = small_panel(3)
-    far = frame.assign(y=frame.y + np.round(1e11 * np.random.default_rng(1).normal(size=40))[frame.nr])
+    far = frame.assign(y=frame.y + np.round(1e12 * np.random.default_rng(1).normal(size=40))[frame.nr])
     f = hausman_run(tmp_path, far, ["x", "z"], kind="fe", time=None)
     stata = Stata(f.folder)
     stata.run(export_stata(f.project))
