@@ -153,7 +153,7 @@ export const datasetActions = {
   async renameColumn(dataset: string, column: string, to: string): Promise<void> {
     const [blockId, at, opened] = [newId(), now(), open];
     const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
-    const { key } = await engine.frame(domain.datasetOf(rename(current().project, '').project, dataset));
+    const { key } = await opened.answer(engine.frame(domain.datasetOf(rename(current().project, '').project, dataset)));
     await persist((project) => rename(project, key.pipeline), opened);
   },
 

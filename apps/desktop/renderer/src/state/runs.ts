@@ -21,11 +21,11 @@ async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId
     if (own()) put(undefined);
     return done;
   } catch (error) {
+    opened.stillOpen();
     if (!(error instanceof EngineError)) {
       if (own()) put(undefined);
       throw error;
     }
-    opened.stillOpen();
     const now = own();
     if (now) put(now.edited && isRefusal(error) ? undefined : { ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
@@ -40,7 +40,7 @@ async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId
 async function reveal(runId: string, change: (project: Project) => domain.Change | null): Promise<RunView> {
   const opened = open;
   const bridge = theBridge();
-  await bridge.estimate(current().project, runId);
+  await opened.answer(bridge.estimate(current().project, runId));
   return opened.queued(async () => {
     const { project, log } = current();
     // Fitted again only if a change queued before this one, such as the small-sample rule switching on, asks for it.
@@ -73,11 +73,10 @@ function wanted(threadId: string, draft: domain.ModelDraft): ModelSpec {
   return made.spec;
 }
 
-/** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. Refused once opened, the project it is for, has closed. */
+/** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. */
 async function specOn(opened: OpenProject, dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
   const panel = domain.panelNow(dataset);
-  const periods = panel?.time && draft.estimator && ESTIMATORS[draft.estimator.kind].byUnit ? (await engine.request('panelShape', { key, panel })).periods : null;
-  opened.stillOpen();
+  const periods = panel?.time && draft.estimator && ESTIMATORS[draft.estimator.kind].byUnit ? (await opened.answer(engine.request('panelShape', { key, panel }))).periods : null;
   const made = domain.specToEstimate(dataset, draft, periods?.repeats.count ?? 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;
@@ -204,7 +203,7 @@ export const runActions = {
       if (existing) return existing;
       const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
       // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
-      await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
+      await opened.answer(theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id));
       const added = await persist(
         (latest) => (stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, ...(standard ? { standard } : { debatable: true }) })),
         opened,
@@ -237,8 +236,7 @@ export const runActions = {
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
     const opened = open;
-    const view = await theBridge().test(current().project, runId, test);
-    opened.stillOpen();
+    const view = await opened.answer(theBridge().test(current().project, runId, test));
     // A test the run already holds is read, not written again, and a refused one the user sees as withheld was never run.
     const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
     if (!stored && !theBridge().refused(view)) await opened.queued(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));

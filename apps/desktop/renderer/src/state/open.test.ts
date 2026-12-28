@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // What belongs to one open project: work begun in it lands in it or nowhere (5.11).
 import type { AppEvent, Channel, CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
-import type { Restore } from '@ceteris/engine-bridge';
+import { EngineError, type Restore } from '@ceteris/engine-bridge';
 import { draftOf } from '@ceteris/project';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { engine, hash, MAIN, ready, setUp, state } from '../workflows/regression/result/fake.test-util';
@@ -196,35 +196,44 @@ test.each([0, 1])('a fixed effects row whose project closed and opened again bef
   expect(asked('estimate')).toHaveLength(fits);
 });
 
-test('a row whose project closed as its fit ended says so', async () => {
-  const threadId = await ready(kit);
-  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
-  await store.actions.lock(threadId, run.id, []);
-  await reopen();
-  const hiding = hold('builtFromFocus');
-  const adding = said(store.actions.estimateAlternative(threadId, run.id, { ...MAIN, se: 'HC0' }, true));
-  await hiding.reached;
-  await store.actions.closeProject();
-  hiding.release();
-  expect(await adding).toBe(CLOSED);
-});
-
 const TEST = { kind: 'joint' as const, terms: ['educ', 'exper'] };
+const waits = {
+  estimate: (threadId: string) => store.actions.estimate(threadId, draftOf({ ...MAIN, se: 'HC3' })),
+  lock: (threadId: string, runId: string) => store.actions.lock(threadId, runId, []),
+  row: (threadId: string, runId: string) => store.actions.estimateAlternative(threadId, runId, { ...MAIN, se: 'HC0' }, true),
+  test: (_: string, runId: string) => store.actions.runTest(runId, TEST),
+  rename: () => store.actions.renameColumn(hash, 'tenure', 'years'),
+};
+const close = () => store.actions.closeProject();
 
 test.each([
-  ['closed before the engine answered', 'runTest', () => store.actions.closeProject()],
-  ['closed and opened again before the engine answered', 'runTest', reopen],
-  ['closed as its answer was kept', 'project:recordResults', () => store.actions.closeProject()],
-])('a test whose project was %s says so and is no part of the project', async (_, step, leave) => {
-  const threadId = await ready(kit);
-  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
-  const testing = hold(step);
-  const answering = said(store.actions.runTest(run.id, TEST));
-  await testing.reached;
-  await leave();
-  testing.release();
-  expect(await answering).toBe(CLOSED);
-  expect(state.written?.runs.map((r) => r.tests)).toEqual([[]]);
+  ['estimate', 'closed', close, 'estimate'],
+  ['estimate', 'closed', close, 'project:recordResults'],
+  ['lock', 'closed', close, 'estimate'],
+  ['row', 'closed', close, 'builtFromFocus'],
+  ['row', 'closed and opened again', reopen, 'estimate'],
+  ['test', 'closed', close, 'runTest'],
+  ['test', 'closed', close, 'project:recordResults'],
+  ['test', 'closed and opened again', reopen, 'runTest'],
+  ['rename', 'closed and opened again', reopen, 'applyPipeline'],
+] as const)('a %s whose project was %s says so, whether what it waited on was answered or failed, and changes nothing', async (work, _, leave, step) => {
+  for (const settle of ['release', 'fail'] as const) {
+    const threadId = await ready(kit);
+    const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+    if (work === 'row') await store.actions.lock(threadId, run.id, []);
+    // Opened again, the project has no answer kept from before.
+    await reopen();
+    const waiting = hold(step);
+    const done = said(waits[work](threadId, run.id));
+    await waiting.reached;
+    const [before, logged] = [project(), [...state.log]];
+    await leave();
+    if (settle === 'fail') waiting.fail(new EngineError({ kind: 'stopped', message: 'The engine stopped.' }));
+    else waiting.release();
+    expect(await done, settle).toBe(CLOSED);
+    expect(state.written, settle).toEqual(before);
+    expect(state.log, settle).toEqual(logged);
+  }
 });
 
 test('the warning about answers saved under a name alone isolates a right-to-left name', async () => {
@@ -274,6 +283,47 @@ test('a quit whose close failed quits once a close asked for behind it has close
     expect(sent.filter((s) => s.channel === 'app:quit')).toHaveLength(1);
   });
   expect(store.useFailure()).toBeNull();
+});
+
+test('a quit whose close failed says nothing of it over the project opened since', async () => {
+  await ready(kit);
+  expect(store.useSession()).not.toBeNull();
+  state.opens = { project: { ...project(), id: 'other' }, path: '/projects/other.ctrs', log: [], warnings: [], place: null };
+  const failing = hold('project:close');
+  emit('app:closeRequested');
+  await failing.reached;
+  const opening = store.actions.openProject('/projects/other.ctrs');
+  await new Promise((resolve) => setTimeout(resolve));
+  // Queued behind the opening's close, it renames the closed project by its id and holds the queue while the other opens.
+  const renaming = hold('project:rename');
+  const renamed = store.actions.renameProject('Wages');
+  failing.fail(new Error('The disk is full.'));
+  await renaming.reached;
+  await opening;
+  expect(project().id).toBe('other');
+  renaming.release();
+  await renamed;
+  await vi.waitFor(() => {
+    expect(sent.filter((s) => s.channel === 'app:quit')).toHaveLength(1);
+  });
+  expect(store.useFailure()).toBeNull();
+});
+
+test('a quit asked for while a project opens stays to say why that project couldn’t close', async () => {
+  expect(store.useSession()).toBeNull();
+  const creating = hold('project:create');
+  const starting = store.actions.start({ question: 'First', dataset: null, groupId: null });
+  await creating.reached;
+  emit('app:closeRequested');
+  const failing = hold('project:close');
+  creating.release();
+  await starting;
+  await failing.reached;
+  failing.fail(new Error('The disk is full.'));
+  await vi.waitFor(() => {
+    expect(store.useFailure()).toMatch(/^The disk is full\. Quit again to leave it/);
+  });
+  expect(sent.filter((s) => s.channel === 'app:quit')).toEqual([]);
 });
 
 test('each change that builds a frame asks for it on the recipes the project will hold, and the frame can be built again', async () => {
