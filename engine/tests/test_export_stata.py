@@ -3383,6 +3383,50 @@ def test_a_balance_sheet_that_adds_up_within_units_leaves_the_hausman_tests_in(t
     same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
 
 
+def test_a_near_copy_beside_another_is_never_taken_for_a_copy(tmp_path):
+    """The first near copy is mostly rounding beside x, which must not hide what the second holds of its own."""
+    rng, frame = np.random.default_rng(704), small_panel(3)
+
+    def per_unit():
+        return rng.normal(size=40)[frame.nr]
+
+    x = frame.x + 1e4 * PLACES[frame.nr]
+    near = x + per_unit() + 1e-4 * rng.normal(size=len(frame))
+    f = hausman_run(
+        tmp_path,
+        frame.assign(
+            x=x,
+            near=near,
+            both=x + near + per_unit(),
+            nearer=frame.z + per_unit() + 3e-9 * rng.normal(size=len(frame)),
+            w=rng.normal(size=len(frame)),
+        ),
+        ["x", "near", "both", "z", "nearer", "w"],
+        se="classical",
+        time=None,
+    )
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert any("that is only nearly so within a unit" in e.get("says", "") for e in stata.runs[1])
+
+
+def test_the_difference_of_near_copies_leaves_the_hausman_tests_in(tmp_path):
+    """Taking near copies from each other multiplies their rounding, which isn't a regressor of its own."""
+    rng, frame = np.random.default_rng(1), small_panel(3)
+    near = frame.x + 1e-4 * rng.normal(size=len(frame))
+    f = hausman_run(
+        tmp_path,
+        frame.assign(near=near, gap=(near - frame.x) / 1e-4 + rng.normal(size=40)[frame.nr]),
+        ["x", "near", "gap", "z"],
+        se="classical",
+        time=None,
+    )
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["z"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+
+
 @pytest.mark.parametrize(("quieter", "given"), [(1e-3, True), (1e-5, False)])
 def test_no_hausman_test_where_the_ses_of_what_it_compares_are_far_apart(tmp_path, quieter, given):
     """Half the units have so little noise that Stata's test loses their variance beside the others'."""
