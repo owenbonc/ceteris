@@ -98,13 +98,14 @@ const NAMING: Record<string, { key: string; what: string; names: (stored: unknow
   'fe4-bad': { key: 'controls', what: 'the questions about controls in FE.4 or RE.4', names: variableNames },
 };
 
-/** The card's answers that can't be matched to a variable, in words, or null when all can. */
-export function unmatchedIn(cards: CardState[], id: string): string | null {
+/** The card's answers that can't be matched to a variable, in words, or null when all can. written: a name as those words hold it. */
+export function unmatchedAnswer(cards: CardState[], id: string, written: (name: string) => string): string | null {
   const naming = NAMING[id];
   const names = naming?.names(answersOf(cards, id)[naming.key]) ?? [];
-  return naming && names.length > 0 ? `${naming.what} (${names.map((name) => isolated(name, [name])).join(', ')})` : null;
+  return naming && names.length > 0 ? `${naming.what} (${names.map(written).join(', ')})` : null;
 }
-export const unmatchedAnswers = (cards: CardState[]): string[] => Object.keys(NAMING).flatMap((id) => unmatchedIn(cards, id) ?? []);
+export const unmatchedAnswers = (cards: CardState[], written: (name: string) => string): string[] =>
+  Object.keys(NAMING).flatMap((id) => unmatchedAnswer(cards, id, written) ?? []);
 
 /** A card's answers once it is marked as reasoned through: without those that can't be matched, which its user has seen. */
 export function settled(id: string, answers: CardState['answers']): CardState['answers'] {
@@ -114,9 +115,12 @@ export function settled(id: string, answers: CardState['answers']): CardState['a
   return { ...answers, [naming.key]: typeof stored === 'string' ? null : entriesOf(stored).filter((entry) => !nameAlone.safeParse(entry).success) };
 }
 
+const written = (name: string) => isolated(name, [name]);
+export const unmatchedIn = (cards: CardState[], id: string): string | null => unmatchedAnswer(cards, id, written);
+
 /** Why Robustness has no row for the grouping column that was named, or null when it can be matched or none was. */
 export function unmatchedGrouping(cards: CardState[], estimator: Estimator['kind']): string | null {
   const card = samplingCard(estimator);
-  const [name] = columnNames(answersOf(cards, card).groups);
-  return name === undefined ? null : `The grouping column was saved only as the name ${isolated(name, [name])}, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in ${card === 'iv2' ? '2SLS.2' : 'MLR.2'} on Check.`;
+  const { groups } = answersOf(cards, card);
+  return typeof groups !== 'string' || groups === '' ? null : `The grouping column was saved only as the name ${written(groups)}, which can’t be matched to a column of this data, so Robustness adds no row for it. Choose it again in ${card === 'iv2' ? '2SLS.2' : 'MLR.2'} on Check.`;
 }

@@ -1,7 +1,8 @@
 // Bad controls asks once per variable (5.6), and what the cards store reads back for Robustness.
 import type { CardState, CleanBlock, ColumnRecipe, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, test } from 'vitest';
-import { answersAbout, settled, unmatchedAnswers, withAnswers } from './answers';
+import { isolated } from '../../../ui/name';
+import { answersAbout, settled, unmatchedAnswers as unmatchedIn, withAnswers } from './answers';
 import { controlRows, pairReason } from './controls';
 import { cardName, debatableControls, groupingColumn, unmatchedGrouping } from './index';
 import { reasonedStatus } from './cards';
@@ -28,6 +29,7 @@ const recipes: TermRecipe[] = [
 ];
 const loaded: Record<string, ColumnRecipe> = { lwage: { kind: 'log', inputs: ['wage'], params: {} }, tenuresq: { kind: 'power', inputs: ['tenyears'], params: { power: 2 } } };
 const frame = { columns, clean, recipes, loaded };
+const unmatchedAnswers = (cards: CardState[]) => unmatchedIn(cards, (name) => isolated(name, [name]));
 
 const about = { column: 'tenure' };
 

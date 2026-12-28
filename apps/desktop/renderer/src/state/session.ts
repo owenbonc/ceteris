@@ -1,5 +1,6 @@
 import { datasetStep, estimandStep, type InitResult, type OpenedProject, type Project, type ProjectPlace, type Thread } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
+import { isolated } from '../ui/name';
 import { unmatchedAnswers } from '../workflows/regression/check/answers';
 import { loadingWhile, read, scripts } from './datasets';
 import { theBridge, versions } from './engine';
@@ -74,7 +75,7 @@ const lostWarning = (lost: number, rows: number) => {
 };
 
 const unmatchedWarning = ({ estimand: { text }, cards }: Thread): string[] => {
-  const answers = unmatchedAnswers(cards);
+  const answers = unmatchedAnswers(cards, (name) => isolated(name, [name]));
   return answers.length === 0
     ? []
     : [`${text ? `“${text}”` : 'An estimand'}: these answers on Check were saved under a name alone, so they can’t be matched to your data: ${answers.join(', ')}. Answer them again on Check, then mark each card as reasoned through.`];
