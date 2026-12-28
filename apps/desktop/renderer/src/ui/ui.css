@@ -38,7 +38,7 @@
     scale var(--dur-press) var(--ease-out),
     filter var(--dur-hover);
 }
-.btn:hover:not(:disabled, [aria-disabled='true']) {
+.btn:hover:not([aria-disabled='true']) {
   border-color: var(--ink-2);
 }
 .btn-primary {
@@ -46,7 +46,7 @@
   border-color: transparent;
   font-weight: 600;
 }
-.btn-primary:hover:not(:disabled, [aria-disabled='true']) {
+.btn-primary:hover:not([aria-disabled='true']) {
   border-color: transparent;
   filter: saturate(1.25) brightness(0.97);
 }
@@ -54,22 +54,20 @@
   border-color: transparent;
   background: transparent;
 }
-.btn-quiet:hover:not(:disabled, [aria-disabled='true']) {
+.btn-quiet:hover:not([aria-disabled='true']) {
   border-color: transparent;
   background: var(--hover);
 }
 .btn-danger {
   color: var(--bad);
 }
-.btn-danger:hover:not(:disabled, [aria-disabled='true']) {
+.btn-danger:hover:not([aria-disabled='true']) {
   border-color: var(--bad);
 }
 /* aria-disabled: a control that is off, or busy with its own press, keeps the focus it holds. */
-.btn:disabled,
 .btn[aria-disabled='true'],
 .ib:disabled,
 .ib[aria-disabled='true'],
-.chip-button:disabled,
 .chip-button[aria-disabled='true'],
 .tick-box > [aria-disabled='true'] {
   opacity: 0.55;
@@ -125,9 +123,9 @@
   background: var(--surface);
   border-color: var(--ink-2);
 }
-.btn:active:not(:disabled, [aria-disabled='true']),
+.btn:active:not([aria-disabled='true']),
 .ib:active:not(:disabled, [aria-disabled='true']),
-.chip-button:active:not(:disabled, [aria-disabled='true']) {
+.chip-button:active:not([aria-disabled='true']) {
   scale: 0.97;
 }
 
@@ -277,7 +275,7 @@
     border-color var(--dur-hover),
     scale var(--dur-press) var(--ease-out);
 }
-.chip-button:hover:not(:disabled, [aria-disabled='true']),
+.chip-button:hover:not([aria-disabled='true']),
 .chip-choice:hover {
   border-color: var(--ink-2);
 }

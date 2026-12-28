@@ -85,7 +85,7 @@ export function History({ threadId, current, reopened, compared, onCompare, onSt
           return (
             <li key={run.id} className="hist-row">
               <div className="hist-line">
-                <Tip label={full}>
+                <Tip label={full} closeOnClick={false}>
                   <label className="tick-box">
                     <input
                       type="checkbox"

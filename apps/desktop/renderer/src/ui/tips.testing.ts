@@ -29,5 +29,7 @@ export async function expectOff(control: HTMLElement, why: string) {
   await waitFor(() => { expect([...document.querySelectorAll('.tip')].map((t) => t.textContent)).toContain(why); });
   fireEvent.click(control);
   expect(document.activeElement).toBe(control);
+  // Nothing else answers the press, so the reason stays.
+  expect([...document.querySelectorAll('.tip')].map((t) => t.textContent)).toContain(why);
   act(() => { control.blur(); });
 }

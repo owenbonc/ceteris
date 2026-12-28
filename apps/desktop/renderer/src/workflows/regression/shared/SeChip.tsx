@@ -66,7 +66,6 @@ export function SeChip({
       <Icon name="chevd" small />
     </OffButton>
   );
-  if (off !== null) return chip;
   const unit = unitOf({ estimator });
   const above = unit !== null && value.se === 'cluster' && value.clusterBy !== unit;
   return (
@@ -74,7 +73,7 @@ export function SeChip({
       label="Standard error type"
       open={open}
       onOpenChange={(next) => {
-        setOpen(next && !busy);
+        setOpen(next && why === null);
       }}
       trigger={chip}
     >

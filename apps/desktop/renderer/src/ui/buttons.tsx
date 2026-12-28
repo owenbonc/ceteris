@@ -22,11 +22,11 @@ function TipPopup({ side = 'bottom', children }: { side?: Side; children: ReactN
   );
 }
 
-/** A tooltip on any trigger: hover after a short wait, keyboard focus at once; once one shows, the next shows instantly. label: null for none now. */
-export function Tip({ label, side, children }: { label: ReactNode; side?: Side; children: ReactElement }) {
+/** A tooltip on any trigger: hover after a short wait, keyboard focus at once; once one shows, the next shows instantly. label: null for none now; closeOnClick: false for one that says why a press did nothing. */
+export function Tip({ label, side, closeOnClick, children }: { label: ReactNode; side?: Side; closeOnClick?: boolean; children: ReactElement }) {
   return (
     <Tooltip.Root disabled={label === null} onOpenChange={letEscapeThrough}>
-      <Tooltip.Trigger render={children} />
+      <Tooltip.Trigger closeOnClick={closeOnClick} render={children} />
       <TipPopup side={side}>{label}</TipPopup>
     </Tooltip.Root>
   );
@@ -48,7 +48,7 @@ export function OffButton({ off, type = 'button', ...rest }: ComponentProps<'but
   return (
     <Tooltip.Root disabled={off === null} onOpenChange={letEscapeThrough}>
       {/* A description by id would be read in the reason's place. */}
-      <Tooltip.Trigger aria-disabled={off !== null} {...rest} type={type} {...(off !== null && { 'aria-disabled': true, 'aria-description': off, 'aria-describedby': undefined, onClick: undefined })} />
+      <Tooltip.Trigger closeOnClick={off === null} aria-disabled={off !== null} {...rest} type={type} {...(off !== null && { 'aria-disabled': true, 'aria-description': off, 'aria-describedby': undefined, onClick: undefined })} />
       <TipPopup>{off}</TipPopup>
     </Tooltip.Root>
   );
@@ -83,7 +83,7 @@ type IconButtonProps = Omit<ComponentProps<'button'>, 'children' | 'aria-label'>
 export function IconButton({ label, icon, size = 'md', look = 'plain', side, render, className, ...rest }: IconButtonProps) {
   return (
     <Tooltip.Root onOpenChange={letEscapeThrough}>
-      <Tooltip.Trigger {...rest} render={render} aria-label={label} className={cx('ib', `ib-${size}`, `ib-${look}`, className)}>
+      <Tooltip.Trigger closeOnClick={rest['aria-disabled'] !== true} {...rest} render={render} aria-label={label} className={cx('ib', `ib-${size}`, `ib-${look}`, className)}>
         <Icon name={icon} small={size === 'sm'} />
       </Tooltip.Trigger>
       <TipPopup side={side}>{label}</TipPopup>

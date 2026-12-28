@@ -150,7 +150,7 @@ export function Compare({ threadId, runIds, onClose }: { threadId: string; runId
             {reasons}
             <Button
               variant="quiet"
-              aria-label="Retry the runs that got no answer"
+              aria-label={asking ? undefined : 'Retry the runs that got no answer'}
               aria-disabled={asking}
               onClick={(event) => {
                 if (asking) return;
