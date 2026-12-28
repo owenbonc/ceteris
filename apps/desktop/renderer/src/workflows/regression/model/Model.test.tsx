@@ -5198,10 +5198,12 @@ describe('instruments (P2.3)', () => {
     const why = 'tenure is the outcome now, so it is no longer an instrument.';
     expect(screen.getByRole('group', { name: why })).toBeTruthy();
     expect(said()).toBe(why);
+    act(() => { within(row()).getByRole('button', { name: /^female/ }).focus(); });
+    await instrument('lwage');
+    expect(screen.queryByRole('group', { name: why })).toBeNull();
     await estimateNow();
     await onScreen('Run 1:');
-    expect(specs()).toEqual([{ outcome: 'tenure', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female'] }, se: 'HC1' }]);
-    expect(screen.queryByRole('group', { name: why })).toBeNull();
+    expect(specs()).toEqual([{ outcome: 'tenure', regressors: ['educ', 'exper'], estimator: { kind: '2sls', endogenous: 'educ', instruments: ['female', 'lwage'] }, se: 'HC1' }]);
   });
 
   test('go once the question makes a term beside them the outcome, with that term', async () => {
