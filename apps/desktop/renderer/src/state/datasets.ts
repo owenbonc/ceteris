@@ -129,18 +129,17 @@ export const datasetActions = {
     open.queued(async () => {
       const at = now();
       const { clean: old, meta } = domain.datasetOf(current().project, dataset);
-      const read = domain.readAs(meta);
       const clean = update(old);
       const change = (project: Project, pipelineHash: string) => domain.changeClean(project, { dataset, clean, pipelineHash, now: at });
       // The recipes follow the columns the new pipeline renames, so the engine builds them as the project will hold them.
       const { terms } = domain.datasetOf(change(current().project, '').project, dataset);
-      const applied = await engine.request('applyPipeline', { ...read, clean, terms });
+      const { said } = await engine.frame({ meta, clean, terms });
       // Only a Mark as missing and a Read as number turn text into numbers. A pipeline the engine refused shows no types to compare with.
       const marks = [...old, ...clean].some((b) => b.enabled && (b.kind === 'markMissing' || b.kind === 'readNumber'));
-      const before = marks ? await engine.request('applyPipeline', { ...read, clean: old, terms: [] }).catch(() => null) : null;
-      const next = change(current().project, applied.pipelineHash);
-      await save(before ? { ...next, project: domain.followKinds(next.project, { dataset, clean: old, before: before.meta.columns, after: applied.meta.columns }) } : next);
-      return applied;
+      const before = marks ? await engine.frame({ meta, clean: old, terms: [] }).catch(() => null) : null;
+      const next = change(current().project, said.pipelineHash);
+      await save(before ? { ...next, project: domain.followKinds(next.project, { dataset, clean: old, before: before.said.meta.columns, after: said.meta.columns }) } : next);
+      return said;
     }),
 
   /** change runs on the dataset's terms as the queue reaches it, so an edit queued earlier is never undone. */
@@ -154,9 +153,8 @@ export const datasetActions = {
   async renameColumn(dataset: string, column: string, to: string): Promise<void> {
     const [blockId, at, opened] = [newId(), now(), open];
     const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
-    const { meta, clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
-    const { pipelineHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
-    await persist((project) => rename(project, pipelineHash), opened);
+    const { key } = await engine.frame(domain.datasetOf(rename(current().project, '').project, dataset));
+    await persist((project) => rename(project, key.pipeline), opened);
   },
 
   /** A column's type, set on Data (5.1): a log names the variable it is the log of. It changes no data and no run. */
@@ -180,12 +178,9 @@ export const datasetActions = {
       const { project } = current();
       const panel = typeof next === 'function' ? next(domain.datasetOf(project, dataset).panel) : next;
       const change = domain.setPanel(project, { dataset, panel, now: now() });
-      const { meta, clean, terms } = domain.datasetOf(change.project, dataset);
-      const declared = domain.panelNow({ clean, panel });
-      if (declared?.time) {
-        const { pipelineHash, recipeHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
-        await engine.request('panelShape', { key: { dataset, pipeline: pipelineHash, recipes: recipeHash }, panel: declared });
-      }
+      const asked = domain.datasetOf(change.project, dataset);
+      const declared = domain.panelNow(asked);
+      if (declared?.time) await engine.request('panelShape', { key: (await engine.frame(asked)).key, panel: declared });
       await save(change);
     }),
 

@@ -100,7 +100,7 @@ export const runActions = {
       const own = domain.datasetOf(current().project, dataset);
       const replaced = domain.lockReplaced(current().project, own, thread, wanted(threadId, draft), changes);
       const { clean, terms } = own;
-      const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
+      const { key, said } = await engine.frame(own);
       opened.stillOpen();
       /**
        * Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one
@@ -113,7 +113,7 @@ export const runActions = {
         if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
       };
-      const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
+      const spec = await specOn(own, key, draft);
       opened.stillOpen();
       stillAsked();
       const asked: Run = domain.findRunNow(current().project, own, threadId, spec) ?? {
@@ -121,8 +121,8 @@ export const runActions = {
         createdAt: now(),
         threadId,
         spec,
-        pipelineHash,
-        recipeHash,
+        pipelineHash: key.pipeline,
+        recipeHash: key.recipes,
         panel: domain.panelNow(own),
         // As they stood when it was asked: a recipe may be named again before the answer comes.
         columnRecipes: domain.recipesOf(own.meta.columns),
@@ -162,7 +162,7 @@ export const runActions = {
         }
         answered(threadId, run.id);
         const number = project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === run.id) + 1;
-        return { run, number, view: await theBridge().estimate(project, run.id), warnings, reopened };
+        return { run, number, view: await theBridge().estimate(project, run.id), warnings: said.warnings, reopened };
       });
     })),
 
