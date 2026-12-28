@@ -3410,6 +3410,18 @@ def test_a_near_copy_beside_another_is_never_taken_for_a_copy(tmp_path):
     assert any("that is only nearly so within a unit" in e.get("says", "") for e in stata.runs[1])
 
 
+def test_no_hausman_test_where_stata_estimates_other_variance_components(tmp_path):
+    """Two averages this alike are one to Stata once the smallest values are off, but not in the model itself."""
+    frame = small_panel(13)
+    near = frame.x + 1e-8 * np.random.default_rng(10).normal(size=40)[frame.nr]
+    f = hausman_run(tmp_path, frame.assign(near=near), ["x", "near", "z"], se="classical", time=None)
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    said = [e.get("says", "") for e in stata.runs[1]]
+    assert any("another sigma_u" in line for line in said)
+    assert not any("compare" in line for line in said)
+
+
 def test_the_difference_of_near_copies_leaves_the_hausman_tests_in(tmp_path):
     """Taking near copies from each other multiplies their rounding, which isn't a regressor of its own."""
     rng, frame = np.random.default_rng(1), small_panel(3)

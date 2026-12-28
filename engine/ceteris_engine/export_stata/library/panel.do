@@ -211,6 +211,16 @@ program ceteris_hausman
     preserve
     generate byte ceteris_sample = e(sample)
     quietly keep if ceteris_sample == 1
+    * The table of random effects was posted over xtreg's results, which ceteris_factor stored.
+    if "`e(cmd)'" != "xtreg" {
+        quietly estimates restore ceteris_xtreg
+    }
+    if "`e(model)'" == "re" {
+        scalar ceteris_between = e(sigma_u)
+    }
+    else {
+        scalar ceteris_between = .
+    }
     foreach column of local varlist {
         egen double ceteris_low = min(`column')
         quietly replace `column' = `column' - ceteris_low
@@ -358,6 +368,11 @@ program ceteris_hausman
     }
     else {
         quietly estimates restore ceteris_random
+        if !missing(ceteris_between) & abs(e(sigma_u) - ceteris_between) > 1e-7 * (e(sigma_u) + e(sigma_e)) {
+            display "The Hausman tests aren't here: with each column's smallest value off, Stata gives this model"
+            display "another sigma_u, as where the units' averages of two regressors are nearly the same."
+            exit
+        }
         local slopes = wordcount("`varlist' `averages'") - 1
         scalar ceteris_rest = 0
         if `clusters' > `slopes' {
