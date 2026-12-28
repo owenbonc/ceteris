@@ -1,9 +1,8 @@
 import type { Project } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
-import { plainMessage } from './failure';
+import { plainMessage, trying } from './failure';
 import { actions } from './index';
-import { write } from './session';
-import { api, current, set } from './store';
+import { api, current, set, state } from './store';
 
 /** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
 export function reader<T>(read: () => Promise<T>): () => Promise<T> {
@@ -61,6 +60,14 @@ export function replaceOpen(): void {
   open = new OpenProject();
 }
 
+/** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
+export async function settled(): Promise<Project> {
+  await open.saving;
+  // Only work begun in a project asks, so with none open its project closed first.
+  if (!state.session) throw new Error(CLOSED);
+  return state.session.project;
+}
+
 /**
  * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
  * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
@@ -83,6 +90,13 @@ export async function save<C extends domain.Change>(next: C): Promise<C> {
     });
   }
   return next;
+}
+
+export async function write(project: Project): Promise<void> {
+  open.unwritten = true;
+  await trying(SAVING, () => api().invoke('project:write', { project }));
+  open.unwritten = false;
+  open.warned = null;
 }
 
 /** save, for a change that shows all the same when only its save failed: that is said, and what follows goes on (5.11). */

@@ -4,9 +4,8 @@ import * as domain from '@ceteris/project';
 import { engine, theBridge } from './engine';
 import { alternative, askedFor, attempts, plainMessage, trying } from './failure';
 import { actions } from './index';
-import { write } from './session';
 import { answered, asksOn, current, estimating, modelOnScreen, newId, now, pin, set, shownOf, state, type Estimating, type State } from './store';
-import { append, edit, open, persist, saveShown, take } from './writes';
+import { append, edit, open, persist, saveShown, take, write } from './writes';
 
 /** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId | null, job: () => Promise<T>): Promise<T> {

@@ -15,21 +15,6 @@ export function onProjectClosed(closed: () => void): void {
   closedListeners.add(closed);
 }
 
-export async function write(project: Project): Promise<void> {
-  open.unwritten = true;
-  await trying(SAVING, () => api().invoke('project:write', { project }));
-  open.unwritten = false;
-  open.warned = null;
-}
-
-/** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
-export async function settled(): Promise<Project> {
-  await open.saving;
-  // Only work begun in a project asks, so with none open its project closed first.
-  if (!state.session) throw new Error(CLOSED);
-  return state.session.project;
-}
-
 /** Where an opened project lands: place, while that step is still reached, else the furthest step it reached (section 10). */
 function landing(project: Project, place: ProjectPlace | null): Route {
   if (place?.screen === 'dataset' && project.reached[place.dataset]?.includes(place.step)) return place;

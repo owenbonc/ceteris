@@ -2,9 +2,8 @@ import type { CleanBlock, DatasetMeta, InitResult, TermRecipe } from '@ceteris/c
 import { createBridge, EngineError, type Bridge } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { plainMessage } from './failure';
-import { settled } from './session';
 import { api, current, set, state } from './store';
-import { reader } from './writes';
+import { reader, settled } from './writes';
 
 /** The blocks and recipes behind each hash the engine answered this session, newest last, so a lost frame can be rebuilt. */
 const applied = { pipelines: new Map<string, CleanBlock[]>(), recipes: new Map<string, TermRecipe[]>() };
