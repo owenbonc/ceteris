@@ -476,6 +476,27 @@ def _panel(folder: Path) -> Fixture:
     return f
 
 
+def _averages(folder: Path) -> Fixture:
+    """Hausman tests on unit averages that lose digits to rounding or are the same in every unit: two
+    years in a row, a share and the rest of 1, units far apart and a trend."""
+    two, five = small_panel(3, periods=2).round(4), small_panel(5).round(4)
+    share = np.random.default_rng(3).random(40).round(3)[two.nr]
+    two["share"] = np.where(two.year == 2000, share, 1 - share)
+    apart = np.random.default_rng(4).normal(size=40)[five.nr]
+    five["far"], five["y"] = (five.z + 1e5 * apart).round(3), (five.y + 30 * apart).round(4)
+    f = Fixture(folder)
+    for name, frame, models in (
+        ("two.csv", two, (["year", "x"], ["share", "x"])),
+        ("five.csv", five, (["x", "trend"], ["x", "far"])),
+    ):
+        thread = f.thread(f.dataset(name, "csv", _csv(frame)), {"column": "x"}, small_sample=False)
+        for regressors in models:
+            for kind in ("fe", "re"):
+                tests = [{"kind": "hausman", "time": "year"}]
+                f.run(thread, "x", panel_spec(kind, regressors, "cluster", "y"), tests=tests)
+    return f
+
+
 def _written(folder: Path) -> Fixture:
     """Text read as numbers, a column for each way of writing them."""
     rng = np.random.default_rng(9)
@@ -640,6 +661,7 @@ def fixtures() -> dict[str, tuple[Callable[[Path], Fixture], int]]:
         "edge-iv": (_instruments, 0),
         "edge-readings": (readings, 0),
         "edge-panel": (_panel, 0),
+        "edge-averages": (_averages, 0),
         "edge-identified": (identified_by_few, 0),
         "edge-bases": (other_bases, 0),
         "edge-beyond-percent": (beyond_percent, 0),
