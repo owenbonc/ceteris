@@ -49,10 +49,11 @@ class Frame:
     types: dict = field(default_factory=dict)
     labels: dict = field(default_factory=dict)
     formats: dict = field(default_factory=dict)
+    titles: dict = field(default_factory=dict)  # variable labels
     panel: str | None = None
 
     def copy(self) -> Frame:
-        kept = (dict(self.chars), dict(self.types), dict(self.labels), dict(self.formats))
+        kept = (dict(self.chars), dict(self.types), dict(self.labels), dict(self.formats), dict(self.titles))
         return Frame(self.data.copy(), *kept, self.panel)
 
 
@@ -217,6 +218,12 @@ class Stata:
             return
         if found := re.fullmatch(r"gettoken (\w+) (\w+) : (\w+)", line):
             local[found[1]], _, local[found[2]] = local[found[3]].partition(" ")
+            return
+        if found := re.fullmatch(r'local (\w+) : subinstr local (\w+) "(.*)" "", count\(local (\w+)\)', line):
+            # The first of them goes, and the macro's text is never read ([P] macro).
+            target, source, wanted, count = found.groups()
+            wanted = self.expand(wanted, local)
+            local[target], local[count] = local[source].replace(wanted, "", 1), f"{wanted in local[source]:d}"
             return
         if found := re.match(r"local (\w+) : (.*)", line):
             local[found[1]] = self.extended(self.expand(found[2], local))
@@ -440,7 +447,7 @@ class Stata:
         assert set(old) <= set(self.data.columns)
         self.frame.data = self.data.rename(columns=names)
         assert self.data.columns.is_unique, f"a name is taken: {rest}"
-        for kept in ("types", "labels", "formats"):
+        for kept in ("types", "labels", "formats", "titles"):
             setattr(self.frame, kept, {names.get(k, k): v for k, v in getattr(self.frame, kept).items()})
         self.frame.chars = {(names.get(k, k), c): v for (k, c), v in self.frame.chars.items()}
 
@@ -449,8 +456,14 @@ class Stata:
         self.frame.types[name] = kind
 
     def do_char(self, rest: str) -> None:
-        name, char, value = re.fullmatch(r"(\w+)\[(\w+)\] (.*)", rest).groups()
+        """[P] char: without text it is deleted."""
+        name, char, value = re.fullmatch(r"(?:define )?(\w+)\[(\w+)\] ?(.*)", rest).groups()
         self.frame.chars[name, char] = value
+
+    def do_label(self, rest: str) -> None:
+        name, title = re.fullmatch(r'variable (\w+) "(.*)"', rest).groups()
+        assert name in self.data.columns
+        self.frame.titles[name] = title
 
     def do_sort(self, rest: str) -> None:
         self.frame.data = self.data.sort_values(rest.split(), kind="stable").reset_index(drop=True)
@@ -480,6 +493,7 @@ class Stata:
 
     def do_format(self, rest: str) -> None:
         name, form = rest.split()
+        assert form.endswith("s") == (self.data[name].dtype == object), f"{form} isn't a format for {name}"
         self.frame.formats[name] = form
 
     def do_frame(self, rest: str) -> None:
@@ -514,6 +528,7 @@ class Stata:
             preserve_dtypes=True,
         ) as reader:
             data, labels, names = reader.read(), reader.value_labels(), reader._lbllist
+            titles = reader.variable_labels()
             # The type the file has: pandas makes a column of whole numbers with a missing one doubles.
             stored = [str(kind) for kind in reader._dtyplist]
         formats = dict(zip(data, reader._fmtlist, strict=True))
@@ -524,7 +539,15 @@ class Stata:
             data = data.map(lambda x: as_utf8(x) if isinstance(x, str) else x)
             attached = {n: {v: as_utf8(text) for v, text in label.items()} for n, label in attached.items()}
         data = data.apply(lambda x: x.astype(object if types[x.name] == "str" else float))
-        self.frames[self.current] = Frame(data, types=types, labels=attached, formats=formats)
+        # A format 117 file or later holds each characteristic as its length, variable, name and text ([P] dta).
+        chars = {}
+        held = self.path(rest.removesuffix(", clear")).read_bytes().partition(b"<characteristics>")[2]
+        for found in re.finditer(rb"<ch>.{4}(.{129})(.{129})(.*?)\0</ch>", held, re.S):
+            name, char, text = (part.split(b"\0")[0].decode() for part in found.groups())
+            chars[name, char] = text
+        self.frames[self.current] = Frame(
+            data, chars=chars, types=types, labels=attached, formats=formats, titles=titles
+        )
 
     def do_import(self, rest: str) -> None:
         kind, _, _, options = re.match(r"(delimited|excel) using ((`\").*?\"'), (.*)", rest).groups()

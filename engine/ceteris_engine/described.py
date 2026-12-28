@@ -11,8 +11,9 @@ from typing import Any, NamedTuple
 from . import EngineError
 from .clean import renamed
 from .contracts import CleanBlock, ColumnRecipe, ModelSpec, Project, TermRecipe, TestRequest
-from .regression.estimate import follows_hc3
+from .regression.estimate import follows_hc3, in_the_data
 from .regression.reading import Held, built_by_name, interaction_by, mde_form, product_of
+from .terms import built_columns
 
 PANEL_ESTIMATORS = {"fe": "fixed effects", "re": "random effects"}
 
@@ -84,9 +85,12 @@ class Run:
 
     @property
     def reading(self) -> Reading:
-        """Refuses a run that lacks its variable of interest, so an export asks only for a run it can write."""
+        """Refuses a run that lacks its variable of interest or a column its effect is read at the mean of, so an export
+        asks only for a run it can write."""
         focus, built = self._focus(), built_by_name(self.terms, self._column_recipes())
         unit, held = mde_form(self.spec, focus, built)
+        loaded = [renamed(column["name"], self.clean) for column in self.meta["columns"]]
+        in_the_data(held, {*loaded, *built_columns(self.terms)})
         level = built[focus]["inputs"][0] if unit == "perPercent" else None
         return Reading(focus, unit, held, interaction_by(self.spec, focus, built), product_of(focus, built), level)
 

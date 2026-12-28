@@ -435,6 +435,16 @@ def test_jarque_bera_says_inference_rests_on_large_sample_results_with_robust_se
     assert large.endswith("With 526 rows, inference rests on large-sample results, not on normality.")
 
 
+def test_jarque_bera_says_the_tests_rest_on_normality_with_classical_ses_alone_under_250_rows(wage):
+    def reading(rows: int, se: str) -> str:
+        return diagnostic_test(wage[:rows], spec(se), "jarqueBera", small_sample=False)["reading"]
+
+    large = "inference rests on large-sample results, not on normality."
+    assert reading(249, "classical").endswith("With classical SEs and 249 rows, the t and F tests rest on normality.")
+    assert reading(250, "classical").endswith(f"With 250 rows, {large}")
+    assert reading(249, "HC1").endswith(f"With robust SEs and 249 rows, {large}")
+
+
 def test_in_a_small_sample_jarque_bera_speaks_of_the_hc3_ses_the_conclusion_follows(wooldridge_data):
     house = wooldridge_data("hprice1")
     result = diagnostic_test(

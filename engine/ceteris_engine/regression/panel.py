@@ -247,10 +247,11 @@ def _random_spread(s: Sample, within: Ols, unit: str) -> float:
     """unit_spread of s. Refuses fewer units than random effects needs."""
     between = between_units(s.endog, s.exog, s.units)
     if between.left < 1:
+        units = len(between.x)
         raise EngineError(
             "bad-request",
             f"Random effects needs more units than coefficients to tell the units' own variance from the rows': {unit} "
-            f"has {len(between.x)} here. Leave some regressors out.",
+            f"has {units} here.{' Leave some regressors out.' if units > 2 else ''}",
         )
     return unit_spread(within, between, s.units)
 
@@ -283,10 +284,10 @@ def _refuse_lone_rows(s: Sample, fit: Ols) -> None:
     changes = slopes - _averages(slopes, s.units) if fit.estimator == "fe" else slopes
     # Without such a term the rows sit so far out on a regressor that they fix its slope alone, within rounding.
     terms = [term for term in slopes if term in identified] or [farthest(changes, exact)]
-    one = exact.sum() == 1
+    one, says = exact.sum() == 1, "the model" if fit.estimator == "fe" else "random effects"
     raise EngineError(
         "bad-request",
-        f"Without {listed_rows(s.exog.index[exact].tolist())} the model can't identify {listed(terms)}, so no SE means "
+        f"Without {listed_rows(s.exog.index[exact].tolist())} {says} can't identify {listed(terms)}, so no SE means "
         "anything there, as when a dummy is 1 for one row only. Combine the category with another, leave the term "
         f"out, or filter the {'row' if one else 'rows'} out.",
     )
@@ -364,10 +365,14 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     {unavailable: why}. terms: the regressors whose coefficients both compare, those fixed effects can estimate less any
     that is the same for every unit in a period of time, the panel's time column, and any whose unit averages the model
     already holds.
-    Raises EngineError("nothing-to-compare") when there is no coefficient to compare."""
+    Raises EngineError("nothing-to-compare") when there is no coefficient to compare, and EngineError("no-test") when
+    the data can't give the test, as when random effects can't be estimated on it."""
     unit = spec["estimator"]["unit"]
     by = spec.get("clusterBy", unit)
-    model = fitted(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
+    try:
+        model = fitted(frame, spec | {"estimator": {"kind": "re", "unit": unit}})
+    except EngineError as refusal:  # fixed effects may still have estimated this model
+        raise EngineError("no-test", refusal.message) from None
     s = model.fit.sample
     fixed, comparable = _fixed_effects_terms(s)
     if time is not None:
@@ -392,7 +397,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     q, count, slopes = len(compared), int(clusters.max() + 1), exog.shape[1] - 1
     if count <= slopes:
         raise EngineError(
-            "bad-request",
+            "no-test",
             f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
