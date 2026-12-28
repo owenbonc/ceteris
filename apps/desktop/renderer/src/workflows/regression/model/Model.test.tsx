@@ -4973,6 +4973,34 @@ describe('instruments (P2.3)', () => {
     expect(await screen.findByRole('group', { name: BAD_INSTRUMENT.message })).toBeTruthy();
   });
 
+  test('the reason Estimate refused for never shows on an equation changed, or started from another run, while it was estimated (5.5)', async () => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    for (const name of ['female', 'tenure']) await instrument(name);
+    await estimateNow();
+    await onScreen('Run 1:');
+    act(() => { chip('educ').focus(); });
+    await add('exper');
+    await estimateNow();
+    await onScreen('Run 2:');
+    withConstant = true;
+    const refusedAfter = async (change: () => Promise<void>) => {
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await estimateNow();
+      await change();
+      heldRequest = null;
+      gate.resolve(undefined);
+      await settle();
+      expect(held()).toEqual(['female', 'tenure']);
+      expect(document.querySelector('.eq-refusal, .term-refused')).toBeNull();
+    };
+    await add('leduc');
+    await refusedAfter(() => add('wage'));
+    await refusedAfter(() => userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' })));
+  });
+
   test('the reason Estimate refused for stays, with the keyboard on it, when an instrument dropped before it came lands', async () => {
     verdict = () => null;
     show(await ready());

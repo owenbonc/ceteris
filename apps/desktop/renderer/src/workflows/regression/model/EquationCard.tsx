@@ -77,7 +77,6 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
     edit(remove(heldDraft(key), [term], at));
     announce(`Removed ${term} from the equation.`);
   };
-  /** From a refusal's button, which goes with it. */
   const leaveOut = (out: string[], name: string) => {
     toRefusal.current = true;
     if (iv?.instruments.includes(name)) {

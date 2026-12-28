@@ -135,9 +135,8 @@ function TrayChip({ item, among, target, refused, tabStop, onFocus, onBlur, onAd
   );
 }
 
-/** refused: the names of its variables just refused as instruments, which the head marks and names while they are folded away. */
-function SectionRow({ label, count, open, refused, onFold, children }: { label: string; count: number; open: boolean; refused: string[]; onFold: () => void; children: ReactNode }) {
-  const marked = open || refused.length === 0 ? undefined : isolated(`Refused as an instrument: ${refused.join(', ')}`, refused);
+function SectionRow({ label, count, open, refusedNames, onFold, children }: { label: string; count: number; open: boolean; refusedNames: string[]; onFold: () => void; children: ReactNode }) {
+  const marked = open || refusedNames.length === 0 ? undefined : isolated(`Refused as an instrument: ${refusedNames.join(', ')}`, refusedNames);
   return (
     <div className="tray-sec" role="group" aria-label={label}>
       <button type="button" className={cx('tray-head', marked && 'tray-head-refused')} aria-label={marked && `${label} ${String(count)}. ${marked}`} title={marked} aria-expanded={open} onClick={onFold}>
@@ -242,7 +241,7 @@ export function Tray({
             label={s.label}
             count={s.items.length}
             open={!folded.includes(s.section)}
-            refused={s.items.filter(isRefused).map((item) => item.name)}
+            refusedNames={s.items.filter(isRefused).map((item) => item.name)}
             onFold={() => {
               setFolded((now) => (now.includes(s.section) ? now.filter((f) => f !== s.section) : [...now, s.section]));
             }}

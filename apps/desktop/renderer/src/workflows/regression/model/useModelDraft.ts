@@ -44,8 +44,8 @@ export function useModelDraft(props: StepProps) {
   const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [refusedDrops, setRefusedDrops] = useState<RefusedDrop[]>([]);
-  // How many variables have been dropped among the instruments.
   const drops = useRef(0);
+  const edits = useRef(0);
   const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
   const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
   const line = lineOf(draft, at);
@@ -94,6 +94,7 @@ export function useModelDraft(props: StepProps) {
     const was = heldDraft(key);
     setDraft(to);
     // A variable dropped before a refusal came is no change after it.
+    edits.current += 1;
     setRefusedDrops((before) => before.filter((d) => drop <= d.lastDrop));
     // Fixed effects' reasons go one by one, as their terms do (P2.2).
     setRefused((now) => (now && 'message' in now && drop > now.lastDrop ? null : now));
@@ -104,6 +105,6 @@ export function useModelDraft(props: StepProps) {
 
   return {
     ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel,
-    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, said, announce, here, edit,
+    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, edits, said, announce, here, edit,
   };
 }
