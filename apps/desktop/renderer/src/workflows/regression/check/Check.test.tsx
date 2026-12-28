@@ -2379,22 +2379,25 @@ describe('a panel model’s cards (P2-7, P2-9)', () => {
     expect(card.textContent).toContain('Compares married. Leaves out educ.');
   });
 
-  test('nothing to compare can’t be tested, says why, and is left open at the lock, which names the test', async () => {
-    refused = { hausman: { kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.' } };
+  test.each([
+    { why: 'nothing to compare', kind: 'nothing-to-compare', message: 'The model has no regressor that changes within nr.', lead: 'The Hausman test has nothing to compare' },
+    { why: 'too few units', kind: 'no-test', message: 'Random effects needs more units than coefficients.', lead: "The Hausman test can't be run on this model" },
+  ] as const)('$why can’t be tested, says why, and is left open at the lock, which names the test', async ({ kind, message, lead }) => {
+    refused = { hausman: { kind, message } };
     const threadId = await panel('re');
     const lock = vi.spyOn(store.actions, 'lock');
     show(threadId);
     await waitFor(() => {
-      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", 'The Hausman test has nothing to compare']);
+      expect(rowsOf()[2]).toEqual(['Fixed or random effects', "Can't be tested", lead]);
     });
     const card = await openRow(/Fixed or random effects/);
-    expect(card.textContent).toContain('The Hausman test has nothing to compare. The model has no regressor that changes within nr.');
+    expect(card.textContent).toContain(`${lead}. ${message}`);
     await userEvent.setup().keyboard('{Escape}');
     await userEvent.setup().click(screen.getByRole('button', { name: 'Lock and see result' }));
     const dialog = await screen.findByRole('alertdialog');
     expect([...dialog.querySelectorAll('.lock-open li')].map((li) => li.textContent)).toEqual([
       'FE.1 Linear, with a unit effect · no reasoning yet',
-      'Fixed or random effects · The Hausman test has nothing to compare',
+      `Fixed or random effects · ${lead}`,
       'FE.2 Random sampling · no reasoning yet',
       'RE.4 Strict exogeneity, and a unit effect unrelated to the regressors · 0 of 6 reasoned',
     ]);

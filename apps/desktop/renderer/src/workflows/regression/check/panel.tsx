@@ -3,10 +3,10 @@ import { groupedBy } from '@ceteris/project';
 import { formatCount } from '../../../ui/format';
 import { cardWithoutNumbers } from './cards';
 import { collinearity, exogeneity, FAILS, followed, handledBySes, sampling, tabOf, untestedShape, type CardContext, type Checklist, type Shown } from './checklist';
-import { panelNotes } from './notes';
+import { panelNotes, restsOnNormality } from './notes';
 import { HandledBySes, Hausman, hausmanRow, StrictExogeneity, type LeftOut, type PanelModel } from './PanelCards';
 import { BadControls, Measurement, Omitted } from './Reasoning';
-import { Mlr6, pIn } from './TestCards';
+import { Mlr6, pIn, sesOf } from './TestCards';
 
 /** left: what the Hausman test left out of its comparison. */
 type PanelContext = CardContext & { panel: PanelModel; left: LeftOut | null };
@@ -29,7 +29,7 @@ export function panelChecklist(at: PanelContext): Checklist {
     ...(fixed ? [] : [strict('re4-unit', 'Unit effect')]),
   ];
   const spread = (id: 'fe5' | 're5' | 'fe6') => handledBySes(at, id, notes[id], <HandledBySes card={id} evidence={evidence} unit={unit} groups={groupedBy(at.run)} />);
-  const needed = spec.se === 'classical' && view !== null && view.n < 250;
+  const needed = view !== null && restsOnNormality(sesOf(view), view.n);
   const normal = followed('fe7', evidence, needed ? 'violated' : 'looks-fine');
   const normality: Shown = {
     id: 'fe7',
