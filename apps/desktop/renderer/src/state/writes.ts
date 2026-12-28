@@ -2,7 +2,7 @@ import type { Project } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { plainMessage } from './failure';
 import { actions } from './index';
-import { sessions, unwritten, write } from './session';
+import { write } from './session';
 import { api, current, set } from './store';
 
 /** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
@@ -28,27 +28,45 @@ export const queued = queue();
 // Opening, starting and archiving close the open project first, one at a time, so none is left half open by the next.
 export const queuedOpen = queue();
 
+export const CLOSED = 'The project was closed before this finished, so nothing was changed.';
+
+/** What belongs to one open project. Work keeps the one it began in, which refuses it once closed, so nothing of it goes into the next (5.11). */
+class OpenProject {
+  /** The id it closed under, which a Save As may have given it since work in it began. */
+  closedAs: string | null = null;
+  /** Set while the latest of its writes failed: its changes are in the session alone. */
+  unwritten = false;
+  /** A Save under way, which gives the project another id as Save As: what is asked of main outside its queue waits for it. */
+  saving: Promise<unknown> = Promise.resolve();
+  /** The project as it was when a failed quit said what quitting again would leave behind; null once those words no longer hold. */
+  warned: Project | null = null;
+
+  /** Refuses work begun in it once it has closed, with these words. */
+  stillOpen(refusal = CLOSED): void {
+    if (this !== open) throw new Error(refusal);
+  }
+
+  /** A job on this project in its turn. */
+  queued<T>(job: () => Promise<T>, refusal?: string): Promise<T> {
+    return queued(() => {
+      this.stillOpen(refusal);
+      return job();
+    });
+  }
+}
+
+/** The project open now. While none is, one with nothing in it stands there until the next opens. */
+export let open = new OpenProject();
+export function replaceOpen(): void {
+  open = new OpenProject();
+}
+
 /**
  * Makes a change to the open project once every earlier one is done, from the state they left: its entries are
  * appended first, then the session takes it and the working copy autosaves it, so a failed append leaves no trace.
- * opened: the session it was begun in, for one that waited on the engine first.
+ * opened: the project it was begun in, for one that waited on the engine first.
  */
-export const persist = <C extends domain.Change>(change: (project: Project) => C, opened = sessions): Promise<C> => queuedHere(() => save(change(current().project)), { opened });
-
-/** A job on the open project in its turn, refused once that project has closed; opened: the session it was begun in. */
-export function queuedHere<T>(job: () => Promise<T>, { opened = sessions, closed }: { opened?: number; closed?: string } = {}): Promise<T> {
-  return queued(() => {
-    stillOpen(opened, closed);
-    return job();
-  });
-}
-
-export const closedFirst = (then = 'so nothing was changed') => new Error(`The project was closed before this finished, ${then}.`);
-
-/** Refuses what was begun in a project since closed, so nothing of it goes into the next one (5.11). */
-export function stillOpen(session: number, then?: string): void {
-  if (session !== sessions) throw closedFirst(then);
-}
+export const persist = <C extends domain.Change>(change: (project: Project) => C, opened = open): Promise<C> => opened.queued(() => save(change(current().project)));
 
 /**
  * persist's body, for a job already in the queue. The log is the record: a change stands once its entries are on disk,
@@ -59,7 +77,7 @@ export async function save<C extends domain.Change>(next: C): Promise<C> {
   await append(next);
   take(next);
   // A change that changes nothing still saves what an earlier write couldn't.
-  if (next.project !== project || unwritten) {
+  if (next.project !== project || open.unwritten) {
     await write(next.project).catch((error: unknown) => {
       throw unsaved(error, ' Your change is still here, and Ceteris tries again with your next change and when the project closes.');
     });
@@ -93,7 +111,7 @@ export function take({ project, entries }: domain.Change): void {
 
 /** Main makes a file from the working copy, so what an autosave couldn't put there goes first; failing again, no file is written. */
 export async function catchUp(): Promise<void> {
-  if (!unwritten) return;
+  if (!open.unwritten) return;
   await write(current().project).catch((error: unknown) => {
     throw unsaved(error, ' No file was written, and your changes are still here.');
   });

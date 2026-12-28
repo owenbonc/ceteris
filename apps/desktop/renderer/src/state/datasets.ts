@@ -4,9 +4,8 @@ import * as domain from '@ceteris/project';
 import { adding, engine, fileFormatOf } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
-import { sessions } from './session';
 import { api, current, newId, now, set, state, type DatasetSource, type LoadingDataset, type Route } from './store';
-import { edit, persist, queued, queuedHere, save, saveShown } from './writes';
+import { edit, open, persist, queued, save, saveShown } from './writes';
 
 /** The dataset's rows compared both ways with each of the others' (5.4). */
 async function overlapWith(meta: DatasetMeta, bytes: Uint8Array<ArrayBuffer>, others: Dataset[]): Promise<Dataset['overlap']> {
@@ -82,16 +81,16 @@ export const datasetActions = {
    */
   addDataset: (source: DatasetSource): Promise<string | null> =>
     loadingWhile(source, async () => {
-      const session = sessions;
+      const opened = open;
       const { meta, bytes, name } = await read(source);
-      if (session !== sessions) return null;
+      if (opened !== open) return null;
       const { project } = current();
       if (!project.datasets.some((d) => d.meta.hash === meta.hash)) {
         let overlap = await overlapWith(meta, bytes, project.datasets);
-        if (session !== sessions) return null;
+        if (opened !== open) return null;
         // The bytes and the dataset in one turn, so a Save As in between can't leave the bytes behind under the old id.
         const landed = await queued(async () => {
-          if (session !== sessions) return false;
+          if (opened !== open) return false;
           const others = current().project.datasets.filter((d) => d.meta.hash !== meta.hash);
           // One added since was compared with nothing, and one read again since on rows it no longer has.
           if (others.some((d) => !project.datasets.some((was) => was.meta.hash === d.meta.hash && was.meta.reading === d.meta.reading))) overlap = await overlapWith(meta, bytes, others);
@@ -110,7 +109,7 @@ export const datasetActions = {
   /** Reads the dataset's file again with another first data row, while nothing is built on it (5.1). */
   setFirstRow: (hash: string, firstRow: number): Promise<void> =>
     trying(`first row ${hash}`, () =>
-      queuedHere(async () => {
+      open.queued(async () => {
         const { project } = current();
         const fixed = domain.readingFixed(project, hash);
         if (fixed) throw new Error(`The first data row can’t change: ${fixed}.`);
@@ -127,7 +126,7 @@ export const datasetActions = {
    * update runs on the pipeline as the queue reaches it, so a change queued earlier is never undone.
    */
   changeClean: (dataset: string, update: (clean: CleanBlock[]) => CleanBlock[]): Promise<PipelineResult> =>
-    queuedHere(async () => {
+    open.queued(async () => {
       const at = now();
       const { clean: old, meta } = domain.datasetOf(current().project, dataset);
       const read = domain.readAs(meta);
@@ -153,7 +152,7 @@ export const datasetActions = {
 
   /** A loaded column renamed from its details card: a Rename block in Clean, and the recipes built on it follow (5.2, 5.5). */
   async renameColumn(dataset: string, column: string, to: string): Promise<void> {
-    const [blockId, at, opened] = [newId(), now(), sessions];
+    const [blockId, at, opened] = [newId(), now(), open];
     const rename = (project: Project, pipelineHash: string) => domain.renameColumn(project, { dataset, column, to, blockId, pipelineHash, now: at });
     const { meta, clean, terms } = domain.datasetOf(rename(current().project, '').project, dataset);
     const { pipelineHash } = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
@@ -177,7 +176,7 @@ export const datasetActions = {
    * it undoes no change queued earlier.
    */
   setPanel: (dataset: string, next: Panel | null | ((panel: Panel | null) => Panel | null)): Promise<void> =>
-    queuedHere(async () => {
+    open.queued(async () => {
       const { project } = current();
       const panel = typeof next === 'function' ? next(domain.datasetOf(project, dataset).panel) : next;
       const change = domain.setPanel(project, { dataset, panel, now: now() });

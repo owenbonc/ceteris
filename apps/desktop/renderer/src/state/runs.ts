@@ -4,13 +4,13 @@ import * as domain from '@ceteris/project';
 import { engine, theBridge } from './engine';
 import { alternative, askedFor, attempts, plainMessage, trying } from './failure';
 import { actions } from './index';
-import { sessions, write } from './session';
+import { write } from './session';
 import { answered, asksOn, current, estimating, modelOnScreen, newId, now, pin, set, shownOf, state, type Estimating, type State } from './store';
-import { append, closedFirst, edit, persist, queued, queuedHere, saveShown, stillOpen, take } from './writes';
+import { append, edit, open, persist, saveShown, take } from './writes';
 
 /** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId | null, job: () => Promise<T>): Promise<T> {
-  const opened = sessions;
+  const opened = open;
   const put = (now: Estimating | undefined, rest: Partial<State> = {}) => {
     set({ estimates: { ...state.estimates, [threadId]: now }, ...rest });
   };
@@ -26,7 +26,7 @@ async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId
       if (own()) put(undefined);
       throw error;
     }
-    if (opened !== sessions) throw closedFirst();
+    opened.stillOpen();
     const now = own();
     if (now) put(now.edited && isRefusal(error) ? undefined : { ...now, error }, modelOnScreen(state) === threadId ? {} : { failure: { message: `${askedFor(spec)}: ${plainMessage(error)}`, attempt: estimating(threadId) } });
     throw error;
@@ -39,11 +39,10 @@ async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId
  * it still masked. change answers null once it no longer applies: nothing is logged, and the view stays as it was.
  */
 async function reveal(runId: string, change: (project: Project) => domain.Change | null): Promise<RunView> {
-  const opened = sessions;
+  const opened = open;
   const bridge = theBridge();
   await bridge.estimate(current().project, runId);
-  return queued(async () => {
-    stillOpen(opened);
+  return opened.queued(async () => {
     const { project, log } = current();
     // Fitted again only if a change queued before this one, such as the small-sample rule switching on, asks for it.
     const view = await bridge.estimate(project, runId);
@@ -95,7 +94,7 @@ export const runActions = {
    */
   estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = null }: { parentId?: string; changes?: domain.LockId | null } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes, async () => {
-      const opened = sessions;
+      const opened = open;
       const thread = domain.threadOf(current().project, threadId);
       const { dataset, estimand } = thread;
       if (dataset === null) throw new Error('Pick a dataset for this estimand first.');
@@ -103,7 +102,7 @@ export const runActions = {
       const replaced = domain.lockReplaced(current().project, own, thread, wanted(threadId, draft), changes);
       const { clean, terms } = own;
       const { pipelineHash, recipeHash, warnings } = await engine.request('applyPipeline', { ...domain.readAs(own.meta), clean, terms });
-      stillOpen(opened);
+      opened.stillOpen();
       /**
        * Until its first estimate is recorded the estimand can change, and a model of the one before is no run of this one
        * (5.4). The panel can change at any time, and a run recorded after it would read as chosen on it (P2.2).
@@ -116,7 +115,7 @@ export const runActions = {
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
       };
       const spec = await specOn(own, { dataset, pipeline: pipelineHash, recipes: recipeHash }, draft);
-      stillOpen(opened);
+      opened.stillOpen();
       stillAsked();
       const asked: Run = domain.findRunNow(current().project, own, threadId, spec) ?? {
         id: newId(),
@@ -133,7 +132,7 @@ export const runActions = {
       };
       // Fitted before it is recorded, since its observation count decides the estimand's small-sample rule (rule 10).
       const { n } = await theBridge().estimate(domain.addRun(current().project, { run: asked, clean, terms, now: asked.createdAt }).project, asked.id);
-      return queuedHere(async () => {
+      return opened.queued(async () => {
         stillAsked();
         const { project: before, log } = current();
         const { run, reopened, ...change } = domain.landRun(before, { asked, dataset: own, n, now: now(), log });
@@ -165,7 +164,7 @@ export const runActions = {
         answered(threadId, run.id);
         const number = project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === run.id) + 1;
         return { run, number, view: await theBridge().estimate(project, run.id), warnings, reopened };
-      }, { opened });
+      });
     })),
 
   /** What the last estimate gave no model for goes with a change to the equation (5.5). */
@@ -220,10 +219,8 @@ export const runActions = {
 
   /** Logs a row the app couldn't add, with why, which the report names under its table (5.8). */
   refuseRow(threadId: string, lockedRunId: string, spec: ModelSpec, reason: string): Promise<void> {
-    const opened = sessions;
-    return queued(() =>
-      trying(alternative(lockedRunId, spec), async () => {
-        stillOpen(opened);
+    return trying(alternative(lockedRunId, spec), () =>
+      open.queued(async () => {
         const { project, log } = current();
         const next = domain.refuseRow(project, { threadId, lockedRunId, spec, reason, now: now(), log });
         await append(next, 'the report won’t name the row it couldn’t add');
@@ -241,7 +238,7 @@ export const runActions = {
     const view = await theBridge().test(current().project, runId, test);
     // A test the run already holds is read, not written again, and a refused one the user sees as withheld was never run.
     const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
-    if (!stored && !theBridge().refused(view)) await queuedHere(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));
+    if (!stored && !theBridge().refused(view)) await open.queued(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));
     return view;
   },
 
