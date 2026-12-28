@@ -83,6 +83,7 @@ beforeEach(async () => {
     async invoke(channel: Channel, input: Payload) {
       sent.push({ channel, input });
       await held(channel);
+      if (channel === 'dataset:pick') return wage1('other.csv').file;
       if (channel === 'project:save') return { path: '/projects/as.ctrs', projectId: `${input.projectId as string}-as` };
       return main.invoke(channel, input);
     },
@@ -237,6 +238,31 @@ test.each([
     expect(state.written, settle).toEqual(before);
     expect(state.log, settle).toEqual(logged);
   }
+});
+
+test.each(['release', 'fail'] as const)('a file chooser that answers (%s) once its project has closed and opened again adds nothing, and says so', async (settle) => {
+  await ready(kit);
+  const { addDatasetFromFile } = await import('../shell/Sidebar');
+  const picking = hold('dataset:pick');
+  const adding = said(addDatasetFromFile());
+  await picking.reached;
+  await reopen();
+  if (settle === 'fail') picking.fail(new Error('no chooser'));
+  else picking.release();
+  expect(await adding).toBe(CLOSED);
+  expect(store.useFailure()).toBe(CLOSED);
+  expect(project().datasets.map((d) => d.meta.hash)).toEqual([hash]);
+});
+
+test('a chooser that fails with its project still open is said only where the file was asked for', async () => {
+  await ready(kit);
+  const { addDatasetFromFile } = await import('../shell/Sidebar');
+  const picking = hold('dataset:pick');
+  const adding = said(addDatasetFromFile());
+  await picking.reached;
+  picking.fail(new Error('no chooser'));
+  expect(await adding).toBe('no chooser');
+  expect(store.useFailure()).toBeNull();
 });
 
 test('a model fitted to be shown whose project closed meanwhile says so', async () => {

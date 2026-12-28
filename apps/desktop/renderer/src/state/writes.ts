@@ -68,6 +68,17 @@ export function replaceOpen(): void {
   open = new OpenProject();
 }
 
+/** A screen's wait for a change to the open project, or for what comes before one. Once that has closed, the screen that asked may be gone too, so the refusal is said over the app. */
+export async function whileOpen<T>(asked: Promise<T>): Promise<T> {
+  const opened = open;
+  try {
+    return await opened.answer(asked);
+  } catch (error) {
+    if (opened !== open) actions.fail(error);
+    throw error;
+  }
+}
+
 /** The open project once no Save is under way, for work that must not wait for the whole queue: the queue may wait on it. */
 export async function settled(): Promise<Project> {
   await open.saving;
