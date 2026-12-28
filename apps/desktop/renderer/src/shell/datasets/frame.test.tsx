@@ -12,7 +12,8 @@ vi.mock('@ceteris/engine-bridge', (original) => fakeBridge(original as never));
 
 const square: TermRecipe = { id: 'sq', name: 'expersq', kind: 'power', inputs: ['exper'], params: { power: 2 } };
 const data: Dataset = {
-  meta: { name: 'wage1.csv', format: 'csv', rows: 526, hash, reading: { ...READING, firstRow: 3 }, columns: ['lwage', 'educ', 'exper', 'nr', 'year'].map((name): ColumnMeta => ({ name, kind: 'numeric' })) },
+  // More rows than the fake engine's frame has, so a count of the frame's can't be the file's.
+  meta: { name: 'wage1.csv', format: 'csv', rows: 600, hash, reading: { ...READING, firstRow: 3 }, columns: ['lwage', 'educ', 'exper', 'nr', 'year'].map((name): ColumnMeta => ({ name, kind: 'numeric' })) },
   clean: [{ id: 'm', enabled: true, kind: 'dropMissing', params: { columns: ['educ'] } }],
   terms: [square],
   overlap: [],
