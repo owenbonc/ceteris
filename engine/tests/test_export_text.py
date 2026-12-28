@@ -63,7 +63,7 @@ def test_a_dta_column_name_that_is_letters_and_accents_is_renamed(tmp_path, name
     assert f"rename ({name}) (" in export_stata(f.project)
 
 
-@pytest.mark.parametrize("name", ['a"b.csv', "a`b.csv", "a\n" + MARK + ".csv", "a\rb.csv"])
+@pytest.mark.parametrize("name", ['a"b.csv', "a`b.csv", "a\nb.csv", "a\rb.csv"])
 def test_a_file_name_that_would_end_or_start_a_string_in_stata_leaves_its_runs_out(tmp_path, name):
     f = Fixture(tmp_path)
     data = f.dataset(name, "csv", two_columns().to_csv(index=False).encode())
