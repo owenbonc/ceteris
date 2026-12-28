@@ -3,8 +3,8 @@
 // when the user marks it (rule 7).
 import { ESTIMATORS, type CardState, type Estimand, type RunView, type VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
-import { useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
-import { actions } from '../../../state';
+import { useLayoutEffect, useRef, useState, type ComponentProps, type MouseEvent, type ReactNode } from 'react';
+import { actions, onKeepTyped } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Notice } from '../../../ui/card';
 import { Teach } from '../../../ui/explain';
@@ -88,6 +88,19 @@ export const unsure = (
 export const Unmatched = ({ saved }: { saved: Saved }) =>
   saved.unmatched && <Notice>Saved under a name alone, so it can’t be matched to your data: {saved.unmatched}. Answer it again, then mark this card as reasoned through.</Notice>;
 
+function useKeepTyped(keep: () => void): void {
+  const latest = useRef(keep);
+  latest.current = keep;
+  // A layout effect, so a step left just before a close has asked by then.
+  useLayoutEffect(
+    () =>
+      onKeepTyped(() => {
+        latest.current();
+      }),
+    [],
+  );
+}
+
 /**
  * A line of text that leaving it saves, trimmed, and Escape puts back as it was before the words just typed. kept: what
  * is saved, as drawn, which may miss what this line itself saved last.
@@ -95,10 +108,20 @@ export const Unmatched = ({ saved }: { saved: Saved }) =>
 export function useLine(id: string, kept: string, save: (text: string) => void): Pick<ComponentProps<'input'>, 'value' | 'onFocus' | 'onChange' | 'onKeyDown' | 'onBlur'> {
   const [text, setText] = useDraft(usePlaceKey(), id, kept);
   const before = useRef(text);
+  // What was last saved since the field took the focus, which kept, as drawn, may miss.
+  const sent = useRef<string | null>(null);
+  const keep = () => {
+    const now = text.trim();
+    if (sent.current === null ? text === before.current && now === kept : now === sent.current) return;
+    sent.current = now;
+    save(now);
+  };
+  useKeepTyped(keep);
   return {
     value: text,
     onFocus: () => {
       before.current = text;
+      sent.current = null;
     },
     onChange: (event) => {
       setText(event.target.value);
@@ -109,9 +132,7 @@ export function useLine(id: string, kept: string, save: (text: string) => void):
       event.stopPropagation();
       setText(before.current);
     },
-    onBlur: () => {
-      if (text !== before.current || text.trim() !== kept) save(text.trim());
-    },
+    onBlur: keep,
   };
 }
 
@@ -370,6 +391,9 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
     clearName();
     setNaming(false);
   };
+  useKeepTyped(() => {
+    if (naming && name.trim() !== '') add(true);
+  });
   // Leaving the naming field closes it, which would move what is under the press away before the release.
   const holdField = (event: MouseEvent) => {
     if (naming) event.preventDefault();
@@ -415,6 +439,8 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
               }
             }}
             onBlur={(event) => {
+              // The window lost the focus, not the field: the name is unfinished.
+              if (document.activeElement === event.currentTarget) return;
               // Going on to the questions, the user answers them about the candidate on screen.
               add(!questions.current?.contains(event.relatedTarget));
             }}

@@ -66,8 +66,8 @@ export type Desk = {
   asking: Estimating | null;
 };
 
-/** of: the question and data it was asked on; error: why it gave no model, null while it is under way; edited: the user has changed the equation since; changes: the lock the user set out to change with it (4.3). */
-export type Estimating = { spec: ModelSpec; of: Asked | null; error: EngineError | null; edited: boolean; changes: domain.LockId | null };
+/** of: the question and data it was asked on; error: why it gave no model, null while it is under way; edited: the user has changed the equation since; changes: the lock the user set out to change with it (4.3); parentId: the run its model comes from, which its Retry keeps (5.10). */
+export type Estimating = { spec: ModelSpec; of: Asked | null; error: EngineError | null; edited: boolean; changes: domain.LockId | null; parentId: string | undefined };
 type Asked = { estimand: Estimand; dataset: Dataset };
 
 /** bytes: the file's size, null for a bundled sample. */

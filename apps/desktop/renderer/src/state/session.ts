@@ -1,13 +1,13 @@
 import { datasetStep, estimandStep, type InitResult, type OpenedProject, type Project, type ProjectPlace, type Thread } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { isolated } from '../ui/name';
-import { loadingWhile, read, scripts } from './datasets';
+import { loadingWhile, loadShown, read, scripts } from './datasets';
 import { theBridge, versions } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
 import { refreshLibrary } from './library';
 import { api, current, newId, now, seated, set, state, type Route, type Session, type StartInput } from './store';
-import { catchUp, CLOSED, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
+import { catchUp, CLOSED, keepTyped, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
 
 const closedListeners = new Set<() => void>();
 /** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
@@ -77,6 +77,7 @@ function enter(saved: OpenedProject, route?: Route): void {
 export async function close(): Promise<void> {
   if (!state.session) return;
   const closing = open;
+  keepTyped();
   // The step open as it closes, which reopening returns to (section 10).
   const { route } = state;
   const place = route.screen === 'dataset' || route.screen === 'estimand' ? route : null;
@@ -91,9 +92,11 @@ export async function close(): Promise<void> {
     closing.unwritten = false;
     const file = path === null ? null : { analysis: await scripts(project), versions: await versions() };
     await api().invoke('project:close', { projectId: project.id, file, place });
+    // Words typed while it closed are too late: asking for them now has the app say so (5.11).
+    keepTyped();
     closing.closedAs = project.id;
     replaceOpen();
-    set({ session: null, desks: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, desks: {}, loading: loadShown(), route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();
@@ -184,7 +187,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
 
 export const sessionActions = {
   async start(input: StartInput): Promise<void> {
-    if (input.dataset) await loadingWhile(input.dataset, () => started(input));
+    if (input.dataset) await loadingWhile(input.dataset, null, () => started(input));
     else await started(input);
   },
 
@@ -233,6 +236,7 @@ export const sessionActions = {
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
+    keepTyped();
     const save = async () => {
       await catchUp();
       const { project } = current();

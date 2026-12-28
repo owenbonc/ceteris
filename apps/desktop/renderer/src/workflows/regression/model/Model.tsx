@@ -45,7 +45,7 @@ import {
   type HelperItem,
 } from '../shared';
 import { describeChange } from './describeChange';
-import { pooled } from './draft';
+import { lineOf, ownRun, pooled } from './draft';
 import { EquationCard } from './EquationCard';
 import { EstimatorPick, RunChips } from './ModelChips';
 import { ModelMargin } from './ModelMargin';
@@ -373,6 +373,8 @@ function ModelStep(props: StepProps) {
               <Button
                 icon="unlock"
                 onClick={() => {
+                  // The locked run comes back on screen, and the equation stays the other run's.
+                  if (run.id !== locked.id) step.setDraft((now) => ownRun({ ...now, line: lineOf(now, step.at) }, step.at));
                   attempt(actions.unlock(thread.id));
                 }}
               >

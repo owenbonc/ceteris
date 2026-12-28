@@ -5,7 +5,7 @@ import { draftOf } from '@ceteris/project';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { showRepeats } from '../../../shell/datasets/RowsAre';
 import { Hint, useHintDone } from '../../../ui/explain';
-import { add, place, refIn, regressorsOf, remove } from './draft';
+import { add, ownRun, place, refIn, regressorsOf, remove } from './draft';
 import { Equation } from './Equation';
 import { InstrumentRow } from './InstrumentRow';
 import { RefusedNotice, UnansweredNotice } from './notices';
@@ -90,7 +90,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
     const held = heldDraft(key);
     const moved = place(held, term, to, at);
     if (moved === held) return;
-    setDraft(moved);
+    setDraft(ownRun(moved, at));
     const now = regressorsOf(moved, at);
     announce(`Moved ${term} to place ${String(now.indexOf(term) + 1)} of ${String(now.length)}.`);
   };
@@ -247,7 +247,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
               failure={failure}
               spec={asked.spec}
               why={noRetry(asked)}
-              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, askedAs) : undefined}
+              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, { asked: askedAs, parentId: asked.parentId }) : undefined}
             />
           )}
         </div>

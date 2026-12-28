@@ -2,7 +2,6 @@ import type { Dataset, Estimand, Estimator, LogEntry, ModelSpec, Panel, Project,
 import { READING } from '@ceteris/contracts/reading.test-util';
 import { describe, expect, test } from 'vitest';
 import {
-  FROM_SCREEN,
   UNTOUCHED,
   add,
   addInstruments,
@@ -19,13 +18,15 @@ import {
   remove,
   removeInstrument,
   rowOf,
-  settled,
+  askedOf,
+  landedOn,
+  ownRun,
+  parentOf,
   startFrom,
   stopInstruments,
   unlocks,
   type Draft,
   type DraftContext,
-  type Grows,
 } from './draft';
 
 const file = 'a'.repeat(64);
@@ -53,7 +54,7 @@ const rowEntry = (made: Run): LogEntry => ({ type: 'run', at: made.createdAt, ru
 
 const QUESTION = { outcome: col('lwage'), focus: col('educ') } as Estimand;
 /** Model opened on the last of the runs, or on none. */
-function on(runs: Run[] = [], { panel = null, clean = [], log = [], question = QUESTION, estimating = null }: { panel?: Panel | null; clean?: Dataset['clean']; log?: LogEntry[]; question?: Estimand; estimating?: Grows | null } = {}): DraftContext {
+function on(runs: Run[] = [], { panel = null, clean = [], log = [], question = QUESTION }: { panel?: Panel | null; clean?: Dataset['clean']; log?: LogEntry[]; question?: Estimand } = {}): DraftContext {
   const names = ['lwage', 'educ', 'exper', 'tenure', 'motheduc', 'fatheduc', 'nr', 'year'];
   const dataset: Dataset = {
     meta: { name: 'w', format: 'csv', rows: 9, hash: file, reading: READING, columns: names.map((name) => ({ name, kind: 'numeric' })) },
@@ -66,7 +67,7 @@ function on(runs: Run[] = [], { panel = null, clean = [], log = [], question = Q
   const project = { runs, datasets: [dataset], pipelines: { p: [] }, recipes: { r: [educsq] } } as unknown as Project;
   const shown = runs.at(-1) ?? null;
   const focus = question.focus && 'column' in question.focus ? question.focus.column : '';
-  return { project, log, dataset, run: shown, outcome: 'lwage', focusTerms: new Set(focus === 'educ' ? ['educ', 'educsq'] : [focus]), opened: opening(project, dataset, shown, question), estimating };
+  return { project, log, dataset, run: shown, outcome: 'lwage', focusTerms: new Set(focus === 'educ' ? ['educ', 'educsq'] : [focus]), opened: opening(project, dataset, shown, question) };
 }
 const asks = (draft: Draft, at: DraftContext) => {
   const { regressors, estimator, se } = modelOf(draft, at);
@@ -97,30 +98,30 @@ describe('what Estimate asks for', () => {
 
   test('instruments only on a pooled model (P2.3)', () => {
     const at = on([], { panel: PANEL });
-    const pooled = withIv({ grows: { from: null, chosen: 'ols' } }, at, 'motheduc');
+    const pooled = withIv({ grows: { of: 0, from: null, chosen: 'ols' } }, at, 'motheduc');
     expect(asks(pooled, at)).toMatchObject({ estimator: iv('motheduc') });
-    const fixed: Draft = { ...pooled, grows: { from: null, chosen: 'fe' } };
+    const fixed: Draft = { ...pooled, grows: { of: 0, from: null, chosen: 'fe' } };
     expect(asks(fixed, at)).toMatchObject({ estimator: { kind: 'fe' } });
     expect(instrumentsOf(fixed, at)).toBeNull();
     expect(addInstruments(fixed, ['fatheduc'], at)).toBeNull();
   });
 
   test('an estimator chosen on a panel goes with the panel', () => {
-    expect(asks({ grows: { from: null, chosen: 'fe' } }, on())).toMatchObject({ estimator: OLS });
+    expect(asks({ grows: { of: 0, from: null, chosen: 'fe' } }, on())).toMatchObject({ estimator: OLS });
   });
 
   test('a model started from another run grows from that one', () => {
     const at = on([run('1', ['educ', 'tenure'], { se: 'classical' }), run('2', ['educ'])]);
     const first = at.project.runs[0];
     if (!first) throw new Error('no first run');
-    expect(asks(startFrom(first, at), at)).toEqual({ regressors: ['educ', 'tenure'], estimator: OLS, se: { se: 'classical' } });
+    expect(asks(startFrom(UNTOUCHED, first, at, first.id), at)).toEqual({ regressors: ['educ', 'tenure'], estimator: OLS, se: { se: 'classical' } });
   });
 
   test('pooled OLS of a robustness row is a choice only where the model it was made under chose it (P2.2)', () => {
     const from = (parentPanel: Panel | null) => {
       const row = run('2', ['educ'], { se: 'classical' }, PANEL, '1');
       const at = on([run('1', ['educ'], {}, parentPanel), row], { panel: PANEL, log: [rowEntry(row)] });
-      return modelOf(startFrom(row, at), at).estimator;
+      return modelOf(startFrom(UNTOUCHED, row, at, '1'), at).estimator;
     };
     expect(from(null)).toBeNull();
     expect(from(PANEL)).toEqual(OLS);
@@ -156,7 +157,9 @@ describe('the draft under the question as it stands', () => {
 
   test('starts again, without a row, once a term is the outcome', () => {
     const draft = withIv(add(UNTOUCHED, ['motheduc'], at), at, 'fatheduc');
-    expect(answering(draft, now, question)).toEqual({ line: [col('educ')], instruments: 'none', grows: FROM_SCREEN });
+    const fresh = answering(draft, now, question);
+    expect(fresh).toEqual({ line: [col('educ')], instruments: 'none', grows: { of: 1, from: null, chosen: null } });
+    expect(landedOn(fresh, askedOf(draft, at), run('2', ['educ', 'motheduc']), at)).toBe(fresh);
   });
 });
 
@@ -190,9 +193,9 @@ describe('a change to the equation', () => {
   });
 
   test('leaves what it doesn’t change to the run on screen', () => {
-    expect(add(UNTOUCHED, ['nr'], at)).toEqual({ line: ['educ', 'exper', 'tenure', 'nr'].map(col), grows: FROM_SCREEN });
-    expect(chooseEstimator(UNTOUCHED, FROM_SCREEN)).toEqual({ instruments: 'none', grows: FROM_SCREEN });
-    expect(openInstruments(UNTOUCHED, 'educ', at)).toEqual({ instruments: { endogenous: col('educ'), instruments: [] }, grows: FROM_SCREEN });
+    expect(add(UNTOUCHED, ['nr'], at)).toEqual({ line: ['educ', 'exper', 'tenure', 'nr'].map(col), grows: UNTOUCHED.grows });
+    expect(chooseEstimator(UNTOUCHED, UNTOUCHED.grows)).toEqual({ instruments: 'none', grows: UNTOUCHED.grows });
+    expect(openInstruments(UNTOUCHED, 'educ', at)).toEqual({ instruments: { endogenous: col('educ'), instruments: [] }, grows: UNTOUCHED.grows });
   });
 });
 
@@ -230,44 +233,45 @@ describe('a change to the instruments (P2.3)', () => {
 
   test('closes the row once its regressor leaves the equation', () => {
     const open = openInstruments(UNTOUCHED, 'exper', at);
-    expect(remove(open, ['exper'], at)).toEqual({ line: [col('educ')], instruments: 'none', grows: FROM_SCREEN });
+    expect(remove(open, ['exper'], at)).toEqual({ line: [col('educ')], instruments: 'none', grows: UNTOUCHED.grows });
     expect(rowOf(add(open, ['tenure'], at), at)).not.toBe('none');
   });
 });
 
-describe('what the next model grows from while one is estimated', () => {
-  const asked: Grows = { from: null, chosen: null, changes: 4 };
-  const at = on([run('1', ['educ', 'exper'])], { estimating: asked });
-  const draft: Draft = { grows: asked };
+describe('the run the next model comes from (5.10)', () => {
+  const at = on([run('1', ['educ', 'exper'])]);
+  const two = run('2', ['educ', 'exper']);
+  const draft: Draft = ownRun(add(UNTOUCHED, ['nr'], at), at);
+  const asked = askedOf(draft, at);
+  const landed = (now: Draft, as = two) => landedOn(now, asked, as, at);
 
-  test('is pinned to its run by a row that changes the estimator, and put back with the row', () => {
-    const one = withIv(draft, at, 'motheduc');
-    expect(one.grows).toEqual({ from: '1', chosen: null, changes: 4, before: asked });
-    expect(addInstruments(one, ['fatheduc'], at)?.draft.grows).toBe(one.grows);
-    expect(removeInstrument(one, 'motheduc', at).grows).toBe(asked);
+  test('is the model just estimated, also of an equation changed meanwhile, unless the user has started from another run since', () => {
+    expect(landed(draft).grows).toEqual({ of: 0, from: '2', chosen: null });
+    expect(landed(place(draft, 'nr', 1, at)).grows).toEqual({ of: 0, from: '2', chosen: null });
+    const other = startFrom(draft, run('1', ['educ', 'exper']), at, '1');
+    expect(landed(other)).toBe(other);
   });
 
-  test('is pinned to the run the equation was started from, not the one on screen', () => {
-    const started: Grows = { from: '1', chosen: null };
-    const two = on([run('1', ['educ', 'exper']), run('2', ['educ'])], { estimating: started });
-    expect(withIv({ grows: started }, two, 'motheduc').grows.from).toBe('1');
+  test('is that model too under an estimator that waits for Estimate, which goes once a model is of it', () => {
+    const waits: Draft = { ...draft, grows: { ...draft.grows, chosen: 'fe', changes: 4 } };
+    expect(landed(waits).grows).toEqual({ of: 0, from: '2', chosen: 'fe', changes: 4 });
+    const met: Draft = { ...draft, grows: { ...draft.grows, chosen: 'ols', changes: 4 } };
+    expect(landed(met).grows).toEqual({ of: 0, from: '2', chosen: null });
   });
 
-  test('is pinned again once what the row had pinned is itself being estimated', () => {
-    const pinned: Grows = { from: '1', chosen: null, before: asked };
-    expect(withIv({ grows: pinned }, { ...at, estimating: pinned }, 'motheduc').grows).toEqual({ from: '1', chosen: null, before: pinned });
+  test('is that model too under a row that changed the estimator meanwhile, which keeps its own SEs until the row is as it was (P2.3)', () => {
+    const row = withIv(draft, at, 'motheduc');
+    const { grows } = landed(row);
+    expect([grows.from, parentOf(grows, null)]).toEqual(['1', '2']);
+    expect(landed(removeInstrument(row, 'motheduc', at)).grows).toEqual({ of: 0, from: '2', chosen: null });
   });
 
-  test('stays by any other change, and by the row once nothing is being estimated', () => {
-    expect(add(draft, ['tenure'], at).grows).toBe(asked);
-    expect(openInstruments(draft, 'educ', at).grows).toBe(asked);
-    expect(withIv(draft, { ...at, estimating: null }, 'motheduc').grows).toBe(asked);
-  });
-
-  test('is settled by the answer only while the user hasn’t moved on, though to an equal one', () => {
-    expect(settled(draft, asked, FROM_SCREEN).grows).toBe(FROM_SCREEN);
-    const moved: Draft = { grows: { ...asked } };
-    expect(settled(moved, asked, FROM_SCREEN)).toBe(moved);
+  test('is the run on screen for an equation the user hasn’t touched, and stays the one it was once they have', () => {
+    expect(landed(UNTOUCHED).grows).toEqual(UNTOUCHED.grows);
+    expect(landedOn(UNTOUCHED, { of: 0, kind: 'fe' }, two, at).grows).toEqual(UNTOUCHED.grows);
+    expect(ownRun(UNTOUCHED, at)).toBe(UNTOUCHED);
+    expect(draft.grows.from).toBe('1');
+    expect(ownRun(draft, on([two]))).toBe(draft);
   });
 });
 
@@ -297,7 +301,7 @@ describe('unlocking the locked model (4.3)', () => {
   test('instruments not yet estimated change the equation once a panel is declared, though 2SLS can’t take the run’s SEs, and the data only as they did (P2.2)', () => {
     const hc3 = run('1', ['educ', 'exper'], { se: 'HC3' });
     const since = on([hc3], { panel: PANEL });
-    const draft: Draft = { instruments: { endogenous: col('educ'), instruments: [col('motheduc')] }, grows: FROM_SCREEN };
+    const draft: Draft = { instruments: { endogenous: col('educ'), instruments: [col('motheduc')] }, grows: UNTOUCHED.grows };
     expect(changedFrom(hc3, draft, since)).toEqual({ equation: true, data: false });
     const filtered = on([{ ...hc3, pipelineHash: 'q' }], { panel: PANEL });
     expect(changedFrom({ ...hc3, pipelineHash: 'q' }, draft, filtered)).toEqual({ equation: true, data: true });
