@@ -159,10 +159,10 @@ export function openInstruments(draft: Draft, name: string, at: DraftContext): D
   const endogenous = refIn(name, at.dataset);
   return endogenous ? edited(draft, { instruments: { endogenous, instruments: [] } }, at) : draft;
 }
-/** With the terms that neither the row nor the equation has among the instruments, whose they are; null when there are none, or no row. */
+/** With the terms that neither the row nor the equation has among the instruments, whose they are; null when there are none, or no row that the model takes. */
 export function addInstruments(draft: Draft, terms: string[], at: DraftContext): { draft: Draft; endogenous: string; fresh: string[] } | null {
   const row = rowOf(draft, at);
-  const now = instrumentsIn(draft, at);
+  const now = instrumentsOf(draft, at);
   if (row === 'none' || !now) return null;
   const held = regressorsOf(draft, at);
   const fresh = terms.filter((t) => !now.instruments.includes(t) && !held.includes(t));
@@ -175,6 +175,14 @@ export function removeInstrument(draft: Draft, name: string, at: DraftContext): 
   return edited(draft, { instruments: { ...row, instruments: row.instruments.filter((ref) => variableName(ref, at.dataset.clean, at.dataset.terms) !== name) } }, at);
 }
 export const stopInstruments = (draft: Draft, at: DraftContext): Draft => edited(draft, { instruments: 'none' }, at);
+
+/** The draft under the question as it stands: a line of another question starts again, and an instrument that is the outcome now leaves its row (P2.3). The same draft while it answers it. */
+export function answering(draft: Draft, at: DraftContext, estimand: Estimand): Draft {
+  const line = lineOf(draft, at);
+  if (answers(line, estimand)) return instrumentsIn(draft, at)?.instruments.includes(at.outcome) ? removeInstrument(draft, at.outcome, at) : draft;
+  const { line: fresh } = opening(at.project, at.dataset, at.run, estimand);
+  return sameValue(line, fresh) ? draft : { line: fresh, instruments: 'none', grows: FROM_SCREEN };
+}
 
 /** An estimator chosen by name closes the row (P2.3). grows: how it waits for Estimate, or FROM_SCREEN when it is estimated at once. */
 export const chooseEstimator = (draft: Draft, grows: Grows): Draft => ({ ...draft, instruments: 'none', grows });

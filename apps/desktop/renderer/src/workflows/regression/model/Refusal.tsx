@@ -28,11 +28,11 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
   };
 }
 
-/** The refusal while what was refused is still what the next estimate would ask for, or null. */
+/** The refusal while what was refused is still what the next estimate would ask for, or null; one of a drop stands until the model changes. */
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
   if (!refused) return null;
   if ('repeats' in refused) return estimator && ESTIMATORS[estimator].byUnit ? refused : null;
-  if ('message' in refused) return instruments && (refused.dropped !== undefined || (instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)))) ? refused : null;
+  if ('message' in refused) return refused.dropped !== undefined || (instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t))) ? refused : null;
   if (estimator !== 'fe') return null;
   const left = standing(refused, terms);
   return left.neverChange.length + left.collinear.length > 0 ? left : null;

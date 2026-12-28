@@ -1,12 +1,12 @@
 // Model's draft as the screen holds it, kept while the project is open (section 10), and what stands on it: the model the
 // next Estimate asks for, how that differs from the run on screen, and the one way a change is made.
 import type { Dataset, LogEntry, Project, Thread } from '@ceteris/contracts';
-import { builtFrom, datasetColumns, panelNow, sameValue, specNow, startingModel } from '@ceteris/project';
+import { builtFrom, datasetColumns, panelNow, specNow, startingModel } from '@ceteris/project';
 import { useEffect, useRef, useState } from 'react';
 import { actions, useEstimating, useShownRun } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { draftLeft, useDraft, usePlaceKey } from '../../../ui/place';
-import { FROM_SCREEN, UNTOUCHED, answers, changedFrom, instrumentsOf, lineOf, modelOf, opening, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
+import { FROM_SCREEN, UNTOUCHED, answering, changedFrom, instrumentsOf, lineOf, modelOf, opening, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
 import type { Refused } from './Refusal';
 
 export const useDraftAt = (key: string) => useDraft<Draft>(key, 'draft', UNTOUCHED);
@@ -42,6 +42,7 @@ export function useModelDraft(props: StepProps) {
   const [draft, setDraft] = useDraftAt(key);
   // What the next model grew from as the last one was asked for, which its Retry goes by.
   const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
+  const [refused, setRefused] = useState<Refused | null>(null);
   const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
   const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
   const line = lineOf(draft, at);
@@ -50,10 +51,11 @@ export function useModelDraft(props: StepProps) {
   const next = modelOf(draft, at);
   const { estimator } = next;
   const panel = panelNow(dataset);
-  // A line from before the estimand's outcome or variable of interest changed starts again.
-  if (!answers(line, thread.estimand)) {
-    const { line: fresh } = opening(project, dataset, run, thread.estimand);
-    if (!sameValue(line, fresh)) setDraft({ line: fresh, instruments: 'none', grows: FROM_SCREEN });
+  // The estimand's outcome or variable of interest can have changed since the draft was left.
+  const now = answering(draft, at, thread.estimand);
+  if (now !== draft) {
+    setDraft(now);
+    if (rowOf(now, at) !== 'none') setRefused({ message: `${outcome} is the outcome now, so it is no longer an instrument.`, terms: [], dropped: 0 });
   }
   // A run asked for under no panel chose no estimator on the one declared since, so one chosen now waits for Estimate (P2.2).
   const unchosen = run !== null && startingModel(project, dataset, run).estimator === null;
@@ -64,7 +66,6 @@ export function useModelDraft(props: StepProps) {
   const [toInstruments, , openedRow] = useDraft(key, 'toInstruments', false);
   // Whether Enter in the tray adds to the instruments: once focus has been in their row, until it is in the equation.
   const [toRow, setToRow] = useState(toInstruments);
-  const [refused, setRefused] = useState<Refused | null>(null);
   const [said, setSaid] = useState('');
   const here = useRef(true);
 
@@ -79,6 +80,11 @@ export function useModelDraft(props: StepProps) {
     // A repeated message is still read out: the region's text changes each time.
     setSaid(said === words ? `${words}\u00a0` : words);
   };
+
+  // What the question took out of the row as Model opened, once there is a region to read it out.
+  useEffect(() => {
+    if (refused && 'message' in refused) announce(refused.message);
+  }, []);
 
   // A drop's refusal goes with the next change, which a variable dropped before the refusal came isn't: drop is its number.
   const stillRefused = (was: Refused | null, drop = Infinity) => (was && 'message' in was && was.dropped !== undefined && drop > was.dropped ? null : was);
@@ -95,6 +101,6 @@ export function useModelDraft(props: StepProps) {
 
   return {
     ...props, key, runs, run, runNow, locked, asked, busy, explaining, setExplaining, focusTerms, draft, setDraft, askedAs, setAskedAs, at, line, terms, iv, next, estimator, panel,
-    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, said, announce, here, edit,
+    unchosen, nowChosen, since, stale, toInstruments, openedRow, toRow, setToRow, refused, setRefused, stillRefused, said, announce, here, edit,
   };
 }

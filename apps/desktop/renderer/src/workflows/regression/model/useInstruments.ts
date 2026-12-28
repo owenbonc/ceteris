@@ -4,7 +4,7 @@ import { EngineError } from '@ceteris/engine-bridge';
 import { useEffect, useRef, useState } from 'react';
 import { engine } from '../../../state';
 import { useHintDone } from '../../../ui/explain';
-import { addInstruments, modelOf, openInstruments, removeInstrument, stopInstruments } from './draft';
+import { addInstruments, modelOf, openInstruments, pooled, removeInstrument, rowOf, stopInstruments } from './draft';
 import type { RefusedInstrument } from './Refusal';
 import { frameOf as currentFrame } from './terms/frame';
 import type { TrayItem } from './Tray';
@@ -61,11 +61,20 @@ export function useInstruments({ key, project, thread, dataset, at, panel, edit,
   };
   /** endogenous: whose instruments it was dropped among; a row opened since for another regressor doesn't get it. */
   const land = (item: TrayItem, endogenous: string, drop: number, why: RefusedInstrument | null) => {
+    const held = heldDraft(key);
     const to = rowWith(item);
+    const refuse = (reason: RefusedInstrument) => {
+      setRefused(reason);
+      announce(reason.message);
+    };
+    // The estimator of a run that has landed since takes no instruments (P2.2).
+    if (rowOf(held, at) !== 'none' && !pooled(held, at)) {
+      refuse({ message: `${item.name} wasn’t added to the instruments. They need Pooled OLS as the estimator.`, terms: [], dropped: drops.current });
+      return;
+    }
     if (to?.endogenous !== endogenous) return;
     if (why) {
-      setRefused(why);
-      announce(why.message);
+      refuse(why);
       return;
     }
     edit(to.draft, drop);

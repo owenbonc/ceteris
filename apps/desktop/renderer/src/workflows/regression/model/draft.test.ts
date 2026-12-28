@@ -6,6 +6,7 @@ import {
   UNTOUCHED,
   add,
   addInstruments,
+  answering,
   answers,
   changedFrom,
   chooseEstimator,
@@ -101,6 +102,7 @@ describe('what Estimate asks for', () => {
     const fixed: Draft = { ...pooled, grows: { from: null, chosen: 'fe' } };
     expect(asks(fixed, at)).toMatchObject({ estimator: { kind: 'fe' } });
     expect(instrumentsOf(fixed, at)).toBeNull();
+    expect(addInstruments(fixed, ['fatheduc'], at)).toBeNull();
   });
 
   test('an estimator chosen on a panel goes with the panel', () => {
@@ -129,6 +131,33 @@ test('a line is of the question with its variable of interest first and its outc
   expect(answers(['educ', 'exper'].map(col), QUESTION)).toBe(true);
   expect(answers(['exper', 'educ'].map(col), QUESTION)).toBe(false);
   expect(answers(['educ', 'lwage'].map(col), QUESTION)).toBe(false);
+});
+
+describe('the draft under the question as it stands', () => {
+  const at = on();
+  const now = { ...at, outcome: 'motheduc' };
+  const question = { ...QUESTION, outcome: col('motheduc') };
+
+  test('is the same while it answers it', () => {
+    const draft = withIv(add(UNTOUCHED, ['exper'], now), now, 'fatheduc');
+    expect(answering(draft, now, question)).toBe(draft);
+    expect(answering(UNTOUCHED, now, question)).toBe(UNTOUCHED);
+  });
+
+  test('loses only the instrument that is the outcome now (P2.3)', () => {
+    const draft = withIv(add(UNTOUCHED, ['exper'], at), at, 'motheduc', 'fatheduc');
+    const left = answering(draft, now, question);
+    expect(regressorsOf(left, now)).toEqual(['educ', 'exper']);
+    expect(instruments(left, now)).toEqual(['fatheduc']);
+    const none = answering(withIv(UNTOUCHED, at, 'motheduc'), now, question);
+    expect(instruments(none, now)).toEqual([]);
+    expect(modelOf(none, now).estimator).toEqual(OLS);
+  });
+
+  test('starts again, without a row, once a term is the outcome', () => {
+    const draft = withIv(add(UNTOUCHED, ['motheduc'], at), at, 'fatheduc');
+    expect(answering(draft, now, question)).toEqual({ line: [col('educ')], instruments: 'none', grows: FROM_SCREEN });
+  });
 });
 
 describe('a change to the equation', () => {
