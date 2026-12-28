@@ -188,14 +188,25 @@ def only_stata_17(script: str) -> None:
                 r"\b([a-z_][a-z_0-9]*)\(",
                 re.sub(
                     r", (vce|rowrange|delimiters|frame|cellrange|esample|local|by|time|fe|re|noconstant|small|cluster"
-                    r"|endogenous|obs|of|stub|unheld).*",
+                    r"|endogenous|obs|of|stored|stub|unheld).*",
                     "",
                     code,
                 ),
             )
         )
         allowed = {
-            "syntax": {"time", "tested", "endogenous", "instruments", "cluster", "basis", "of", "stub", "unheld"},
+            "syntax": {
+                "time",
+                "tested",
+                "endogenous",
+                "instruments",
+                "cluster",
+                "basis",
+                "of",
+                "stored",
+                "stub",
+                "unheld",
+            },
             "egen": EGEN | {"missing"},
             "local": FUNCTIONS | {"count"},
         }.get(words.split()[0], FUNCTIONS)
@@ -3384,6 +3395,19 @@ def test_a_balance_sheet_that_adds_up_within_units_leaves_the_hausman_tests_in(t
     same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
 
 
+def test_a_sum_to_the_cent_far_from_zero_leaves_the_hausman_tests_in(tmp_path):
+    """Such a column's last digits are rounded at its level, which taking its smallest value off doesn't undo."""
+    rng, frame = np.random.default_rng(1), small_panel(3)
+    a, b = (50_000 + frame.x).round(2), frame.z.round(2)
+    both = (a + b + rng.normal(size=40).round(2)[frame.nr]).round(2)
+    frame = frame.assign(a=a, b=b, both=both, w=rng.normal(size=len(frame)))
+    f = hausman_run(tmp_path, frame, ["a", "b", "both", "w"], se="classical", time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["w"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+
+
 def test_a_near_copy_beside_another_is_never_taken_for_a_copy(tmp_path):
     """The first near copy is mostly rounding beside x, which must not hide what the second holds of its own."""
     rng, frame = np.random.default_rng(704), small_panel(3)
@@ -3441,11 +3465,14 @@ def test_no_hausman_test_where_stata_estimates_other_variance_components(tmp_pat
     """Two averages this alike are one to Stata once the smallest values are off, but not in the model itself."""
     frame = small_panel(13)
     near = frame.x + 1e-8 * np.random.default_rng(10).normal(size=40)[frame.nr]
-    f = hausman_run(tmp_path, frame.assign(near=near), ["x", "near", "z"], se="classical", time=None)
+    spec = panel_spec("re", ["x", "near", "z"], "classical", "y")
+    f = one_run(
+        tmp_path, frame.assign(near=near), spec, tests=[{"kind": "hausman"}, {"kind": "hausman", "time": "year"}]
+    )
     stata = Stata(f.folder)
     stata.run(export_stata(f.project))
     said = [e.get("says", "") for e in stata.runs[1]]
-    assert any("another sigma_u" in line for line in said)
+    assert len([line for line in said if "another sigma_u" in line]) == 2
     assert not any("compare" in line for line in said)
 
 

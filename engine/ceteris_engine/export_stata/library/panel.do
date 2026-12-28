@@ -63,18 +63,21 @@ end
 * are regress's, the do-file stops. A clustered one that Ceteris doesn't give isn't compared: one cluster's rows alone
 * identify its coefficient, or it is only rounding beside the classical one.
 program ceteris_factor
-    syntax varlist [, cluster(varname)]
+    syntax varlist [, cluster(varname) stored(name)]
+    if "`stored'" == "" {
+        local stored "ceteris_xtreg"
+    }
     local slopes = wordcount("`varlist'") - 1
     matrix ceteris_own = e(V)
-    estimates store ceteris_xtreg
+    estimates store `stored'
     ceteris_transformed `varlist'
     matrix ceteris_classical = e(V)
-    quietly estimates restore ceteris_xtreg
+    quietly estimates restore `stored'
     matrix ceteris_same = ceteris_classical
     if "`cluster'" != "" {
         ceteris_transformed `varlist', cluster(`cluster')
         matrix ceteris_same = e(V)
-        quietly estimates restore ceteris_xtreg
+        quietly estimates restore `stored'
         ceteris_marked
     }
     scalar ceteris_rest = 0
@@ -174,14 +177,15 @@ end
 
 * ceteris_left is what a basis leaves of a column less its mean, on length 1, and ceteris_apart how long it was.
 * ceteris_whole is how long the column is that the first was made of, and up to ceteris_nothing Ceteris takes what is
-* left for rounding.
+* left for rounding, which goes by ceteris_lengths, how long that column was with its smallest value on.
 program ceteris_beyond
     syntax varname, of(varname) basis(varlist)
     egen double ceteris_size = total(`of'^2)
     scalar ceteris_whole = sqrt(ceteris_size[1])
     drop ceteris_size
     quietly summarize `varlist'
-    scalar ceteris_nothing = max(@rounding * ceteris_whole, @collinear * r(sd) * sqrt(r(N) - 1))
+    local at = colnumb(ceteris_lengths, "`of'")
+    scalar ceteris_nothing = max(@rounding * ceteris_lengths[1, `at'], @collinear * r(sd) * sqrt(r(N) - 1))
     quietly replace `varlist' = `varlist' - r(mean)
     quietly regress `varlist' `basis', noconstant
     predict double ceteris_left if e(sample), residuals
@@ -267,10 +271,15 @@ program ceteris_hausman
     else {
         scalar ceteris_between = .
     }
+    matrix ceteris_lengths = J(1, wordcount("`varlist'"), 0)
+    matrix colnames ceteris_lengths = `varlist'
     foreach column of local varlist {
+        egen double ceteris_size = total(`column'^2)
+        local at = colnumb(ceteris_lengths, "`column'")
+        matrix ceteris_lengths[1, `at'] = sqrt(ceteris_size[1])
         egen double ceteris_low = min(`column')
         quietly replace `column' = `column' - ceteris_low
-        drop ceteris_low
+        drop ceteris_low ceteris_size
     }
     quietly levelsof ceteris_unit, local(units)
     local units = wordcount("`units'")
@@ -288,7 +297,7 @@ program ceteris_hausman
         exit
     }
     quietly estimates restore ceteris_random
-    ceteris_factor `varlist'
+    ceteris_factor `varlist', stored(ceteris_random)
     local moving ""
     foreach column of local regressors {
         ceteris_changes `column' ceteris_unit
