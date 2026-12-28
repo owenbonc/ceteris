@@ -1,6 +1,6 @@
 // A stand-in for the renderer store in component tests: the session and its changes go through @ceteris/project's own
 // operations, and the engine answers from a handler each test sets. Tests mock '../state' with this module.
-import type { CardState, Estimand, LogEntry, Project, TermRecipe } from '@ceteris/contracts';
+import type { CardState, Dataset, Estimand, LogEntry, PipelineResult, Project, TermRecipe } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { useSyncExternalStore } from 'react';
 import { vi } from 'vitest';
@@ -46,7 +46,14 @@ export const useTipsDone = () => [];
 export const plainMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 export const onProjectClosed = () => undefined;
 export const whileOpen = <T>(asked: Promise<T>) => asked;
-export const engine = { request: vi.fn((type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => handler(type, payload))) };
+const request = vi.fn((type: string, payload: Record<string, unknown>) => Promise.resolve().then(() => handler(type, payload)));
+export const engine = {
+  request,
+  async frame({ meta, clean, terms }: Pick<Dataset, 'meta' | 'clean' | 'terms'>) {
+    const said = (await request('applyPipeline', { ...domain.readAs(meta), clean, terms })) as PipelineResult;
+    return { key: { dataset: meta.hash, pipeline: said.pipelineHash, recipes: said.recipeHash }, said };
+  },
+};
 
 /** Runs a domain operation as the store does: a refused change rejects, and nothing changes. */
 const run = (operation: () => void): Promise<void> => {

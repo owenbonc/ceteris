@@ -1,7 +1,7 @@
 // Builders for the domain tests: a WAGE1-like project whose operations go through the package's own functions.
 import { READING } from '@ceteris/contracts/reading.test-util';
-import type { Dataset, Estimand, LogEntry, ModelSpec, Project, Run } from '@ceteris/contracts';
-import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, promote, recordRun, threadOf, unlock, type Change } from './index';
+import type { CleanBlock, Dataset, Estimand, LogEntry, ModelSpec, Project, Run, TermRecipe } from '@ceteris/contracts';
+import { addDataset, addRun, claimRun, createProject, editEstimand, lock, newEstimand, panelNow, promote, recipesOf, recordRun, threadOf, unlock, type Change } from './index';
 
 export const hash = (c: string) => c.repeat(64);
 export const at = (minute: number) => `2026-12-12T14:${String(minute).padStart(2, '0')}:00.000Z`;
@@ -83,3 +83,27 @@ export class Story {
     return this.apply(unlock(this.project, { threadId, now: at(minute) }));
   }
 }
+
+export const spec = (regressors: string[], change: Partial<ModelSpec> = {}): ModelSpec => ({ outcome: 'lwage', regressors, estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
+export const run = (id: string, regressors: string[], change: Partial<Run> = {}): Run => ({
+  id,
+  threadId: 't1',
+  createdAt: at(3),
+  spec: spec(regressors),
+  pipelineHash: hash('b'),
+  recipeHash: hash('c'),
+  panel: null,
+  columnRecipes: {},
+  tests: [],
+  ...change,
+});
+/** As the store records it: asked for under the first dataset's panel now, with its columns' recipes. */
+export const record = (story: Story, r: Run, n = 526, clean: CleanBlock[] = [], terms: TermRecipe[] = []) => {
+  const [data] = story.project.datasets;
+  const asked = data ? { ...r, panel: panelNow({ panel: data.panel, clean }), columnRecipes: recipesOf(data.meta.columns) } : r;
+  return recordRun(story.project, { run: asked, clean, terms, n, now: r.createdAt });
+};
+
+export const rename = (id: string, from: string, to: string): CleanBlock => ({ id, enabled: true, kind: 'rename', params: { from, to } });
+export const block = (id: string, change: Partial<CleanBlock> = {}): CleanBlock =>
+  ({ id, enabled: true, kind: 'dropMissing', params: { columns: [id] }, ...change }) as CleanBlock;
