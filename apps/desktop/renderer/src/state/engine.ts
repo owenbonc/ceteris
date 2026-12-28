@@ -1,10 +1,9 @@
-import type { CleanBlock, DatasetMeta, InitResult, TermRecipe } from '@ceteris/contracts';
-import { createBridge, EngineError, type Bridge } from '@ceteris/engine-bridge';
+import type { CleanBlock, Dataset, DatasetMeta, FrameKey, InitResult, PipelineResult, TermRecipe } from '@ceteris/contracts';
+import { createBridge, EngineError, type Bridge, type OpenRequest } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { plainMessage } from './failure';
-import { settled } from './session';
 import { api, current, set, state } from './store';
-import { reader } from './writes';
+import { reader, settled } from './writes';
 
 /** The blocks and recipes behind each hash the engine answered this session, newest last, so a lost frame can be rebuilt. */
 const applied = { pipelines: new Map<string, CleanBlock[]>(), recipes: new Map<string, TermRecipe[]>() };
@@ -14,6 +13,15 @@ function remember<T>(kept: Map<string, T>, hash: string, value: T): void {
   // shortcut: the last 48 of each, well past the engine's 8 frames; raise it if a step asks for older ones.
   for (const old of kept.keys()) if (kept.size > 48) kept.delete(old);
 }
+type Asked<T extends OpenRequest> = Parameters<typeof engine.request<T>>[1];
+type Said<T extends OpenRequest> = ReturnType<typeof engine.request<T>> extends Promise<infer R> ? R : never;
+/** What is kept of an answer, by its request's type. */
+const keeps: { [T in OpenRequest]?: (asked: Asked<T>, said: Said<T>) => void } = {
+  applyPipeline({ clean, terms }, { pipelineHash, recipeHash }) {
+    remember(applied.pipelines, pipelineHash, clean);
+    remember(applied.recipes, recipeHash, terms);
+  },
+};
 
 /** Datasets whose rows are being compared, one for each add, so the engine can be sent one again before the project holds it. */
 export const adding = new Set<{ meta: DatasetMeta; bytes: Uint8Array<ArrayBuffer> }>();
@@ -83,20 +91,20 @@ export function theBridge(): Bridge {
 export const versions = async () => (await boot().ready()).versions;
 
 /** Requests rule 5 never hides: rows, summary, health check, diagnose and the rest. Runs go through the actions. */
-export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void } = {
+export const engine: Pick<Bridge, 'request' | 'cancel'> & { start(): void; frame(dataset: Pick<Dataset, 'meta' | 'clean' | 'terms'>): Promise<{ key: FrameKey; said: PipelineResult }> } = {
   /** Boots the engine now, so it is ready before a step asks; any request boots it too. */
   start() {
     theBridge();
   },
   async request(type, payload) {
     const result = await theBridge().request(type, payload);
-    if (type === 'applyPipeline') {
-      const { clean, terms } = payload as Parameters<typeof engine.request<'applyPipeline'>>[1];
-      const { pipelineHash, recipeHash } = result as Awaited<ReturnType<typeof engine.request<'applyPipeline'>>>;
-      remember(applied.pipelines, pipelineHash, clean);
-      remember(applied.recipes, recipeHash, terms);
-    }
+    keeps[type]?.(payload, result);
     return result;
+  },
+  /** The frame the dataset's Clean pipeline and recipes build: its key, and what the engine says of it. */
+  async frame({ meta, clean, terms }) {
+    const said = await engine.request('applyPipeline', { ...domain.readAs(meta), clean, terms });
+    return { key: { dataset: meta.hash, pipeline: said.pipelineHash, recipes: said.recipeHash }, said };
   },
   cancel() {
     booted?.bridge.cancel();

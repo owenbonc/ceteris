@@ -3,6 +3,7 @@
 // opening applies its looks, runs, locks and rows to the project again (./replay).
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
+export { answersOf, entriesOf, settledAnswers, unmatchedAnswer, unmatchedAnswers } from './answers';
 export { createProject, datasetOf, estimated, renameProject, sameValue, threadOf, type Change } from './project';
 export {
   DraftRefusedError,
