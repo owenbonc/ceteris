@@ -96,9 +96,9 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
 
   /**
    * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: the lock the user set
-   * out to change (4.3), which another equation takes off too, not only changed data (5.5). started: what it grows from.
+   * out to change (4.3), which another equation takes off too, not only changed data (5.5). started: what it grows from. parentId: the run it comes from, for a Retry the one it was first asked from.
    */
-  const estimate = async (to: ModelDraft, changes: LockId | null = null, started = draft.grows): Promise<boolean> => {
+  const estimate = async (to: ModelDraft, changes: LockId | null = null, started = draft.grows, parentId = parentOf(started, run)): Promise<boolean> => {
     if (busy) return false;
     const first = runs.length === 0;
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
@@ -107,7 +107,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     const edited = edits.current;
     const row = rowOf(heldDraft(key), at);
     try {
-      const result = await actions.estimate(thread.id, to, { parentId: parentOf(started, run), changes, onLanded: (as) => { setDraft((now) => landedOn(now, started, as)); } });
+      const result = await actions.estimate(thread.id, to, { parentId, changes, onLanded: (as) => { setDraft((now) => landedOn(now, started, as)); } });
       setReopened(result.reopened ? result.run.id : null);
       take(result.run, result.view);
       setWarnings(result.warnings);

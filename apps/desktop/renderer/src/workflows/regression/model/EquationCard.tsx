@@ -247,7 +247,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
               failure={failure}
               spec={asked.spec}
               why={noRetry(asked)}
-              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, askedAs) : undefined}
+              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, askedAs, asked.parentId) : undefined}
             />
           )}
         </div>

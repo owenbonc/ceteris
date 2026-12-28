@@ -8,7 +8,7 @@ import { asksOn, current, deskOf, estimating, modelOnScreen, newId, now, putOnSc
 import { append, edit, open, persist, saveShown, take, write, type OpenProject } from './writes';
 
 /** Runs an estimate, kept on the desk until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
-async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId | null, job: () => Promise<T>): Promise<T> {
+async function kept<T>(threadId: string, spec: ModelSpec, { changes, parentId }: Pick<Estimating, 'changes' | 'parentId'>, job: () => Promise<T>): Promise<T> {
   const opened = open;
   const keep = (asking: Estimating | null, rest: Partial<State> = {}) => {
     set({ desks: withDesk(state, threadId, { asking }), ...rest });
@@ -18,7 +18,7 @@ async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId
     const { asking } = deskOf(state, threadId);
     return asking?.spec === spec ? asking : null;
   };
-  keep({ spec, of: asksOn(state, threadId), error: null, edited: false, changes });
+  keep({ spec, of: asksOn(state, threadId), error: null, edited: false, changes, parentId });
   try {
     const done = await job();
     if (own()) keep(null);
@@ -96,7 +96,7 @@ export const runActions = {
    * Fails with DraftRefusedError when the draft makes no model.
    */
   estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = null, onLanded }: { parentId?: string; changes?: domain.LockId | null; onLanded?: (run: Run) => void } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
-    trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes, async () => {
+    trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), { changes, parentId }, async () => {
       const opened = open;
       const thread = domain.threadOf(current().project, threadId);
       const { dataset, estimand } = thread;
