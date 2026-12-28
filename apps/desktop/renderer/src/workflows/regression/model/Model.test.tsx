@@ -1338,7 +1338,7 @@ describe('Model', () => {
     expect(estimates()).toEqual([{ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1' }]);
     expect(line()).toEqual(['educ', 'exper', 'tenure']);
     expect(document.querySelector('.card-note-warn')).toBeNull();
-    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
   });
 
   test('a Retry refused for terms that move together puts focus on the line that says why (5.5)', async () => {
@@ -1354,6 +1354,43 @@ describe('Model', () => {
     await user.click(retry);
     const line = (await screen.findByText(/move together exactly/)).closest('.card-note');
     await waitFor(() => { expect(document.activeElement).toBe(line); });
+  });
+
+  test('a Retry that gets its model puts focus on the results, and leaves it where the user has moved to (section 10)', async () => {
+    show(await ready());
+    const user = userEvent.setup();
+    const retried = async () => {
+      heldRequest = { type: 'estimate', until: failing(await lost()) };
+      await user.click(screen.getByRole('button', { name: 'Estimate' }));
+      const retry = await screen.findByRole('button', { name: 'Retry' });
+      const gate = Promise.withResolvers<undefined>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await user.click(retry);
+      heldRequest = null;
+      return () => { gate.resolve(undefined); };
+    };
+    (await retried())();
+    await onScreen('Run 1:');
+    await waitFor(() => { expect(document.activeElement).toBe(document.querySelector('.res-card')); });
+    await add('exper');
+    const answer = await retried();
+    await user.click(screen.getByRole('searchbox'));
+    answer();
+    await onScreen('Run 2:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('searchbox'));
+  });
+
+  test('History’s start from a run, which takes its own button away, puts focus on the equation (section 10)', async () => {
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    const start = await screen.findByRole('button', { name: 'Start the next change from Run 1' });
+    start.focus();
+    await userEvent.keyboard('{Enter}');
+    expect(start.isConnected).toBe(false);
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
@@ -4517,6 +4554,47 @@ describe('instruments (P2.3)', () => {
     expect(held()).toEqual(['tenure', 'female']);
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
     expect(inTray('wage').getAttribute('aria-label')).toBe('wage. Enter adds it to the instruments for educ');
+  });
+
+  test('two refused one after the other each keep their reason in the line and their mark, until the model changes', async () => {
+    verdict = (instrument) => (instrument === 'wage' ? BAD_INSTRUMENT : instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    for (const name of ['wage', 'exper', 'wage']) {
+      inTray(name).focus();
+      await userEvent.keyboard('{Enter}');
+      await waitFor(() => { expect(row().querySelector('.iv-judging')).toBeNull(); });
+    }
+    expect(document.querySelector('.eq-refusal .card-note-text')?.textContent).toBe(`${BAD_INSTRUMENT.message} ${COLLINEAR_ONE.message}`);
+    for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).toMatch(/, refused as an instrument\./);
+    expect(said()).toBe(BAD_INSTRUMENT.message);
+    await instrument('tenure');
+    expect(document.querySelector('.eq-refusal')).toBeNull();
+    for (const name of ['wage', 'exper']) expect(inTray(name).getAttribute('aria-label')).not.toMatch(/refused/);
+  });
+
+  test('of two refused, the reason goes that came before a variable let in was dropped, and the later one stays', async () => {
+    verdict = (instrument) => (instrument === 'wage' ? BAD_INSTRUMENT : instrument === 'exper' ? COLLINEAR_ONE : null);
+    show(await ready());
+    await use('educ');
+    await instrument('wage');
+    const release = holding();
+    for (const name of ['exper', 'tenure']) await drop(name);
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['tenure']); });
+    expect(screen.getByRole('group', { name: COLLINEAR_ONE.message })).toBeTruthy();
+  });
+
+  test('one taken out of the line that refused it, with nothing left to estimate, hands focus to Next: Check', async () => {
+    verdict = () => null;
+    show(await ready());
+    await estimate();
+    await use('educ');
+    await instrument('wage');
+    await estimateNow();
+    await userEvent.click(await screen.findByRole('button', { name: 'Take wage out' }));
+    expect(screen.queryByRole('button', { name: 'Estimate' })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: /Next: Check/ }));
   });
 
   test('one being judged stands in the row as no part of the model, Estimate waits, and the next is judged with it in the row', async () => {

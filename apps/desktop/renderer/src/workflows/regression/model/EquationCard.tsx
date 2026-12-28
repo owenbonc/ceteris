@@ -43,8 +43,8 @@ type Props = {
 };
 
 export function EquationCard({ step, instruments, estimating, periods, details, onBuild, children }: Props) {
-  const { key, dataset, outcome, focus, focusTerms, setDraft, askedAs, at, terms, iv, panel, asked, toRow, setToRow, setRefused, announce, edit } = step;
-  const { judging, drops, rowCard, judgeInstrument, takeInstrument, stopRow } = instruments;
+  const { key, dataset, outcome, focus, focusTerms, setDraft, askedAs, at, terms, iv, panel, asked, toRow, setToRow, announce, edit } = step;
+  const { judging, refuse, rowCard, judgeInstrument, takeInstrument, stopRow } = instruments;
   const { estimate, changeEstimator, noRetry, failure, refusedByEngine, why, card, refusal, toRefusal } = estimating;
   const marked = marksOf(why, focus);
   const [dragging, setDragging] = useState<string | null>(null);
@@ -127,9 +127,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
         return;
       }
       if (to === 'iv-row' && from.startsWith('eq:')) {
-        const message = `${from.slice(3)} can’t be an instrument. It is already in the equation.`;
-        setRefused({ message, terms: [from.slice(3)], dropped: drops.current });
-        announce(message);
+        refuse({ message: `${from.slice(3)} can’t be an instrument. It is already in the equation.`, terms: [from.slice(3)] });
         return;
       }
       if (from.startsWith('tray:')) {
@@ -254,7 +252,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
         <Tray
           items={items}
           target={iv && toRow ? `the instruments for ${iv.endogenous}` : 'the equation'}
-          refused={why && 'message' in why && why.dropped !== undefined ? why.terms : []}
+          refused={why && 'drops' in why ? why.drops.flatMap((d) => d.terms) : []}
           search={search}
           onAdd={iv && toRow ? judgeInstrument : addItem}
           onBuild={onBuild}

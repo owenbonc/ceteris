@@ -90,7 +90,7 @@ function ModelStep(props: StepProps) {
   const instruments = useInstruments(step);
   const { judging } = instruments;
   const estimating = useEstimate(step, { shown, take });
-  const { estimate, warnings, compared, setCompared, estimateButton, resultsCard } = estimating;
+  const { estimate, warnings, compared, setCompared, estimateButton, checkButton, resultsCard } = estimating;
   const { periods, focusNeverChanges } = usePanelFacts(dataset, focus);
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
 
@@ -391,6 +391,7 @@ function ModelStep(props: StepProps) {
             estimator !== null && estimateAction
           ) : (
             <Button
+              ref={checkButton}
               variant="primary"
               trailingIcon="arrowr"
               aria-disabled={judging.length > 0}

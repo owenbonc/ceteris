@@ -15,10 +15,10 @@ import type { PeriodSet } from './panel';
 export type RefusedInstrument = {
   message: string;
   terms: string[];
-  /** Dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks, and the number how many drops there had been. */
-  dropped?: number;
 };
-export type Refused = { repeats: number } | RefusedInstrument | FixedEffectsTerms;
+/** One refused as it was dropped on the row, which stayed as it was, so there is nothing to take out; terms are those the tray marks, and dropped how many drops there had been. */
+type RefusedDrop = RefusedInstrument & { dropped: number };
+export type Refused = { repeats: number } | RefusedInstrument | { drops: RefusedDrop[] } | FixedEffectsTerms;
 
 /** The reasons that still stand: a term taken out resolves its own, and any term of a set resolves the set's. */
 export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffectsTerms {
@@ -28,18 +28,18 @@ export function standing(refused: FixedEffectsTerms, terms: string[]): FixedEffe
   };
 }
 
-/** The refusal while what was refused is still what the next estimate would ask for, or null; one of a drop stands until the model changes. */
+/** The refusal while what was refused is still what the next estimate would ask for, or null; those of drops stand until the model changes. */
 export function refusalNow(refused: Refused | null, estimator: Estimator['kind'] | null, terms: string[], instruments: string[] | null): Refused | null {
-  if (!refused) return null;
+  if (!refused || 'drops' in refused) return refused;
   if ('repeats' in refused) return estimator && ESTIMATORS[estimator].byUnit ? refused : null;
-  if ('message' in refused) return refused.dropped !== undefined || (instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t))) ? refused : null;
+  if ('message' in refused) return instruments && instruments.length > 0 && refused.terms.every((t) => terms.includes(t) || instruments.includes(t)) ? refused : null;
   if (estimator !== 'fe') return null;
   const left = standing(refused, terms);
   return left.neverChange.length + left.collinear.length > 0 ? left : null;
 }
 
 export function marksOf(refused: Refused | null, focus: string): Set<string> {
-  if (!refused || 'repeats' in refused || ('message' in refused && refused.dropped !== undefined)) return new Set();
+  if (!refused || 'repeats' in refused || 'drops' in refused) return new Set();
   return new Set('message' in refused ? refused.terms.filter((t) => t !== focus) : markedTerms(refused));
 }
 
@@ -106,15 +106,20 @@ export function Refusal({
       </Shell>
     );
   }
+  if ('drops' in refused)
+    return (
+      <Shell ref={ref} id={id} sentences={[...new Set(refused.drops.map((d) => d.message))].map((message) => [message])}>
+        <InfoLink entry="instruments" />
+      </Shell>
+    );
   if ('message' in refused) {
-    const dropped = refused.dropped !== undefined;
-    const out = dropped ? [] : refused.terms.filter((t) => t !== focus);
+    const out = refused.terms.filter((t) => t !== focus);
     return (
       <Shell ref={ref} id={id} sentences={[[refused.message]]}>
         {out.map((term) => (
           <TakeOut key={term} name={term} among={out} verb={instruments.includes(term) ? 'Take' : 'Leave'} onClick={() => { onLeaveOut([term], term); }} />
         ))}
-        {!dropped && !refused.terms.every((t) => instruments.includes(t)) && (
+        {!refused.terms.every((t) => instruments.includes(t)) && (
           <Button onClick={onWithoutInstruments}>
             Estimate without instruments
           </Button>

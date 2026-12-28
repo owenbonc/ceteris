@@ -245,3 +245,68 @@ test.each([[ITEMS, 'Numeric4'], [[], 'Built0']])('the arrow keys do nothing on t
   await userEvent.keyboard('{ArrowRight}{ArrowDown}{End}');
   expect(at()).toBe(head);
 });
+
+test('search adds the first match as drawn, not the first in the dataset, also where only a folded section holds one', async () => {
+  show();
+  await userEvent.click(screen.getByRole('button', { name: /^Binary/ }));
+  act(() => { take('wage'); });
+  focus(search());
+  // female comes before educ in the dataset, and after it in the tray.
+  await userEvent.keyboard('e');
+  expect(chip('female').isConnected).toBe(true);
+  await userEvent.keyboard('{Enter}mar');
+  expect(chip('married').isConnected).toBe(true);
+  await userEvent.keyboard('{Enter}');
+  expect(added).toEqual(['educ', 'married']);
+  // The section is folded again once the search is over.
+  expect(screen.queryByRole('button', { name: /^female/ })).toBeNull();
+});
+
+test('a search starts from the top of a scrolled tray, where its top match is', () => {
+  show();
+  const secs = chip('wage').closest('.tray-secs');
+  if (!secs) throw new Error('no sections');
+  secs.scrollTop = 40;
+  fireEvent.change(search(), { target: { value: 'e' } });
+  expect(secs.scrollTop).toBe(0);
+});
+
+test('a section folded during a search holds back its matches until the search changes', async () => {
+  show();
+  focus(search());
+  await userEvent.keyboard('mar');
+  await userEvent.click(screen.getByRole('button', { name: /^Binary/ }));
+  expect(screen.queryByRole('button', { name: /^married/ })).toBeNull();
+  focus(search());
+  await userEvent.keyboard('{Enter}');
+  expect(added).toEqual([]);
+  await userEvent.keyboard('r{Enter}');
+  expect(added).toEqual(['married']);
+  expect(chip('female').isConnected).toBe(true);
+});
+
+test('Escape in search clears it and goes back to the tray’s stop, or stays in the field when no variable is drawn', async () => {
+  show();
+  focus(chip('exper'));
+  focus(search());
+  await userEvent.keyboard('mar{Escape}');
+  expect([(search() as HTMLInputElement).value, at()]).toEqual(['', 'exper']);
+  focus(search());
+  await userEvent.keyboard('{Escape}');
+  expect(at()).toBe('exper');
+  for (const name of [/^Numeric/, /^Binary/]) await userEvent.click(screen.getByRole('button', { name }));
+  focus(search());
+  await userEvent.keyboard('mar{Escape}');
+  expect((search() as HTMLInputElement).value).toBe('');
+  expect(document.activeElement).toBe(search());
+});
+
+test('the Enter and Escape that end an input method’s composition neither add a variable nor clear the search', () => {
+  show();
+  focus(search());
+  fireEvent.change(search(), { target: { value: 'wa' } });
+  for (const key of ['Enter', 'Escape']) fireEvent.keyDown(search(), { key, isComposing: true });
+  expect(added).toEqual([]);
+  expect((search() as HTMLInputElement).value).toBe('wa');
+  expect(document.activeElement).toBe(search());
+});

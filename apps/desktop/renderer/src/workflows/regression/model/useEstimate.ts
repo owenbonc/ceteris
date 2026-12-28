@@ -5,6 +5,7 @@ import { DraftRefusedError, draftOf, lockInForce, rowMade, sameRef, specNames, s
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { reopenedWords } from '../../../shell/history/runs';
 import { actions, engine, type Estimating } from '../../../state';
+import { focusPart } from '../../../ui/focus';
 import { useDraft } from '../../../ui/place';
 import type { PanelChoice } from '../shared';
 import { FROM_SCREEN, chooseEstimator, chosenIn, refIn, rowOf, settled, startFrom, startingSe } from './draft';
@@ -38,9 +39,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   // Set as a run lands: Estimate goes with it, and focus, dropped to the page meanwhile, goes to the results (section 10).
   const toResults = useRef(false);
   const estimateButton = useRef<HTMLButtonElement>(null);
-  // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or to the chip
-  // when the draft is the shown run again, with nothing to estimate (P2.2).
+  const checkButton = useRef<HTMLButtonElement>(null);
+  // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or, when the draft
+  // is the shown run again with nothing to estimate, to the chip (P2.2), or to Next: Check where there is none (P2.3).
   const toRefusal = useRef(false);
+  // Set by a start from a run, whose button goes as that run comes on screen: focus goes to the equation (section 10).
+  const toEquation = useRef(false);
 
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
@@ -151,6 +155,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setRefused(null);
     setToRow(false);
     setCompared(null);
+    toEquation.current = true;
   };
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
@@ -185,7 +190,8 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     const results = resultsCard.current;
     chipBack.current = null;
     toResults.current = false;
-    if (document.activeElement !== document.body) return;
+    // Retry left its focus on the equation's card.
+    if (![document.body, card.current].some((el) => el === document.activeElement)) return;
     if (chip) chip.focus();
     else if (results) {
       results.focus({ preventScroll: true });
@@ -199,7 +205,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   useEffect(() => {
     if (!toRefusal.current) return;
     toRefusal.current = false;
-    (refusal.current ?? estimateButton.current ?? estimatorChip.current)?.focus();
+    (refusal.current ?? estimateButton.current ?? estimatorChip.current ?? checkButton.current)?.focus();
+  });
+  useEffect(() => {
+    if (!toEquation.current) return;
+    toEquation.current = false;
+    if (card.current && document.activeElement === document.body) focusPart(card.current);
   });
 
   // A refused Retry left its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
@@ -209,6 +220,6 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
 
   return {
     estimate, changeSe, changeEstimator, restart, noRetry, failure, refusedByEngine, why, reopened, warnings, compared, setCompared, entering, setEntering,
-    card, refusal, toRefusal, estimateButton, estimatorChip, seChip, resultsCard,
+    card, refusal, toRefusal, estimateButton, checkButton, estimatorChip, seChip, resultsCard,
   };
 }
