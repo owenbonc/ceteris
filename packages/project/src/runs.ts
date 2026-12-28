@@ -1,7 +1,8 @@
 import type { CleanBlock, Dataset, LogEntry, ModelSpec, Panel, Project, Run, TermRecipe, TestRequest } from '@ceteris/contracts';
+import { instrumentList, specChanges } from './changes';
 import { appMade, rowMade } from './history';
 import { findRun, findRunNow, recipesRead, rowsWork, sameEstimator, sameSpec, seLabel, sortedRows, specNames, specVariables } from './identity';
-import { estimatorName, panelNow, unitOf } from './panel';
+import { draftOf, estimatorName, panelNow, unitOf } from './panel';
 import { datasetOf, sameValue, threadOf, unchanged, updateRun, type Change } from './project';
 import { logged } from './replay';
 import { frameOf, specNow } from './variables';
@@ -118,8 +119,7 @@ export function runName(project: Project, run: Run): string {
   const [frame, parentFrame] = [frameOf(project, dataset, run), frameOf(project, dataset, parent)];
   const now = run.spec;
   const then = specNow(project, frame, parent);
-  const added = now.regressors.filter((r) => !then.regressors.includes(r));
-  const removed = then.regressors.filter((r) => !now.regressors.includes(r));
+  const change = specChanges(draftOf(then), draftOf(now));
   const dropped = sortedRows(now).filter((row) => !sortedRows(then).includes(row));
   const restored = sortedRows(then).filter((row) => !sortedRows(now).includes(row));
   const readNow = specNames(then);
@@ -127,30 +127,25 @@ export function runName(project: Project, run: Run): string {
     const to = readNow[i] ?? from;
     return from === to ? [] : [`${from} → ${to}`];
   });
-  const sameKind = now.estimator.kind === then.estimator.kind;
   const recipes = specVariables(now).filter((r) => {
     const j = specVariables(then).indexOf(r);
     return j >= 0 && !sameValue(recipesRead(frame, [r]), recipesRead(parentFrame, [specVariables(parent.spec)[j] ?? r]));
   });
-  const iv = ({ estimator }: ModelSpec) => (estimator.kind === '2sls' ? estimator : null);
-  const [ivNow, ivThen] = [iv(now), iv(then)];
-  const gained = ivNow?.instruments.filter((name) => !ivThen?.instruments.includes(name)) ?? [];
-  const lost = ivThen?.instruments.filter((name) => !ivNow?.instruments.includes(name)) ?? [];
   const changes = [
-    !sameKind && `Estimator: ${estimatorName(now.estimator.kind, run.panel !== null)}`,
-    added.length > 0 && `+ ${added.join(', ')}`,
-    removed.length > 0 && `Without ${removed.join(', ')}`,
+    change.estimator && `Estimator: ${estimatorName(now.estimator.kind, run.panel !== null)}`,
+    change.added.length > 0 && `+ ${change.added.join(', ')}`,
+    change.removed.length > 0 && `Without ${change.removed.join(', ')}`,
     dropped.length > 0 && `Without ${plural(dropped.length, 'influential point')}`,
     restored.length > 0 && `With ${plural(restored.length, 'point')} back`,
-    ivNow !== null && ivThen !== null && ivNow.endogenous !== ivThen.endogenous && `Instruments for ${ivNow.endogenous}`,
-    ivNow !== null && gained.length > 0 && `+ ${gained.length === 1 ? 'instrument' : 'instruments'}: ${gained.join(', ')}`,
-    ivNow !== null && lost.length > 0 && `Without ${lost.length === 1 ? 'instrument' : 'instruments'}: ${lost.join(', ')}`,
-    sameKind && unitOf(now) !== unitOf(then) && `Unit: ${unitOf(now) ?? ''}`,
-    seLabel(now) !== seLabel(then) && `SE: ${seLabel(now)}`,
+    change.endogenous !== null && `Instruments for ${change.endogenous}`,
+    change.gained.length > 0 && `+ ${instrumentList(change.gained)}`,
+    change.lost.length > 0 && `Without ${instrumentList(change.lost)}`,
+    !change.estimator && unitOf(now) !== unitOf(then) && `Unit: ${unitOf(now) ?? ''}`,
+    change.se && `SE: ${seLabel(now)}`,
     !sameValue(rowsWork(frame), rowsWork(parentFrame)) && 'Clean changed',
     renames.length > 0 && `Renamed: ${[...new Set(renames)].join(', ')}`,
     recipes.length > 0 && `Recipe changed: ${recipes.join(', ')}`,
-  ].filter((change) => change !== false);
+  ].filter((words) => words !== false);
   return changes.join('; ') || terms;
 }
 
