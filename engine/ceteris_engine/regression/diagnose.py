@@ -57,8 +57,10 @@ _SAYS = {
 }
 
 
-def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: str, hc3: bool) -> str:
-    """hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
+def diagnostic_reading(
+    kind: DiagnosticTest, verdict: Conclusion, n: int, groups: np.ndarray | None, se: str, hc3: bool
+) -> str:
+    """groups: each row's cluster, under cluster SEs. hc3: the conclusion follows HC3 (rule 10), so the SEs it rests on are robust whatever the model's type."""
     says, rejects = _SAYS[kind], verdict.rejects
     reading = f"{says.name} {'rejects' if rejects else "doesn't reject"} at the 5 percent level: "
     reading += f"{says.rejected if rejects else says.passed}.{verdict.borderline}"
@@ -76,8 +78,14 @@ def diagnostic_reading(kind: DiagnosticTest, verdict: Conclusion, n: int, se: st
         if se == "classical" and not hc3 and n < ASYMPTOTIC:
             reading += f" With classical SEs and {n:,} rows, the t and F tests rest on normality."
         else:
-            ses = "the HC3 SEs the conclusion follows and " if hc3 else "robust SEs and " if se != "classical" else ""
-            reading += f" With {ses}{n:,} rows, inference rests on large-sample results, not on normality."
+            size = f"{n:,} rows"
+            if hc3:
+                size = f"the HC3 SEs the conclusion follows and {size}"
+            elif se == "cluster":
+                size = f"clustered SEs and {int(groups.max()) + 1:,} clusters"
+            elif se != "classical":
+                size = f"robust SEs and {size}"
+            reading += f" With {size}, inference rests on large-sample results, not on normality."
     if rejects and n >= LARGE:
         reading += f" With {n:,} rows, tests reject departures too small to matter, so judge the size from the plot."
     if not rejects and n < FEW:
@@ -126,7 +134,7 @@ def diagnostic_test(frame: pd.DataFrame, spec: ModelSpec, kind: DiagnosticTest, 
     return {
         "test": kind,
         **result,
-        "reading": diagnostic_reading(kind, verdict, len(s.endog), spec["se"], hc3),
+        "reading": diagnostic_reading(kind, verdict, len(s.endog), s.groups, spec["se"], hc3),
         "conclusion": verdict.verdict(),
     }
 

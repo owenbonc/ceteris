@@ -345,7 +345,8 @@ def estimate(frame: pd.DataFrame, spec: ModelSpec, *, focus: str, built: Built) 
 
 def normality(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
     """Jarque-Bera on a fixed effects model's residuals, shaped as diagnose.diagnostic_test's."""
-    residuals = fitted(frame, spec).fit.model.residuals
+    model = fitted(frame, spec).fit.model
+    residuals = model.residuals
     statistic, p, _, _ = jarque_bera(residuals)
     verdict = conclusion(float(p), None, spec["se"])
     return {
@@ -353,7 +354,7 @@ def normality(frame: pd.DataFrame, spec: ModelSpec) -> TestResult:
         "statistic": float(statistic),
         "df": [2],
         "p": float(p),
-        "reading": diagnostic_reading("jarqueBera", verdict, len(residuals), spec["se"], False),
+        "reading": diagnostic_reading("jarqueBera", verdict, len(residuals), model.groups, spec["se"], False),
         "conclusion": verdict.verdict(),
     }
 
@@ -398,7 +399,7 @@ def hausman(frame: pd.DataFrame, spec: ModelSpec, *, time: str | None) -> TestRe
     if count <= slopes:
         raise EngineError(
             "no-test",
-            f"The Hausman test adds {q} unit averages to the model, which makes {slopes} slopes, and SEs clustered by "
+            f"The Hausman test adds {q} unit average{'s' if q > 1 else ''} to the model, which makes {slopes} slopes, and SEs clustered by "
             f"{by} need more {'units' if by == unit else 'groups'} than that: {by} has {count} here.",
         )
     # An average is rounded at its column's level, so those tested are of the columns less their means.
