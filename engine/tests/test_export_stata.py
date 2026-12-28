@@ -445,8 +445,8 @@ def same_hausman(printed: list[dict], test: dict) -> None:
     if "unavailable" in book:
         assert any("isn't positive" in e.get("says", "") for e in after) and not stata
         return
-    shown = next(e["display"] for e in after if len(e.get("display", [])) == 3)
-    assert shown == pytest.approx([book["df"], book["statistic"], book["p"]], rel=1e-6)
+    shown = [e["display"] for e in after if len(e.get("display", [])) == 3]
+    assert shown == [pytest.approx([book["df"], book["statistic"], book["p"]], rel=1e-6)]
     assert not stata or stata == [pytest.approx(book["statistic"], rel=1e-6)]
 
 
@@ -3305,12 +3305,16 @@ def test_the_textbook_test_counts_an_average_every_unit_shares_as_the_constant(t
     check(f)
 
 
+@pytest.mark.parametrize(("apart", "given"), [(1e5, True), (1.2e5, False)])
 @pytest.mark.parametrize("regressors", [["x"], ["x", "z"]])
-def test_no_hausman_test_where_the_outcome_and_a_regressor_are_far_apart_together(tmp_path, regressors):
+def test_no_hausman_test_where_the_outcome_and_a_regressor_are_too_far_apart_together(
+    tmp_path, regressors, apart, given
+):
     frame = small_panel(3)
-    far = 3e5 * PLACES[frame.nr]
+    far = apart * PLACES[frame.nr]
     f = hausman_run(tmp_path, frame.assign(x=frame.x + far, y=frame.y + far), regressors, time=None)
-    assert "vary too little" in f.expected["run-0"]["tests"][0]["unavailable"]
+    (test,) = f.expected["run-0"]["tests"]
+    assert "terms" in test if given else "vary too little" in test["unavailable"]
     check(f)
 
 
@@ -3327,10 +3331,13 @@ def test_the_hausman_tests_hold_beside_a_near_copy_and_a_far_apart_outcome(tmp_p
 
 def test_statas_own_hausman_is_shown_only_where_it_gives_the_textbook_statistic(tmp_path):
     frame = small_panel(3)
-    f = hausman_run(tmp_path, frame.assign(y=frame.y + 1e5 * PLACES[frame.nr]), ["x", "z"], time=None)
-    _, stata = check(f)
-    assert "statistic" in f.expected["run-0"]["tests"][0]["textbook"]
-    assert any("Stata's own hausman isn't here" in e.get("says", "") for e in stata.runs[1])
+    for apart, shown in ((1e3, True), (1e5, False)):
+        far = frame.assign(y=frame.y + apart * PLACES[frame.nr])
+        f = hausman_run(tmp_path / str(shown), far, ["x", "z"], time=None)
+        _, stata = check(f)
+        assert "statistic" in f.expected["run-0"]["tests"][0]["textbook"]
+        assert any("hausman" in e for e in stata.runs[1]) == shown
+        assert any("Stata's own hausman isn't here" in e.get("says", "") for e in stata.runs[1]) != shown
 
 
 def test_a_regressor_stata_leaves_out_of_random_effects_leaves_the_hausman_tests_out(tmp_path):
