@@ -9,6 +9,7 @@ from dataclasses import replace
 
 from ..contracts import Project
 from ..described import runs
+from ..regression.estimate import COLLINEAR, LAST_DIGITS
 from ..regression.least_squares import ALONE
 from ..regression.panel import POSITIVE
 from .frame import frame_lines
@@ -35,7 +36,8 @@ def export_stata(project: Project) -> str:
     title = note(f"Ceteris do-file for the project {project['name']}.")
     patterns = {"number_cell": NUMBER_CELL, "infinite": _INFINITE, "like_a_date": _LIKE_A_DATE}
     patterns |= {"day": _DAY, "month": _MONTH, "blank": _BLANK}
-    parts = [filled(f"library/{name}.do", title=title, positive=POSITIVE, alone=ALONE, **patterns) for name in _LIBRARY]
+    cuts = {"positive": POSITIVE, "alone": ALONE, "collinear": COLLINEAR, "rounding": LAST_DIGITS}
+    parts = [filled(f"library/{name}.do", title=title, **cuts, **patterns) for name in _LIBRARY]
     loaded: dict[str, Data] = {}
     built = None
     described = runs(project)
