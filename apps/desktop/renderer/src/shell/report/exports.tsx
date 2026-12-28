@@ -52,7 +52,7 @@ export function ExportMenu({ session, threadId }: { session: Session; threadId: 
           Report for this estimand
         </MenuItem>
       )}
-      <MenuItem icon="file" hint="Every estimand in one report, with the datasets and every model" disabled={!estimands} onClick={run('projectReport')}>
+      <MenuItem icon="file" hint={estimands ? 'Every estimand in one report, with the datasets and every model' : 'Off until the project has an estimand'} disabled={!estimands} onClick={run('projectReport')}>
         Combined project report
       </MenuItem>
       <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels" onClick={run('python')}>

@@ -64,13 +64,14 @@
 .btn-danger:hover:not(:disabled, [aria-disabled='true']) {
   border-color: var(--bad);
 }
-/* aria-disabled: a button busy with its own press keeps the focus it holds. */
+/* aria-disabled: a control that is off, or busy with its own press, keeps the focus it holds. */
 .btn:disabled,
 .btn[aria-disabled='true'],
 .ib:disabled,
 .ib[aria-disabled='true'],
 .chip-button:disabled,
-.chip-button[aria-disabled='true'] {
+.chip-button[aria-disabled='true'],
+.tick-box > [aria-disabled='true'] {
   opacity: 0.55;
   cursor: default;
 }

@@ -10,6 +10,7 @@ import userEvent from '@testing-library/user-event';
 import type { EngineFailure } from '@ceteris/engine-bridge';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { dateAndTime, formatP, formatR2, formatStat, formatValue } from '../../ui/format';
+import { expectOff } from '../../ui/tips.testing';
 
 const hash = 'a'.repeat(64);
 const other = 'e'.repeat(64);
@@ -350,10 +351,16 @@ describe('History', () => {
     expect(within(history).getByText('+ tenure')).toBeTruthy();
     expect(within(history).getByText('+ south')).toBeTruthy();
     const user = userEvent.setup();
+    await expectOff(screen.getByRole('button', { name: 'Compare' }), 'Tick two to four runs to compare them');
     for (const n of [1, 2, 3, 4]) await user.click(screen.getByRole('checkbox', { name: `Compare Run ${String(n)}` }));
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Compare' }).getAttribute('aria-disabled')).toBe('false');
+    const fifth = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' });
+    await expectOff(fifth, 'Up to 4 runs side by side');
+    expect(fifth.checked).toBe(false);
     await user.click(screen.getByRole('checkbox', { name: 'Compare Run 4' }));
-    expect(screen.getByRole<HTMLInputElement>('checkbox', { name: 'Compare Run 5' }).disabled).toBe(false);
+    expect(fifth.getAttribute('aria-disabled')).toBe('false');
+    await user.click(fifth);
+    expect(fifth.checked).toBe(true);
   });
 
   test('a run becomes a robustness row in one click only once a model is locked, and that counts as its look', async () => {
@@ -582,6 +589,31 @@ async function report(threadId: string) {
 const label = () => screen.getByText(/^Run \d+: (Pre-specified|Chosen after)/).textContent;
 
 describe('Report', () => {
+  test('the combined report is off in a project with no estimand, and its line says why (section 10)', async () => {
+    await ready();
+    const [{ ExportMenu }, { Menu }] = await Promise.all([import('./exports'), import('../../ui/menu')]);
+    render(<Menu label="Project" trigger={<button type="button">Open</button>}><ExportMenu session={{ ...session(), project: { ...project(), threads: [] } }} threadId={null} /></Menu>);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Open' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Export' }));
+    const item = await screen.findByRole('menuitem', { name: /^Combined project report/ });
+    expect([item.getAttribute('aria-disabled'), item.textContent]).toEqual(['true', 'Combined project reportOff until the project has an estimand']);
+  });
+
+  test('Export HTML is off until the report is read, says so, and opens nothing (section 10)', async () => {
+    const threadId = await ready();
+    await store.actions.lock(threadId, await run(threadId, ['educ']), []);
+    render(wrap(threadId, <views.Report threadId={threadId} />));
+    const button = screen.getByRole('button', { name: 'Export HTML' });
+    expect([button.getAttribute('aria-disabled'), button.getAttribute('aria-description')]).toEqual(['true', 'Once the report shows']);
+    fireEvent.click(button);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await screen.findByRole('heading', { name: 'Every model estimated' });
+    expect(button.getAttribute('aria-disabled')).toBe('false');
+    fireEvent.click(button);
+    expect(await screen.findByRole('dialog', { name: 'Export HTML' })).toBeTruthy();
+  });
+
   test('criterion 9: lock A, unlock, lock B, unlock, relock A reads pre-specified, lists every model looked at or not, and covers this project only', async () => {
     const threadId = await ready();
     const a = await run(threadId, ['educ', 'exper']);
@@ -1866,7 +1898,7 @@ describe('Report', () => {
     expect(within(robust.getByRole('row', { name: /^Main result/ })).getAllByRole('cell')[1]?.textContent).toBe('can’t be given');
     expect(robust.getByText(/^Main result \(locked\).*: The answer holds a number too large/)).toBeTruthy();
     expect(screen.getByText(/^Exploratory estimands of educ on lwage:/).textContent).toBe('Exploratory estimands of educ on lwage: 2 of 2 significant; about 0.1 expected by chance');
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Export HTML' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Export HTML' }).getAttribute('aria-disabled')).toBe('false');
   });
 
   test('a reading that fails in the engine itself still stops the report, and says so', async () => {

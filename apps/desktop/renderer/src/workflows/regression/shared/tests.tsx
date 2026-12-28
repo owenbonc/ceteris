@@ -362,8 +362,8 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
         <p className="field-error" id={errorId} aria-live="polite">
           {error}
         </p>
-        <Button variant="primary" icon="play" disabled={terms.length === 0} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
-          Run test
+        <Button variant="primary" icon="play" off={terms.length === 0 ? 'Add a term to the equation to test it.' : null} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
+          {busy ? 'Testing…' : 'Run test'}
         </Button>
       </div>
     </div>

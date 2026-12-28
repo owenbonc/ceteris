@@ -995,6 +995,7 @@ describe('Check', () => {
       expect(button.getAttribute('aria-disabled')).toBe('true');
     });
     expect(document.activeElement).toBe(button);
+    expect(button.getAttribute('aria-description')).toBe('Locking…');
     await user.click(button);
     expect(screen.queryByRole('alertdialog')).toBeNull();
     await user.keyboard('{Enter}');
