@@ -12,7 +12,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { EngineFailure } from '@ceteris/engine-bridge';
 import { clock } from '../../../ui/format';
-import { FROM_SCREEN, type Draft } from '../model/draft';
+import { UNTOUCHED, type Draft } from '../model/draft';
 
 const hash = 'a'.repeat(64);
 let columns: { name: string; kind: string; recipe?: unknown }[] = [];
@@ -3382,14 +3382,14 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     const threadId = await ready();
     const { leaveDraft, draftLeft } = await import('../../../ui/place');
     const line = ['educ', 'exper', 'firm'].map((column) => ({ column }));
-    leaveDraft(`project/estimand/${threadId}/model`, 'draft', { line, instruments: { endogenous: { column: endogenous }, instruments: [{ column: 'tenure' }] }, grows: FROM_SCREEN });
+    leaveDraft(`project/estimand/${threadId}/model`, 'draft', { line, instruments: { endogenous: { column: endogenous }, instruments: [{ column: 'tenure' }] }, grows: UNTOUCHED.grows });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
     expect(draftLeft(`project/estimand/${threadId}/model`, 'draft')).toEqual({
       line,
       instruments: { endogenous: { column: 'educ' }, instruments: kept.map((column) => ({ column })) },
-      grows: { from: store.shownRun(threadId)?.id, awaits: FROM_SCREEN, chosen: null },
+      grows: { of: 0, from: store.shownRun(threadId)?.id, chosen: null },
     });
   });
 
@@ -3397,11 +3397,11 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     const threadId = await ready();
     const { leaveDraft, draftLeft } = await import('../../../ui/place');
     const place = `project/estimand/${threadId}/model`;
-    leaveDraft(place, 'draft', { line: ['educ', 'firm'].map((column) => ({ column })), grows: { from: 'another', chosen: null } });
+    leaveDraft(place, 'draft', { line: ['educ', 'firm'].map((column) => ({ column })), grows: { of: 0, from: 'another', chosen: null } });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
-    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ from: store.shownRun(threadId)?.id, parent: 'another', awaits: { from: 'another', chosen: null }, chosen: null });
+    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ of: 0, from: store.shownRun(threadId)?.id, parent: 'another', chosen: null });
   });
 
   test('Use an instrument is for the run’s variable of interest, though another variable has its name since', async () => {
@@ -3441,7 +3441,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     await store.actions.setPanel(hash, { unit: 'nr', time: null });
     const { draftLeft, leaveDraft } = await import('../../../ui/place');
     const place = `project/estimand/${threadId}/model`;
-    leaveDraft(place, 'draft', { grows: { from: null, chosen: 'fe' } });
+    leaveDraft(place, 'draft', { grows: { of: 0, from: null, chosen: 'fe' } });
     show(threadId);
     await settled();
     const button = within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' });
@@ -3452,7 +3452,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     cleanup();
     // Chosen there, and waiting for Estimate.
     const lock = 3;
-    leaveDraft(place, 'draft', { grows: { from: null, chosen: 'ols', changes: lock } });
+    leaveDraft(place, 'draft', { grows: { of: 0, from: null, chosen: 'ols', changes: lock } });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
@@ -3468,7 +3468,7 @@ describe('a 2SLS model’s cards (P2.3)', () => {
   test.each([[], ['tenure']])('Use an instrument puts the keyboard in the instruments row, so Enter in the tray adds there (P2.3), over %j', async (...chosen) => {
     const threadId = await ready();
     const { leaveDraft } = await import('../../../ui/place');
-    if (chosen.length > 0) leaveDraft(`project/estimand/${threadId}/model`, 'draft', { instruments: { endogenous: { column: 'educ' }, instruments: chosen.map((column) => ({ column })) }, grows: FROM_SCREEN });
+    if (chosen.length > 0) leaveDraft(`project/estimand/${threadId}/model`, 'draft', { instruments: { endogenous: { column: 'educ' }, instruments: chosen.map((column) => ({ column })) }, grows: UNTOUCHED.grows });
     show(threadId);
     await settled();
     await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));

@@ -1735,6 +1735,115 @@ describe('Model', () => {
       expect(parents()).toEqual([null, 1, 2]);
     });
 
+    /** Asks as ask does, and answers how to give it no answer. */
+    const losing = async (ask: () => Promise<unknown>) => {
+      const gate = Promise.withResolvers<never>();
+      heldRequest = { type: 'estimate', until: gate.promise };
+      await ask();
+      return async () => {
+        await act(async () => { gate.reject(await lost()); });
+        heldRequest = null;
+      };
+    };
+
+    test('the one being estimated as Check opened Model for instruments, though the estimate before it got no answer', async () => {
+      verdict = () => null;
+      const threadId = await ready();
+      const step = show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      await add('exper');
+      const lose = await losing(press);
+      await use('educ');
+      await instrument('tenure');
+      await lose();
+      const answer = hold();
+      await press();
+      step.unmount();
+      (await link(threadId, 1))();
+      show(threadId);
+      await answer();
+      await onScreen('Run 2:');
+      await instrument('female');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test('Retry’s model for an equation only reordered since', async () => {
+      const threadId = await ready();
+      await store.actions.estimate(threadId, { outcome: 'lwage', regressors: ['educ', 'exper', 'tenure'], estimator: { kind: 'ols' }, se: { se: 'HC1' } });
+      show(threadId);
+      await onScreen('Run 1:');
+      await (await losing(() => pickSe('HC3')))();
+      chip('tenure').focus();
+      await user.keyboard('{Alt>}{ArrowLeft}{/Alt}');
+      await user.click(screen.getByRole('button', { name: 'Retry' }));
+      await onScreen('Run 2:');
+      await add('female');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+      expect(written?.runs.map((r) => r.spec.se)).toEqual(['HC1', 'HC3', 'HC3']);
+    });
+
+    test('the SE type’s model that landed after Check opened Model for instruments on an equation left as it was', async () => {
+      verdict = () => null;
+      const threadId = await ready();
+      const step = show(threadId);
+      await press();
+      await onScreen('Run 1:');
+      const answer = hold();
+      await pickSe('HC3');
+      step.unmount();
+      (await link(threadId, 1))();
+      show(threadId);
+      await instrument('tenure');
+      await answer();
+      await onScreen('Run 2:');
+      await press();
+      await onScreen('Run 3:');
+      expect(parents()).toEqual([null, 1, 2]);
+    });
+
+    test.each([['no model', true], ['its model', false]])('though Unlock puts another run on screen while another estimator is asked for, which gives %s', async (_what, none) => {
+      verdict = () => null;
+      const threadId = await onPanel();
+      await add('exper');
+      await press();
+      await onScreen('Run 2:');
+      await lock(threadId, 2);
+      await startFrom(1);
+      await onScreen('Run 1:');
+      const answer = none ? await losing(() => choose('Fixed effects')) : hold();
+      if (!none) await choose('Fixed effects');
+      await unlock();
+      await use(focus);
+      await instrument('educ');
+      await answer();
+      if (!none) await onScreen('Run 3:');
+      await press();
+      await onScreen(none ? 'Run 3:' : 'Run 4:');
+      expect(parents()).toEqual(none ? [null, 1, 1] : [null, 1, 1, 3]);
+    });
+
+    test('the run Model opened on, though Unlock brings the locked one back before anything is changed', async () => {
+      const { threadId } = await twoRuns();
+      cleanup();
+      await store.actions.openProject('wages.ctrs');
+      await lock(threadId, 2);
+      act(() => { store.actions.showRun(threadId, ids()[0] ?? ''); });
+      show(threadId);
+      await onScreen('Run 1:');
+      await unlock();
+      await onScreen('Run 2:');
+      await add('tenure');
+      await press();
+      await onScreen('Run 3:');
+      expect(written?.runs[2]?.spec.regressors).toEqual(['educ', 'tenure']);
+      expect(parents()).toEqual([null, 1, 1]);
+    });
+
     test('an equation edited on a run shown beside the locked one, though Unlock brings that one back', async () => {
       const { threadId } = await twoRuns();
       await add('tenure');
@@ -3443,7 +3552,7 @@ describe('Model on a declared panel (P2.2)', () => {
     leaveDraft(`project/estimand/${threadId}/model`, 'draft', {
       line: [{ column: 'union' }, { column: 'exper' }],
       instruments: { endogenous: { column: 'union' }, instruments: [{ column: 'educ' }] },
-      grows: { from: row?.id ?? null, chosen: null },
+      grows: { of: 0, from: row?.id ?? null, chosen: null },
     } satisfies Draft);
     show(threadId);
     heldRequest = { type: 'estimate', until: failing(await lost()) };
@@ -5504,7 +5613,7 @@ describe('instruments (P2.3)', () => {
     const { EngineError } = await import('@ceteris/engine-bridge');
     const message = 'tenure can’t be an instrument.';
     refusal.reject(new EngineError({ kind: 'bad-instrument', message, terms: ['tenure'] }));
-    await waitFor(() => { expect(document.querySelector('.card-note-warn')?.textContent).toContain(message); });
+    await waitFor(() => { expect(document.querySelector('.card-note-warn')?.textContent.startsWith(message)).toBe(true); });
   });
 
   test('a model with one added while the one before it was estimated comes from that one, whatever is on screen (5.10)', async () => {
@@ -5602,7 +5711,7 @@ describe('instruments (P2.3)', () => {
     constantWithin = [];
     const threadId = await ready();
     await store.actions.setPanel(hash, { unit: 'nr', time: 'year' });
-    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, grows: { from: null, chosen: 'fe' } });
+    await leave(threadId, { instruments: { endogenous: { column: 'educ' }, instruments: [{ column: 'exper' }] }, grows: { of: 0, from: null, chosen: 'fe' } });
     show(threadId);
     expect(screen.queryByRole('group', { name: 'Instruments for educ' })).toBeNull();
     await estimateNow();

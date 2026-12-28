@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actions, useEstimating, useShownRun } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { draftLeft, useDraft, usePlaceKey } from '../../../ui/place';
-import { FROM_SCREEN, UNTOUCHED, answering, changedFrom, instrumentsOf, lineOf, modelOf, opening, ownRun, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
+import { UNTOUCHED, answering, askedOf, changedFrom, instrumentsOf, lineOf, modelOf, opening, ownRun, regressorsOf, rowOf, unlocks, type Draft, type AskedFor, type DraftContext } from './draft';
 import type { Refused, RefusedDrop } from './Refusal';
 
 export const useDraftAt = (key: string) => useDraft<Draft>(key, 'draft', UNTOUCHED);
@@ -40,8 +40,6 @@ export function useModelDraft(props: StepProps) {
   const busy = explaining || (asked !== null && asked.error === null);
   const focusTerms = builtFrom(focus, dataset.terms, datasetColumns(dataset, dataset.clean));
   const [draft, setDraft] = useDraftAt(key);
-  // What the next model grew from as the last one was asked for, which its Retry goes by.
-  const [askedAs, setAskedAs] = useDraft<Grows>(key, 'askedAs', FROM_SCREEN);
   const [refused, setRefused] = useState<Refused | null>(null);
   const [refusedDrops, setRefusedDrops] = useState<RefusedDrop[]>([]);
   const drops = useRef(0);
@@ -52,7 +50,9 @@ export function useModelDraft(props: StepProps) {
     reasonedAt.current = drops.current;
   }, [asked?.error]);
   const [opened] = useState(() => opening(project, dataset, run, thread.estimand));
-  const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened, estimating: busy ? askedAs : null };
+  const at: DraftContext = { project, log, dataset, run, outcome, focusTerms, opened };
+  // What the last model was asked for, which its Retry goes by.
+  const [askedAs, setAskedAs] = useDraft<AskedFor>(key, 'askedAs', askedOf(draft, at));
   const line = lineOf(draft, at);
   const terms = regressorsOf(draft, at);
   const iv = instrumentsOf(draft, at);
