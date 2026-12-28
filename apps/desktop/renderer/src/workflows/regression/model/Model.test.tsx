@@ -1395,6 +1395,28 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
   });
 
+  test.each([
+    ['another run is locked', 1, 0],
+    ['the first is locked, and the later run is the one started from', 0, 1],
+  ])('a changed equation comes from the run it was started from while %s, which stays on screen as the change unlocks it (4.3, 5.10)', async (_, locked, from) => {
+    const threadId = await ready();
+    show(threadId);
+    await estimate();
+    await add('exper');
+    await estimate();
+    const ids = written?.runs.map((r) => r.id) ?? [];
+    await act(() => store.actions.lock(threadId, ids[locked] ?? '', []));
+    act(() => { store.actions.showRun(threadId, ids[locked] ?? ''); });
+    await userEvent.click(await screen.findByRole('button', { name: `Start the next change from Run ${String(from + 1)}` }));
+    await onScreen(`Run ${String(from + 1)}:`);
+    await add('tenure');
+    await waitFor(() => { expect(written?.threads[0]?.lockedRunId).toBeNull(); });
+    await onScreen(`Run ${String(from + 1)}:`);
+    await estimate();
+    await onScreen('Run 3:');
+    expect(written?.runs[2]?.parentId).toBe(ids[from]);
+  });
+
   test('an answer leaves focus on the equation the user has started from another run since (5.5, section 10)', async () => {
     show(await ready());
     await estimate();

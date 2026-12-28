@@ -2022,6 +2022,15 @@ describe('the run on screen, which Model and Check share', () => {
     expect(shown(threadId)).toBe(a.id);
   });
 
+  it('stays through an unlock that a change to the equation makes, since the next model comes from it (4.3, 5.10)', async () => {
+    const threadId = await ready();
+    const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;
+    await store.actions.lock(threadId, a.id, []);
+    const b = (await store.actions.estimate(threadId, draftOf(spec(['educ', 'exper'])))).run;
+    await store.actions.unlock(threadId, { edited: true });
+    expect([session().project.threads[0]?.lockedRunId, shown(threadId)]).toEqual([null, b.id]);
+  });
+
   it("stays as it is when asked for a run that isn't in the estimand", async () => {
     const threadId = await ready();
     const a = (await store.actions.estimate(threadId, draftOf(spec(['educ'])))).run;

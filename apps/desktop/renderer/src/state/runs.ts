@@ -270,10 +270,13 @@ export const runActions = {
     await persist((project) => domain.setReleased(project, { threadId, column, released, now: now() }));
   },
 
-  /** Puts the locked run back on screen first, so the next lock locks it unless the user moves on. */
-  async unlock(threadId: string): Promise<void> {
+  /**
+   * Puts the locked run back on screen first, so the next lock locks it unless the user moves on. edited: a change to the
+   * equation takes the lock off, and the run it was started from stays on screen, as the next model comes from it (4.3).
+   */
+  async unlock(threadId: string, { edited = false } = {}): Promise<void> {
     const { lockedRunId } = domain.threadOf(current().project, threadId);
-    if (lockedRunId) putOnScreen(threadId, lockedRunId);
+    if (lockedRunId && !edited) putOnScreen(threadId, lockedRunId);
     await persist((project) => domain.unlock(project, { threadId, now: now() }));
   },
 

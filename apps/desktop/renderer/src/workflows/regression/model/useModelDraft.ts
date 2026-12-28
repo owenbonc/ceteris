@@ -100,7 +100,7 @@ export function useModelDraft(props: StepProps) {
     setRefused((now) => (now && 'message' in now && drop > now.lastDrop ? null : now));
     actions.equationChanged(thread.id);
     if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
-    if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id));
+    if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id, { edited: true }));
   };
 
   return {
