@@ -5,7 +5,7 @@ import { engine, theBridge } from './engine';
 import { alternative, askedFor, attempts, plainMessage, trying } from './failure';
 import { actions } from './index';
 import { answered, asksOn, current, estimating, modelOnScreen, newId, now, pin, set, shownOf, state, type Estimating, type State } from './store';
-import { append, edit, open, persist, saveShown, take, write } from './writes';
+import { append, edit, open, persist, saveShown, take, write, type OpenProject } from './writes';
 
 /** Runs an estimate, kept in estimates until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
 async function kept<T>(threadId: string, spec: ModelSpec, changes: domain.LockId | null, job: () => Promise<T>): Promise<T> {
@@ -73,10 +73,11 @@ function wanted(threadId: string, draft: domain.ModelDraft): ModelSpec {
   return made.spec;
 }
 
-/** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. */
-async function specOn(dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
+/** The one way a draft becomes a model to estimate (P2.2): fixed and random effects only once the engine finds no repeated unit and period. Refused once opened, the project it is for, has closed. */
+async function specOn(opened: OpenProject, dataset: Pick<Dataset, 'panel' | 'clean'>, key: FrameKey, draft: domain.ModelDraft): Promise<ModelSpec> {
   const panel = domain.panelNow(dataset);
   const periods = panel?.time && draft.estimator && ESTIMATORS[draft.estimator.kind].byUnit ? (await engine.request('panelShape', { key, panel })).periods : null;
+  opened.stillOpen();
   const made = domain.specToEstimate(dataset, draft, periods?.repeats.count ?? 0);
   if ('refused' in made) throw new domain.DraftRefusedError(made);
   return made.spec;
@@ -113,8 +114,7 @@ export const runActions = {
         if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
           throw new Error('The panel declared on Data changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
       };
-      const spec = await specOn(own, key, draft);
-      opened.stillOpen();
+      const spec = await specOn(opened, own, key, draft);
       stillAsked();
       const asked: Run = domain.findRunNow(current().project, own, threadId, spec) ?? {
         id: newId(),
@@ -183,6 +183,7 @@ export const runActions = {
    */
   estimateAlternative: (threadId: string, lockedId: string, asked: ModelSpec, standard?: true): Promise<Run | null> =>
     trying(alternative(lockedId, asked), async () => {
+      const opened = open;
       const stale = (project: Project) => domain.threadOf(project, threadId).lockedRunId !== lockedId;
       if (stale(current().project)) return null;
       const locked = current().project.runs.find((r) => r.id === lockedId);
@@ -197,15 +198,16 @@ export const runActions = {
       const unit = domain.unitOf(asked);
       if (panel && unit !== null && unit !== panel.unit) throw new domain.DraftRefusedError({ refused: 'other-unit' });
       // panelOf's names are the snapshots' own, so no Rename is left to apply.
-      const spec = await specOn({ panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(asked));
+      const spec = await specOn(opened, { panel, clean: [] }, { dataset, pipeline: pipelineHash, recipes: recipeHash }, domain.draftOf(asked));
       const key = { threadId, spec, pipelineHash, recipeHash, panel, columnRecipes: locked.columnRecipes };
       const existing = domain.findRun(current().project, key);
       if (existing) return existing;
       const fresh: Run = { id: newId(), createdAt: now(), ...key, parentId: locked.id, tests: [] };
       // Fitted before it is recorded, so a model the engine refuses leaves no run behind.
       await theBridge().estimate(domain.addRun(current().project, { run: fresh, clean, terms, now: fresh.createdAt }).project, fresh.id);
-      const added = await persist((latest) =>
-        stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, ...(standard ? { standard } : { debatable: true }) }),
+      const added = await persist(
+        (latest) => (stale(latest) ? { project: latest, entries: [], run: null } : domain.addRun(latest, { run: fresh, clean, terms, now: fresh.createdAt, ...(standard ? { standard } : { debatable: true }) })),
+        opened,
       ).catch((error: unknown) => {
         // In the project though its save failed, the run is still a row to add.
         const run = state.session?.project.runs.find((r) => r.id === fresh.id);
@@ -234,10 +236,12 @@ export const runActions = {
   hidden: (runId: string): Promise<Set<string>> => theBridge().hidden(current().project, runId),
 
   async runTest(runId: string, test: TestRequest): Promise<TestView> {
+    const opened = open;
     const view = await theBridge().test(current().project, runId, test);
+    opened.stillOpen();
     // A test the run already holds is read, not written again, and a refused one the user sees as withheld was never run.
     const stored = current().project.runs.find((r) => r.id === runId)?.tests.some((t) => domain.sameValue(t, test)) ?? false;
-    if (!stored && !theBridge().refused(view)) await open.queued(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));
+    if (!stored && !theBridge().refused(view)) await opened.queued(() => saveShown({ project: domain.addTest(current().project, { runId, test }), entries: [] }));
     return view;
   },
 

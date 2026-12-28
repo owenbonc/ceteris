@@ -127,8 +127,9 @@ export async function quit(): Promise<void> {
     } catch (error) {
       // An edit made while the close was under way is queued behind it, and has to land before the app can leave it.
       await queued(() => Promise.resolve());
-      const { project } = current();
-      if (open.warned !== project) {
+      // None is open once a close asked for meanwhile went through, so nothing is left to say.
+      const project = state.session?.project;
+      if (project && open.warned !== project) {
         open.warned = project;
         actions.fail(unclosed(error));
         return;
