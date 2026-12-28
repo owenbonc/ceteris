@@ -1,4 +1,4 @@
-// The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this module: steps get
+// The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this folder: steps get
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
 import { datasetActions } from './datasets';
 import { failureActions } from './failure';
