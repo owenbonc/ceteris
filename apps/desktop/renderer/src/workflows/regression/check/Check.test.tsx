@@ -2008,7 +2008,7 @@ describe('Check', () => {
     }
     const saved = (card: string) => answered()?.find((c) => c.card === card)?.answers;
 
-    test('omitted variables: two candidates, then two guesses and another candidate picked', async () => {
+    test('omitted variables: two candidates, one named twice, then two guesses with another candidate picked between them', async () => {
       const { user, peek, whileWriting } = await holding('Omitted variables');
       const name = async (candidate: string) => {
         await user.click(within(peek).getByRole('button', { name: 'Name a variable left out of the model' }));
@@ -2017,6 +2017,7 @@ describe('Check', () => {
       await whileWriting(async () => {
         await name('ability');
         await name('motivation');
+        await name('ability');
       });
       await waitFor(() => {
         expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '?', moves: '?' }], selected: 'motivation' });
@@ -2024,8 +2025,8 @@ describe('Check', () => {
       const ability = await within(peek).findByRole('button', { name: 'ability' });
       await whileWriting(() => {
         fireEvent.click(within(peek).getByRole('radio', { name: 'Raises it' }));
-        fireEvent.click(within(peek).getByRole('radio', { name: 'Together' }));
         fireEvent.click(ability);
+        fireEvent.click(within(peek).getByRole('radio', { name: 'Together' }));
       });
       await waitFor(() => {
         expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '+', moves: '+' }], selected: 'ability' });
