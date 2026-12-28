@@ -3946,6 +3946,25 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(document.activeElement).toBe(chip());
   });
 
+  test('a fixed effects refusal leaves focus on the equation the user has started from another run since (P2.2, section 10)', async () => {
+    show(await panel());
+    await choose('Fixed effects');
+    await estimate();
+    await add('exper');
+    await estimate();
+    await add('educ');
+    unheld = { neverChange: ['educ'], collinear: [] };
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await userEvent.click(screen.getByRole('button', { name: 'Estimate' }));
+    await startsFrom(1);
+    heldRequest = null;
+    gate.resolve(undefined);
+    await waitFor(() => { expect(asked.some((a) => a.type === 'fixedEffectsTerms')).toBe(true); });
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+  });
+
   test('a refused Retry puts focus on the line that says why, and leaves it where the user has moved to (5.5)', async () => {
     show(await panel());
     await add('educ');
