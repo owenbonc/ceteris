@@ -90,6 +90,67 @@ program ceteris_changes
     drop ceteris_low ceteris_high
 end
 
+* ceteris_refused becomes 1, and a line says why, where the most a column changes within a unit is under a 1,500th of its
+* size: rounding could then make Stata's Hausman tests other numbers than Ceteris's.
+program ceteris_slight
+    syntax varlist
+    foreach column of local varlist {
+        egen double ceteris_low = min(`column') if ceteris_sample == 1, by(ceteris_unit)
+        egen double ceteris_high = max(`column') if ceteris_sample == 1, by(ceteris_unit)
+        generate double ceteris_change = ceteris_high - ceteris_low
+        egen double ceteris_widest = max(ceteris_change)
+        quietly count if ceteris_sample == 1 & abs(`column') > 1500 * ceteris_widest & ceteris_widest > 0
+        if r(N) > 0 & ceteris_refused == 0 {
+            scalar ceteris_refused = 1
+            display "The Hausman tests aren't here: `column' changes so little within a unit, beside its size, that"
+            display "rounding could make them other numbers than Ceteris's."
+        }
+        drop ceteris_low ceteris_high ceteris_change ceteris_widest
+    }
+end
+
+* The random effects model of a Hausman test, on the rows of ceteris_sample, stored as ceteris_random. ceteris_refused is
+* 1, and a line says why, where one row alone identifies a term, so that Ceteris can't estimate it though fixed effects
+* may be: by its leverage among all rows, and by its unit's in the model.
+program ceteris_random
+    syntax varlist
+    gettoken outcome regressors : varlist
+    scalar ceteris_refused = 0
+    frame copy work ceteris_panel, replace
+    frame change ceteris_panel
+    keep if ceteris_sample == 1
+    generate double ceteris_one = 1
+    quietly ceteris_basis ceteris_one `regressors', stub(ceteris_basis)
+    generate double ceteris_fit = 0
+    local count = wordcount("`varlist'")
+    forvalues i = 1/`count' {
+        quietly replace ceteris_fit = ceteris_fit + ceteris_basis`i'^2
+    }
+    local alone ""
+    quietly count if ceteris_fit >= @alone
+    if r(N) > 0 {
+        quietly levelsof ceteris_row if ceteris_fit >= @alone, local(alone)
+    }
+    frame change work
+    frame drop ceteris_panel
+    quietly xtreg `varlist' if ceteris_sample == 1, re
+    estimates store ceteris_random
+    if "`alone'" != "" {
+        ceteris_transformed `varlist', cluster(ceteris_unit)
+        scalar ceteris_refused = ceteris_own_group
+    }
+    if ceteris_refused == 1 {
+        local count = wordcount("`alone'")
+        local rows = cond(`count' == 1, "row", "rows")
+        forvalues i = 1/`count' {
+            local before = cond(`i' == 1, " ", cond(`i' == `count', " and ", ", "))
+            local rows = "`rows'" + "`before'" + strtrim(strofreal(real(word("`alone'", `i')), "%40.0fc"))
+        }
+        display "The Hausman tests aren't here: without `rows' random effects can't identify every term, so no SE"
+        display "means anything there, as when a dummy is 1 for one row only."
+    }
+end
+
 * Whether the fixed and random effects estimates differ, on the rows of the last model. Compared are the coefficients
 * fixed effects can estimate whichever of some collinear regressors it leaves out, but those of regressors that are the
 * same for every unit in a period, or whose unit averages the model already holds.
@@ -117,9 +178,14 @@ program ceteris_hausman
         drop ceteris_sample
         exit
     }
-    quietly xtreg `varlist' if ceteris_sample == 1, re
+    ceteris_random `varlist'
+    ceteris_slight `varlist'
+    if ceteris_refused == 1 {
+        drop ceteris_sample
+        exit
+    }
+    quietly estimates restore ceteris_random
     ceteris_factor `varlist'
-    estimates store ceteris_random
     local moving ""
     foreach column of local regressors {
         ceteris_changes `column' ceteris_unit

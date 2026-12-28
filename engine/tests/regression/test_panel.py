@@ -17,11 +17,13 @@ from reference import (
     YEARS,
     close,
     detectable,
+    lone_row,
     panel_spec,
     printed,
     refused,
     regions,
     trended,
+    two_units,
     unbalanced,
     unrefused,
 )
@@ -1066,9 +1068,7 @@ def test_the_hausman_test_needs_more_units_than_the_slopes_it_adds_up_to(wagepan
 
 
 def test_the_hausman_test_is_one_the_data_cant_give_where_only_fixed_effects_can_be_estimated():
-    """Two units of three rows, on one regressor: random effects has no unit to spare for the units' own variance."""
-    rng = np.random.default_rng(3)
-    frame = pd.DataFrame({"nr": [1, 1, 1, 2, 2, 2], "x": rng.normal(size=6), "lwage": rng.normal(size=6)})
+    frame = two_units()
     fixed, random = (panel_spec(kind, ["x"], "classical") for kind in ("fe", "re"))
     assert np.isfinite(estimated(frame, fixed, "x")["by"]["x"]["se"])
     error = refused(panel.hausman, frame, fixed, time=None)
@@ -1086,11 +1086,7 @@ def test_the_hausman_test_suggests_fewer_regressors_only_where_they_would_give_i
 
 
 def test_the_hausman_test_is_one_the_data_cant_give_where_a_lone_row_stops_random_effects_alone():
-    """A unit's own effect fits its only row, so fixed effects doesn't rest on it, however far out it is."""
-    rng = np.random.default_rng(4)
-    x, y = rng.normal(size=(2, 121))
-    x[120] = 1e6
-    frame = pd.DataFrame({"nr": [*np.repeat(np.arange(30), 4), 30], "x": x, "lwage": y})
+    frame = lone_row()
     assert np.isfinite(estimated(frame, panel_spec("fe", ["x"]), "x")["by"]["x"]["se"])
     error = refused(panel.hausman, frame, panel_spec("fe", ["x"]), time=None)
     assert error.kind == "no-test"
@@ -1379,7 +1375,7 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
     z = residuals / residuals.std(ddof=0)
     statistic = len(z) / 6 * ((z**3).mean() ** 2 + ((z**4).mean() - 3) ** 2 / 4)
     close(result["statistic"], statistic)
-    assert result["df"] == [2] and "With robust SEs" in result["reading"]
+    assert result["df"] == [2] and "With clustered SEs" in result["reading"]
     for kind, test in [("re", "jarqueBera"), ("fe", "reset"), ("re", "breuschPagan"), ("fe", "white")]:
         assert (
             refused(refine.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, small_sample=False, **PLAIN).kind
@@ -1392,7 +1388,11 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
     [
         (249, "classical", "With classical SEs and 249 rows, the t and F tests rest on normality."),
         (250, "classical", "With 250 rows, inference rests on large-sample results, not on normality."),
-        (249, "cluster", "With robust SEs and 249 rows, inference rests on large-sample results, not on normality."),
+        (
+            249,
+            "cluster",
+            "With clustered SEs and 32 clusters, inference rests on large-sample results, not on normality.",
+        ),
     ],
 )
 def test_fixed_effects_tests_rest_on_normality_with_classical_ses_under_250_rows_alone(wagepan, rows, se, says):

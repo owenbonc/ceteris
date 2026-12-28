@@ -20,7 +20,8 @@ from .syntax import CannotWrite, filled, note
 _LIBRARY = ("opening", "columns", "models", "clusters", "effects", "checks", "tables", "panel", "iv")
 # What pandas skips around a number.
 _BLANK = r"[ \t\n\x0B\f\r]"
-_INFINITE = "^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?$"
+# pandas reads an infinity only with no blank beside it, and a $ would let a line break stand there.
+_INFINITE = r"^[+-]?[iI][nN][fF]([iI][nN][iI][tT][yY])?\z"
 # The start of any text pandas may read as a date with the year first, and the two forms that each sort as dates do.
 # Stata's date() takes no year before 100.
 _LIKE_A_DATE = rf"^{_BLANK}*[0-9]{{4}}({_BLANK}*$|[-/. ]|[0-9]{{4}}([T ]|{_BLANK}*$))"
