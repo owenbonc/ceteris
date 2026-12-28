@@ -260,12 +260,13 @@ program ceteris_hausman
         * ceteris_slight.
         local place = `place' + 1
         egen double ceteris_mean`place' = mean(`column'), by(ceteris_unit)
-        quietly regress ceteris_mean`place' `basis', noconstant
-        predict double ceteris_left`place' if e(sample), residuals
-        egen double ceteris_length = total(ceteris_left`place'^2)
         egen double ceteris_size = total(`column'^2)
         quietly summarize ceteris_mean`place'
         scalar ceteris_nothing = max(@rounding * sqrt(ceteris_size[1]), @collinear * r(sd) * sqrt(r(N) - 1))
+        quietly replace ceteris_mean`place' = ceteris_mean`place' - r(mean)
+        quietly regress ceteris_mean`place' `basis', noconstant
+        predict double ceteris_left`place' if e(sample), residuals
+        egen double ceteris_length = total(ceteris_left`place'^2)
         scalar ceteris_apart = sqrt(ceteris_length[1])
         if ceteris_apart > ceteris_nothing {
             if ceteris_apart < 1e-6 * sqrt(ceteris_size[1]) {
