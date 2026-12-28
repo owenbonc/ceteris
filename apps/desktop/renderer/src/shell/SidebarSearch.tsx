@@ -5,6 +5,7 @@ import { actions, useArchived, useArchivedGroups, useGroups, useRecentProjects, 
 import { IconButton, cx } from '../ui/buttons';
 import { attempt } from '../ui/failure';
 import { Icon, type IconName } from '../ui/icons';
+import { isEnter } from '../ui/keys';
 import { searchResults, type SearchResult, type SearchTab } from './tree';
 
 const TABS: { tab: SearchTab; label: string }[] = [
@@ -132,10 +133,10 @@ export function SearchPalette({ open, onOpenChange, onGroup }: { open: boolean; 
     } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && plain) {
       event.preventDefault();
       moveTab(event.key === 'ArrowRight' ? 1 : -1);
-    } else if (event.key === 'Enter' && event.shiftKey && (current?.kind === 'archived' || current?.kind === 'archivedGroup')) {
+    } else if (isEnter(event) && event.shiftKey && (current?.kind === 'archived' || current?.kind === 'archivedGroup')) {
       event.preventDefault();
       restore(current);
-    } else if (event.key === 'Enter' && current) {
+    } else if (isEnter(event) && current) {
       event.preventDefault();
       pick(current);
     }

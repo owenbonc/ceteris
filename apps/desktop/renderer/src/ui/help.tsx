@@ -226,6 +226,7 @@ const MOD = navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl';
 
 const KEYS: [string[], string][] = [
   [[MOD, 'K'], 'Search projects, groups, estimands and datasets'],
+  // eslint-disable-next-line no-restricted-syntax -- the shortcut as Help lists it, not a key check
   [['Enter'], 'Add the focused variable to the equation; confirm a dialog'],
   [['Delete'], 'Remove the focused term'],
   [['Alt'], 'Move the focused term, with ← or →'],

@@ -9,6 +9,7 @@ import { flushSync } from 'react-dom';
 import { IconButton, cx } from '../../../ui/buttons';
 import { Hint } from '../../../ui/explain';
 import { Icon } from '../../../ui/icons';
+import { isEnter, isEscape } from '../../../ui/keys';
 import { Cut, isolated } from '../../../ui/name';
 import { useDraft, usePlaceKey } from '../../../ui/place';
 import type { PeriodSet } from './panel';
@@ -117,7 +118,7 @@ function TrayChip({ item, among, target, refused, tabStop, onFocus, onBlur, onAd
         details.open(item.ref, e.currentTarget);
       }}
       onKeyDown={(e: KeyboardEvent) => {
-        if (e.key !== 'Enter') return;
+        if (!isEnter(e)) return;
         e.preventDefault();
         // Focus goes on to the next variable, which a key held down would add too.
         if (!e.repeat) onAdd(item);
@@ -291,9 +292,7 @@ export function Tray({
             searchFor(e.target.value);
           }}
           onKeyDown={(e) => {
-            // Enter and Escape then belong to the input method.
-            if (e.nativeEvent.isComposing) return;
-            if (e.key === 'Enter') {
+            if (isEnter(e)) {
               e.preventDefault();
               const top = items.find((item) => item.key === drawn[0]);
               // The key that took the tray's last variable can still be down as focus comes here, or be pressed again.
@@ -302,7 +301,7 @@ export function Tray({
                 searchFor('');
               }
             }
-            if (e.key === 'Escape') {
+            if (isEscape(e)) {
               e.preventDefault();
               flushSync(() => {
                 searchFor('');

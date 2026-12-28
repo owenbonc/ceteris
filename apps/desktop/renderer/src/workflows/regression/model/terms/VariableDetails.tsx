@@ -11,6 +11,7 @@ import { Chip, Notice, Skeleton } from '../../../../ui/card';
 import { attempt } from '../../../../ui/failure';
 import { columnFormats, formatCount, formatFull, formatValue } from '../../../../ui/format';
 import { InfoLink } from '../../../../ui/help';
+import { isEnter } from '../../../../ui/keys';
 import { ExpandView } from '../../../../ui/overlays';
 import { BuildForm } from './BuildForm';
 import { Name } from '../../../../ui/name';
@@ -199,7 +200,7 @@ function Details({ dataset, variable, inEquation, onClose, children }: { dataset
           aria-invalid={problem ? true : undefined}
           onChange={(event) => { setName(event.target.value.trim()); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && renaming && !problem) act(rename);
+            if (isEnter(event) && renaming && !problem) act(rename);
           }}
         />
       </label>
@@ -240,7 +241,7 @@ function Details({ dataset, variable, inEquation, onClose, children }: { dataset
           onChange={(event) => { setDescription(event.target.value); }}
           onBlur={(event: FocusEvent<HTMLInputElement>) => { describe(event.target.value); }}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) describe(event.currentTarget.value);
+            if (isEnter(event)) describe(event.currentTarget.value);
           }}
         />
       </label>

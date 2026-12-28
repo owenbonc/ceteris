@@ -7,6 +7,7 @@ import { Button } from '../../ui/buttons';
 import { attempt } from '../../ui/failure';
 import { formatCount } from '../../ui/format';
 import { Icon } from '../../ui/icons';
+import { isEnter } from '../../ui/keys';
 import { Name } from '../../ui/name';
 import { placeKey, stepScreen } from '../../ui/place';
 import { draftReadNumber } from './Clean';
@@ -147,7 +148,7 @@ function FirstRow({ hash, row, fixed }: { hash: string; row: number; fixed: stri
         onChange={(event) => { setText(event.target.value); }}
         onBlur={save}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+          if (!isEnter(event)) return;
           // The key is spent committing, so it can't also press whatever takes focus next.
           event.preventDefault();
           event.currentTarget.blur();

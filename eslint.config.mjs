@@ -39,5 +39,16 @@ export default defineConfig([
       ],
     },
   },
+  {
+    // An input method's Enter and Escape are its own (SPEC section 10), so only ui/keys.ts reads the two.
+    files: ['apps/desktop/renderer/src/**'],
+    ignores: ['**/ui/keys.ts', '**/*.test.tsx'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        { selector: ':matches(Literal[value=/^(Enter|Escape)$/], Property[key.name=/^(Enter|Escape)$/])', message: 'Ask isEnter or isEscape (ui/keys.ts), which leave the key to an input method that is composing.' },
+      ],
+    },
+  },
   { files: ['apps/desktop/renderer/src/state/**'], rules: { 'no-restricted-imports': ['error', { patterns: [fullResults] }] } },
 ]);

@@ -20,6 +20,7 @@ export function Report({ threadId }: { threadId: string }) {
   const [data, setData] = useState<ReportData | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
   const thread = session?.project.threads.find((t) => t.id === threadId);
 
   useEffect(() => {
@@ -104,8 +105,13 @@ export function Report({ threadId }: { threadId: string }) {
         >
           Python script
         </Button>
-        <Popover.Root>
-          <Popover.Trigger render={<Button variant="primary" icon="down" disabled={!ready} />}>Export HTML</Popover.Trigger>
+        <Popover.Root
+          open={exporting}
+          onOpenChange={(next) => {
+            setExporting(next && ready !== null);
+          }}
+        >
+          <Popover.Trigger render={<Button variant="primary" icon="down" off={ready ? null : 'Once the report shows'} />}>Export HTML</Popover.Trigger>
           <Popover.Portal>
             <Popover.Positioner side="top" align="end" sideOffset={8} className="menu-positioner">
               <Popover.Popup className="menu rep-export">

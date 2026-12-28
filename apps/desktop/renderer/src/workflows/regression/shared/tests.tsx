@@ -12,6 +12,7 @@ import { focusPart } from '../../../ui/focus';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
 import { Icon } from '../../../ui/icons';
+import { isEscape } from '../../../ui/keys';
 import { Name, Sentence, isolated } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
 import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, seName, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
@@ -214,7 +215,7 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
       role="dialog"
       aria-labelledby={titleId}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+        if (isEscape(e)) {
           e.stopPropagation();
           onClose();
         }
@@ -361,8 +362,8 @@ export function TestBuilder({ terms, ask = 'joint', seLabel, direction, note, bi
         <p className="field-error" id={errorId} aria-live="polite">
           {error}
         </p>
-        <Button variant="primary" icon="play" disabled={terms.length === 0} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
-          Run test
+        <Button variant="primary" icon="play" off={terms.length === 0 ? 'Add a term to the equation to test it.' : null} aria-disabled={busy} aria-describedby={errorId} onClick={() => void run()}>
+          {busy ? 'Testing…' : 'Run test'}
         </Button>
       </div>
     </div>

@@ -5,6 +5,7 @@ import { addDataset, createProject } from '@ceteris/project';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { expectOff } from '../../../../ui/tips.testing';
 import * as store from './fake-state.test-util';
 import { VariableDetails, useVariableDetails } from './index';
 
@@ -230,7 +231,7 @@ describe('the variable details card', () => {
     expect(dataset()?.clean).toEqual([]);
 
     await user.click(screen.getByRole('button', { name: 'Change the recipe' }));
-    expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
+    await expectOff(screen.getByRole('button', { name: 'Save' }), 'Nothing has changed yet.');
     await user.click(screen.getByRole('radio', { name: 'Cube' }));
     expect(screen.getByRole('textbox', { name: 'Name' })).toHaveProperty('value', 'tenure_cu');
     await user.click(screen.getByRole('button', { name: 'Save' }));

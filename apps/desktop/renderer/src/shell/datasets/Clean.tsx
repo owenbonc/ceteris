@@ -13,8 +13,9 @@ import { Select } from '../../ui/fields';
 import { formatCount, formatValue } from '../../ui/format';
 import { InfoLink } from '../../ui/help';
 import { Icon } from '../../ui/icons';
+import { isEnter } from '../../ui/keys';
 import { Menu, MenuItem } from '../../ui/menu';
-import { Cut, Line, Name, plain, type Words } from '../../ui/name';
+import { Cut, Line, Name, isolated, plain, type Words } from '../../ui/name';
 import { ConfirmDialog } from '../../ui/overlays';
 import { leaveDraft, useDraft, usePlaceKey } from '../../ui/place';
 import { KIND_NAMES, OP_SIGNS, afterLook, article, blockWords, filtersOutcome, findingKey, findings, isNumberKind, move, parseCell, shown, type BlockEffect, type Finding } from './logic';
@@ -580,29 +581,37 @@ function draftOf(block: CleanBlock): Draft {
   }
 }
 
-/** The block the draft makes, or null while a setting is missing. numbers: whether a column holds numbers there. */
-function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock | null {
+const COLUMN = 'Choose a column';
+
+/** The block the draft makes, or what it still needs. numbers: whether a column holds numbers there. */
+function blockOf(draft: Draft, numbers: (column: string) => boolean): CleanBlock | string {
   const { id, enabled } = draft;
   switch (draft.kind) {
     case 'dropMissing':
-      return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : null;
+      return draft.columns.length > 0 ? { id, enabled, kind: 'dropMissing', params: { columns: draft.columns } } : COLUMN;
     case 'filter':
-      return draft.column && draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : null;
+      if (!draft.column) return COLUMN;
+      return draft.value.trim() ? { id, enabled, kind: 'filter', params: { column: draft.column, op: draft.op, value: parseCell(draft.value, numbers(draft.column)) } } : 'Give a value';
     case 'markMissing': {
       // Codes stay as typed until the block is built, so they are read by the kinds of the columns finally picked.
       const values = [...new Set(draft.codes.flatMap((code) => readCode(code, draft.columns.map(numbers))))];
-      return draft.columns.length > 0 && values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : null;
+      if (draft.columns.length === 0) return COLUMN;
+      return values.length > 0 ? { id, enabled, kind: 'markMissing', params: { columns: draft.columns, values } } : 'Give a code';
     }
     case 'readNumber': {
       const { columns, decimal, strip } = draft;
       const thousands = draft.thousands === 'none' ? null : draft.thousands;
-      if (columns.length === 0 || decimal === null || decimal === thousands) return null;
+      if (columns.length === 0) return COLUMN;
+      if (decimal === null) return 'Say which mark is the decimal';
+      if (decimal === thousands) return 'The decimal and thousands marks can’t be the same';
       return { id, enabled, kind: 'readNumber', params: { columns, decimal, thousands, currency: strip.includes('currency'), percent: strip.includes('percent') } };
     }
     case 'dropDuplicates':
       return { id, enabled, kind: 'dropDuplicates', params: {} };
     case 'rename':
-      return draft.column && draft.to.trim() && draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : null;
+      if (!draft.column) return COLUMN;
+      if (!draft.to.trim()) return 'Give a new name';
+      return draft.to.trim() !== draft.column ? { id, enabled, kind: 'rename', params: { from: draft.column, to: draft.to.trim() } } : `${isolated(draft.column, [draft.column])} is its name already`;
   }
 }
 
@@ -645,7 +654,8 @@ function Editor({
   const before = usePipeline(meta, above, NO_TERMS);
   const numbers = new Set(before.data?.meta.columns.filter((c) => isNumberKind(c.kind)).map((c) => c.name));
   // On or off is the switch's to set, so a draft kept from before a switch never turns the block back.
-  const made = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
+  const read = draft && blockOf({ ...draft, enabled: block?.enabled ?? draft.enabled }, (column) => numbers.has(column));
+  const made = typeof read === 'string' ? null : read;
   // The preview runs the draft in the block's place, so a change is seen before it is applied and logged.
   const frame = usePipeline(meta, !draft ? clean : made ? [...above, made] : block ? [...above, block] : above, NO_TERMS);
   const names = meta.columns.map((c) => columnName(c.name, above));
@@ -706,7 +716,7 @@ function Editor({
         )}
         {(block === undefined || changed) && (
           <span className="cl-save">
-            <Button disabled={!made || !changed} onClick={() => { if (made) onSave(made); }}>
+            <Button off={typeof read === 'string' ? read : null} onClick={() => { if (made) onSave(made); }}>
               {block ? 'Apply change' : 'Add block'}
             </Button>
           </span>
@@ -812,7 +822,7 @@ function Codes({ codes, numbers, onChange }: { codes: string[]; numbers: boolean
         value={text}
         onChange={(event) => { setText(event.target.value); }}
         onKeyDown={(event) => {
-          if (event.key !== 'Enter') return;
+          if (!isEnter(event)) return;
           event.preventDefault();
           add();
         }}

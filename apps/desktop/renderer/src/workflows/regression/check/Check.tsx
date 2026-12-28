@@ -434,10 +434,8 @@ function CheckStep({
             variant="primary"
             icon="lock"
             aria-haspopup="dialog"
-            aria-disabled={busy}
+            off={busy ? 'Locking…' : null}
             onClick={() => {
-              // lock() guards the lock itself; this keeps the dialog from opening again while one is in flight.
-              if (busy) return;
               if (stillOpen.length === 0 && !whySwitch && !first) void lock();
               else setLocking(true);
             }}
