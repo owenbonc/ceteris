@@ -6,13 +6,12 @@ import { attempt } from '../../../ui/failure';
 import { ChoiceGroup } from '../../../ui/fields';
 import { formatCount } from '../../../ui/format';
 import { InfoLink } from '../../../ui/help';
-import { useDraft, usePlaceKey } from '../../../ui/place';
 import { Table, Td, Th } from '../../../ui/table';
 import { FewClusters, Weak, formats, listed, oncePerSe, seName, type Precision, type RowGroups } from '../shared';
 import { INSTRUMENT_QUESTIONS, answerFor, answersFor, instrumentAnswers, type InstrumentAnswer, type IvModel } from './answers';
 import { withoutNumbers } from './cards';
 import { InstrumentDiagram } from './diagrams';
-import { unsure, type Saved } from './Reasoning';
+import { unsure, useLine, type Saved } from './Reasoning';
 import { answered, NoView, Said, spreadFinding, Waiting, WithoutView, written, type Evidence } from './TestCards';
 
 /** One instrument's answers, and a save that keeps whatever the change leaves out. */
@@ -118,25 +117,15 @@ const ANSWERS = [
 ] as const;
 
 function Ask({ id, label, saved, about }: { id: string; label: string; saved: InstrumentSaved; about: 'only' | 'unrelated' }) {
-  const kept = saved.answer[`${about}Why`] ?? '';
-  const [why, setWhy] = useDraft(usePlaceKey(), id, kept);
+  const why = useLine(id, saved.answer[`${about}Why`] ?? '', (text) => {
+    saved.save({ [`${about}Why`]: text });
+  });
   return (
     <div className="field">
       <span className="field-label">{label}</span>
       <div className="iv-answer">
         <ChoiceGroup label={label} value={saved.answer[about] ?? null} options={[...ANSWERS]} onChange={(next) => { saved.save({ [about]: next }); }} />
-        <input
-          className="field-input"
-          placeholder="Why?"
-          aria-label={`Why? ${label}`}
-          value={why}
-          onChange={(event) => {
-            setWhy(event.target.value);
-          }}
-          onBlur={() => {
-            if (why.trim() !== kept) saved.save({ [`${about}Why`]: why.trim() });
-          }}
-        />
+        <input className="field-input" placeholder="Why?" aria-label={`Why? ${label}`} {...why} />
       </div>
     </div>
   );

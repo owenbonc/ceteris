@@ -1985,7 +1985,7 @@ describe('Check', () => {
     expect(within(screen.getByRole('dialog')).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).toBeTruthy();
   });
 
-  describe('answers given while an earlier change is still being written are all kept', () => {
+  describe('reasoning cards save what the user did, also while an earlier change is still being written', () => {
     async function holding(tab: string) {
       const threadId = await ready();
       show(threadId);
@@ -2007,29 +2007,126 @@ describe('Check', () => {
       return { user, peek, whileWriting };
     }
     const saved = (card: string) => answered()?.find((c) => c.card === card)?.answers;
+    const name = async (user: ReturnType<typeof userEvent.setup>, peek: HTMLElement, typed: string) => {
+      await user.click(within(peek).getByRole('button', { name: 'Name a variable left out of the model' }));
+      await user.type(within(peek).getByRole('textbox', { name: 'Name a candidate' }), typed);
+    };
 
     test('omitted variables: two candidates, one named twice, then two guesses with another candidate picked between them', async () => {
       const { user, peek, whileWriting } = await holding('Omitted variables');
-      const name = async (candidate: string) => {
-        await user.click(within(peek).getByRole('button', { name: 'Name a variable left out of the model' }));
-        await user.type(within(peek).getByRole('textbox', { name: 'Name a candidate' }), `${candidate}{Enter}`);
-      };
       await whileWriting(async () => {
-        await name('ability');
-        await name('motivation');
-        await name('ability');
+        await name(user, peek, 'ability{Enter}');
+        await name(user, peek, 'motivation{Enter}');
+        await name(user, peek, 'ability{Enter}');
       });
       await waitFor(() => {
-        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '?', moves: '?' }], selected: 'motivation' });
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '?', moves: '?' }], selected: 'ability' });
       });
-      const ability = await within(peek).findByRole('button', { name: 'ability' });
+      const motivation = await within(peek).findByRole('button', { name: 'motivation' });
       await whileWriting(() => {
         fireEvent.click(within(peek).getByRole('radio', { name: 'Raises it' }));
-        fireEvent.click(ability);
+        fireEvent.click(motivation);
         fireEvent.click(within(peek).getByRole('radio', { name: 'Together' }));
       });
       await waitFor(() => {
-        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '+', moves: '+' }], selected: 'ability' });
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '+', moves: '+' }, { name: 'motivation', effect: '?', moves: '?' }], selected: 'motivation' });
+      });
+    });
+
+    test('omitted variables: a guess clicked with a candidate still in the naming field is about the one on screen', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      await name(user, peek, 'motivation{Enter}');
+      await name(user, peek, 'ability');
+      const guess = () => within(peek).getByRole('radio', { name: 'Raises it' });
+      // The press leaves the naming field, and what that saves is drawn before the release.
+      await user.pointer({ keys: '[MouseLeft>]', target: guess() });
+      await within(peek).findByRole('button', { name: 'ability' });
+      await user.pointer({ keys: '[/MouseLeft]', target: guess() });
+      await waitFor(() => {
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '+', moves: '?' }, { name: 'ability', effect: '?', moves: '?' }], selected: 'motivation' });
+      });
+    });
+
+    test('omitted variables: a guess pressed as another candidate comes on screen is saved on neither', async () => {
+      const { user, peek, whileWriting } = await holding('Omitted variables');
+      await name(user, peek, 'motivation{Enter}');
+      const guess = () => within(peek).getByRole('radio', { name: 'Raises it' });
+      await whileWriting(async () => {
+        await name(user, peek, 'ability{Enter}');
+        await user.pointer({ keys: '[MouseLeft>]', target: guess() });
+      });
+      await within(peek).findByRole('radiogroup', { name: 'Ability\'s effect on lwage' });
+      await user.pointer({ keys: '[/MouseLeft]', target: guess() });
+      await act(() => store.actions.setCard(written?.threads[0]?.id ?? '', () => ({ card: 'mlr2', status: 'reasoned', answers: {} })));
+      expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'motivation', effect: '?', moves: '?' }, { name: 'ability', effect: '?', moves: '?' }], selected: 'ability' });
+    });
+
+    test('omitted variables: naming one already listed picks it, by Enter or by leaving the field', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      const shown = (candidate: string) => within(peek).findByRole('radiogroup', { name: `${candidate}'s effect on lwage` });
+      await name(user, peek, 'motivation{Enter}');
+      await name(user, peek, 'ability{Enter}');
+      await shown('Ability');
+      await name(user, peek, 'motivation{Enter}');
+      await shown('Motivation');
+      await name(user, peek, 'ability');
+      await user.click(within(peek).getByRole('heading', { name: 'Bias on educ' }));
+      await shown('Ability');
+      expect(saved('mlr4-omitted')?.candidates).toHaveLength(2);
+    });
+
+    test.each([
+      ['Omitted variables', 'Note for the report', () => answered()?.find((c) => c.card === 'mlr4-omitted')?.note],
+      ['Proxy variables', 'Standing in for', () => saved('mlr4-proxy')?.for ?? undefined],
+    ])('%s: “%s” written and then cleared before the first is saved ends empty', async (tab, field, kept) => {
+      const { user, peek, whileWriting } = await holding(tab);
+      const box = within(peek).getByRole('textbox', { name: field });
+      await whileWriting(async () => {
+        await user.type(box, 'IQ is noisy');
+        await user.tab();
+        await user.clear(box);
+        await user.tab();
+      });
+      await waitFor(() => {
+        expect(answered()?.some((c) => c.card === (tab === 'Proxy variables' ? 'mlr4-proxy' : 'mlr4-omitted'))).toBe(true);
+      });
+      expect(kept()).toBeUndefined();
+    });
+
+    test.each([
+      ['Omitted variables', 'Note for the report', () => answered()?.find((c) => c.card === 'mlr4-omitted')?.note],
+      ['Proxy variables', 'Standing in for', () => saved('mlr4-proxy')?.for],
+    ])('%s: Escape while typing in “%s” puts back what it held, even before that is saved, and the next closes the card', async (tab, field, kept) => {
+      const { user, peek, whileWriting } = await holding(tab);
+      const box = within(peek).getByRole<HTMLInputElement>('textbox', { name: field });
+      await whileWriting(async () => {
+        await user.type(box, 'IQ is noisy');
+        await user.tab();
+        await user.type(box, ', and old');
+        // An input method's own Escape leaves only its unfinished character.
+        fireEvent.keyDown(box, { key: 'Escape', isComposing: true });
+        expect(box.value).toBe('IQ is noisy, and old');
+        await user.keyboard('{Escape}');
+        expect(box.value).toBe('IQ is noisy');
+        expect(document.activeElement).toBe(box);
+      });
+      await user.keyboard('{Escape}');
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+      expect(kept()).toBe('IQ is noisy');
+    });
+
+    test('a note still being typed when the step was left is saved by leaving its field on return', async () => {
+      const { user, peek } = await holding('Omitted variables');
+      await user.type(within(peek).getByRole('textbox', { name: 'Note for the report' }), 'IQ is noisy');
+      cleanup();
+      show(written?.threads[0]?.id ?? '');
+      await user.click(row('MLR.4 Zero'));
+      await user.click(await screen.findByRole('textbox', { name: 'Note for the report' }));
+      await user.tab();
+      await waitFor(() => {
+        expect(answered()?.find((c) => c.card === 'mlr4-omitted')?.note).toBe('IQ is noisy');
       });
     });
 
@@ -2910,6 +3007,35 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     expect(within(card).getByRole('button', { name: 'Mark as reasoned through' })).toBeTruthy();
     await say(ONLY('firm'), 'Yes');
     await waitFor(() => { expect(answered()?.map((c) => [c.status, (c.answers.instruments as { reasoned: boolean }[]).map((i) => i.reasoned)])).toEqual([['cant-test', [true, true, false]]]); });
+  });
+
+  test('exclusion: a Why? written and then cleared before the first is saved ends empty, and Escape puts back what it held', async () => {
+    const threadId = await iv(['tenure', 'female']);
+    show(threadId);
+    const card = await openRow(/2SLS\.4/);
+    const user = userEvent.setup();
+    const why = within(card).getByRole<HTMLInputElement>('textbox', { name: `Why? ${ONLY('tenure')}` });
+    const kept = () => (answered()?.find((c) => c.card === 'iv4')?.answers.instruments as { onlyWhy?: string }[] | undefined)?.[0]?.onlyWhy;
+    await user.type(why, 'No other route');
+    await user.tab();
+    await waitFor(() => { expect(kept()).toBe('No other route'); });
+    await user.type(why, ', I think{Escape}');
+    expect(why.value).toBe('No other route');
+    await user.clear(why);
+    await user.tab();
+    await waitFor(() => { expect(kept()).toBe(''); });
+    const held = Promise.withResolvers<undefined>();
+    writing = held.promise;
+    const earlier = store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: {} }));
+    await user.type(why, 'No other route');
+    await user.tab();
+    await user.clear(why);
+    await user.tab();
+    writing = null;
+    held.resolve(undefined);
+    await act(() => earlier);
+    await act(() => store.actions.setCard(threadId, () => ({ card: 'iv2', status: 'reasoned', answers: {} })));
+    expect(kept()).toBe('');
   });
 
   test('exclusion reads as valid only by the user’s own Yes to both questions about every instrument (rule 7)', async () => {

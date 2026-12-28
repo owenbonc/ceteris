@@ -3,7 +3,7 @@
 // when the user marks it (rule 7).
 import { ESTIMATORS, type CardState, type Estimand, type RunView, type VariableRef } from '@ceteris/contracts';
 import { sameRef } from '@ceteris/project';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { actions } from '../../../state';
 import { Button, IconButton, Tip } from '../../../ui/buttons';
 import { Notice } from '../../../ui/card';
@@ -87,22 +87,42 @@ export const unsure = (
 export const Unmatched = ({ saved }: { saved: Saved }) =>
   saved.unmatched && <Notice>Saved under a name alone, so it can’t be matched to your data: {saved.unmatched}. Answer it again, then mark this card as reasoned through.</Notice>;
 
+/**
+ * A line of text that leaving it saves, trimmed, and Escape puts back as it was before the words just typed. kept: what
+ * is saved, as drawn, which may miss what this line itself saved last.
+ */
+export function useLine(id: string, kept: string, save: (text: string) => void): Pick<ComponentProps<'input'>, 'value' | 'onFocus' | 'onChange' | 'onKeyDown' | 'onBlur'> {
+  const [text, setText] = useDraft(usePlaceKey(), id, kept);
+  const before = useRef(text);
+  return {
+    value: text,
+    onFocus: () => {
+      before.current = text;
+    },
+    onChange: (event) => {
+      setText(event.target.value);
+    },
+    onKeyDown: (event) => {
+      if (event.key !== 'Escape' || event.nativeEvent.isComposing || text === before.current) return;
+      // The key is spent here, so it doesn't also close the card.
+      event.stopPropagation();
+      setText(before.current);
+    },
+    onBlur: () => {
+      if (text !== before.current || text.trim() !== kept) save(text.trim());
+    },
+  };
+}
+
 /** The verdict a card's answers lead to, and the note the report carries beside it. */
 export function Verdict({ saved, children }: { saved: Saved; children: ReactNode }) {
-  const [draft, setDraft] = useDraft(usePlaceKey(), `note:${saved.id}`, saved.note);
+  const note = useLine(`note:${saved.id}`, saved.note, (text) => {
+    saved.save({ note: text });
+  });
   return (
     <section className="check-verdict">
       {children && <p className="read">{children}</p>}
-      <TextField
-        label="Note for the report"
-        value={draft}
-        onChange={(event) => {
-          setDraft(event.target.value);
-        }}
-        onBlur={() => {
-          if (draft.trim() !== saved.note) saved.save({ note: draft });
-        }}
-      />
+      <TextField label="Note for the report" {...note} />
     </section>
   );
 }
@@ -333,13 +353,17 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
   const chosen = candidates.find((c) => c.name === text(saved.answers.selected)) ?? candidates[0] ?? null;
   const [naming, setNaming] = useState(false);
   const [name, setName, clearName] = useDraft(usePlaceKey(), 'candidate', '');
-  const add = () => {
+  const questions = useRef<HTMLDivElement>(null);
+  const add = (shown: boolean) => {
     const trimmed = name.trim();
     if (trimmed)
       saved.save({
         answers: (now) => {
           const named = candidatesOf(now);
-          return named.some((c) => c.name === trimmed) ? {} : { candidates: [...named, { name: trimmed, effect: '?', moves: '?' }], selected: trimmed };
+          return {
+            ...(!named.some((c) => c.name === trimmed) && { candidates: [...named, { name: trimmed, effect: '?', moves: '?' }] }),
+            ...(shown && { selected: trimmed }),
+          };
         },
       });
     clearName();
@@ -378,13 +402,16 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
               setName(event.target.value);
             }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') add();
+              if (event.key === 'Enter') add(true);
               if (event.key === 'Escape') {
                 event.stopPropagation();
                 setNaming(false);
               }
             }}
-            onBlur={add}
+            onBlur={(event) => {
+              // A press on a question leaves the field first, and its answer is about the candidate on screen.
+              add(!questions.current?.contains(event.relatedTarget));
+            }}
           />
         ) : (
           <IconButton
@@ -407,7 +434,8 @@ export function Omitted({ saved, focus, outcome, over, instrument }: { saved: Sa
       {chosen && (
         <>
           <OmittedDiagram candidate={chosen.name} focus={focus} outcome={outcome} effect={chosen.effect} moves={chosen.moves} />
-          <div className="duo">
+          {/* The key: a press begun on one candidate's question never ends on another's. */}
+          <div key={chosen.name} ref={questions} className="duo">
             <Question
               label={sentence(`${chosen.name}'s effect on ${outcome}`)}
               value={chosen.effect}
@@ -582,7 +610,9 @@ const CONDITION = [
 ] as const;
 
 export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus: string; outcome: string; columns: Columns }) {
-  const [standsFor, setStandsFor] = useDraft(usePlaceKey(), 'stands-for', text(saved.answers.for) ?? '');
+  const standsFor = useLine('stands-for', text(saved.answers.for) ?? '', (name) => {
+    saved.save({ answers: { for: name || null } });
+  });
   const chosen = chosenIn(columns, saved.answers.proxy);
   const proxy = chosen?.label ?? null;
   const c1 = pick(saved.answers.c1, ['holds', 'fails', 'unsure'] as const);
@@ -591,17 +621,7 @@ export function Proxy({ saved, focus, outcome, columns }: { saved: Saved; focus:
   return (
     <>
       <div className="duo">
-        <TextField
-          label="Standing in for"
-          placeholder="ability"
-          value={standsFor}
-          onChange={(event) => {
-            setStandsFor(event.target.value);
-          }}
-          onBlur={() => {
-            if (standsFor.trim() !== (text(saved.answers.for) ?? '')) saved.save({ answers: { for: standsFor.trim() || null } });
-          }}
-        />
+        <TextField label="Standing in for" placeholder="ability" {...standsFor} />
         <div className="field">
           <span className="field-label">Proxy</span>
           <Select
