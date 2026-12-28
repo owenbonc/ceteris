@@ -25,8 +25,8 @@ export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) 
  */
 type FocusNext = 'results' | 'seChip' | 'estimatorChip' | 'refusal' | 'equation' | null;
 
-/** shown, take: the masked view of the run on screen, and how one that landed is put there. */
-export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
+/** take: how the masked view of a run that landed is put on screen. */
+export function useEstimate(step: Step, take: (run: Run, view: RunView) => void) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
   const { unchosen, since, setToRow, refused, setRefused, refusedDrops, setRefusedDrops, drops, edits, announce, here } = step;
   const [compared, setCompared] = useDraft<string[] | null>(key, 'compare', null);
@@ -95,7 +95,8 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
 
   /**
    * Estimates the model; its triggers wait while it runs. changes: the lock the user set out to change (4.3), which another equation
-   * takes off too, not only changed data (5.5). then: where focus goes once it has landed. asks: what it is asked for and the run it comes from, the draft's as it stands, or for a Retry what they first were.
+   * takes off too, not only changed data (5.5). then: where focus goes once it has landed. asks: what it is asked for and the run it
+   * comes from, the draft's as it stands, or for a Retry what they first were.
    */
   const estimate = async (to: ModelDraft, changes: LockId | null = null, then: FocusNext = 'results', asks?: { asked: AskedFor; parentId: string | undefined }) => {
     if (busy) return;
@@ -106,7 +107,8 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     if (first && card.current) top.current = card.current.getBoundingClientRect().top;
     setAskedAs(asked);
     const edited = edits.current;
-    // The answer to an estimate asked for before a start from a run leaves focus alone. A new question counts as another equation too, but grows from no run.
+    // The answer to an estimate asked for before a start from a run leaves focus alone. A new question is another equation too, but
+    // grows from no run.
     const startedSince = () => {
       const { of, from } = heldDraft(key).grows;
       return of !== pressed.grows.of && from !== null;
@@ -206,14 +208,12 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   }, [failure, refusedByEngine]);
   useEffect(() => {
     const next = focusNext.current;
-    // A run that landed has no results to go to until its view is drawn.
-    if (next === null || (!shown && next !== 'refusal' && next !== 'equation')) return;
     focusNext.current = null;
     if (next === 'refusal') {
       (refusal.current ?? estimateButton.current ?? estimatorChip.current ?? checkButton.current)?.focus();
       return;
     }
-    if (!stillHere()) return;
+    if (next === null || !stillHere()) return;
     const chip = next === 'seChip' ? seChip.current : next === 'estimatorChip' ? estimatorChip.current : null;
     if (next === 'equation') {
       if (card.current) focusPart(card.current);
