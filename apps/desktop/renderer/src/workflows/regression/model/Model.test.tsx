@@ -3358,6 +3358,28 @@ describe('Model on a declared panel (P2.2)', () => {
     expect(line()).toEqual(['educ', 'tenure', 'exper']);
   });
 
+  test('an estimator picked before the project closed isn’t chosen in the project opened again (5.11)', async () => {
+    const threadId = await panel();
+    const step = show(threadId);
+    await choose('Pooled OLS');
+    await estimate();
+    await onScreen('Run 1:');
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await choose('Fixed effects');
+    await waitFor(() => { expect(sends().at(-1)?.estimator.kind).toBe('fe'); });
+    heldRequest = null;
+    await act(() => store.actions.closeProject());
+    step.unmount();
+    await act(() => store.actions.openProject('/projects/wages.ctrs'));
+    show(threadId);
+    await onScreen('Run 1:');
+    await act(async () => { gate.resolve(undefined); await settle(); });
+    expect(chip().getAttribute('aria-label')).toMatch(/^Estimator: pooled OLS/);
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(runs()).toHaveLength(1);
+  });
+
   test('a fixed effects refusal takes focus from the control that asked, and from nothing else (P2.2)', async () => {
     show(await panel());
     await add('educ');

@@ -1,7 +1,7 @@
 import { datasetStep, estimandStep, type InitResult, type OpenedProject, type Project, type ProjectPlace, type Thread } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
 import { isolated } from '../ui/name';
-import { loadingWhile, read, scripts } from './datasets';
+import { loadingWhile, loadShown, read, scripts } from './datasets';
 import { theBridge, versions } from './engine';
 import { plainMessage, trying } from './failure';
 import { actions } from './index';
@@ -93,7 +93,7 @@ export async function close(): Promise<void> {
     await api().invoke('project:close', { projectId: project.id, file, place });
     closing.closedAs = project.id;
     replaceOpen();
-    set({ session: null, desks: {}, route: { screen: 'start', groupId: null } });
+    set({ session: null, desks: {}, loading: loadShown(), route: { screen: 'start', groupId: null } });
     for (const listener of closedListeners) listener();
   });
   void refreshLibrary();
@@ -184,7 +184,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
 
 export const sessionActions = {
   async start(input: StartInput): Promise<void> {
-    if (input.dataset) await loadingWhile(input.dataset, () => started(input));
+    if (input.dataset) await loadingWhile(input.dataset, null, () => started(input));
     else await started(input);
   },
 

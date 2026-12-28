@@ -21,8 +21,11 @@ export const placeKey = (inProject: boolean, screen: string): string => (inProje
 
 export const stepScreen = (dataset: string, step: string): string => `dataset/${dataset}/${step}`;
 
+/** Counts the projects closed, so what a screen of one sets after that reaches no screen of the next (5.11). */
+let closes = 0;
 /** Forgets every screen inside the project, once it closes. */
 export function forgetProjectPlaces(): void {
+  closes++;
   for (const key of places.keys()) if (key.startsWith(IN_PROJECT)) places.delete(key);
 }
 onProjectClosed(forgetProjectPlaces);
@@ -87,6 +90,8 @@ export function leaveDraft(key: string, name: string, value: unknown): void {
 export function useDraft<T>(key: string, name: string, initial: T): [T, (value: T | ((now: T) => T)) => void, () => void] {
   const [value, setValue] = useState<T>(() => (places.get(key)?.drafts.get(name) as T | undefined) ?? initial);
   const empty = useRef(initial);
+  const [opened] = useState(() => closes);
+  const closed = useCallback(() => key.startsWith(IN_PROJECT) && opened !== closes, [key, opened]);
   const held = `${key} ${name}`;
   const tell = useCallback(
     (next: T) => {
@@ -105,17 +110,19 @@ export function useDraft<T>(key: string, name: string, initial: T): [T, (value: 
   }, [held]);
   const set = useCallback(
     (change: T | ((now: T) => T)) => {
+      if (closed()) return;
       const { drafts } = place(key);
       const now = drafts.has(name) ? (drafts.get(name) as T) : empty.current;
       const next = change instanceof Function ? change(now) : change;
       drafts.set(name, next);
       tell(next);
     },
-    [key, name, tell],
+    [key, name, tell, closed],
   );
   const clear = useCallback(() => {
+    if (closed()) return;
     places.get(key)?.drafts.delete(name);
     tell(empty.current);
-  }, [key, name, tell]);
+  }, [key, name, tell, closed]);
   return [value, set, clear];
 }
