@@ -471,3 +471,46 @@ test('a lock the log refuses leaves the run on screen, and an unlock it refuses 
   await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
   expect([lockOf(threadId), screen()]).toEqual([a, [a, b]]);
 });
+
+test('opened with every run a row of an earlier lock, a project shows the latest', async () => {
+  const { threadId, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  for (const [locked, row] of [[a, b], [b, a]] as const) {
+    await store.actions.lock(threadId, locked, []);
+    await store.actions.promote(threadId, locked, row);
+    await store.actions.unlock(threadId);
+  }
+  await reopen();
+  expect(screen()).toEqual([b, null]);
+});
+
+test('a lock made while the user shows another run on Check leaves them there, on the run they showed (5.6)', async () => {
+  const { threadId, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  const logging = hold('project:appendLog');
+  const locking = store.actions.lock(threadId, a, []);
+  await logging.reached;
+  store.actions.showRun(threadId, b);
+  logging.release();
+  await locking;
+  expect([lockOf(threadId), screen()]).toEqual([a, [b, null]]);
+  expect(store.useRoute()).toMatchObject({ step: 'check' });
+});
+
+test('an estimate that ends once another is asked for leaves what that one is doing', async () => {
+  const { threadId, estimate } = await onCheck();
+  const first = hold('estimate');
+  const one = estimate(['educ']);
+  await first.reached;
+  const second = hold('estimate');
+  const two = estimate(['educ', 'exper']);
+  await second.reached;
+  first.release();
+  await one;
+  expect(store.useEstimating(threadId)?.spec.regressors).toEqual(['educ', 'exper']);
+  second.release();
+  await two;
+  expect(store.useEstimating(threadId)).toBeNull();
+});
