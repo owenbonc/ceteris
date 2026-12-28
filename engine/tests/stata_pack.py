@@ -70,7 +70,7 @@ _KEPT = {
         "scalar ceteris_f_df": "r(df)",
         "scalar ceteris_f_df_r": "r(df_r)",
     },
-    "                    hausman ceteris_fixed ceteris_random\n": {"scalar ceteris_own_chi2": "r(chi2)"},
+    "                        hausman ceteris_fixed ceteris_random\n": {"scalar ceteris_own_chi2": "r(chi2)"},
     "    matrix ceteris_named = e(ceteris_inverse)\n": _TABLE_KEPT,
 }
 _TABLE = re.compile(r"(regress|xtreg|ivregress|ceteris_posted|ceteris_shown|ceteris_clustered)\b")

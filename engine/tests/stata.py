@@ -805,6 +805,7 @@ class Stata:
             "line": rest,
             "resid": fit.resid,
             "x": x[:, kept],
+            "rss": fit.ssr,
             **({"N_clust": float(df + 1)} if kind == "cluster" else {}),
         }
         if self.current == "work":

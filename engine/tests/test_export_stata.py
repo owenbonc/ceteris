@@ -94,6 +94,7 @@ PROGRAMS += [
     "spare",
     "random",
     "slight",
+    "rounded",
 ]
 FUNCTIONS = {
     "missing",
@@ -422,6 +423,7 @@ NO_HAUSMAN = {
     "need more groups than that": "they need more clusters",
     "Random effects needs more units than coefficients": "they need more units",
     "vary in too few of the clusters": "alone identify",
+    "vary too little for clustered SEs": "vary too little for clustered SEs",
     "Without row 121 random effects can't identify": "without row 121 random effects can't identify",
     "Without rows 121 and 1,122 random effects can't": "without rows 121 and 1,122 random effects can't identify",
 }
@@ -3196,6 +3198,10 @@ def test_two_years_in_a_row_leave_the_hausman_tests_in(tmp_path, kind, time):
     assert stata.runs[2] == stata.runs[1]
 
 
+# Where small_panel's 40 units lie, from 0 to 1, for a test to put them far from one another.
+PLACES = np.random.default_rng(1).permutation(40) / 39
+
+
 @pytest.mark.parametrize("name", ["x", "y"])
 @pytest.mark.parametrize("kind", ["fe", "re"])
 @pytest.mark.parametrize(("apart", "given"), [(1e5, True), (1.25e6, False)])
@@ -3204,10 +3210,8 @@ def test_a_hausman_test_is_left_out_where_a_column_hardly_changes_within_a_unit(
     of these, and the do-file goes on to the next run."""
     frame = small_panel(3)
     widest = frame.groupby("nr")[name].agg(np.ptp).max()
-    places = np.random.default_rng(1).permutation(40)[frame.nr] / 39
-    f = hausman_run(
-        tmp_path, frame.assign(**{name: frame[name] + apart * widest * places}), ["x"], kind=kind, time=None
-    )
+    far = frame.assign(**{name: frame[name] + apart * widest * PLACES[frame.nr]})
+    f = hausman_run(tmp_path, far, ["x"], kind=kind, time=None)
     assert f.expected["run-0"]["tests"][0]["terms"] == ["x"]
     runs = f.project["runs"]
     runs.append(runs[0] | {"id": "run-1"})
@@ -3273,7 +3277,7 @@ def test_a_hausman_test_is_left_out_where_units_averages_differ_by_little_more_t
         assert not any("test" in e or "hausman" in e or "display" in e for e in stata.runs[run])
 
 
-@pytest.mark.parametrize(("apart", "given"), [(2e-4, True), (5e-5, False)])
+@pytest.mark.parametrize(("apart", "given"), [(5e-4, True), (5e-5, False)])
 def test_the_textbook_test_alone_is_left_out_of_regressors_that_are_nearly_copies(tmp_path, apart, given):
     frame = small_panel(4)
     copy = frame.x + apart * np.random.default_rng(1).normal(size=len(frame))
@@ -3287,7 +3291,7 @@ def test_the_textbook_test_alone_is_left_out_of_regressors_that_are_nearly_copie
         return
     robust = next(e for e in stata.runs[1] if "test" in e)
     assert [robust["test"], robust["p"]] == pytest.approx([test["statistic"], test["p"]], rel=1e-6)
-    assert any("Textbook: isn't here" in e.get("says", "") for e in stata.runs[1])
+    assert any("The textbook test isn't here" in e.get("says", "") for e in stata.runs[1])
     assert not any("hausman" in e or "display" in e for e in stata.runs[1])
 
 
@@ -3299,6 +3303,45 @@ def test_the_textbook_test_counts_an_average_every_unit_shares_as_the_constant(t
     f = hausman_run(tmp_path, far.sample(frac=1, random_state=1), ["x", "trend"], kind="fe", time=None)
     assert "statistic" in f.expected["run-0"]["tests"][0]["textbook"]
     check(f)
+
+
+@pytest.mark.parametrize("regressors", [["x"], ["x", "z"]])
+def test_no_hausman_test_where_the_outcome_and_a_regressor_are_far_apart_together(tmp_path, regressors):
+    frame = small_panel(3)
+    far = 3e5 * PLACES[frame.nr]
+    f = hausman_run(tmp_path, frame.assign(x=frame.x + far, y=frame.y + far), regressors, time=None)
+    assert "vary too little" in f.expected["run-0"]["tests"][0]["unavailable"]
+    check(f)
+
+
+def test_the_hausman_tests_hold_beside_a_near_copy_and_a_far_apart_outcome(tmp_path):
+    frame = small_panel(18)
+    copy = frame.x + 2e-5 * np.random.default_rng(2).normal(size=len(frame))
+    frame = frame.assign(copy=copy, y=frame.y + 5e5 * PLACES[frame.nr])
+    f = hausman_run(tmp_path, frame, ["x", "copy"], time=None)
+    assert f.expected["run-0"]["tests"][0]["terms"] == ["x", "copy"]
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    same_hausman(stata.runs[1], f.expected["run-0"]["tests"][0])
+
+
+def test_statas_own_hausman_is_shown_only_where_it_gives_the_textbook_statistic(tmp_path):
+    frame = small_panel(3)
+    f = hausman_run(tmp_path, frame.assign(y=frame.y + 1e5 * PLACES[frame.nr]), ["x", "z"], time=None)
+    _, stata = check(f)
+    assert "statistic" in f.expected["run-0"]["tests"][0]["textbook"]
+    assert any("Stata's own hausman isn't here" in e.get("says", "") for e in stata.runs[1])
+
+
+def test_a_regressor_stata_leaves_out_of_random_effects_leaves_the_hausman_tests_out(tmp_path):
+    """Once a column's smallest value is off, xtreg can judge it collinear where it didn't in the model itself."""
+    frame = small_panel(3)
+    copy = frame.z + 3e-9 * np.random.default_rng(1).normal(size=40)[frame.nr]
+    f = hausman_run(tmp_path, frame.assign(copy=copy), ["x", "z", "copy"], se="classical", time=None)
+    stata = Stata(f.folder)
+    stata.run(export_stata(f.project))
+    assert any("leaves a regressor out of random effects" in e.get("says", "") for e in stata.runs[1])
+    assert not any("test" in e or "hausman" in e for e in stata.runs[1])
 
 
 def test_a_hausman_test_left_out_of_far_apart_units_never_stops_the_do_file(tmp_path):
@@ -3343,21 +3386,30 @@ def test_no_textbook_statistic_where_the_variances_difference_isnt_positive_defi
     assert seen == {True, False}
 
 
-@pytest.mark.parametrize(("smallest", "definite"), [(1e-9, True), (1e-11, False), (-0.1, False)])
-def test_the_textbook_statistic_goes_by_the_engines_line_for_a_positive_definite_difference(
-    tmp_path, smallest, definite
-):
-    """What only rounding makes positive gives no statistic, as in regression/panel.py."""
+@pytest.mark.parametrize(
+    ("smallest", "said"),
+    [
+        (2e-8, None),
+        (5e-9, "isn't here"),
+        (2e-10, "isn't here"),
+        (5e-11, "can't be computed"),
+        (-0.1, "can't be computed"),
+    ],
+)
+def test_the_textbook_statistic_goes_by_how_far_the_variances_difference_is_from_singular(tmp_path, smallest, said):
+    """What only rounding makes positive gives no statistic, as in regression/panel.py, and what rounding could move by
+    1e-6 is left out."""
     f = hausman_run(tmp_path, small_panel(3), ["x", "z"])
     _, stata = check(f)
-    fixed, random = (stata.stored[f"ceteris_{kind}"] for kind in ("fixed", "random"))
-    at = [random["names"].index(name) for name in ("x", "z")]
-    fixed["V"], random["V"] = np.eye(3), np.eye(len(random["names"]))
-    random["V"][np.ix_(at, at)] = np.diag([0.5, 1 - smallest])
+    stata.matrices["ceteris_V_fixed"], stata.matrices["ceteris_V_random"] = np.eye(2), np.diag([0.5, 1 - smallest])
+    for which in ("b_fixed", "V_fixed", "b_random", "V_random"):
+        stata.columns[f"ceteris_{which}"] = ["x", "z"]
+    stata.scalars["ceteris_freedom"] = 1.0
     stata.line("ceteris_textbook x z", {})
-    assert stata.scalars["ceteris_definite"] == definite
-    said = stata.runs[1][-1]
-    assert "display" in said if definite else "Stata's hausman would still print" in said["says"]
+    assert stata.scalars["ceteris_definite"] == (said is None)
+    assert (
+        "display" in stata.runs[1][-1] if said is None else any(said in e.get("says", "") for e in stata.runs[1][-2:])
+    )
 
 
 @pytest.mark.parametrize("which", ["first stage", "endogeneity", "hausman"])
