@@ -2139,6 +2139,26 @@ describe('Model', () => {
     expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
   });
 
+  test('an SE type whose model lands after a start from another run leaves the next Estimate its results to focus (section 10)', async () => {
+    show(await ready());
+    await estimate();
+    await add('exper');
+    await estimate();
+    const gate = Promise.withResolvers<undefined>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await pickSe('HC0');
+    await userEvent.click(screen.getByRole('button', { name: 'Start the next change from Run 1' }));
+    heldRequest = null;
+    gate.resolve(undefined);
+    await onScreen('Run 3:');
+    await settle();
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Equation' }));
+    await add('tenure');
+    await estimate();
+    await onScreen('Run 4:');
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Results' }));
+  });
+
   test('an SE type that got no answer is tried again by Retry, and the next change to the equation takes the notice away (5.5)', async () => {
     show(await ready());
     await add('exper');

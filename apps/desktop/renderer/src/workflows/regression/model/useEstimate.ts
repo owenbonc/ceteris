@@ -2,7 +2,7 @@
 import type { ModelSpec, Panel, Run, RunView } from '@ceteris/contracts';
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
 import { DraftRefusedError, draftOf, lockInForce, rowMade, sameRef, specNames, specToEstimate, unitOf, type LockId, type ModelDraft, type SeChoice } from '@ceteris/project';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { reopenedWords } from '../../../shell/history/runs';
 import { actions, engine, type Estimating } from '../../../state';
 import { focusPart } from '../../../ui/focus';
@@ -18,6 +18,13 @@ const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The unit of a fixed or random effects model that is no longer the panel's, else null. */
 export const unitGone = (spec: ModelSpec, panel: Panel | null) => (unitOf(spec) === panel?.unit ? null : unitOf(spec));
 
+/**
+ * Where focus goes at the next drawing, as the control it was on may go (section 10). A chip: the one that asked, which the
+ * new run's card draws anew. refusal: the line while a reason stands, then Estimate, or, when the draft is the shown run
+ * again with nothing to estimate, a panel's chip (P2.2), else Next: Check (P2.3).
+ */
+type FocusNext = 'results' | 'seChip' | 'estimatorChip' | 'refusal' | 'equation' | null;
+
 /** shown, take: the masked view of the run on screen, and how one that landed is put there. */
 export function useEstimate(step: Step, { shown, take }: { shown: RunView | null; take: (run: Run, view: RunView) => void }) {
   const { key, log, thread, dataset, outcome, focus, runs, run, runNow, asked, busy, explaining, setExplaining, draft, setDraft, setAskedAs, at, terms, iv, estimator, panel } = step;
@@ -32,19 +39,13 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   const top = useRef<number | null>(null);
   const seChip = useRef<HTMLButtonElement>(null);
   const estimatorChip = useRef<HTMLButtonElement>(null);
-  // Set by a chip's change: the new run's card mounts new chips, and focus, dropped to the page meanwhile, goes back to its own.
-  const chipBack = useRef<typeof seChip | null>(null);
   const refusal = useRef<HTMLDivElement>(null);
   const resultsCard = useRef<HTMLElement>(null);
-  // Set as a run lands: Estimate goes with it, and focus, dropped to the page meanwhile, goes to the results (section 10).
-  const toResults = useRef(false);
   const estimateButton = useRef<HTMLButtonElement>(null);
   const checkButton = useRef<HTMLButtonElement>(null);
-  // Set by a refusal and by its buttons: focus goes to the line while a reason stands, then to Estimate, or, when the draft
-  // is the shown run again with nothing to estimate, to a panel's chip (P2.2), else to Next: Check (P2.3).
-  const toRefusal = useRef(false);
-  // Set by a start from a run, whose button goes if that run comes on screen: focus then goes to the equation (section 10).
-  const toEquation = useRef(false);
+  const focusNext = useRef<FocusNext>(null);
+  /** Whether focus is where the app left it, on nothing or on the card, or still on one of these: the user may be elsewhere by now. */
+  const stillHere = (...askers: RefObject<HTMLElement | null>[]) => [document.body, card.current, ...askers.map((ref) => ref.current)].some((el) => el === document.activeElement);
 
   /** Why the model an estimate was asked for can't be asked for again (5.5, P2.2), or null when it can. */
   const noRetry = ({ spec, of }: Estimating) => {
@@ -93,11 +94,11 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
   };
 
   /**
-   * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: the lock the user set
-   * out to change (4.3), which another equation takes off too, not only changed data (5.5). asks: what it is asked for and the run it comes from, the draft's as it stands, or for a Retry what they first were.
+   * Estimates the model; its triggers wait while it runs. changes: the lock the user set out to change (4.3), which another equation
+   * takes off too, not only changed data (5.5). then: where focus goes once it has landed. asks: what it is asked for and the run it comes from, the draft's as it stands, or for a Retry what they first were.
    */
-  const estimate = async (to: ModelDraft, changes: LockId | null = null, asks?: { asked: AskedFor; parentId: string | undefined }): Promise<boolean> => {
-    if (busy) return false;
+  const estimate = async (to: ModelDraft, changes: LockId | null = null, then: FocusNext = 'results', asks?: { asked: AskedFor; parentId: string | undefined }) => {
+    if (busy) return;
     const pressed = heldDraft(key);
     if (!asks) setDraft({ ...pressed, grows: { ...pressed.grows, own: undefined } });
     const { asked, parentId } = asks ?? { asked: askedOf(pressed, at), parentId: parentOf(pressed.grows, run) };
@@ -122,11 +123,10 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       if (rowOf(heldDraft(key), at) === row) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
-      toResults.current = !startedSince();
+      if (!startedSince()) focusNext.current = then;
       // History, which an only run doesn't have, says a reopened run itself.
       const landed = !result.reopened ? [`Estimated Run ${String(result.number)}.`] : runs.length < 2 ? [reopenedWords(result.number)] : [];
       announce([...landed, ...result.warnings].join(' '));
-      return true;
     } catch (error) {
       top.current = null;
       const stayed = here.current;
@@ -137,7 +137,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       const why = reason && 'message' in reason && (edits.current !== edited || startedSince()) ? null : reason;
       setRefused(why);
       // Only from the control that asked: the user may be typing elsewhere by now. Retry leaves its focus on the card.
-      toRefusal.current = why !== null && !startedSince() && [document.body, card.current, refusal.current, estimateButton.current, estimatorChip.current, seChip.current].some((el) => el === document.activeElement);
+      if (why !== null && !startedSince() && stillHere(refusal, estimateButton, estimatorChip, seChip)) focusNext.current = 'refusal';
       // An estimator chosen for the run on screen stays chosen, so the reason and the next estimate are of it.
       const held = heldDraft(key);
       const unmoved = askedOf(held, at);
@@ -149,7 +149,6 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       // Model says what the engine answered while the user was on it, and the store what it answered once they had left.
       const said = here.current ? why !== null || error instanceof EngineError : !stayed && error instanceof EngineError;
       if (!said) actions.fail(error);
-      return false;
     }
   };
 
@@ -169,16 +168,15 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setRefusedDrops([]);
     setToRow(false);
     setCompared(null);
-    toEquation.current = true;
+    focusNext.current = 'equation';
   };
 
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
   const changeSe = async (to: SeChoice) => {
     if (!run || !runNow) return;
-    chipBack.current = seChip;
     // An equation that comes from another run stays its own.
     const other = parentOf(draft.grows, run) === run.id ? undefined : { asked: { of: null, kind: null }, parentId: run.id };
-    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread), other))) chipBack.current = null;
+    await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread), 'seChip', other);
   };
 
   /**
@@ -195,47 +193,40 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
       return;
     }
     setDraft((now) => ownRun(chooseEstimator(now, { from: null, chosen: null }), at));
-    chipBack.current = estimatorChip;
-    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: { kind }, se: startingSe({ kind }, run, at) }, lockInForce(thread)))) chipBack.current = null;
+    await estimate({ outcome, regressors: runNow.regressors, estimator: { kind }, se: startingSe({ kind }, run, at) }, lockInForce(thread), 'estimatorChip');
   };
-
-  useEffect(() => {
-    // Not at the new run's first drawing: unlocking the model it replaces draws the card once more.
-    if (!shown || !toResults.current) return;
-    const chip = chipBack.current?.current;
-    const results = resultsCard.current;
-    chipBack.current = null;
-    toResults.current = false;
-    // Retry left its focus on the equation's card.
-    if (![document.body, card.current].some((el) => el === document.activeElement)) return;
-    if (chip) chip.focus();
-    else if (results) {
-      results.focus({ preventScroll: true });
-      // Only its title has to be in view: scrolled to whole, the card would push the equation out.
-      results.querySelector('.card-head')?.scrollIntoView({ block: 'nearest' });
-    }
-  }, [shown]);
 
   // The line shows while what was refused is still what the next estimate would ask for.
   const why = refusalNow(refused, estimator?.kind ?? null, terms, iv && iv.instruments);
-  useEffect(() => {
-    if (!toRefusal.current) return;
-    toRefusal.current = false;
-    (refusal.current ?? estimateButton.current ?? estimatorChip.current ?? checkButton.current)?.focus();
-  });
-  useEffect(() => {
-    if (!toEquation.current) return;
-    toEquation.current = false;
-    if (card.current && document.activeElement === document.body) focusPart(card.current);
-  });
 
-  // A refused Retry left its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
+  // The store can also say why there is no model of an estimate asked for before Model was left (5.5). A refused Retry left
+  // its focus on the card, and on nothing once the line is drawn again after its reasons were asked for.
   useEffect(() => {
-    if (failure && refusedByEngine && [document.body, card.current].some((el) => el === document.activeElement)) refusal.current?.focus();
+    if (failure && refusedByEngine && stillHere()) focusNext.current = 'refusal';
   }, [failure, refusedByEngine]);
+  useEffect(() => {
+    const next = focusNext.current;
+    // A run that landed has no results to go to until its view is drawn.
+    if (next === null || (!shown && next !== 'refusal' && next !== 'equation')) return;
+    focusNext.current = null;
+    if (next === 'refusal') {
+      (refusal.current ?? estimateButton.current ?? estimatorChip.current ?? checkButton.current)?.focus();
+      return;
+    }
+    if (!stillHere()) return;
+    const chip = next === 'seChip' ? seChip.current : next === 'estimatorChip' ? estimatorChip.current : null;
+    if (next === 'equation') {
+      if (card.current) focusPart(card.current);
+    } else if (chip) chip.focus();
+    else if (resultsCard.current) {
+      resultsCard.current.focus({ preventScroll: true });
+      // Only its title has to be in view: scrolled to whole, the card would push the equation out.
+      resultsCard.current.querySelector('.card-head')?.scrollIntoView({ block: 'nearest' });
+    }
+  });
 
   return {
     estimate, changeSe, changeEstimator, restart, noRetry, failure, refusedByEngine, why, reopened, warnings, compared, setCompared, entering, setEntering,
-    card, refusal, toRefusal, estimateButton, checkButton, estimatorChip, seChip, resultsCard,
+    card, refusal, focusNext, estimateButton, checkButton, estimatorChip, seChip, resultsCard,
   };
 }
