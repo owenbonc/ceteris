@@ -592,6 +592,29 @@ test('no table of Check shows a cut row: expanded, or when the plot beside it co
   }
 });
 
+test('a click made with a candidate still in the naming field lands: a guess on the one on screen, and on another candidate', async () => {
+  await open(await seed('naming', 'regions'));
+  await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
+  await row('MLR.4 Zero').click();
+  const name = async (candidate: string) => {
+    await peek().getByRole('button', { name: 'Name a variable left out of the model' }).click();
+    await peek().getByRole('textbox', { name: 'Name a candidate' }).fill(candidate);
+  };
+  await name('motivation');
+  await page.keyboard.press('Enter');
+  const effect = (candidate: string) => peek().getByRole('radiogroup', { name: `${candidate}'s effect on lwage` });
+  await expect(effect('Motivation')).toBeVisible();
+  await name('ability');
+  await effect('Motivation').getByRole('radio', { name: 'Raises it' }).click();
+  await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
+  await peek().getByRole('textbox', { name: 'Name a candidate' }).press('Enter');
+  await peek().getByRole('button', { name: 'ability' }).click();
+  await expect(effect('Ability').getByRole('radio', { name: 'Unsure' })).toBeChecked();
+  await name('grit');
+  await peek().getByRole('button', { name: 'motivation' }).click();
+  await expect(effect('Motivation').getByRole('radio', { name: 'Raises it' })).toBeChecked();
+});
+
 test('MLR.2’s panel keeps its diagram in place while its rows, questions and verdict scroll', async () => {
   await open(await seed('groups', 'groups'));
   await expect(page.locator('.top-title')).toHaveText('Check', { timeout: 60_000 });
