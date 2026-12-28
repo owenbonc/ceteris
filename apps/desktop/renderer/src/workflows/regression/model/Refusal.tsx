@@ -148,10 +148,11 @@ export const RefusedDrops = ({ drops }: { drops: RefusedDrop[] }) => (
   </Shell>
 );
 
-function TakeOut({ name, among, verb = 'Leave', onClick }: { name: string; among: string[]; verb?: 'Leave' | 'Take'; onClick: () => void }) {
+/** The way out of a refusal by one of its variables. among: those it stands beside, which its cut name is told apart from. */
+export function TakeOut({ name, among, verb = 'Leave', variant, onClick }: { name: string; among: string[]; verb?: 'Leave' | 'Take'; variant?: 'quiet'; onClick: () => void }) {
   return (
     <Tip label={`${verb} ${name} out`}>
-      <Button aria-label={`${verb} ${name} out`} onClick={onClick}>
+      <Button variant={variant} aria-label={`${verb} ${name} out`} onClick={onClick}>
         {verb} <Cut className="nm card-note-name" name={name} among={among} /> out
       </Button>
     </Tip>
