@@ -5067,6 +5067,27 @@ describe('instruments (P2.3)', () => {
     expect(screen.queryByRole('group', { name: BAD_INSTRUMENT.message })).toBeNull();
   });
 
+  test.each([
+    ['refused', () => import('@ceteris/engine-bridge').then(({ EngineError }) => new EngineError(COLLINEAR_ONE)), COLLINEAR_ONE.message],
+    ['no answer', lost, 'No answer came.'],
+  ])('why OLS gave no model (%s) stays when an instrument dropped before that came lands, and goes with one dropped since (5.5)', async (_, failure, why) => {
+    verdict = () => null;
+    show(await ready());
+    await use('educ');
+    const gate = Promise.withResolvers<never>();
+    heldRequest = { type: 'estimate', until: gate.promise };
+    await estimateNow();
+    const release = holding();
+    await drop('female');
+    gate.reject(await failure());
+    await screen.findByText(new RegExp(why));
+    await release();
+    await waitFor(() => { expect(held()).toEqual(['female']); });
+    expect(screen.queryByText(new RegExp(why))).toBeTruthy();
+    await instrument('tenure');
+    expect(screen.queryByText(new RegExp(why))).toBeNull();
+  });
+
   test('a term of the equation refused beside them is marked there, and can leave or the instruments can', async () => {
     show(await ready());
     await add('educ2');
