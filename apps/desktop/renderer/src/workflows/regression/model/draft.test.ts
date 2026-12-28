@@ -20,6 +20,9 @@ import {
   removeInstrument,
   rowOf,
   settled,
+  landedOn,
+  ownRun,
+  parentOf,
   startFrom,
   stopInstruments,
   unlocks,
@@ -113,14 +116,14 @@ describe('what Estimate asks for', () => {
     const at = on([run('1', ['educ', 'tenure'], { se: 'classical' }), run('2', ['educ'])]);
     const first = at.project.runs[0];
     if (!first) throw new Error('no first run');
-    expect(asks(startFrom(first, at), at)).toEqual({ regressors: ['educ', 'tenure'], estimator: OLS, se: { se: 'classical' } });
+    expect(asks(startFrom(first, at, first.id), at)).toEqual({ regressors: ['educ', 'tenure'], estimator: OLS, se: { se: 'classical' } });
   });
 
   test('pooled OLS of a robustness row is a choice only where the model it was made under chose it (P2.2)', () => {
     const from = (parentPanel: Panel | null) => {
       const row = run('2', ['educ'], { se: 'classical' }, PANEL, '1');
       const at = on([run('1', ['educ'], {}, parentPanel), row], { panel: PANEL, log: [rowEntry(row)] });
-      return modelOf(startFrom(row, at), at).estimator;
+      return modelOf(startFrom(row, at, '1'), at).estimator;
     };
     expect(from(null)).toBeNull();
     expect(from(PANEL)).toEqual(OLS);
@@ -268,6 +271,36 @@ describe('what the next model grows from while one is estimated', () => {
     expect(settled(draft, asked, FROM_SCREEN).grows).toBe(FROM_SCREEN);
     const moved: Draft = { grows: { ...asked } };
     expect(settled(moved, asked, FROM_SCREEN)).toBe(moved);
+  });
+});
+
+describe('the run the next model comes from (5.10)', () => {
+  const asked: Grows = { from: '1', chosen: null };
+  const line = [col('educ')];
+  const two = run('2', ['educ']);
+
+  test('is the model just estimated, unless the user has started from another run since', () => {
+    expect(landedOn({ line, grows: asked }, asked, two).grows).toEqual({ from: '2', chosen: null });
+    const other: Draft = { line, grows: { ...asked } };
+    expect(landedOn(other, asked, two)).toBe(other);
+  });
+
+  test('is that model too under an estimator that waits for Estimate, and under a row that changed the estimator meanwhile, which keeps its own SEs', () => {
+    const waits: Grows = { from: '1', chosen: 'fe', changes: 4 };
+    expect(landedOn({ line, grows: waits }, waits, two).grows).toEqual({ from: '2', chosen: 'fe', changes: 4 });
+    const pinned = landedOn({ line, grows: { from: '1', chosen: null, before: asked } }, asked, two).grows;
+    expect([pinned.from, parentOf(pinned, null), pinned.before]).toEqual(['1', '2', undefined]);
+  });
+
+  test('is the run on screen for an equation the user hasn’t touched, and stays the one it was once they have', () => {
+    const at = on([run('1', ['educ', 'exper']), two]);
+    expect(landedOn({ grows: asked }, asked, two).grows.from).toBeNull();
+    expect(ownRun(UNTOUCHED, at)).toBe(UNTOUCHED);
+    expect(ownRun(add(UNTOUCHED, ['nr'], at), at).grows.from).toBe(at.run?.id);
+    const waiting = add({ grows: asked }, ['nr'], at);
+    expect(ownRun(waiting, at)).toBe(waiting);
+    const inFlight = add(UNTOUCHED, ['nr'], at);
+    expect(ownRun(inFlight, { ...at, estimating: inFlight.grows })).toBe(inFlight);
   });
 });
 

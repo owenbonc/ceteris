@@ -11,12 +11,13 @@ type Row = InstrumentDraft | 'none';
 export type Instruments = { endogenous: string; instruments: string[] };
 
 /**
- * What the next model grows from beside its equation. from: the run the equation was started from, null for the one on
- * screen; chosen: the estimator the user chose for it, null until they do (P2.2). An estimate that lands goes by the object
- * itself, so each move away from what is being estimated makes a new one; before: what it was until the instruments row
- * changed the estimator meanwhile; changes: the lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
+ * What the next model grows from beside its equation. from: the run whose estimator and SEs it starts with, null for the
+ * one on screen, which only an equation the user hasn't touched goes by (ownRun); parent: the run it comes from (5.10), where that is another; chosen: the estimator the user chose
+ * for it, null until they do (P2.2). An estimate that lands goes by the object itself, so each move away from what is being
+ * estimated makes a new one; before: what it was until the instruments row changed the estimator meanwhile; changes: the
+ * lock there was when the estimator was chosen, which goes once a model comes of it (4.3).
  */
-export type Grows = { from: string | null; chosen: PanelChoice | null; before?: Grows; changes?: LockId | null };
+export type Grows = { from: string | null; parent?: string; chosen: PanelChoice | null; before?: Grows; changes?: LockId | null };
 export const FROM_SCREEN: Grows = { from: null, chosen: null };
 
 /** line, instruments: absent while untouched, when they are what Model opened with. */
@@ -72,8 +73,11 @@ function instrumentsIn(draft: Draft, at: DraftContext): Instruments | null {
   return { endogenous, instruments: namesIn(row.instruments, at.dataset) };
 }
 
-/** The run the next model grows from. Pooled OLS is chosen where the model a row was made under chose it: the row's own panel is no such choice (P2.2). */
-function parentOf({ grows }: Draft, { project, log, run }: DraftContext): Run | null {
+/** The run a model comes from, which History names it by (5.10). run: the one on screen. */
+export const parentOf = ({ parent, from }: Grows, run: Run | null): string | undefined => parent ?? from ?? run?.id;
+
+/** The run whose estimator and SEs the next model starts with. Pooled OLS is chosen where the model a row was made under chose it: the row's own panel is no such choice (P2.2). */
+function basisOf({ grows }: Draft, { project, log, run }: DraftContext): Run | null {
   const from = project.runs.find((r) => r.id === grows.from) ?? run;
   return from && rowMade(log, from.id) ? { ...from, panel: project.runs.find((r) => r.id === from.parentId)?.panel ?? null } : from;
 }
@@ -84,7 +88,7 @@ export const chosenIn = ({ kind }: EstimatorChoice): PanelChoice => (kind === '2
 /** The estimator the draft has beside its row, null until one is chosen on a panel (P2.2). */
 function chosenFor(draft: Draft, at: DraftContext): PanelChoice | null {
   if (!at.dataset.panel) return 'ols';
-  const start = startingModel(at.project, at.dataset, parentOf(draft, at)).estimator;
+  const start = startingModel(at.project, at.dataset, basisOf(draft, at)).estimator;
   return draft.grows.chosen ?? (start && chosenIn(start));
 }
 export const pooled = (draft: Draft, at: DraftContext): boolean => chosenFor(draft, at) === 'ols';
@@ -104,7 +108,7 @@ function pooledBy(row: Instruments | null): EstimatorChoice {
 export function modelOf(draft: Draft, at: DraftContext): ModelDraft {
   const chosen = chosenFor(draft, at);
   const estimator = chosen === 'ols' ? pooledBy(instrumentsIn(draft, at)) : chosen && { kind: chosen };
-  return { outcome: at.outcome, regressors: regressorsOf(draft, at), estimator, se: startingSe(estimator, parentOf(draft, at), at) };
+  return { outcome: at.outcome, regressors: regressorsOf(draft, at), estimator, se: startingSe(estimator, basisOf(draft, at), at) };
 }
 
 /**
@@ -133,7 +137,7 @@ function edited(draft: Draft, change: Partial<Opened>, at: DraftContext): Draft 
   if (!at.estimating || modelOf(next, at).estimator?.kind === modelOf(draft, at).estimator?.kind) return next;
   // Another estimator than the one being estimated: what lands leaves this one as it is, until the row is as it was.
   const { grows } = draft;
-  return { ...next, grows: grows !== at.estimating && grows.before ? grows.before : { ...grows, from: parentOf(draft, at)?.id ?? null, before: grows } };
+  return { ...next, grows: grows !== at.estimating && grows.before ? grows.before : { ...grows, from: basisOf(draft, at)?.id ?? null, before: grows } };
 }
 
 /** Adds the terms that neither the equation nor its instruments have, at a place or the end; the same draft when there are none. */
@@ -187,8 +191,26 @@ export function answering(draft: Draft, at: DraftContext, estimand: Estimand): D
 /** An estimator chosen by name closes the row (P2.3). grows: how it waits for Estimate, or FROM_SCREEN when it is estimated at once. */
 export const chooseEstimator = (draft: Draft, grows: Grows): Draft => ({ ...draft, instruments: 'none', grows });
 
-/** History's "start from this run": its equation and row come back, and the next model grows from it. */
-export const startFrom = (from: Run, { project, dataset }: DraftContext): Draft => ({ ...parts(project, dataset, from), grows: { from: from.id, chosen: null } });
+/** History's "start from this run": its equation and row come back, and the next model grows from it. parent: the run it comes from, for a row the app made the locked model it was made under (5.10). */
+export const startFrom = (from: Run, { project, dataset }: DraftContext, parent: string): Draft => ({ ...parts(project, dataset, from), grows: { from: from.id, parent, chosen: null } });
 
-/** The draft once what grew from asked has its answer, unless the user has moved on since. */
+/** The draft with the run on screen as its own once it has an equation of its own, so that an unlock or another estimate, which puts another there, leaves what it comes from (4.3, 5.10). The same draft otherwise. */
+export const ownRun = (draft: Draft, { run, estimating }: DraftContext): Draft =>
+  draft.line && run && draft.grows.from === null && draft.grows !== estimating ? { ...draft, grows: { ...draft.grows, from: run.id } } : draft;
+
+/**
+ * The draft once the model asked for as growing from asked is kept as a run, which the next one then comes from, unless
+ * the user has started from another run since. An estimator that still waits for Estimate stays chosen, and a draft whose
+ * instruments row changed the estimator meanwhile keeps its own estimator and SEs (P2.3).
+ */
+export function landedOn(draft: Draft, asked: Grows, { id, spec }: Run): Draft {
+  const { from, chosen, before, changes } = draft.grows;
+  if (draft.grows === asked) {
+    const own = { ...FROM_SCREEN, from: draft.line ? id : null };
+    return { ...draft, grows: chosen === null || chosen === chosenIn(spec.estimator) ? own : { ...own, chosen, changes } };
+  }
+  return before === asked ? { ...draft, grows: { from, parent: id, chosen, changes } } : draft;
+}
+
+/** The draft once what grew from asked was refused, unless the user has moved on since. */
 export const settled = (draft: Draft, asked: Grows, grows: Grows): Draft => (draft.grows === asked ? { ...draft, grows } : draft);

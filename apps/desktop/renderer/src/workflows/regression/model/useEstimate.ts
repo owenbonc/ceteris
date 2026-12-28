@@ -8,7 +8,7 @@ import { actions, engine, type Estimating } from '../../../state';
 import { focusPart } from '../../../ui/focus';
 import { useDraft } from '../../../ui/place';
 import type { PanelChoice } from '../shared';
-import { FROM_SCREEN, chooseEstimator, chosenIn, refIn, rowOf, settled, startFrom, startingSe } from './draft';
+import { FROM_SCREEN, chooseEstimator, chosenIn, landedOn, ownRun, parentOf, refIn, rowOf, settled, startFrom, startingSe, type Grows } from './draft';
 import { refusalNow, type Refused } from './Refusal';
 import { frameOf as currentFrame } from './terms/frame';
 import { heldDraft, type Step } from './useModelDraft';
@@ -96,7 +96,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
 
   /**
    * Estimates the model; its triggers wait while it runs. True when it succeeded. changes: the lock the user set
-   * out to change (4.3), which another equation takes off too, not only changed data (5.5).
+   * out to change (4.3), which another equation takes off too, not only changed data (5.5). started: what it grows from.
    */
   const estimate = async (to: ModelDraft, changes: LockId | null = null, started = draft.grows): Promise<boolean> => {
     if (busy) return false;
@@ -107,15 +107,13 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     const edited = edits.current;
     const row = rowOf(heldDraft(key), at);
     try {
-      const result = await actions.estimate(thread.id, to, { parentId: run?.id, changes });
+      const result = await actions.estimate(thread.id, to, { parentId: parentOf(started, run), changes, onLanded: (as) => { setDraft((now) => landedOn(now, started, as)); } });
       setReopened(result.reopened ? result.run.id : null);
       take(result.run, result.view);
       setWarnings(result.warnings);
       setRefused(null);
       // One refused while the model was estimated keeps its reason.
       setRefusedDrops((now) => now.filter((d) => !refusedDrops.includes(d)));
-      // The next model grows from this run, unless the user has moved on since or another estimator waits for Estimate.
-      if (to.estimator?.kind === estimator?.kind) setDraft((now) => settled(now, started, FROM_SCREEN));
       if (rowOf(heldDraft(key), at) === row) setToRow(false);
       setCompared(null);
       if (first) setEntering(true);
@@ -141,6 +139,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
         setDraft((now) => settled(now, started, asChosen));
         setAskedAs(asChosen);
       }
+      setDraft((now) => ownRun(now, { ...at, estimating: null }));
       // Model says what the engine answered while the user was on it, and the store what it answered once they had left.
       const said = here.current ? why !== null || error instanceof EngineError : !stayed && error instanceof EngineError;
       if (!said) actions.fail(error);
@@ -154,10 +153,10 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
    * itself, so it never becomes the main model (5.6, 5.8).
    */
   const restart = (from: Run) => {
-    const shown = rowMade(log, from.id) ? from.parentId : from.id;
-    if (shown !== undefined) actions.showRun(thread.id, shown);
+    const shown = (rowMade(log, from.id) ? from.parentId : undefined) ?? from.id;
+    actions.showRun(thread.id, shown);
     setReopened(null);
-    setDraft(startFrom(from, at));
+    setDraft(startFrom(from, at, shown));
     setWarnings([]);
     actions.equationChanged(thread.id);
     setRefused(null);
@@ -168,11 +167,14 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     starts.current += 1;
   };
 
+  /** What a change of the run on screen grows from. The draft goes with it, unless it comes from another run. */
+  const growsFrom = (shown: Run): Grows => (parentOf(draft.grows, shown) === shown.id ? draft.grows : { from: shown.id, chosen: null });
+
   /** A new SE type for the model on screen; a failure leaves the chip and the card on the run shown. */
   const changeSe = async (to: SeChoice) => {
-    if (!runNow) return;
+    if (!run || !runNow) return;
     chipBack.current = seChip;
-    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread)))) chipBack.current = null;
+    if (!(await estimate({ outcome, regressors: runNow.regressors, estimator: draftOf(runNow).estimator, se: to }, lockInForce(thread), growsFrom(run)))) chipBack.current = null;
   };
 
   /**
@@ -184,7 +186,7 @@ export function useEstimate(step: Step, { shown, take }: { shown: RunView | null
     setToRow(false);
     setRefusedDrops([]);
     if (!runNow || since?.equation) {
-      setDraft((now) => chooseEstimator(now, { from: null, chosen: kind, changes: lockInForce(thread) }));
+      setDraft((now) => chooseEstimator(now, { ...now.grows, chosen: kind, changes: lockInForce(thread) }));
       actions.equationChanged(thread.id);
       return;
     }

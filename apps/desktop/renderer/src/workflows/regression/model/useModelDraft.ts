@@ -6,7 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { actions, useEstimating, useShownRun } from '../../../state';
 import { attempt } from '../../../ui/failure';
 import { draftLeft, useDraft, usePlaceKey } from '../../../ui/place';
-import { FROM_SCREEN, UNTOUCHED, answering, changedFrom, instrumentsOf, lineOf, modelOf, opening, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
+import { FROM_SCREEN, UNTOUCHED, answering, changedFrom, instrumentsOf, lineOf, modelOf, opening, ownRun, regressorsOf, rowOf, unlocks, type Draft, type DraftContext, type Grows } from './draft';
 import type { Refused, RefusedDrop } from './Refusal';
 
 export const useDraftAt = (key: string) => useDraft<Draft>(key, 'draft', UNTOUCHED);
@@ -97,13 +97,15 @@ export function useModelDraft(props: StepProps) {
   /** The draft becomes another; one that asks for another equation than the locked model's unlocks it (4.3). drop: its number, for a variable dropped among the instruments. */
   const edit = (to: Draft, drop = Infinity) => {
     const was = heldDraft(key);
-    setDraft(to);
-    // A variable dropped before a refusal came is no change after it.
-    edits.current += 1;
+    setDraft(ownRun(to, at));
     setRefusedDrops((before) => before.filter((d) => drop <= d.lastDrop));
     // Fixed effects' reasons go one by one, as their terms do (P2.2).
     setRefused((now) => (now && 'message' in now && drop > now.lastDrop ? null : now));
-    if (!asked?.error || drop > reasonedAt.current) actions.equationChanged(thread.id);
+    // A variable dropped before the reason for no model came is no change after it, and one still to come is after any so far.
+    if (!asked || drop > (asked.error ? reasonedAt.current : drops.current)) {
+      edits.current += 1;
+      actions.equationChanged(thread.id);
+    }
     if (rowOf(was, at) !== 'none' && rowOf(to, at) === 'none') setToRow(false);
     if (locked && unlocks(locked, was, to, at)) attempt(actions.unlock(thread.id, { edited: true }));
   };

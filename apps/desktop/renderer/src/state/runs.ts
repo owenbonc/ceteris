@@ -92,9 +92,10 @@ export const runActions = {
    * run would (5.10). changes: the lock the user set out to change, if any; the one lockReplaced says goes with the write
    * that keeps the run, so nothing that ends the estimate after it leaves the old lock (5.5). warnings:
    * the engine's notes on the built terms, such as rows a log left out (5.5); reopened: an existing run came back; number: the run's in the estimand's History.
+   * onLanded: called once the run is kept, also when what follows gets no answer.
    * Fails with DraftRefusedError when the draft makes no model.
    */
-  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = null }: { parentId?: string; changes?: domain.LockId | null } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
+  estimate: (threadId: string, draft: domain.ModelDraft, { parentId, changes = null, onLanded }: { parentId?: string; changes?: domain.LockId | null; onLanded?: (run: Run) => void } = {}): Promise<{ run: Run; number: number; view: RunView; warnings: string[]; reopened: boolean }> =>
     trying(estimating(threadId), async () => kept(threadId, wanted(threadId, draft), changes, async () => {
       const opened = open;
       const thread = domain.threadOf(current().project, threadId);
@@ -140,6 +141,10 @@ export const runActions = {
         // A run reopened as it was, with no lock to take off, changes nothing.
         if (change.entries.length > 0 || replaced !== null) await saveShown(domain.landing(change, { threadId, replaced, now: now() }));
         const { project } = current();
+        const land = () => {
+          setDesk(threadId, { landed: run.id });
+          onLanded?.(run);
+        };
         // The rule just switched on: every run of the estimand is refit under it, its tests with it (rule 10, 5.11). In this
         // turn, so a save or close waits for the refits; one that fails leaves the others refit, but the user's Stop ends them.
         if (!domain.threadOf(before, threadId).smallSample && domain.threadOf(project, threadId).smallSample) {
@@ -150,14 +155,14 @@ export const runActions = {
             if (last instanceof EngineError && last.failure.kind === 'cancelled') break;
           }
           if (failed.length > 0) {
-            setDesk(threadId, { landed: run.id });
+            land();
             const unfitted = new Error(`The model is estimated, but not every model of this estimand is fitted again under the small-sample rule yet: each is when it is next shown. ${plainMessage(failed[0])}`, { cause: failed[0] });
             // Its own attempt: a change to the equation leaves it true.
             attempts.set(unfitted, `refits ${threadId}`);
             throw unfitted;
           }
         }
-        setDesk(threadId, { landed: run.id });
+        land();
         const number = project.runs.filter((r) => r.threadId === threadId).findIndex((r) => r.id === run.id) + 1;
         return { run, number, view: await theBridge().estimate(project, run.id), warnings: said.warnings, reopened };
       });

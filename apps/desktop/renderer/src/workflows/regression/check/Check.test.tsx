@@ -3283,6 +3283,17 @@ describe('a 2SLS model’s cards (P2.3)', () => {
     });
   });
 
+  test('Use an instrument keeps the run that an equation left on Model comes from, though Check shows another (5.10)', async () => {
+    const threadId = await ready();
+    const { leaveDraft, draftLeft } = await import('../../../ui/place');
+    const place = `project/estimand/${threadId}/model`;
+    leaveDraft(place, 'draft', { line: ['educ', 'firm'].map((column) => ({ column })), grows: { from: 'another', chosen: null } });
+    show(threadId);
+    await settled();
+    await userEvent.setup().click(within(await openRow(/MLR\.4/)).getByRole('button', { name: 'Use an instrument' }));
+    expect((draftLeft(place, 'draft') as Draft).grows).toEqual({ from: store.shownRun(threadId)?.id, parent: 'another', chosen: null });
+  });
+
   test('Use an instrument is for the run’s variable of interest, though another variable has its name since', async () => {
     const threadId = await ready();
     await store.actions.changeClean(hash, () => Object.entries({ educ: 'schooling', exper: 'educ' }).map(([from, to], i) => ({ id: `r${String(i)}`, enabled: true, kind: 'rename', params: { from, to } })));
