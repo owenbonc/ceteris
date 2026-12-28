@@ -2,7 +2,7 @@
 // What belongs to one open project: work begun in it lands in it or nowhere (5.11).
 import type { AppEvent, Channel, CleanBlock, FrameKey, TermRecipe } from '@ceteris/contracts';
 import { EngineError, type Restore } from '@ceteris/engine-bridge';
-import { draftOf } from '@ceteris/project';
+import { confirmCard, draftOf, threadOf } from '@ceteris/project';
 import { beforeEach, expect, test, vi } from 'vitest';
 import { engine, hash, MAIN, ready, setUp, state } from '../workflows/regression/result/fake.test-util';
 
@@ -37,11 +37,14 @@ function answer(type: string, payload: Payload): unknown {
   return type === 'loadDataset' && payload.name === 'other.csv' ? { ...(said as object), name: 'other.csv', hash: other } : said;
 }
 
+/** Called as a screen draws again. */
+let drawn: () => void;
+
 // The hooks read the store as a screen would, outside React.
 vi.mock('react', async (original) => ({
   ...(await original<typeof import('react')>()),
   useSyncExternalStore: <T>(subscribe: (listener: () => void) => unknown, snapshot: () => T): T => {
-    subscribe(() => undefined);
+    subscribe(() => { drawn(); });
     return snapshot();
   },
 }));
@@ -64,6 +67,7 @@ vi.mock('@ceteris/engine-bridge', async (original) => {
 let kit: Awaited<ReturnType<typeof setUp>>;
 beforeEach(async () => {
   gates.clear();
+  drawn = () => { /* no screen watched */ };
   sent = [];
   kit = await setUp();
   ({ store } = kit);
@@ -359,4 +363,163 @@ test('each change that builds a frame asks for it on the recipes the project wil
   const { clean, terms: followed } = project().datasets[0] ?? {};
   expect(followed).toEqual([{ ...terms[0], inputs: ['years'] }]);
   expect(asked('applyPipeline').at(-1)).toEqual({ ...read, clean, terms: followed });
+});
+
+/** An estimand whose page is done, so its steps open, with Check on screen; drew: each run its screens have drawn, in turn. */
+async function onCheck() {
+  const threadId = await ready(kit);
+  await store.actions.setCard(threadId, () => confirmCard(threadOf(project(), threadId)));
+  const go = (step: 'model' | 'check') => { store.actions.navigate({ screen: 'estimand', threadId, step }); };
+  const drew: (string | null)[] = [];
+  drawn = () => {
+    const now = store.shownRun(threadId)?.id ?? null;
+    if (drew.length === 0 || drew.at(-1) !== now) drew.push(now);
+  };
+  go('check');
+  store.useRoute();
+  const estimate = async (regressors: string[], changes: number | null = null) => (await store.actions.estimate(threadId, draftOf({ ...MAIN, regressors }), { changes })).run.id;
+  return { threadId, go, drew, estimate, screen: () => [store.useShownRun(threadId)?.id ?? null, store.useReadyRun(threadId)?.id ?? null] };
+}
+const lockOf = (threadId: string) => threadOf(project(), threadId).lockedRunId;
+
+test('the first run is on screen on Check from the moment the project has it, and the next waits beside it', async () => {
+  const { estimate, screen } = await onCheck();
+  expect(screen()).toEqual([null, null]);
+  for (const regressors of [['educ'], ['educ', 'exper']]) {
+    const writing = hold('project:write');
+    const estimating = estimate(regressors);
+    await writing.reached;
+    expect(screen()).toEqual([project().runs[0]?.id, null]);
+    writing.release();
+    await estimating;
+  }
+  const [a, b] = project().runs.map((r) => r.id);
+  expect(screen()).toEqual([a, b]);
+});
+
+test('Check draws one run through runs landing, a lock, one that comes off, a row and an unlock (rule 5)', async () => {
+  const { threadId, go, drew, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  expect(screen()).toEqual([a, b]);
+  await store.actions.lock(threadId, a, []);
+  expect(store.useRoute()).toMatchObject({ step: 'result' });
+  go('check');
+  expect([lockOf(threadId), screen()]).toEqual([a, [a, b]]);
+  const c = await estimate(['educ', 'tenure'], 0);
+  expect([lockOf(threadId), screen()]).toEqual([null, [a, c]]);
+  await store.actions.lock(threadId, a, []);
+  const row = await store.actions.estimateAlternative(threadId, a, { ...MAIN, regressors: ['educ'], se: 'HC0' }, true);
+  await store.actions.promote(threadId, a, row?.id ?? '', true);
+  await store.actions.promote(threadId, a, b);
+  await store.actions.unlock(threadId);
+  expect([lockOf(threadId), screen()]).toEqual([null, [a, c]]);
+  expect(drew).toEqual([null, a]);
+  go('model');
+  expect(screen()).toEqual([c, null]);
+  expect(drew).toEqual([null, a, c]);
+});
+
+test('opened, a project shows the locked run, else the latest that is no robustness row, and neither moves as another is locked elsewhere or lands', async () => {
+  const { threadId, go, drew, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  const c = await estimate(['educ', 'tenure']);
+  await store.actions.lock(threadId, a, []);
+  await store.actions.promote(threadId, a, c);
+  store.actions.showRun(threadId, b);
+  await reopen();
+  expect(screen()).toEqual([a, null]);
+  await store.actions.unlock(threadId);
+  await reopen();
+  expect(screen()).toEqual([b, null]);
+  go('check');
+  drew.length = 0;
+  const d = await estimate(['educ', 'exper', 'tenure']);
+  expect(screen()).toEqual([b, d]);
+  expect(drew).toEqual([b]);
+});
+
+test('a project that lost runs shows the latest it still has, and one that lost them all the first to land since', async () => {
+  const { threadId, go, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  await store.actions.lock(threadId, b, []);
+  const lost = async (kept: string[]) => {
+    const held = project();
+    state.opens = { project: { ...held, runs: held.runs.filter((r) => kept.includes(r.id)) }, path: '/projects/wages.ctrs', log: [...state.log], warnings: [], place: null };
+    await store.actions.openProject('/projects/wages.ctrs');
+    go('check');
+  };
+  await lost([a]);
+  expect([lockOf(threadId), screen()]).toEqual([null, [a, null]]);
+  await lost([]);
+  expect(screen()).toEqual([null, null]);
+  const c = await estimate(['educ']);
+  expect(screen()).toEqual([c, null]);
+});
+
+test('a lock the log refuses leaves the run on screen, and an unlock it refuses puts the locked one there', async () => {
+  const { threadId, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  hold('project:appendLog').fail(new Error('disk full'));
+  await expect(store.actions.lock(threadId, a, [])).rejects.toThrow('disk full');
+  expect([lockOf(threadId), screen()]).toEqual([null, [a, b]]);
+  await store.actions.lock(threadId, a, []);
+  store.actions.showRun(threadId, b);
+  hold('project:appendLog').fail(new Error('disk full'));
+  await expect(store.actions.unlock(threadId)).rejects.toThrow('disk full');
+  expect([lockOf(threadId), screen()]).toEqual([a, [a, null]]);
+});
+
+test('opened with every run a row of an earlier lock, a project shows the latest', async () => {
+  const { threadId, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  for (const [locked, row] of [[a, b], [b, a]] as const) {
+    await store.actions.lock(threadId, locked, []);
+    await store.actions.promote(threadId, locked, row);
+    await store.actions.unlock(threadId);
+  }
+  await reopen();
+  expect(screen()).toEqual([b, null]);
+});
+
+test('a lock made while the user shows another run on Check leaves them there, on the run they showed (5.6)', async () => {
+  const { threadId, estimate, screen } = await onCheck();
+  const a = await estimate(['educ']);
+  const b = await estimate(['educ', 'exper']);
+  const logging = hold('project:appendLog');
+  const locking = store.actions.lock(threadId, a, []);
+  await logging.reached;
+  store.actions.showRun(threadId, b);
+  logging.release();
+  await locking;
+  expect([lockOf(threadId), screen()]).toEqual([a, [b, null]]);
+  expect(store.useRoute()).toMatchObject({ step: 'check' });
+});
+
+test('an estimate that ends once another is asked for leaves what that one is doing', async () => {
+  const { threadId, estimate } = await onCheck();
+  const first = hold('estimate');
+  const one = estimate(['educ']);
+  await first.reached;
+  const second = hold('estimate');
+  const two = estimate(['educ', 'exper']);
+  await second.reached;
+  first.release();
+  await one;
+  expect(store.useEstimating(threadId)?.spec.regressors).toEqual(['educ', 'exper']);
+  second.release();
+  await two;
+  expect(store.useEstimating(threadId)).toBeNull();
+});
+
+test('a test on a model not looked at yet leaves its result hidden, and logs no look (rule 5)', async () => {
+  const { threadId } = await onCheck();
+  const { run } = await store.actions.estimate(threadId, draftOf(MAIN));
+  await store.actions.runTest(run.id, { kind: 'joint', terms: ['exper', 'tenure'] });
+  expect(await store.actions.runView(run.id)).toMatchObject({ visibility: 'hidden' });
+  expect(state.log.filter((e) => e.type === 'look')).toEqual([]);
 });
