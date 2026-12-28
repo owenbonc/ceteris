@@ -1375,7 +1375,7 @@ def test_normality_is_tested_on_fixed_effects_residuals_alone(few):
     z = residuals / residuals.std(ddof=0)
     statistic = len(z) / 6 * ((z**3).mean() ** 2 + ((z**4).mean() - 3) ** 2 / 4)
     close(result["statistic"], statistic)
-    assert result["df"] == [2] and "With robust SEs" in result["reading"]
+    assert result["df"] == [2] and "With clustered SEs" in result["reading"]
     for kind, test in [("re", "jarqueBera"), ("fe", "reset"), ("re", "breuschPagan"), ("fe", "white")]:
         assert (
             refused(refine.run_test, few, panel_spec(kind, WITHIN), {"kind": test}, small_sample=False, **PLAIN).kind
