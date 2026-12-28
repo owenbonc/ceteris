@@ -45,7 +45,7 @@ type Props = {
 export function EquationCard({ step, instruments, estimating, periods, details, onBuild, children }: Props) {
   const { key, dataset, outcome, focus, focusTerms, setDraft, askedAs, at, terms, iv, panel, asked, toRow, setToRow, refusedDrops, announce, edit } = step;
   const { judging, refuse, rowCard, judgeInstrument, takeInstrument, stopRow } = instruments;
-  const { estimate, changeEstimator, noRetry, failure, refusedByEngine, why, card, refusal, toRefusal } = estimating;
+  const { estimate, changeEstimator, noRetry, failure, refusedByEngine, why, card, refusal, focusNext } = estimating;
   const marked = marksOf(why, focus);
   const [dragging, setDragging] = useState<string | null>(null);
   const [slot, setSlot] = useState<number | null>(null);
@@ -78,7 +78,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
     announce(`Removed ${term} from the equation.`);
   };
   const leaveOut = (out: string[], name: string) => {
-    toRefusal.current = true;
+    focusNext.current = 'refusal';
     if (iv?.instruments.includes(name)) {
       takeInstrument(name);
       return;
@@ -179,12 +179,12 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
             periods={dummies}
             instruments={iv?.instruments ?? []}
             onWithoutInstruments={() => {
-              toRefusal.current = true;
+              focusNext.current = 'refusal';
               stopRow();
             }}
             onLeaveOut={leaveOut}
             onRandomEffects={() => {
-              toRefusal.current = true;
+              focusNext.current = 'refusal';
               void changeEstimator('re');
             }}
             onSeeRepeats={() => {
@@ -247,7 +247,7 @@ export function EquationCard({ step, instruments, estimating, periods, details, 
               failure={failure}
               spec={asked.spec}
               why={noRetry(asked)}
-              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, { asked: askedAs, parentId: asked.parentId }) : undefined}
+              onRetry={noRetry(asked) === null ? () => void estimate(draftOf(asked.spec), asked.changes, 'results', { asked: askedAs, parentId: asked.parentId }) : undefined}
             />
           )}
         </div>

@@ -89,7 +89,7 @@ function ModelStep(props: StepProps) {
   const [tests, runTest] = useRunTests(run);
   const instruments = useInstruments(step);
   const { judging } = instruments;
-  const estimating = useEstimate(step, { shown, take });
+  const estimating = useEstimate(step, take);
   const { estimate, warnings, compared, setCompared, estimateButton, checkButton, resultsCard } = estimating;
   const { periods, focusNeverChanges } = usePanelFacts(dataset, focus);
   const lineHasRecipeOf = (variable: VariableRef) => line.some((ref) => ('term' in ref && 'term' in variable ? ref.term === variable.term : sameRef(ref, variable)));
