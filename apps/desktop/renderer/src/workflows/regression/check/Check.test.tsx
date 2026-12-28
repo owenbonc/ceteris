@@ -1985,6 +1985,88 @@ describe('Check', () => {
     expect(within(screen.getByRole('dialog')).getByRole('radiogroup', { name: 'Was the sample cut on anything?' })).toBeTruthy();
   });
 
+  describe('answers given while an earlier change is still being written are all kept', () => {
+    async function holding(tab: string) {
+      const threadId = await ready();
+      show(threadId);
+      await settled();
+      const user = userEvent.setup();
+      await user.click(row('MLR.4 Zero'));
+      const peek = await screen.findByRole('dialog');
+      await user.click(within(peek).getByRole('tab', { name: tab }));
+      /** The answers wait behind another card's change, whose write is held, so none is drawn before the last is given. */
+      const whileWriting = async (give: () => Promise<void> | void) => {
+        const held = Promise.withResolvers<undefined>();
+        writing = held.promise;
+        const earlier = store.actions.setCard(threadId, () => ({ card: 'mlr2', status: 'reasoned', answers: {} }));
+        await give();
+        writing = null;
+        held.resolve(undefined);
+        await act(() => earlier);
+      };
+      return { user, peek, whileWriting };
+    }
+    const saved = (card: string) => answered()?.find((c) => c.card === card)?.answers;
+
+    test('omitted variables: two candidates, then two guesses and another candidate picked', async () => {
+      const { user, peek, whileWriting } = await holding('Omitted variables');
+      const name = async (candidate: string) => {
+        await user.click(within(peek).getByRole('button', { name: 'Name a variable left out of the model' }));
+        await user.type(within(peek).getByRole('textbox', { name: 'Name a candidate' }), `${candidate}{Enter}`);
+      };
+      await whileWriting(async () => {
+        await name('ability');
+        await name('motivation');
+      });
+      await waitFor(() => {
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '?', moves: '?' }], selected: 'motivation' });
+      });
+      const ability = await within(peek).findByRole('button', { name: 'ability' });
+      await whileWriting(() => {
+        fireEvent.click(within(peek).getByRole('radio', { name: 'Raises it' }));
+        fireEvent.click(within(peek).getByRole('radio', { name: 'Together' }));
+        fireEvent.click(ability);
+      });
+      await waitFor(() => {
+        expect(saved('mlr4-omitted')).toEqual({ candidates: [{ name: 'ability', effect: '?', moves: '?' }, { name: 'motivation', effect: '+', moves: '+' }], selected: 'ability' });
+      });
+    });
+
+    test('measurement error: how two variables were recorded', async () => {
+      const { peek, whileWriting } = await holding('Measurement error');
+      const recorded = (question: string, how: string) => {
+        fireEvent.click(within(within(peek).getByRole('radiogroup', { name: question })).getByRole('radio', { name: how }));
+      };
+      await whileWriting(() => {
+        recorded('How was educ recorded?', 'Rounded');
+        recorded('How was lwage recorded?', 'Estimated');
+      });
+      await waitFor(() => {
+        expect(saved('mlr4-measurement')).toEqual({ recorded: [{ variable: { column: 'educ' }, how: 'rounded' }, { variable: { column: 'lwage' }, how: 'estimated' }] });
+      });
+    });
+
+    test('bad controls: both questions about a control, then two controls marked debatable', async () => {
+      const { user, peek, whileWriting } = await holding('Bad controls');
+      await whileWriting(async () => {
+        await pick(user, 'Is exper a channel of educ?', 'Maybe');
+        await pick(user, 'Is exper caused by lwage?', 'No');
+        await pick(user, 'Is tenure a channel of educ?', 'Unsure');
+      });
+      const controls = [{ variable: { column: 'exper' }, channel: 'maybe', caused: 'no' }, { variable: { column: 'tenure' }, channel: 'unsure' }];
+      await waitFor(() => {
+        expect(saved('mlr4-bad')).toEqual({ controls });
+      });
+      const marks = await within(peek).findAllByRole('button', { name: /as debatable$/ });
+      await whileWriting(() => {
+        for (const mark of marks) fireEvent.click(mark);
+      });
+      await waitFor(() => {
+        expect(saved('mlr4-bad')).toEqual({ controls, debatable: [{ column: 'exper' }, { column: 'tenure' }] });
+      });
+    });
+  });
+
   test('rule 7: an untestable card’s verdict says what the user answered, never that the data found nothing wrong', async () => {
     const threadId = await ready();
     await store.actions.estimate(threadId, draftOf(model(['educ', 'exper'])));
