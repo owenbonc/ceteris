@@ -27,7 +27,7 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          patterns: [fullResults],
+          patterns: [fullResults, { group: ['**/state/*'], message: 'The store’s parts are private to it, the bridge among them (rule 5): import from its index.' }],
           paths: [
             {
               name: '@ceteris/engine-bridge',
