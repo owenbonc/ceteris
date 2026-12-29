@@ -6,7 +6,7 @@ import { HELPER, withExtension, writeExport } from './projects/files';
 const FILTERS = { html: { name: 'Web page', extension: 'html' }, python: { name: 'Python script', extension: 'py' }, stata: { name: 'Stata do-file', extension: 'do' } };
 
 const BESIDE = {
-  title: `Save Python script and ${HELPER}, replacing any there`,
+  title: `Save Python script, with ${HELPER} beside it, replacing any file of that name`,
   message: `Ceteris also saves ${HELPER}, its own code that the script runs on, in the same folder, replacing any file of that name.`,
 };
 

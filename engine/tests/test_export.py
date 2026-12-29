@@ -1705,7 +1705,7 @@ def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path, 
     monkeypatch.syspath_prepend(tmp_path)
     with contextlib.redirect_stdout(io.StringIO()) as shown:
         runpy.run_path(str(tmp_path / "analysis.py"))
-    monkeypatch.delitem(sys.modules, "ceteris_replication")
+    sys.modules.pop("ceteris_replication")
     assert "عمر" in shown.getvalue()
 
 

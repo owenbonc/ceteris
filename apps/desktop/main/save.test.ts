@@ -68,6 +68,13 @@ describe('file:save', () => {
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('replacing any file of that name') as unknown }));
   });
 
+  it('writes no script when the file it imports can’t be written', async () => {
+    saveTo(path.join(dir, 'analysis.py'));
+    vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
+    await expect(saveFile(null, { name: 'analysis.py', kind: 'python', content: '', helper: '' })).rejects.toThrow('Ceteris couldn’t write ceteris_replication.py');
+    expect(await readdir(dir)).toEqual([]);
+  });
+
   it.each(['ceteris_replication.py', 'Ceteris_Replication.py', 'ceteris_replication'])('refuses to save the script itself as %s, which its helper would replace', async (name) => {
     saveTo(path.join(dir, name));
     await expect(saveFile(null, { name: 'analysis.py', kind: 'python', content: 'the analysis', helper: '' })).rejects.toThrow('the script needs another name');
