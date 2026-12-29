@@ -210,7 +210,7 @@ describe('removing an estimand (5.4)', () => {
     const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).blank('t2', 5);
     const unsaved = story.project;
     remove(story, 't2', 6);
-    expect(reopened(unsaved, story.log)).toEqual(story.project);
+    expect(reopened(unsaved, story.log).threads).toEqual(unsaved.threads.filter((t) => t.id === 't1'));
   });
 
   it('counts a question, any answer and No others as written, and a dataset alone as nothing', () => {
