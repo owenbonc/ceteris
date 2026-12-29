@@ -297,7 +297,7 @@ export function engine(type: string, payload: Record<string, unknown>): unknown 
       };
     }
     case 'exportPython':
-      return { script: '# analysis\n' };
+      return { script: '# analysis\n', helper: '# helper\n' };
     default:
       throw new Error(`not implemented: ${type}`);
   }

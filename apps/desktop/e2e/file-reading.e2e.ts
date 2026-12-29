@@ -111,7 +111,7 @@ test('a saved project reopens as it was read, and its log names what reading cha
   await fileMenu('Close Project');
   await expect(page.getByRole('heading', { name: 'What do you want to find out?' })).toBeVisible();
   const { project, log } = await invoke(page, 'project:open', { path: file, groupId: null, versions });
-  await invoke(page, 'project:close', { projectId: project.id, file: { analysis: { python: '', stata: '' }, versions }, place: null });
+  await invoke(page, 'project:close', { projectId: project.id, file: { analysis: { python: '', helper: '', stata: '' }, versions }, place: null });
   expect(project.datasets[0]?.meta.reading.csv).toEqual({ separator: ';', encoding: 'utf-8-sig' });
   const [added, reread] = log;
   expect(added).toMatchObject({ type: 'datasetAdded', firstRow: 2 });

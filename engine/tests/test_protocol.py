@@ -10,6 +10,7 @@ from conftest import COMMAS
 
 from ceteris_engine import clean, column_recipes, io, panel_data, protocol, terms
 from ceteris_engine.contracts import Table
+from ceteris_engine.export import replication
 from ceteris_engine.regression import estimate
 
 CSV = b"wage,educ\n3.10,11\n3.24,12\n3.00,11\n"
@@ -577,3 +578,8 @@ def test_each_export_answers_its_script_and_refuses_a_project_that_isnt_one(expo
     project = {"name": "Wages", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
     assert ask(export, {"project": project})["result"]["script"].startswith(head)
     assert ask(export, {"project": "Wages"})["error"]["kind"] == "bad-request"
+
+
+def test_the_python_export_answers_the_helper_file_too():
+    project = {"name": "Wages", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
+    assert ask("exportPython", {"project": project})["result"]["helper"] == replication()

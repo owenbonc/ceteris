@@ -100,7 +100,7 @@ function rerunPython(script: string): string {
 
     ${pins}
 
-and run "python analysis.py" in the unzipped folder.
+and run "python analysis.py" in the unzipped folder, which must also hold ceteris_replication.py and data/.
 `;
 }
 
@@ -121,6 +121,8 @@ log.jsonl      An append-only log of everything done, one JSON entry per line wi
                work; it can't prove it.
 results.json   Every run's full results and test results, by run id. Ceteris refits instead of reading them.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run.
+ceteris_replication.py
+               Ceteris's own code, which analysis.py runs on so that its numbers match the app's.
 analysis.do    The same as a Stata do-file.
 versions.json  The versions of Ceteris, Python, Pyodide and the libraries that saved this file.
 
@@ -131,6 +133,8 @@ export const replicationReadme = (app: string, analysis: Analysis) => `A replica
 report.html    The combined project report: every estimand, its reported model and every model estimated. Opens in any
                browser and prints to PDF. It shows hidden numbers only for runs looked at in Ceteris.
 analysis.py    A script that rebuilds each run's Clean pipeline and terms and re-estimates every run, looked at or not.
+ceteris_replication.py
+               Ceteris's own code, which analysis.py runs on so that its numbers match the app's.
 analysis.do    The same as a Stata do-file.
 data/          Every dataset exactly as it was loaded, never modified, in a folder named by its SHA-256 hash.
 log.jsonl      An append-only log of everything done, one JSON entry per line with its time. It records honest
