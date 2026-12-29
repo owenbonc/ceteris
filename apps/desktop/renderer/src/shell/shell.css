@@ -510,7 +510,7 @@ h2.hf {
     scale var(--dur-press) var(--ease-out);
 }
 .stg:hover,
-.hover-row:hover > .stg {
+.hover-row:hover > .stg:not(.cur) {
   background: var(--hover);
 }
 .stg:active,

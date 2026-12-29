@@ -389,6 +389,7 @@ test('Remove takes a blank estimand out at once and a written one after asking, 
   await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('');
   await sidebar().getByRole('button', { name: 'New estimand, being written' }).hover();
   await menus.click();
+  await expect(sidebar().locator('.qsk')).toHaveCSS('background-image', /gradient/);
   await shot('remove');
   await page.getByRole('menuitem', { name: 'Remove' }).click();
   await expect(menus).toHaveCount(0);
@@ -422,7 +423,7 @@ test('Remove takes a blank estimand out at once and a written one after asking, 
     expect(await text()).not.toContain(gone);
     if (name === 'report.html') expect(await text()).toContain('1 estimand: 1 planned, 0 exploratory');
   }
-  const log = await readFile(path.join(dir, 'user-data', 'projects', 'schools', 'log.jsonl'), 'utf8');
+  const log = await readFile(path.join(dir, 'user-data', 'working', 'schools', 'log.jsonl'), 'utf8');
   expect(log.match(/"estimandRemoved"/g)).toHaveLength(2);
   expect(errors).toEqual([]);
 });
