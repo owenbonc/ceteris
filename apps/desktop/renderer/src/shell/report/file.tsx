@@ -19,14 +19,18 @@ const LETTER = 8.2;
 /** A cell's padding, and the least room for the row's name. */
 const [PADDING, NAME] = [16, 140];
 
-/** Whether the table's numbers, each on one line, and its words leave its names no room on the page; a block's headings wrap. */
+/** The letters a block's heading asks for: past them it breaks (export.css). */
+const HEADING = 10;
+
+/** Whether the table's numbers, each on one line, and its words leave its names no room on the page. */
 function tooLong(table: HTMLTableElement): boolean {
   const longest: number[] = [];
   for (const row of table.rows) {
     let at = 0;
     for (const cell of row.cells) {
-      const unbroken = cell.classList.contains('num') && !cell.closest('.rep-block thead') ? [cell.textContent] : cell.textContent.split(/\s/);
-      if (at > 0 && cell.colSpan === 1) longest[at] = Math.max(longest[at] ?? 0, ...unbroken.map((text) => text.length));
+      const breaks = cell.closest('.rep-block thead') !== null;
+      const unbroken = cell.classList.contains('num') && !breaks ? [cell.textContent] : cell.textContent.split(/\s/);
+      if (at > 0 && cell.colSpan === 1) longest[at] = Math.max(longest[at] ?? 0, ...unbroken.map((text) => (breaks ? Math.min(text.length, HEADING) : text.length)));
       at += cell.colSpan;
     }
   }

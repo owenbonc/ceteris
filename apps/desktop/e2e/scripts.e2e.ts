@@ -149,7 +149,8 @@ function estimated(project: Project, log: LogEntry[]): { project: Project; log: 
 
 type Size = { estimate: number; se: number; t: number; p: number; ci: number[]; at?: Record<string, number>; exact?: { estimate: number; se: number; ci: number[] } };
 type Rerun = { result: { mde: { value: number }; coefs: (Size & { term: string })[] }; effects: Size[]; tests: { test: string }[] };
-type Printed = { run: string; cells: string[]; percents?: string[]; tests: string[] };
+/** runs: the one the numbers are of, or in a block of runs that differ only in SE type (5.10) every one they can be of. */
+type Printed = { runs: string[]; cells: string[]; percents?: string[]; tests: string[] };
 
 /** What the exported report prints of each run with every digit: its cells of numbers and its tests' questions. Of the interpretation readings (5.5) the scripts give only the variable of interest's exact percentage change (5.10). */
 const printedIn = (html: string) =>
@@ -164,11 +165,23 @@ const printedIn = (html: string) =>
       const tests = (root) => [...root.querySelectorAll('.tl-item > b')].map((b) => b.textContent);
       const sections = [...estimand.querySelectorAll('.rep-sec')];
       const headed = (start) => sections.filter((s) => s.querySelector('h3').textContent.startsWith(start));
+      // A block's first table has a column per SE type, headed by its run, beside the numbers all of them share; its other tables have a run to a row or to a table.
+      const inBlock = (block) => {
+        const [first, ...more] = block.querySelectorAll('.rep-copied table');
+        const own = [...first.querySelectorAll('thead th')].slice(2).map((th) => runIn(th.textContent));
+        const every = [...new Set(own)];
+        const byRun = (row) => runIn(row.querySelector('th').textContent) ?? runIn(row.closest('table').querySelector('thead th').textContent);
+        return [
+          ...[...first.querySelectorAll('tbody tr')].flatMap((row) => [...row.querySelectorAll('td.num')].map((cell, at) => ({ runs: at === 0 ? every : [own[at - 1]], cells: [cell.textContent], tests: [] })).concat(row.closest('.rep-fit') ? every.map((run) => ({ runs: [run], cells: cells(row), tests: [] })) : [])),
+          ...more.flatMap((table) => [...table.querySelectorAll('tbody tr')]).filter((row) => row.querySelector('td')).map((row) => ({ runs: [byRun(row)], cells: cells(row), tests: [] })),
+          { runs: every, cells: [...block.querySelectorAll('.res-fit td.num, .tl td.num')].map((cell) => cell.textContent), tests: tests(block) },
+        ];
+      };
       const locked = runIn(headed('Reported model')[0].querySelector('b').textContent);
       return [
-        ...['Result', 'First stage', 'Reduced form'].flatMap(headed).map((s) => ({ run: locked, cells: [...cells(s), s.querySelector('h3').textContent], percents: percents(s), tests: tests(s) })),
-        ...[...headed('Robustness')[0].querySelectorAll('tbody tr')].map((row) => ({ run: runIn(row.querySelector('th').textContent) ?? locked, cells: cells(row), tests: [] })),
-        ...[...estimand.querySelectorAll('.rep-run')].map((s) => ({ run: runIn(s.querySelector('h4').textContent), cells: cells(s), tests: tests(s) })),
+        ...['Result', 'First stage', 'Reduced form'].flatMap(headed).map((s) => ({ runs: [locked], cells: [...cells(s), s.querySelector('h3').textContent], percents: percents(s), tests: tests(s) })),
+        ...[...headed('Robustness')[0].querySelectorAll('tbody tr')].map((row) => ({ runs: [runIn(row.querySelector('th').textContent) ?? locked], cells: cells(row), tests: [] })),
+        ...[...estimand.querySelectorAll('.rep-run')].flatMap((s) => (s.matches('.rep-block') ? inBlock(s) : [{ runs: [runIn(s.querySelector('h4').textContent)], cells: cells(s), tests: tests(s) }])),
       ];
     });
   })(${JSON.stringify(html)})`);
@@ -221,17 +234,19 @@ test('every number and test the report prints under each kind of Phase 2 model i
   const blocks = doFile.split(/^\* Run \d+: /m).slice(1);
   expect(blocks).toHaveLength(project.runs.length);
 
-  // Every model is in the report twice: under the robustness table, and as the reported model or in a table of its own.
+  // Every model is in the report twice: under the robustness table, and as the reported model, in a table of its own or in a block's.
   const ids = project.runs.map((run) => run.id);
-  for (const id of ids) expect(printed.filter(({ run }) => run === id).length, `${id} in the report`).toBeGreaterThanOrEqual(2);
+  for (const id of ids) expect(printed.filter(({ runs }) => runs.includes(id)).length, `${id} in the report`).toBeGreaterThanOrEqual(2);
   const lacks: string[] = [];
-  for (const { run, cells, tests } of printed) {
-    const given = numbersOf(rerun[run]);
+  for (const { runs, cells, tests } of printed) {
+    const run = runs.join(' or ');
+    const reruns = runs.map((id) => rerun[id]);
+    const given = numbersOf(reruns);
     for (const cell of cells) for (const x of numbersIn(cell)) if (!given.some((y) => Math.abs(x - y) <= 1e-8 * Math.abs(x))) lacks.push(`analysis.py, ${run}: ${cell}`);
     for (const [kind, { asked, stata }] of Object.entries(PRINTED)) {
       const count = tests.filter((question) => asked.test(question)).length;
-      if ((rerun[run]?.tests.filter((t) => t.test === kind).length ?? 0) < count) lacks.push(`analysis.py, ${run}: ${kind}`);
-      if ((blocks[ids.indexOf(run)]?.match(stata)?.length ?? 0) < count) lacks.push(`analysis.do, ${run}: ${kind}`);
+      if (reruns.flatMap((of) => of?.tests.filter((t) => t.test === kind) ?? []).length < count) lacks.push(`analysis.py, ${run}: ${kind}`);
+      if (runs.flatMap((id) => blocks[ids.indexOf(id)]?.match(stata) ?? []).length < count) lacks.push(`analysis.do, ${run}: ${kind}`);
     }
     for (const question of tests) expect(Object.values(PRINTED).filter(({ asked }) => asked.test(question)), question).toHaveLength(1);
   }
@@ -248,13 +263,14 @@ test('every number and test the report prints under each kind of Phase 2 model i
   expect(lacks).toEqual([]);
   // Every model of MROZ and CARD has a percentage, whose outcome the app reads as a log, and exper's effect is read at its mean.
   expect(ids.filter((id) => rerun[id]?.effects.some(({ exact }) => exact))).toEqual(['m1', 'm2', 'm3', 'm4', 'c1', 'c2']);
-  const percents = printed.flatMap(({ run, percents: cells = [] }) => (cells.length > 0 ? [{ run, numbers: cells.flatMap(numbersIn) }] : []));
+  const percents = printed.flatMap(({ runs: [run = ''], percents: cells = [] }) => (cells.length > 0 ? [{ run, numbers: cells.flatMap(numbersIn) }] : []));
   expect(percents.map(({ run }) => run)).toEqual(['m1', 'c1']);
   const exacts = percents.flatMap(({ run }) => rerun[run]?.effects.flatMap(({ exact }) => (exact ? [[exact.estimate, exact.se, ...exact.ci]] : [])) ?? []);
   expect(alike(percents.map(({ numbers }) => numbers), exacts, 1e-8)).toBe(true);
   for (const id of ['x1', 'x2']) expect(rerun[id]?.effects.map(({ at = {} }) => Object.keys(at)), id).toEqual([['exper']]);
   // The Hausman tests of the four fixed and random effects models whose Check never opened are there because the report asks for them itself.
-  expect(printed.flatMap(({ run, tests }) => (tests.some((question) => PRINTED.hausman.asked.test(question)) ? [run] : [])).sort()).toEqual(['p1', 'p4', 'p5', 'p6', 'p7']);
+  // It is the same for the runs of one block, so it prints once for them, and under the result alone where the reported model is one.
+  expect(printed.flatMap(({ runs, tests }) => (tests.some((question) => PRINTED.hausman.asked.test(question)) ? [runs.join()] : [])).sort()).toEqual(['p1', 'p4,p5', 'p7']);
 });
 
 test('the report of CARD’s 2SLS model prints the first stage, the reduced form and both questions of its instrument, as Result does, on screen and in the file (P2-30)', async () => {

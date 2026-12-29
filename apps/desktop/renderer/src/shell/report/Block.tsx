@@ -13,10 +13,7 @@ import { anchorOf, cellOf, linesOf, type LineCell, type RunBlock, type SeLine } 
 import { CopyTableButton } from './copy';
 import { testName } from './lines';
 import type { EstimandData, ReportData } from './load';
-import { stackedTables } from './stack';
-
-/** The most SE types whose columns fit the report's; past them each term's numbers go under its name (section 10). */
-const COLUMNS = 4;
+import { stackedWhenWide } from './stack';
 
 const runOf = ({ row, beside }: SeLine) => `${beside ? 'beside ' : ''}Run ${String(row.number)}${row.view.visibility === 'revealed' ? '' : ', not looked at'}`;
 const seOf = (cell: LineCell) => cell && ('unavailable' in cell ? cell : cell.se);
@@ -38,6 +35,13 @@ function Rest({ cell, df, precision }: { cell: LineCell; df?: number; precision:
     </>
   );
 }
+
+/** A table's place in the column. The expanded view stacks every wide table itself (section 10). */
+const Place = ({ precision, children }: { precision: Precision; children: ReactNode }) => (
+  <div className="rep-table" ref={precision === 'display' ? stackedWhenWide : undefined}>
+    {children}
+  </div>
+);
 
 const INTERVAL = (
   <Th scope="col" colSpan={2} num>
@@ -84,7 +88,6 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
   );
   const seCells = (cell: LineCell): ReactNode => cell && ('unavailable' in cell ? <NoSeMark /> : <Num x={cell.se} format={f.value} />);
   const { sample, fit } = fitPairs({ ...anchor, precision });
-  const stack = lines.length > COLUMNS ? stackedTables : undefined;
   const estimateRow = (coef: CoefView) => {
     const isFocus = coef.term === focus;
     const name = termLabel(coef.term);
@@ -157,7 +160,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
         <p className="small muted">
           <Sentence text={rowsLostLine(anchor.view)} names={Object.keys(anchor.view.rowsLost)} />
         </p>
-        <div className="rep-table" ref={stack}>
+        <Place precision={precision}>
           <Table className="res-table">
             <thead>
               <tr>
@@ -189,7 +192,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
               {[...sample, ...fit].map(([name, value]) => (
                 <tr key={name}>
                   <th scope="row">{name}</th>
-                  <Td num data-label="">
+                  <Td num data-unheaded="">
                     {value}
                   </Td>
                   <Td colSpan={lines.length} />
@@ -197,16 +200,13 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
               ))}
             </tbody>
           </Table>
-        </div>
-        <div className="rep-table">
+        </Place>
+        <Place precision={precision}>
           <Table className="rep-by-se">
             <thead>
               <tr>
                 <Th scope="col">
-                  <span className="res-focus-name">
-                    <Name>{focus ?? ''}</Name>
-                  </span>{' '}
-                  by SE type
+                  <FocusName name={focus ?? ''} among={labels} /> by SE type
                 </Th>
                 {['SE', 't', 'df', 'p'].map((head) => (
                   <Th key={head} scope="col" num>
@@ -236,7 +236,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
               </tbody>
             ))}
           </Table>
-        </div>
+        </Place>
         {reasons}
         {alike(unreadable, ({ why }) => why).map((same) => (
           <p key={same[0].why} className="small muted">
@@ -247,7 +247,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
         <details className="rep-fold">
           <summary>t, p and intervals for every term</summary>
           {lines.map((line, i) => (
-            <div key={i} className="rep-table">
+            <Place key={i} precision={precision}>
               <Table className="rep-by-se">
                 <thead>
                   <tr>
@@ -279,14 +279,18 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
                   })}
                 </tbody>
               </Table>
-            </div>
+            </Place>
           ))}
         </details>
         <p className="rep-fold-closed small muted">The full tables are in the app and in both scripts.</p>
       </div>
       {(overall.fs.length > 0 || overall.noF.length > 0) && (
-        <div className="res-fit tn" ref={stack}>
-          {overall.fs.length > 0 && <FTable fs={overall.fs} precision={precision} />}
+        <div className="res-fit tn">
+          {overall.fs.length > 0 && (
+            <Place precision={precision}>
+              <FTable fs={overall.fs} precision={precision} />
+            </Place>
+          )}
           {overall.noF.map((why) => (
             <p key={why} className="small muted">
               {why}

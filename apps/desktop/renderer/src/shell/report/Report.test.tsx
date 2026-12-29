@@ -1750,20 +1750,24 @@ describe('Report', () => {
       expect(opened.text).toContain(String(secretsOf(2).estimate));
     });
 
-    test('past four SE types each term’s numbers go under its name, so nothing scrolls sideways', async () => {
+    test('SE types whose columns don’t fit put each term’s numbers under its name, each labelled by its heading, and take their columns back when they fit', async () => {
+      const width = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.querySelector('.res-table') ? 900 : 0; });
+      let resized: () => void = () => undefined;
+      vi.stubGlobal('ResizeObserver', class { constructor(fit: () => void) { resized = fit; } observe(place: Element) { if (place.querySelector('.stacked')) first = resized; } disconnect() {} });
+      let first: () => void = () => undefined;
       const threadId = await ready();
       const main = await run(threadId, terms);
-      for (const se of ['classical', 'HC0', 'HC2'] as const) await run(threadId, terms, main, se);
+      await run(threadId, terms, main, 'HC0');
       await store.actions.lock(threadId, main, []);
-      const stacked = () => [...block().querySelectorAll('.rep-copied table')].map((table) => table.className === 'stacked');
       await report(threadId);
-      expect(stacked()).not.toContain(true);
-      cleanup();
-      await run(threadId, terms, main, 'HC3');
-      await report(threadId);
-      expect(stacked()).toEqual([true, ...Array<boolean>(stacked().length - 1).fill(false)]);
-      expect(block().querySelector('tbody td')?.getAttribute('data-label')).toBe('Estimate');
-      expect(block().querySelector('.rep-fit td')?.getAttribute('data-label')).toBe('');
+      const [table, ...others] = [...block().querySelectorAll('.rep-copied table')];
+      expect(table?.className).toBe('stacked');
+      expect(others.some((other) => other.className === 'stacked')).toBe(false);
+      expect([...(table?.querySelectorAll('tbody:first-of-type tr:first-child td') ?? [])].map((cell) => cell.getAttribute('data-label')?.replace(/\s+/g, ' '))).toEqual(['Estimate', 'SE (HC1) Run 1', 'SE (HC0) Run 2, not looked at']);
+      expect(table?.querySelector('.rep-fit td')?.getAttribute('data-label')).toBe('');
+      width.mockRestore();
+      first();
+      expect(table?.className).toContain('res-table');
     });
   });
 
