@@ -215,7 +215,7 @@ _VOCABULARY = {
     "fit": "estimates a model by OLS",
     "iv_fit": "estimates a model by 2SLS, with its first stage and reduced form",
     "panel_fit": 'estimates a fixed effects ("fe") or random effects ("re") model',
-    "estimate": "a run's coefficients with SEs, t statistics and p values, its overall F and its R-squared (2SLS has none)",
+    "estimate": "a run's coefficients with SEs, t statistics and p values, overall F and R-squared (none for 2SLS)",
     "effects": "the variable of interest's effect at the averages, per 1 percent or as an exact percentage, if any",
     "tested": "runs the test named, or says why it can't be run",
     "joint": "F test that these coefficients are all zero",

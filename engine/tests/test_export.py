@@ -1827,7 +1827,7 @@ def test_a_filter_operator_that_isnt_a_comparison_never_reaches_the_script(tmp_p
         {"outcome": "wage", "regressors": ["age"], "estimator": {"kind": "ols"}, "se": "HC1"},
         clean=clean,
     )
-    clean[0]["params"]["op"] = "> 0) | __import__('os').system('x') | (1"
+    clean[0]["params"]["op"] = "> 0) | __import__('os').system('x') | (1 <"
     with pytest.raises(EngineError, match="can't compare"):
         export_python(f.project)
 
