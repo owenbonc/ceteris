@@ -380,6 +380,38 @@ describe("the open project's tree", () => {
     expect(own(row('Estimands'))).toHaveLength(1);
   });
 
+  test('Remove goes at once on a blank estimand and asks first on a written one, all from the keyboard, and focus stays in the tree (5.4)', async () => {
+    const user = userEvent.setup();
+    const remove = vi.spyOn(actions, 'removeEstimand').mockResolvedValue();
+    mount(newEstimand(seeded(), { threadId: 'blank', text: '', dataset: hash, now: at }).project);
+    act(() => { row('New estimand, being written').focus(); });
+    await user.keyboard('{Shift>}{F10}{/Shift}');
+    expect(within(await focusedMenu('Estimand menu')).getAllByRole('menuitem').map((i) => i.textContent)).toEqual(['Remove']);
+    await user.keyboard('{ArrowDown}{Enter}');
+    expect(remove.mock.calls).toEqual([['blank']]);
+    await waitFor(() => { expect(document.activeElement).toBe(row('Estimands')); });
+    expect(screen.getAllByRole('status').map((s) => s.textContent)).toContain('Estimand removed.');
+
+    for (const [answer, calls] of [['Cancel', 1], ['Remove', 2]] as const) {
+      await user.click(row(`Menu of ${page.text}`));
+      await user.click(await screen.findByRole('menuitem', { name: /^Remove/ }));
+      const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove this estimand?' }));
+      expect(dialog.getByText(/^“Does schooling raise wages\?” and everything written for it leave the project/)).toBeTruthy();
+      await user.click(dialog.getByRole('button', { name: answer }));
+      await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull(); });
+      expect(remove).toHaveBeenCalledTimes(calls);
+    }
+    expect(remove).toHaveBeenLastCalledWith('t');
+  });
+
+  test('an estimand with a run has no menu, and a right-click on its row opens the sidebar’s (5.4)', async () => {
+    const spec = { outcome: 'lwage', regressors: ['educ'], estimator: { kind: 'ols' as const }, se: 'HC1' as const };
+    mount(seeded(), [{ type: 'run', at, runId: 'r', threadId: 't', spec, pipelineHash: hash, recipeHash: hash, panel: null }]);
+    expect(screen.queryByRole('button', { name: /^Menu of/ })).toBeNull();
+    fireEvent.contextMenu(row(/^Does schooling/));
+    expect(await screen.findByRole('menu', { name: 'Sidebar menu' })).toBeTruthy();
+  });
+
   test('a row opens only a step it still lists, through the same guard as a click on it: an incomplete page opens the page', async () => {
     const user = userEvent.setup();
     mount(seeded());

@@ -1175,6 +1175,68 @@ describe('the Estimand page’s release', () => {
   });
 });
 
+describe('Remove on an estimand (5.4)', () => {
+  const removals = (input: Record<string, unknown>) => (input.entries as LogEntry[]).some((e) => e.type === 'estimandRemoved');
+
+  it('logs it, then takes it out of the project, the scripts and the screen, which goes to the latest estimand left', async () => {
+    const threadId = await ready();
+    await store.actions.newEstimand('Do women earn less?', file);
+    const second = session().project.threads[1]?.id ?? '';
+    expect(store.useRoute()).toMatchObject({ threadId: second });
+    await store.actions.removeEstimand(second);
+    expect(store.useRoute()).toEqual({ screen: 'estimand', threadId, step: 'estimand' });
+    const kept = main.copies.get(session().project.id);
+    expect(kept?.log.at(-1)).toMatchObject({ type: 'estimandRemoved', threadId: second });
+    expect(kept?.project.threads.map((t) => t.id)).toEqual([threadId]);
+    await store.actions.saveProject(false);
+    for (const type of ['exportPython', 'exportStata'] as const) expect(JSON.stringify(engine.of(type).at(-1)?.project)).not.toContain('Do women earn less?');
+  });
+
+  it('leaves the user where they are when it wasn’t the one open, and goes to the dataset’s furthest step when none is left', async () => {
+    const threadId = await ready();
+    store.actions.navigate({ screen: 'settings', page: 'general' });
+    await store.actions.newEstimand('', file);
+    const second = session().project.threads[1]?.id ?? '';
+    store.actions.navigate({ screen: 'dataset', dataset: file, step: 'data' });
+    await store.actions.removeEstimand(second);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+    store.actions.navigate({ screen: 'estimand', threadId, step: 'estimand' });
+    await store.actions.removeEstimand(threadId);
+    expect(store.useRoute()).toEqual({ screen: 'dataset', dataset: file, step: 'data' });
+  });
+
+  it('a log that can’t be written changes nothing, and a project that can’t be saved after it says so with the estimand gone', async () => {
+    const threadId = await ready();
+    const before = session();
+    const release = main.hold('project:appendLog', removals);
+    const removing = store.actions.removeEstimand(threadId);
+    await vi.waitFor(() => { expect(main.sent('project:appendLog').some(removals)).toBe(true); });
+    expect(session()).toEqual(before);
+    release(new Error('disk full'));
+    await expect(removing).rejects.toThrow('nothing was changed');
+    expect(session()).toEqual(before);
+    main.writesFail(new Error('disk full'));
+    await expect(store.actions.removeEstimand(threadId)).rejects.toThrow('The estimand is removed all the same');
+    expect(session().project.threads).toEqual([]);
+    expect(store.useRoute()).toMatchObject({ screen: 'dataset' });
+    main.writesFail(null);
+  });
+
+  it('a model still at the engine isn’t kept for an estimand removed meanwhile, and the app says so', async () => {
+    const threadId = await ready();
+    const answer = Promise.withResolvers<undefined>();
+    let asked = false;
+    engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand was removed while its model was being estimated, so the model wasn’t kept.');
+    await vi.waitFor(() => { expect(asked).toBe(true); });
+    await store.actions.removeEstimand(threadId);
+    answer.resolve(undefined);
+    await refused;
+    expect(session().project.runs).toEqual([]);
+    expect(types(session().log)).not.toContain('run');
+  });
+});
+
 describe('the Estimand page’s Add a term', () => {
   it('hides the column it names with the variable of interest until the lock (rule 5, 5.4)', async () => {
     const threadId = await ready();

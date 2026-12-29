@@ -6,7 +6,7 @@ import { theBridge, versions } from './engine';
 import { fail, plainMessage, trying } from './failure';
 import { refreshLibrary } from './library';
 import { api, current, navigate, newId, now, seated, set, state, type Route, type Session, type StartInput } from './store';
-import { catchUp, CLOSED, keepTyped, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
+import { append, catchUp, CLOSED, keepTyped, open, queued, queuedOpen, replaceOpen, save, SAVING, take, unsaved, write } from './writes';
 
 const closedListeners = new Set<() => void>();
 /** Calls closed each time the open project closes, before another opens: for what is kept only while one is open. */
@@ -292,6 +292,20 @@ export const sessionActions = {
     });
     await refreshLibrary();
   },
+
+  /** Remove (5.4): the screen leaves the estimand with it, before the project is written, so no step shows without its estimand. */
+  removeEstimand: (threadId: string): Promise<void> =>
+    open.queued(async () => {
+      const { project, log } = current();
+      const next = domain.removeEstimand(project, { threadId, now: now(), log });
+      await append(next);
+      take(next);
+      const { route } = state;
+      if (route.screen === 'estimand' && route.threadId === threadId) navigate(furthest(next.project));
+      await write(next.project).catch((error: unknown) => {
+        throw unsaved(error, ' The estimand is removed all the same, and Ceteris tries again with your next change and when the project closes.');
+      });
+    }),
 
   /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */
   renameProject(name: string): Promise<void> {

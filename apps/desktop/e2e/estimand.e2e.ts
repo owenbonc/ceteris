@@ -3,7 +3,7 @@ import type { Dataset, LogEntry, Project } from '@ceteris/contracts';
 import { addDataset, confirmCard, createProject, editEstimand, lock, newEstimand, reach, recordRun, setCard, threadOf, type Change } from '@ceteris/project';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { invoke, launch, openFile, pickVariable, pressNear, saveTo, sentenceFaults } from './support';
@@ -375,5 +375,54 @@ test('releasing a nested control shows its result before the lock, through the e
   await expect(estimate('size')).toHaveText(/\d/, { timeout: 60_000 });
   await expect(estimate('spend')).toHaveText(/^shows at the lock/);
   await expect(estimate('lspend')).toHaveText('shows at the lock');
+  expect(errors).toEqual([]);
+});
+
+test('Remove takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
+  const kept = 'Does spending per pupil raise scores?';
+  const gone = 'Do longer hours raise scores?';
+  const plus = () => sidebar().getByRole('button', { name: 'New estimand', exact: true }).click();
+  const menus = sidebar().getByRole('button', { name: /^Menu of/ });
+  await expect(menus).toHaveCount(0);
+
+  await plus();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue('');
+  await sidebar().getByRole('button', { name: 'New estimand, being written' }).hover();
+  await menus.click();
+  await shot('remove');
+  await page.getByRole('menuitem', { name: 'Remove' }).click();
+  await expect(menus).toHaveCount(0);
+  // It lands on the furthest step of the estimand left.
+  await expect(page.locator('.crumb')).toHaveText(kept);
+  await expect(page.locator('.top-title')).toHaveText('Model');
+
+  await plus();
+  await page.getByRole('textbox', { name: 'Question' }).fill(gone);
+  await sidebar().getByRole('button', { name: 'New estimand, being written' }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: /^Remove/ }).click();
+  const asked = page.getByRole('alertdialog', { name: 'Remove this estimand?' });
+  await expect(asked).toContainText(gone);
+  await shot('remove-asks');
+  await asked.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('textbox', { name: 'Question' })).toHaveValue(gone);
+  await sidebar().getByRole('button', { name: `Menu of ${gone}` }).click();
+  await page.getByRole('menuitem', { name: /^Remove/ }).click();
+  await asked.getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(menus).toHaveCount(0);
+  await expect(page.locator('.crumb')).toHaveText(kept);
+
+  for (const [item, name] of [['Combined project report', 'report.html'], ['Python script', 'analysis.py'], ['Stata do-file', 'analysis.do']] as const) {
+    const file = path.join(dir, name);
+    await saveTo(ceteris, file);
+    await sidebar().getByRole('button', { name: 'Schools: project menu' }).click();
+    await page.getByRole('menuitem', { name: 'Export' }).click();
+    await page.getByRole('menuitem', { name: new RegExp(`^${item}`) }).click();
+    const text = () => readFile(file, 'utf8').catch(() => '');
+    await expect.poll(text, { timeout: 60_000 }).toContain(kept);
+    expect(await text()).not.toContain(gone);
+    if (name === 'report.html') expect(await text()).toContain('1 estimand: 1 planned, 0 exploratory');
+  }
+  const log = await readFile(path.join(dir, 'user-data', 'projects', 'schools', 'log.jsonl'), 'utf8');
+  expect(log.match(/"estimandRemoved"/g)).toHaveLength(2);
   expect(errors).toEqual([]);
 });

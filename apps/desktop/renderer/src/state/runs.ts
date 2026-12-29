@@ -110,7 +110,8 @@ export const runActions = {
        * (5.4). The panel can change at any time, and a run recorded after it would read as chosen on it (P2.2).
        */
       const stillAsked = () => {
-        const now = domain.threadOf(current().project, threadId);
+        const now = current().project.threads.find((t) => t.id === threadId);
+        if (!now) throw new Error('The estimand was removed while its model was being estimated, so the model wasn’t kept.');
         if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
           throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
         if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))

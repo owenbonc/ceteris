@@ -1,7 +1,7 @@
 import type { Dataset, Estimand, Project, TermRecipe } from '@ceteris/contracts';
 import { describe, expect, it } from 'vitest';
 import { at, hash, record, run, Story, wage1 } from './fixtures.test-util';
-import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, pickDataset, reach, renameProject, setCard, setReleased, threadOf } from './index';
+import { askOnAnotherDataset, confirmCard, editEstimand, openSteps, pageComplete, countLine, estimandMarking, pickDataset, reach, removable, removeEstimand, renameProject, reopened, setCard, setReleased, threadOf, written } from './index';
 
 describe('estimands', () => {
   const page: Estimand = {
@@ -153,5 +153,78 @@ describe('the rest of the project', () => {
     project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'not-checked', answers: {} } });
     project = setCard(project, { threadId: 't1', card: { card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } } });
     expect(project.threads[0]?.cards).toEqual([{ card: 'ovb', status: 'reasoned', answers: { x2: 'ability' } }]);
+  });
+});
+
+describe('removing an estimand (5.4)', () => {
+  const second: Dataset = { ...wage1, meta: { ...wage1.meta, name: 'second.csv', hash: hash('d') }, overlap: [{ with: hash('a'), share: 0.94, reverse: 0.94 }] };
+  const remove = (story: Story, threadId: string, minute: number) => story.apply(removeEstimand(story.project, { threadId, now: at(minute), log: story.log }));
+  const copy = (story: Story, from: string, threadId: string, minute: number) =>
+    story.apply(askOnAnotherDataset(story.project, { from, threadId, dataset: hash('d'), rename: {}, now: at(minute), newId: () => 'r' }));
+
+  it('takes a blank or a written one out of the project, the log keeping a line, and out of the count', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).estimand('t2', 4).blank('t3', 5);
+    remove(remove(story, 't2', 6), 't3', 7);
+    expect(story.project.threads.map((t) => t.id)).toEqual(['t1']);
+    expect(story.log.slice(-2)).toEqual([{ type: 'estimandRemoved', at: at(6), threadId: 't2' }, { type: 'estimandRemoved', at: at(7), threadId: 't3' }]);
+    expect(countLine(story.log)).toBe('1 estimand: 1 planned, 0 exploratory');
+    expect(() => remove(story, 't2', 8)).toThrow('no estimand t2');
+  });
+
+  it.each<[string, (story: Story) => Story]>([
+    ['a run', (story) => story.run('t1', 'A', ['educ'], 3)],
+    ['a run the project lost, which the log has', (story) => {
+      story.run('t1', 'A', ['educ'], 3);
+      story.project = { ...story.project, runs: [] };
+      return story;
+    }],
+    ['a look', (story) => {
+      story.log.push({ type: 'look', at: at(3), runId: 'A', threadId: 't1' });
+      return story;
+    }],
+    ['a released column', (story) => story.apply(setReleased(story.project, { threadId: 't1', column: 'exper', released: true, now: at(3) }))],
+    ['a column released and ticked back', (story) =>
+      story
+        .apply(setReleased(story.project, { threadId: 't1', column: 'exper', released: true, now: at(3) }))
+        .apply(setReleased(story.project, { threadId: 't1', column: 'exper', released: false, now: at(4) }))],
+    ['a copy on another dataset', (story) => copy(story.dataset(second, 3), 't1', 't2', 4)],
+  ])('refuses one with %s', (_what, done) => {
+    const story = new Story().dataset().estimand('t1', 2);
+    expect(removable(story.log, 't1')).toBe(true);
+    done(story);
+    const { project, log } = story;
+    expect(removable(log, 't1')).toBe(false);
+    expect(() => removeEstimand(project, { threadId: 't1', now: at(9), log })).toThrow('can’t be removed');
+  });
+
+  it('another estimand’s run, look or release keeps nothing, and a source can go once its copy has', () => {
+    const story = new Story().dataset().dataset(second, 1).estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4).estimand('t2', 5);
+    copy(story, 't2', 't3', 6);
+    expect(estimandMarking(story.log, 't3')).toEqual({ kind: 'exploratory', overlap: { from: 't2', share: 0.94 } });
+    expect([removable(story.log, 't2'), removable(story.log, 't3')]).toEqual([false, true]);
+    remove(remove(story, 't3', 7), 't2', 8);
+    expect(countLine(story.log)).toBe('1 estimand: 1 planned, 0 exploratory');
+  });
+
+  it('stays removed on opening when only the log took it (rule 6, 5.11)', () => {
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4).blank('t2', 5);
+    const unsaved = story.project;
+    remove(story, 't2', 6);
+    expect(reopened(unsaved, story.log)).toEqual(story.project);
+  });
+
+  it('counts a question, any answer and No others as written, and a dataset alone as nothing', () => {
+    const story = new Story().dataset().blank('t1', 2, null);
+    const now = () => written(threadOf(story.project, 't1'));
+    story.apply(pickDataset(story.project, { threadId: 't1', dataset: hash('a'), now: at(3) }));
+    expect(now()).toBe(false);
+    const blank = story.project;
+    for (const change of [{ text: 'Q?' }, { focus: { column: 'educ' } }, { unit: 'person' }, { reading: 'causal' as const }]) {
+      story.project = blank;
+      story.set('t1', 4, change);
+      expect(now()).toBe(true);
+    }
+    story.project = setCard(blank, { threadId: 't1', card: confirmCard(threadOf(blank, 't1')) });
+    expect(now()).toBe(true);
   });
 });

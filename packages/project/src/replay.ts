@@ -1,4 +1,4 @@
-// The looks, runs, locks, unlocks and robustness rows of log.jsonl, applied to the Project model: each as it is logged, and all again on opening.
+// The looks, runs, locks, unlocks, robustness rows and removed estimands of log.jsonl, applied to the Project model: each as it is logged, and all again on opening.
 import type { EstimandStep, LogEntry, Project } from '@ceteris/contracts';
 import { threadOf, updateRun, updateThread, withStep, type Change } from './project';
 
@@ -12,7 +12,7 @@ export function markLooked(project: Project, { runId, at }: { runId: string; at:
   return updateRun(project, runId, (run) => (run.lookedAt === undefined ? { ...run, lookedAt: at } : run));
 }
 
-/** What a look, run, lock, unlock or robustness entry does to the project; opening redoes no other. */
+/** What a look, run, lock, unlock, robustness or removal entry does to the project; opening redoes no other. */
 export function applied(project: Project, entry: LogEntry): Project {
   const holds = (runId: string) => project.runs.some((r) => r.id === runId);
   switch (entry.type) {
@@ -45,6 +45,8 @@ export function applied(project: Project, entry: LogEntry): Project {
         return { ...t, robustness: { ...t.robustness, [lockedRunId]: next } };
       });
     }
+    case 'estimandRemoved':
+      return { ...project, threads: project.threads.filter((t) => t.id !== entry.threadId) };
     default:
       return project;
   }
@@ -53,7 +55,7 @@ export function applied(project: Project, entry: LogEntry): Project {
 export const logged = (project: Project, entry: LogEntry): Change => ({ project: applied(project, entry), entries: [entry] });
 
 /**
- * The project with its looks, runs' panels, locks, rows and small-sample rule as the log has them, whatever a write that
+ * The project with its looks, runs' panels, locks, rows, removed estimands and small-sample rule as the log has them, whatever a write that
  * failed after its entries were logged left out (rules 2, 6, 10).
  * Only a lock still in force adds its steps, and the small-sample rule stays on once the project has it.
  */
