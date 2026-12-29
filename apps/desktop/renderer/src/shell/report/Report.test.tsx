@@ -49,7 +49,7 @@ let textbook: object = {};
 let written: Project | undefined;
 let saved: { name: string; kind: string; content: string }[] = [];
 let copied: { html: string; text: string }[] = [];
-let packaged: { projectId: string; report: string; analysis: { python: string; stata: string } }[] = [];
+let packaged: { projectId: string; report: string; analysis: { python: string; helper: string; stata: string } }[] = [];
 let tested: unknown[] = [];
 // The tests of every run each script was asked for with.
 let exported: unknown[] = [];
@@ -169,7 +169,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
       return { kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: 0.0074, t: 12.3, p: 0.0001, ci: [0.076, 0.105], ownSignificant: true, conclusion: { significant: true, borderline: false } }, ...square };
     case 'exportPython':
       exported.push((payload.project as Project).runs.map((r) => r.tests));
-      return { script: '# analysis\n' };
+      return { script: '# analysis\n', helper: '# helper\n' };
     case 'exportStata':
       exported.push((payload.project as Project).runs.map((r) => r.tests));
       return { script: '* analysis\n' };
@@ -1952,7 +1952,7 @@ describe('the Export submenu', () => {
     expect(await exportAs('package', session(), threadId)).toBe('/tmp/package.zip');
     const [sent] = packaged;
     expect(sent?.projectId).toBe(project().id);
-    expect(sent?.analysis).toEqual({ python: '# analysis\n', stata: '* analysis\n' });
+    expect(sent?.analysis).toEqual({ python: '# analysis\n', helper: '# helper\n', stata: '* analysis\n' });
     const report = sent?.report ?? '';
     expect(report).toMatch(/^<!DOCTYPE html>/);
     expect(report).toContain('Does schooling raise wages?');
@@ -1987,7 +1987,7 @@ describe('the Export submenu', () => {
     expect(saved[0]?.content).not.toContain('Does experience raise wages?');
     expect(saved[1]?.content).toContain('Does experience raise wages?');
     for (const file of saved.slice(0, 2)) for (const secret of shown(2)) expect(file.content).not.toContain(secret);
-    expect(saved[2]?.content).toBe('# analysis\n');
+    expect(saved[2]).toMatchObject({ content: '# analysis\n', helper: '# helper\n' });
     expect(saved[3]?.content).toBe('* analysis\n');
   });
 

@@ -40,10 +40,8 @@ from test_io import READINGS, XLS, dta, xlsx
 
 from ceteris_engine import EngineError, export, protocol
 from ceteris_engine.clean import apply_pipeline
-from ceteris_engine.export import CALAMINE, export_python
+from ceteris_engine.export import CALAMINE, export_python, replication
 from ceteris_engine.io import read_file
-from ceteris_engine.regression.estimate import COLLINEAR, LAST_DIGITS
-from ceteris_engine.regression.least_squares import ALONE
 from ceteris_engine.regression.reading import built_by_name, interaction_by, mde_form
 
 # Words that describe a result rather than measure it.
@@ -52,29 +50,13 @@ WORDS = {"estimator", "reading", "hypothesis", "terms"}
 # creates the sentinel file.
 TOUCH = "__import__('pathlib').Path('pwned').touch()"
 PAYLOAD = f"\\'\"#\n{TOUCH} #+AAo-{TOUCH} #'); {TOUCH}; ('\"); {TOUCH}; (\""
-# The numbers the generator writes itself, beyond the project's, the pinned versions and its counters: the
-# small-sample rule and its citation, the encodings, datetime64, the powers RESET adds, the MDE's quantiles, their
-# tails, power, size and percent, an effect per 1 percent, the conclusion's 5 percent level, the leverage that is 1
-# within rounding, the rows to a block of its QR, the rounding a fit is settled from, the leverage that counts in it
-# and the rows to a block of its exact product, the most an F may carry (HC2 and HC3 have their own), how close that
-# keeps it, up to how much of it and on how many rows and terms, the envelopes it is always given in, how far above
-# rounding a power adds something, up to where squared residuals vary by rounding alone, how small a share of them
-# that must be and the level it is refused from, the columns that are collinear or never vary within rounding, the rows
-# to a block of their correlations and the terms they take seconds for, a missing-value code, the significant digits a
-# double is sure of, and the 4 significant figures it prints.
-GENERATOR = {"0", "1", "2", "3", "4", "5", "8", "10", "15", "25", "64", "80", "100", "250", "1252", "2000"}
-GENERATOR |= {"0.05", "0.975", "0.025", "0.80", "0.2", "0.01"}
-GENERATOR |= {"1e-8", "1e-08", "1e-6", "1e-5", "50", "150", "2e-7", "2e-6", "5e5", "5e6", "8e8", "9e7", "9e9"}
-GENERATOR |= {"2.2e-9", "1e7", "1e5", "2e-5", "1.4e-3", "999999", "0.001", "4096", "1e-10", "1e-14", "0.0"}
-GENERATOR |= {"1024", "300", str(LAST_DIGITS), str(COLLINEAR), str(ALONE)}
-# UTF-16, x86, ISO 8601, midnight, the longest whole number and the digits of one that travel as text, and what splits a
-# double in two.
-GENERATOR |= {"16", "8601", "00", "86", "9007199254740991", "40", "134217729.0", "27"}
-# The sections the shared rules cite, their code points and digits, the rows read at a time, the sizes of the whole
-# numbers csv and an integer column take, the longest an integer column's is written, and the two digits of an hour.
-GENERATOR |= {"5.1", "5.2", "5.5", "9", "20", "2212", "2019", "202", "2009", "50", "000", "31", "63", "21", "02"}
+# The numbers analysis.py writes itself, beyond the project's, the pinned versions and its counters: UTF-8, 2SLS, HC3,
+# the small-sample rule and a dummy's 0 and 1.
+GENERATOR = {"0", "1", "2", "3", "8", "250"}
 NUMBER = re.compile(r"\d+(?:\.\d+)?(?:e[+-]?\d+)?")
 HASH = re.compile(r"[0-9a-f]{64}")
+# A Python that reads nothing of the user's own, and still finds ceteris_replication.py beside analysis.py, unlike -I.
+APART = ("-E", "-s")
 
 
 def respond(type_: str, payload: dict, data: bytes | None = None) -> str:
@@ -214,12 +196,14 @@ class Fixture:
         return {renamed(name): r | {"inputs": [renamed(i) for i in r["inputs"]]} for name, r in recipes}
 
     def rerun(self) -> tuple[str, dict]:
-        """Writes analysis.py beside data/ and runs it in a fresh Python, which reports its results as JSON."""
+        """Writes the script's two files beside data/ and runs analysis.py in a fresh Python, which reports its results
+        as JSON."""
         script = export_python(self.project)
         (self.folder / "analysis.py").write_text(script, encoding="utf-8")
+        (self.folder / "ceteris_replication.py").write_text(replication(), encoding="utf-8")
         out = self.folder / "rerun.json"
         code = f"import json, runpy; json.dump(runpy.run_path('analysis.py')['results'], open({str(out)!r}, 'w'))"
-        done = subprocess.run([sys.executable, "-I", "-W", "error", "-c", code], cwd=self.folder, capture_output=True)
+        done = subprocess.run([sys.executable, *APART, "-W", "error", "-c", code], cwd=self.folder, capture_output=True)
         assert not (self.folder / "pwned").exists(), "text from the project ran as code"
         assert done.returncode == 0, done.stderr.decode()
         return script, json.loads(out.read_text())
@@ -371,7 +355,7 @@ def other_bases(folder: Path) -> Fixture:
 
 def printed(fixture: Fixture) -> str:
     """What the script check wrote last prints when it is run as a user runs it."""
-    run = subprocess.run([sys.executable, "-I", "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
+    run = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=fixture.folder, capture_output=True, text=True)
     return run.stdout
 
 
@@ -420,6 +404,10 @@ def check(fixture: Fixture) -> str:
     counters |= {str(row + 1) for run in fixture.project["runs"] for row in run["spec"].get("excludeRows", [])}
     stray = set(NUMBER.findall(HASH.sub("", script))) - known - counters - GENERATOR
     assert not stray, stray
+    nodes = list(ast.walk(ast.parse(script)))
+    assert not [n for n in nodes if isinstance(n, ast.FunctionDef | ast.ClassDef | ast.Lambda)]
+    imported = [a.asname or a.name for n in nodes if isinstance(n, ast.Import | ast.ImportFrom) for a in n.names]
+    assert set(imported) <= {n.id for n in nodes if isinstance(n, ast.Name)}
     return script
 
 
@@ -1352,7 +1340,7 @@ def test_the_script_splits_and_decodes_a_csv_as_the_project_says_and_never_choos
     f.run(f.thread(data, {"column": "age"}, small_sample=False), "age", spec)
     text = export_python(f.project)
     assert f"dataset_1 = load('{data}', 'w.csv', 'csv', 2, separator=';', encoding='utf-16')" in text
-    assert "separator_of" not in text
+    assert "separator_of" not in text + replication()
     # The app refuses this file, since either could split it.
     monkeypatch.setitem(script, "DATA", tmp_path)
     (tmp_path / "h").mkdir()
@@ -1697,7 +1685,7 @@ def test_the_script_counts_the_same_clusters_whichever_group_of_a_category_is_th
     assert warned == ["Only 3 clusters"] * 3 + ["Only 3 units"] * 4 + ["Only 8 clusters"] * 2
 
 
-def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
+def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path, monkeypatch):
     """Python writes to a file or a pipe on Windows in the system's own encoding, which has no letters for this name."""
     f = Fixture(tmp_path)
     frame = pd.DataFrame({"y": [1.0, 2.5, 2.0, 4.5, 4.0, 6.5], "عمر": [1, 2, 3, 4, 5, 6]})
@@ -1714,8 +1702,10 @@ def test_the_script_runs_to_its_end_where_the_output_cant_hold_a_name(tmp_path):
     assert done.returncode == 0, done.stderr.decode()
     assert "\\u0639\\u0645\\u0631" in done.stdout.decode("cp1252")
     # A notebook's output is no TextIOWrapper.
+    monkeypatch.syspath_prepend(tmp_path)
     with contextlib.redirect_stdout(io.StringIO()) as shown:
         runpy.run_path(str(tmp_path / "analysis.py"))
+    monkeypatch.delitem(sys.modules, "ceteris_replication")
     assert "عمر" in shown.getvalue()
 
 
@@ -1850,10 +1840,11 @@ def test_a_version_mismatch_warns_and_still_runs(tmp_path):
         "educ",
         {"outcome": "lwage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"},
     )
-    script = export_python(f.project).replace(f'"pandas": "{pd.__version__}"', '"pandas": "0.0.0"')
-    (tmp_path / "analysis.py").write_text(script)
+    helper = replication().replace(f'"pandas": "{pd.__version__}"', '"pandas": "0.0.0"')
+    (tmp_path / "analysis.py").write_text(export_python(f.project))
+    (tmp_path / "ceteris_replication.py").write_text(helper)
     done = subprocess.run(
-        [sys.executable, "-I", "analysis.py"], cwd=tmp_path, check=True, capture_output=True, text=True
+        [sys.executable, *APART, "analysis.py"], cwd=tmp_path, check=True, capture_output=True, text=True
     )
     assert f"Ceteris used pandas 0.0.0 and this is pandas {pd.__version__}" in done.stderr
     assert "Run 1: lwage on educ, OLS, HC1 SEs" in done.stdout
@@ -1875,9 +1866,31 @@ def test_a_control_or_format_character_in_project_text_reaches_the_script_as_a_s
     compile(script, "analysis.py", "exec")
 
 
-def test_the_script_defines_what_script_py_does_as_it_stands_and_every_name_it_uses(script):
+def test_the_script_says_what_each_name_it_imports_does_and_what_is_missing_without_the_helper_file(tmp_path, script):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wage1"), {"column": "educ"}, small_sample=False)
+    model = {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"}
+    log = {"id": "l", "name": "log(exper)", "kind": "log", "inputs": ["exper"], "params": {"dropNonPositive": True}}
+    f.run(thread, "educ", model)
+    plain = check(f)
+    f.run(thread, "educ", model | {"regressors": ["educ", log["name"]]}, terms=[log], tests=[{"kind": "reset"}])
+    logged = check(f)
+    wanted = ["load", "fit", "estimate", "effects", "show"]
+    for text, names in ((plain, wanted), (logged, [*wanted[:4], "tested", "reset", "show"])):
+        (imports,) = re.findall(r"^from ceteris_replication import \(\n(.*?),\n\)$", text, re.M | re.S)
+        assert re.split(r",\s+", imports.strip()) == names
+        assert re.findall(r"^# (\w+): \S", text.partition(")\n\n")[2].partition("\n\n")[0], re.M) == names
+    assert "import numpy" not in plain and "\nimport numpy as np\n" in logged
+    assert export._VOCABULARY.keys() <= script.keys()
+    (tmp_path / "ceteris_replication.py").unlink()
+    run = subprocess.run([sys.executable, *APART, "analysis.py"], cwd=tmp_path, capture_output=True, text=True)
+    error = "No module named 'ceteris_replication'"
+    assert run.returncode == 1 and run.stderr.endswith(f"\nModuleNotFoundError: {error}\n") and f'"{error}"' in plain
+
+
+def test_the_helper_file_defines_what_script_py_does_as_it_stands_and_every_name_it_uses(script):
     source = Path(export.script.__file__).read_text("utf-8")
-    exported = export_python({"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}})
+    exported = replication()
     names = set()
     for node in ast.parse(source).body:
         if isinstance(node, ast.Import | ast.ImportFrom):

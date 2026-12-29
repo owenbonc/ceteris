@@ -27,8 +27,8 @@ export async function exportAs(kind: ExportKind, session: Session, threadId: str
     case 'projectReport':
       return saveReport(await combined(session), project.name);
     case 'python': {
-      const { script } = await engine.request('exportPython', { project: withPrintedTests(project) });
-      return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script });
+      const { script, helper } = await engine.request('exportPython', { project: withPrintedTests(project) });
+      return window.ceteris.invoke('file:save', { name: 'analysis.py', kind: 'python', content: script, helper });
     }
     case 'stata': {
       const { script } = await engine.request('exportStata', { project: withPrintedTests(project) });
@@ -55,7 +55,7 @@ export function ExportMenu({ session, threadId }: { session: Session; threadId: 
       <MenuItem icon="file" hint={estimands ? 'Every estimand in one report, with the datasets and every model' : 'Off until the project has an estimand'} disabled={!estimands} onClick={run('projectReport')}>
         Combined project report
       </MenuItem>
-      <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels" onClick={run('python')}>
+      <MenuItem icon="file" hint="analysis.py: reruns every model with pandas and statsmodels, with ceteris_replication.py beside it" onClick={run('python')}>
         Python script
       </MenuItem>
       <MenuItem icon="file" hint="analysis.do: reruns every model in Stata 17 or later" onClick={run('stata')}>

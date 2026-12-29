@@ -12,7 +12,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { builtFrom, datasetColumns } from '@ceteris/project';
-import { python, unzipTo } from '../main/projects/rerun.test-util';
+import { APART, python, unzipTo } from '../main/projects/rerun.test-util';
 import { formatFull, formatP, formatR2, formatStat, formatValue } from '../renderer/src/ui/format';
 import { launch, openFile, pickVariable, saveTo } from './support';
 
@@ -224,7 +224,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const { project, results } = await saved();
   const hash = project.datasets[0]?.meta.hash ?? '';
   const entries = unzipSync(await readFile(zip));
-  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
+  expect(Object.keys(entries).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json']);
   expect(project.runs.length).toBeGreaterThanOrEqual(2);
   // The do-file loads the data where the package holds it, and each run is in it with its command.
   const doFile = new TextDecoder().decode(entries['analysis.do']);
@@ -288,7 +288,7 @@ test('WAGE1 from the start screen to the Report, saved, reopened with every run,
   const unzipped = path.join(dir, 'unzipped');
   await unzipTo(file, unzipped);
   // -W error fails on the script's own library-version warning.
-  python(['-I', '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
+  python([...APART, '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
   const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as Record<string, { result: EstimateResult; tests: TestResult[] }>;
   expect(Object.keys(rerun).sort()).toEqual(Object.keys(results).sort());
   for (const run of project.runs) {

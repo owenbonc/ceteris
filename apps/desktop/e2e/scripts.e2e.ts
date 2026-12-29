@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { engine, python, unzipTo } from '../main/projects/rerun.test-util';
+import { APART, engine, python, unzipTo } from '../main/projects/rerun.test-util';
 import { launch, openFile, openSample, saveTo, type Launched } from './support';
 
 let dir: string;
@@ -213,7 +213,7 @@ test('every number and test the report prints under each kind of Phase 2 model i
   const unzipped = path.join(dir, 'unzipped');
   await unzipTo(zip, unzipped);
   const printed = await printedIn(await readFile(path.join(unzipped, 'report.html'), 'utf8'));
-  python(['-I', '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
+  python([...APART, '-W', 'error', '-c', "import json, runpy\nwith open('../rerun.json', 'w') as out: json.dump(runpy.run_path('analysis.py')['results'], out)"], { cwd: unzipped });
   const rerun = JSON.parse(await readFile(path.join(dir, 'rerun.json'), 'utf8')) as Record<string, Rerun>;
   python(['-W', 'error', '-c', "import json, sys\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[1])\nfrom stata import Stata\nruns = Stata(Path('.')).run(Path('analysis.do').read_text()).runs\nSIZES = ('effect', 'exact', 'detectable')\nwith open('../stata.json', 'w') as out: json.dump([[entry[size] for entry in run for size in SIZES if size in entry] for run in runs.values()], out)", path.join(engine, 'tests')], { cwd: unzipped });
   const sizes = JSON.parse(await readFile(path.join(dir, 'stata.json'), 'utf8')) as number[][][];

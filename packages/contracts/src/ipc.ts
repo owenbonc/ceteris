@@ -10,8 +10,8 @@ const done = z.void();
 const projectId = z.strictObject({ projectId: id });
 // The library versions the engine reported: a .ctrs file records them, and opening one compares them (5.11).
 const versions = initResult.shape.versions;
-// analysis.py and analysis.do as the engine wrote them.
-const analysis = z.strictObject({ python: z.string(), stata: z.string() });
+// analysis.py, the ceteris_replication.py it imports, and analysis.do, as the engine wrote them.
+const analysis = z.strictObject({ python: z.string(), helper: z.string(), stata: z.string() });
 export type Analysis = z.infer<typeof analysis>;
 // A report or script the renderer hands main to write; capped so one message can't exhaust main's memory.
 const document = z.string().max(2 ** 25);
@@ -119,7 +119,14 @@ export const channels = {
   // A copied table in the two forms Word, Excel and Google Docs paste (5.10).
   'clipboard:table': { input: z.strictObject({ html: z.string(), text: z.string() }), output: done },
   // Saves a report (HTML), the Python script or the Stata do-file where the user picks in main's dialog; the path, or null when cancelled.
-  'file:save': { input: z.strictObject({ name: id, kind: z.enum(['html', 'python', 'stata']), content: document }), output: id.nullable() },
+  // helper: ceteris_replication.py, which main writes beside the Python script.
+  'file:save': {
+    input: z.discriminatedUnion('kind', [
+      z.strictObject({ name: id, kind: z.enum(['html', 'stata']), content: document }),
+      z.strictObject({ name: id, kind: z.literal('python'), content: document, helper: document }),
+    ]),
+    output: id.nullable(),
+  },
   'project:recent': { input: none, output: z.array(recentProject) },
   // Remove from list, for a project with a file: the file and any working copy stay on disk.
   'project:forget': { input: projectId, output: done },
@@ -176,14 +183,14 @@ export const channels = {
   // A run's full results for the project file; write-only, so hidden numbers never travel back to the renderer.
   'project:recordResults': { input: projectId.extend({ runId: id, results: runResults }), output: done },
   // Writes the .ctrs file (temporary file, then rename); as: always ask where. null when the dialog is cancelled.
-  // analysis: analysis.py and analysis.do, from the engine's exports, which main can't run. A saved project saved as another file
+  // analysis: the scripts, from the engine's exports, which main can't run. A saved project saved as another file
   // becomes a new project under a new id, filed in the same group; the old file keeps its own.
   'project:save': {
     input: projectId.extend({ as: z.boolean(), analysis, versions }),
     output: z.strictObject({ path: id, projectId: id }).nullable(),
   },
   // The replication package (5.10): a .zip of the working copy's data and log, with this report (masked as the app
-  // shows it), analysis.py, analysis.do and the versions, written where the user picks in main's dialog; null when cancelled.
+  // shows it), the scripts and the versions, written where the user picks in main's dialog; null when cancelled.
   'project:exportPackage': { input: projectId.extend({ report: document, analysis, versions }), output: id.nullable() },
   // Never asks: a project with a file has it written, then its working copy goes; one with no file keeps its working
   // copy. A failed write keeps the project open. Closing a project that isn't open does nothing.

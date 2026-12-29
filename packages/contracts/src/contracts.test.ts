@@ -689,12 +689,16 @@ describe('log.jsonl entries', () => {
 describe('files main writes', () => {
   const versions = { python: '3.14.2', pyodide: '314.0.8', numpy: '2', scipy: '1', pandas: '3', statsmodels: '0.14.6', patsy: '1' };
   const report = { name: 'report.html', kind: 'html', content: '<!DOCTYPE html>' };
-  const replication = { projectId: 'p1', report: '<!DOCTYPE html>', analysis: { python: 'import pandas\n', stata: 'version 17\n' }, versions };
+  const replication = { projectId: 'p1', report: '<!DOCTYPE html>', analysis: { python: 'import pandas\n', helper: 'import numpy\n', stata: 'version 17\n' }, versions };
 
   it('takes what to write and never where: the path comes from main’s save dialog', () => {
     expect(channels['file:save'].input.parse(report)).toEqual(report);
     expect(channels['file:save'].input.safeParse({ ...report, path: '/tmp/report.html' }).success).toBe(false);
     expect(channels['project:exportPackage'].input.parse(replication)).toEqual(replication);
+    // The Python script never goes without the file it imports.
+    const python = { name: 'analysis.py', kind: 'python', content: 'import numpy\n' };
+    expect(channels['file:save'].input.safeParse(python).success).toBe(false);
+    expect(channels['file:save'].input.safeParse({ ...python, helper: 'import numpy\n' }).success).toBe(true);
     expect(channels['project:exportPackage'].input.safeParse({ ...replication, path: '/tmp/package.zip' }).success).toBe(false);
   });
 

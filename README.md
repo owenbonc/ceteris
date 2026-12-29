@@ -51,7 +51,7 @@ Robustness: other reasonable choices sit under the locked result and never repla
 - **The model never changes silently.** Alternatives appear as robustness rows or as a separate estimand. The main result stays as you locked it.
 - **No deleting data to improve fit, and no data mining.** An observation's influence is shown by comparing estimates with and without it, never by deleting it from the main model. Nothing scans the data for relationships or searches specifications for significance.
 - **Robust standard errors by default.** HC1, the same as Stata's `, robust`. Below 250 observations an HC3 column is added beside every unclustered model, and the conclusion follows HC3.
-- **One file per project.** A project is a `.ctrs` file: a zip archive holding the data exactly as loaded, every change as a recipe, an append-only log, the results, and an `analysis.py` that reproduces every run outside the app.
+- **One file per project.** A project is a `.ctrs` file: a zip archive holding the data exactly as loaded, every change as a recipe, an append-only log, the results, and a short `analysis.py` that reproduces every run outside the app, with the app's own code beside it in `ceteris_replication.py`.
 
 ## Status
 

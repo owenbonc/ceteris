@@ -1,18 +1,21 @@
-"""The runnable Python script every project exports (5.10): analysis.py in the project file (5.11).
+"""The runnable Python script every project exports (5.10), as two files: analysis.py, the analysis for a student to
+read, and ceteris_replication.py beside it, the code its numbers come from.
 
-The script carries the engine's own least squares and the rules on them as source (_RULE) and repeats the rest of its
-semantics in plain pandas, scipy and statsmodels (script.py), without importing ceteris_engine, so it runs without the
-app. It holds the project's recipes and specs, never a fitted number: it reaches the file through the renderer, where
-rule 5 forbids hidden numbers.
+ceteris_replication.py is the same for every project: it carries the engine's own least squares and the rules on them
+as source (_RULE) and repeats the rest of its semantics in plain pandas, scipy and statsmodels (script.py), without
+importing ceteris_engine, so it runs without the app. analysis.py holds the project's recipes and specs, never a fitted
+number: it reaches the file through the renderer, where rule 5 forbids hidden numbers.
 
-Every value from the project reaches the script's text through _literal or _comment, except a filter's comparison,
+Every value from the project reaches analysis.py's text through _literal or _comment, except a filter's comparison,
 checked against the engine's own: the script is run and shared, and its names, labels and notes come from datasets and
 users.
 """
 
+import ast
 import inspect
 import json
 import platform
+import textwrap
 from string import Template
 from typing import Any
 
@@ -202,19 +205,58 @@ _RUNNING = [
     if getattr(each, "__module__", None) == script.__name__ and each not in _LOADING + _REBUILDING
 ]
 
-# What every script runs before its runs: the version check, then the engine's semantics as plain functions.
-_PRELUDE = Template("""\
+# What analysis.py can call from ceteris_replication.py, and what it says of each name it does.
+_VOCABULARY = {
+    "load": "reads a dataset from data/ exactly as Ceteris loaded it",
+    "comparable": "a column and a filter's value in a form that can be compared, dates as dates",
+    "mark_missing": "makes the values given missing",
+    "read_as_numbers": "reads text columns as numbers",
+    "dummy": "1 in the group named, 0 outside it",
+    "fit": "estimates a model by OLS",
+    "iv_fit": "estimates a model by 2SLS, with its first stage and reduced form",
+    "panel_fit": 'estimates a fixed effects ("fe") or random effects ("re") model',
+    "estimate": "a run's coefficients with their SEs, t statistics and p values, its R-squared and its overall F",
+    "effects": "the variable of interest's effect where its coefficient alone isn't the whole of it",
+    "tested": "runs the test named, or says why it can't be run",
+    "joint": "F test that these coefficients are all zero",
+    "linear": "t test that a weighted sum of coefficients equals a value",
+    "f_test": "F test of several restrictions together",
+    "nested": "F test of the terms this model adds to a smaller one",
+    "reset": "RESET test of the functional form",
+    "breusch_pagan": "Breusch-Pagan test for heteroskedasticity",
+    "white": "White test for heteroskedasticity",
+    "normality": "Jarque-Bera test that the errors are normal",
+    "overid": "overidentification test: do the instruments agree with one another?",
+    "endogeneity": "endogeneity test: do OLS and 2SLS differ?",
+    "hausman": "Hausman test: do the fixed and random effects estimates differ?",
+    "show": "prints a run's results",
+}
+
+_OPENING = Template("""\
 # -*- coding: utf-8 -*-
 $title
 #
 # Ceteris wrote this from the project file. It reads each dataset from data/ exactly as Ceteris loaded it, rebuilds
 # each run's Clean pipeline and built terms from the recipes that run used, re-estimates every run, reruns its tests
-# and prints the results run by run. It needs only the libraries below.
+# and prints the results run by run. It needs only the libraries below and ceteris_replication.py, the app's own code,
+# in the same folder: without that file Python stops with "No module named 'ceteris_replication'".
 #
 # Ceteris ran Python $python with these libraries; other versions can change the last digits of a result:
 #     pip install $pins
 #     python analysis.py
 # Run it in the unzipped project folder, beside data/.
+$imports
+# Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
+# the run lists its tests, and that effects are the variable of interest's effect as Ceteris reads it, where that isn't
+# its coefficient as it stands.
+results = {}""")
+
+# The version check, then the engine's semantics as plain functions.
+_REPLICATION = Template("""\
+# -*- coding: utf-8 -*-
+# This is Ceteris's own code: how the app reads data, estimates models and runs tests. It is here so that the numbers
+# match the app's exactly, and it is the same for every project.
+# The analysis itself is in analysis.py, which imports what it uses from this file.
 
 import csv
 import json
@@ -264,10 +306,6 @@ if isinstance(sys.stdout, TextIOWrapper):
     sys.stdout.reconfigure(errors="backslashreplace")
 
 DATA = Path(__file__).resolve().parent / "data"
-# Every run's results by run id, as results.json holds them except that each test is its result alone, in the order
-# the run lists its tests, and that effects are the variable of interest's effect as Ceteris reads it, where that isn't
-# its coefficient as it stands.
-results = {}
 
 
 $loading
@@ -286,38 +324,38 @@ $running
 """)
 
 
+def _versions() -> dict[str, str]:
+    return {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
+
+
+def replication() -> str:
+    """ceteris_replication.py: every definition analysis.py runs on, pinned to the library versions the app uses."""
+    return _REPLICATION.substitute(
+        versions=json.dumps(_versions(), indent=4),
+        loading=_source(_LOADING),
+        reading="\n\n".join(
+            [
+                f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
+                f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
+                f"\nTOO_LONG = {TOO_LONG!r}\n",
+                _source(_READING),
+            ]
+        ),
+        rebuilding=_source(_REBUILDING),
+        rule="\n\n".join(
+            [
+                "\n".join(f"{name} = {value}" for name, value in _CONSTANTS.items()) + "\n",
+                _source(_RULE),
+            ]
+        ),
+        running=_source(_RUNNING),
+    )
+
+
 def export_python(project: Project) -> str:
-    """A Python script that rebuilds each run's pipeline and terms from their snapshots and
-    re-estimates every run, pinned to the library versions the app uses."""
-    versions = {"python": platform.python_version()} | {name: lib.__version__ for name, lib in _LIBRARIES.items()}
-    pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
-    if any(dataset["meta"]["format"] in ("xlsx", "xls") for dataset in project["datasets"]):
-        pins += f" python-calamine=={CALAMINE}"
-    parts = [
-        _PRELUDE.substitute(
-            title=_comment(f"Ceteris analysis script for the project {project['name']}."),
-            python=versions["python"],
-            pins=pins,
-            versions=json.dumps(versions, indent=4),
-            loading=_source(_LOADING),
-            reading="\n\n".join(
-                [
-                    f"EXACT = {EXACT}\nBOOLS = {BOOLS}\nLONG_WHOLE = {LONG_WHOLE!r}\nPLAIN = {PLAIN!r}"
-                    f"\nPADDED = {PADDED!r}\nPADDED_CELL = {PADDED_CELL!r}\nSIGNS = {SIGNS!r}"
-                    f"\nTOO_LONG = {TOO_LONG!r}\n",
-                    _source(_READING),
-                ]
-            ),
-            rebuilding=_source(_REBUILDING),
-            rule="\n\n".join(
-                [
-                    "\n".join(f"{name} = {value}" for name, value in _CONSTANTS.items()) + "\n",
-                    _source(_RULE),
-                ]
-            ),
-            running=_source(_RUNNING),
-        )
-    ]
+    """analysis.py: rebuilds each run's pipeline and terms from their snapshots and re-estimates every run, by what
+    ceteris_replication.py defines."""
+    parts: list[str] = []
     loaded: dict[str, str] = {}
     built: dict[tuple[str, str, str], str] = {}
     for run in sorted(runs(project), key=lambda run: run.estimand):
@@ -338,7 +376,29 @@ def export_python(project: Project) -> str:
             built[run.frame] = f"frame_{len(built) + 1}"
             parts.append(_frame(built[run.frame], loaded[meta["hash"]], run.clean, run.terms))
         parts.append(_run(run, built[run.frame]))
-    return "\n".join(parts) + "\n"
+    versions = _versions()
+    pins = " ".join(f"{name}=={version}" for name, version in versions.items() if name != "python")
+    if any(dataset["meta"]["format"] in ("xlsx", "xls") for dataset in project["datasets"]):
+        pins += f" python-calamine=={CALAMINE}"
+    opening = _OPENING.substitute(
+        title=_comment(f"Ceteris analysis script for the project {project['name']}."),
+        python=versions["python"],
+        pins=pins,
+        imports=_imports("\n".join(parts)),
+    )
+    return "\n".join([opening, *parts]) + "\n"
+
+
+def _imports(code: str) -> str:
+    """What this code uses of numpy and ceteris_replication.py, and what each name does."""
+    used = {node.id for node in ast.walk(ast.parse(code)) if isinstance(node, ast.Name)}
+    names = [name for name in _VOCABULARY if name in used]
+    if not names:
+        return ""
+    listed = textwrap.fill(", ".join(names), 100, initial_indent="    ", subsequent_indent="    ")
+    lines = ["", *(["import numpy as np", ""] if "np" in used else [])]
+    lines += [f"from ceteris_replication import (\n{listed},\n)", ""]
+    return "\n".join([*lines, *(f"# {name}: {_VOCABULARY[name]}" for name in names), ""])
 
 
 def _source(definitions: list[Any]) -> str:

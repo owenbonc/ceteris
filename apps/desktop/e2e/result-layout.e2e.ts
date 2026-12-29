@@ -211,12 +211,12 @@ async function seed(): Promise<string> {
   await support.invoke(page, 'project:save', {
     projectId: created.id,
     as: false,
-    analysis: { python: '', stata: '' },
+    analysis: { python: '', helper: '', stata: '' },
     versions,
   });
   await support.invoke(page, 'project:close', {
     projectId: created.id,
-    file: { analysis: { python: '', stata: '' }, versions },
+    file: { analysis: { python: '', helper: '', stata: '' }, versions },
     place: null,
   });
   return file;

@@ -233,7 +233,8 @@ describe('the engine in Pyodide', () => {
     const { meta } = await engineClient.request('loadSample', { name: 'ceosal1' });
     const project = await ceoProject(engineClient, meta);
     const [python, stata] = [await engineClient.request('exportPython', { project }), await engineClient.request('exportStata', { project })];
-    expect(python.script).toContain('import statsmodels');
+    expect(python.script).toMatch(/^run = fit\(frame_1, 'lsalary', /m);
+    expect(python.helper).toContain('import statsmodels');
     expect(stata.script).toMatch(/^regress lsalary sales lsales lsalessq roe, vce\(robust\)$/m);
   });
 
