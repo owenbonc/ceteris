@@ -1,6 +1,7 @@
 """The exported analysis.py (criterion 16): run natively beside a project's data/, it reproduces every run the engine
 estimated to a relative 1e-8, its text holds no fitted number (rule 5), and no text from the project runs as code."""
 
+import ast
 import base64
 import contextlib
 import csv
@@ -1872,3 +1873,17 @@ def test_a_control_or_format_character_in_project_text_reaches_the_script_as_a_s
     assert "# Ceteris analysis script for the project a b c d e.\n" in script
     assert not [c for c in script if c != "\n" and unicodedata.category(c).startswith("C")]
     compile(script, "analysis.py", "exec")
+
+
+def test_the_script_defines_what_script_py_does_as_it_stands_and_every_name_it_uses(script):
+    source = Path(export.script.__file__).read_text("utf-8")
+    exported = export_python({"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}})
+    names = set()
+    for node in ast.parse(source).body:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            names |= {alias.asname or alias.name for alias in node.names}
+        elif isinstance(node, ast.Assign):
+            names |= {target.id for target in node.targets}
+        elif isinstance(node, ast.FunctionDef | ast.ClassDef):
+            assert exported.count(f"\n\n\n{ast.get_source_segment(source, node)}\n") == 1, node.name
+    assert names <= script.keys()
