@@ -15,7 +15,7 @@ import { Icon } from '../../../ui/icons';
 import { isEscape } from '../../../ui/keys';
 import { Name, Sentence, isolated } from '../../../ui/name';
 import { Table, Td, Th } from '../../../ui/table';
-import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, isRestrictionTest, nullOf, oncePerSe, questionOf, requestOf, seName, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
+import { ASKS, NO_TEXTBOOK, blankDraft, formulaOf, freeOfSe, inSeOrder, isRestrictionTest, listed, nullOf, oncePerSe, questionOf, requestOf, seName, statOf, termsOf, wordsOf, type Ask, type Draft, type Line, type TestOf } from './hypothesis';
 import type { ListedTest, UnansweredTest } from './hooks';
 import { formats, type Asked, type Precision, type RowGroups } from './ResultsTable';
 import './shared.css';
@@ -384,12 +384,14 @@ export type TestListProps = {
 /** Under this many units or clusters behind its 0/1 terms, a clustered test tends to reject too often (P2.2). */
 const FEW_IDENTIFYING = 10;
 
-function FewUnits({ count, terms, groups }: { count: number; terms: number; groups: RowGroups }) {
+/** se: the clustered SE type it is about, beside others. */
+function FewUnits({ count, terms, groups, se }: { count: number; terms: number; groups: RowGroups; se?: string | undefined }) {
   const one = count === 1;
   return (
     <p className="tl-few">
       <Icon name="alert" small />
       <span>
+        {se !== undefined && `${se}: `}
         Only {count} {one ? groups.slice(0, -1) : groups} {one ? 'identifies' : 'identify'} {terms === 1 ? 'this term' : 'these terms'}, so this clustered test tends to reject too often. <InfoLink entry="se" />
       </span>
     </p>
@@ -426,114 +428,168 @@ function Unanswered({ test: { request, failed, retry } }: { test: UnansweredTest
   );
 }
 
+/** One run's answer to a test. se: its SE type's name in the test's table. */
+export type TestSide = { se: string; run: Asked; view: Extract<TestView, { state: 'shown' }> };
+
+/** Items whose key is the same together, in the order each key first comes. */
+export function alike<T>(items: T[], keyOf: (item: T) => unknown): [T, ...T[]][] {
+  const groups = new Map<string, [T, ...T[]]>();
+  for (const item of items) {
+    const key = JSON.stringify(keyOf(item));
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  return [...groups.values()];
+}
+
+/** The numbers a test gives under its run's own SE type, or why it gives none: the same for two runs exactly when the SE type doesn't change them. */
+export const ownNumbers = ({ view }: Pick<TestSide, 'view'>) => ('unavailable' in view ? view.unavailable : [view.statistic, view.df, view.p, view.oneSidedP]);
+
 /**
- * Each test led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
- * data can't give has its reason in place of both.
+ * One test, led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
+ * data can't give has its reason in place of both. sides: the runs it was run on, which differ in SE type alone (5.10):
+ * what the engine gives the same for all of them shows once.
  */
-export function TestList({ tests, run, binary, precision }: TestListProps) {
+export function TestResult({ request, sides, binary, precision }: { request: TestRequest; sides: [TestSide, ...TestSide[]]; binary: ReadonlySet<string>; precision?: Precision }) {
   const f = formats(precision);
+  const [{ view: first }] = sides;
+  const terms = first.terms ?? [];
+  const seNames = sides.flatMap(({ run: { spec } }) => (spec.se === 'cluster' ? [spec.clusterBy] : []));
+  const names = [...(isRestrictionTest(request) ? termsOf(request) : terms), ...(sides.length > 1 ? seNames : [])];
+  const stat = statOf(request);
+  const free = freeOfSe(request);
+  const own = alike(sides, ownNumbers);
+  const none = own.length === 1 && 'unavailable' in first;
+  const textbooks = alike(sides.flatMap(({ view }) => ('unavailable' in view || !view.textbook ? [] : [view.textbook])), (textbook) => textbook).map(([textbook]) => textbook);
+  // The Hausman test's own statistic is the robust one, whatever the model's SEs (P2.2).
+  const once = own.length === 1 ? (free ?? (textbooks.length > 0 ? 'robust' : null)) : null;
+  type Row = { se: string; statistic: number; df?: number[]; p: number; oneSidedP?: number } | { se: string; unavailable: string };
+  const mine = own.map((same): Row => {
+    const [{ view }] = same;
+    const se = once ?? listed(same.map((side) => side.se));
+    if ('unavailable' in view) return { se, unavailable: view.unavailable };
+    return { se, statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) };
+  });
+  const beside = sides.flatMap(({ view }): Row[] => ('unavailable' in view ? [] : [...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []), ...(view.classical ? [{ se: 'classical', ...view.classical }] : [])]));
+  // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
+  const rows = inSeOrder(oncePerSe([...mine, ...beside.filter(({ se }) => !sides.some((side) => side.se === se))]));
+  const oneSided = rows.some((row) => 'oneSidedP' in row && row.oneSidedP !== undefined);
+  const readings = alike(sides.flatMap(({ se, view }) => ('unavailable' in view ? [] : [{ se, reading: view.reading }])), ({ reading }) => reading);
+  return (
+    <li className="tl-item">
+      <b>
+        <Sentence text={questionOf(request, terms)} names={names} />
+      </b>
+      {none ? (
+        <span>
+          <Sentence text={first.unavailable} names={names} />
+        </span>
+      ) : (
+        readings.map((same) => (
+          <span key={same[0].reading}>
+            <Sentence text={`${readings.length > 1 ? `${listed(same.map(({ se }) => se))}: ` : ''}${same[0].reading}`} names={names} />
+          </span>
+        ))
+      )}
+      <Formula lines={nullOf(request, terms)} />
+      <Teach>
+        <Sentence text={wordsOf(request, binary, terms)} names={names} />
+      </Teach>
+      {!none && (
+        <Table className="tl-stats">
+          <thead>
+            <tr>
+              <Th scope="col">{once === null ? 'SEs' : 'Test'}</Th>
+              <Th scope="col" num>
+                Statistic
+              </Th>
+              <Th scope="col" num>
+                p
+              </Th>
+              {oneSided && (
+                <Th scope="col" num>
+                  One-sided p
+                </Th>
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.se}>
+                <Td>
+                  <Sentence text={row.se} names={names} />
+                </Td>
+                {'unavailable' in row ? (
+                  <Td colSpan={oneSided ? 3 : 2} className="muted">
+                    {row.unavailable}
+                  </Td>
+                ) : (
+                  <>
+                    <Td num>
+                      {stat}
+                      {row.df && `(${row.df.map(formatCount).join(', ')})`} = {f.stat(row.statistic)}
+                    </Td>
+                    <Td num>
+                      <span className="tl-label">p </span>
+                      {f.p(row.p)}
+                    </Td>
+                    {oneSided && (
+                      <Td num>
+                        {row.oneSidedP !== undefined && (
+                          <>
+                            <span className="tl-label">one-sided p </span>
+                            {f.p(row.oneSidedP)}
+                          </>
+                        )}
+                      </Td>
+                    )}
+                  </>
+                )}
+              </tr>
+            ))}
+            {textbooks.map((textbook, i) => (
+              <tr key={i}>
+                <Td>textbook</Td>
+                {'unavailable' in textbook ? (
+                  <Td colSpan={2} className="muted">
+                    {NO_TEXTBOOK}
+                  </Td>
+                ) : (
+                  <>
+                    <Td num>
+                      χ²({formatCount(textbook.df)}) = {f.stat(textbook.statistic)}
+                    </Td>
+                    <Td num>
+                      <span className="tl-label">p </span>
+                      {f.p(textbook.p)}
+                    </Td>
+                  </>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {sides.map(
+        ({ se, run, view }) =>
+          !('unavailable' in view) &&
+          view.identifyingUnits != null &&
+          view.identifyingUnits < FEW_IDENTIFYING && <FewUnits key={se} count={view.identifyingUnits} terms={terms.length} groups={groupedBy(run)} se={sides.length > 1 ? se : undefined} />,
+      )}
+    </li>
+  );
+}
+
+/** A run's tests in the order they were run. */
+export function TestList({ tests, run, binary, precision }: TestListProps) {
   return (
     <ul className="tl">
       {tests.map((test) => {
         const { request, view } = test;
-        if (!view) return <Unanswered key={JSON.stringify(request)} test={test} />;
-        if (view.state !== 'shown') return null;
-        const terms = view.terms ?? [];
-        const names = isRestrictionTest(request) ? termsOf(request) : terms;
-        const stat = statOf(request);
-        const free = freeOfSe(request);
-        const none = 'unavailable' in view;
-        // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
-        const rows: { se: string; statistic: number; df?: number[]; p: number; oneSidedP?: number }[] = none
-          ? []
-          : oncePerSe([
-              // The Hausman test's own statistic is the robust one, whatever the model's SEs (P2.2).
-              { se: free ?? (view.textbook ? 'robust' : seName(run.spec.se)), statistic: view.statistic, ...(view.df && { df: view.df }), p: view.p, ...(view.oneSidedP !== undefined && { oneSidedP: view.oneSidedP }) },
-              ...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []),
-              ...(view.classical ? [{ se: 'classical', ...view.classical }] : []),
-            ]);
-        const textbook = none ? undefined : view.textbook;
-        const oneSided = rows.some((row) => row.oneSidedP !== undefined);
-        return (
-          <li key={JSON.stringify(request)} className="tl-item">
-            <b>
-              <Sentence text={questionOf(request, terms)} names={names} />
-            </b>
-            <span>
-              <Sentence text={none ? view.unavailable : view.reading} names={names} />
-            </span>
-            <Formula lines={nullOf(request, terms)} />
-            <Teach>
-              <Sentence text={wordsOf(request, binary, terms)} names={names} />
-            </Teach>
-            {!none && (
-              <Table className="tl-stats">
-                <thead>
-                  <tr>
-                    <Th scope="col">{free === null && !textbook ? 'SEs' : 'Test'}</Th>
-                    <Th scope="col" num>
-                      Statistic
-                    </Th>
-                    <Th scope="col" num>
-                      p
-                    </Th>
-                    {oneSided && (
-                      <Th scope="col" num>
-                        One-sided p
-                      </Th>
-                    )}
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.se}>
-                      <Td>{row.se}</Td>
-                      <Td num>
-                        {stat}
-                        {row.df && `(${row.df.map(formatCount).join(', ')})`} = {f.stat(row.statistic)}
-                      </Td>
-                      <Td num>
-                        <span className="tl-label">p </span>
-                        {f.p(row.p)}
-                      </Td>
-                      {oneSided && (
-                        <Td num>
-                          {row.oneSidedP !== undefined && (
-                            <>
-                              <span className="tl-label">one-sided p </span>
-                              {f.p(row.oneSidedP)}
-                            </>
-                          )}
-                        </Td>
-                      )}
-                    </tr>
-                  ))}
-                  {textbook && (
-                    <tr>
-                      <Td>textbook</Td>
-                      {'unavailable' in textbook ? (
-                        <Td colSpan={2} className="muted">
-                          {NO_TEXTBOOK}
-                        </Td>
-                      ) : (
-                        <>
-                          <Td num>
-                            χ²({formatCount(textbook.df)}) = {f.stat(textbook.statistic)}
-                          </Td>
-                          <Td num>
-                            <span className="tl-label">p </span>
-                            {f.p(textbook.p)}
-                          </Td>
-                        </>
-                      )}
-                    </tr>
-                  )}
-                </tbody>
-              </Table>
-            )}
-            {!none && view.identifyingUnits != null && view.identifyingUnits < FEW_IDENTIFYING && <FewUnits count={view.identifyingUnits} terms={terms.length} groups={groupedBy(run)} />}
-          </li>
-        );
+        const key = JSON.stringify(request);
+        if (!view) return <Unanswered key={key} test={test} />;
+        return view.state === 'shown' && <TestResult key={key} request={request} sides={[{ se: seName(run.spec.se), run, view }]} binary={binary} precision={precision} />;
       })}
     </ul>
   );

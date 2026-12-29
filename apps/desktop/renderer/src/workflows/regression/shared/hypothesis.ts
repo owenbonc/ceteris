@@ -211,6 +211,12 @@ export const decidingP = (of: { p: number; hc3?: { p: number } }) => of.hc3?.p ?
  */
 export const oncePerSe = <T extends { se: string }>(rows: T[]): T[] => rows.filter((row, i) => rows.findIndex((r) => r.se === row.se) === i);
 
+/** Several runs' SE types in the order of one model's: the leading run's own, then HC3, then classical, with any others after the leading one (section 10). */
+export function inSeOrder<T extends { se: string }>([lead, ...rest]: T[]): T[] {
+  const last = (se: string) => ['HC3', 'classical'].indexOf(se);
+  return lead ? [lead, ...rest.sort((a, b) => last(a.se) - last(b.se))] : [];
+}
+
 export type Draft = {
   ask: Ask;
   term: string | null;

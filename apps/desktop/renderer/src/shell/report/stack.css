@@ -9,3 +9,4 @@
 .stacked th[scope='row'] { grid-column: 1 / -1; }
 .stacked td::before { content: attr(data-label); content: attr(data-label) / ''; display: block; color: var(--ink-2); font-size: var(--text-xs); white-space: normal; }
 .stacked td:empty::before { content: none; }
+.stacked .rep-fit tr { display: flex; justify-content: space-between; }

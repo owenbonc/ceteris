@@ -13,7 +13,7 @@ import { Cut, Name, Sentence, isolated } from '../../../ui/name';
 import { formatAverage, formatCount, formatExact, formatFull, formatP, formatPercentageValue, formatR2, formatStat, formatValue } from '../../../ui/format';
 import { Table, Td, Th } from '../../../ui/table';
 import { estimatorOf } from './EstimatorChip';
-import { oncePerSe, seName } from './hypothesis';
+import { inSeOrder, oncePerSe, seName } from './hypothesis';
 import { noSeReasons, seCell, seIn, termLabel } from './noSe';
 import type { Read } from './verdict';
 import './shared.css';
@@ -36,7 +36,7 @@ export function Num({ x, format }: { x: number; format: (x: number) => string })
 }
 
 /** The variable of interest's name, in its gradient (DESIGN.md, the No-Text Rule's exception). */
-const FocusName = ({ name, among }: { name: string; among: string[] }) => <Cut className="res-focus-name" name={name} among={among} />;
+export const FocusName = ({ name, among }: { name: string; among: string[] }) => <Cut className="res-focus-name" name={name} among={among} />;
 
 /** What clustered SEs group a run's rows by, as a word: the panel's units, or clusters of another column. */
 export type RowGroups = 'units' | 'clusters';
@@ -68,7 +68,7 @@ export type ResultsTableProps = {
 };
 
 /** Whether the run carries the small-sample HC3 column beside its own SEs: never beside a clustered or an HC3 run (rule 10). */
-const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
+export const hc3Column = (run: RunView) => run.seType !== 'HC3' && run.coefs.some((c) => c.hc3 !== undefined);
 const seHead = (run: RunView) => `SE (${seName(run.seType)})`;
 
 /** Under this many units or clusters a model's clustered SEs tend to be too small (rule 10). */
@@ -163,7 +163,7 @@ export function ResultsTable({ columns, precision, ...one }: ResultsTableProps) 
 }
 
 /** The terms in the textbook's order: the model's own, the constant last. */
-const constLast = <T,>(items: T[], term: (item: T) => string) => [...items.filter((x) => term(x) !== 'const'), ...items.filter((x) => term(x) === 'const')];
+export const constLast = <T,>(items: T[], term: (item: T) => string) => [...items.filter((x) => term(x) !== 'const'), ...items.filter((x) => term(x) === 'const')];
 
 function Sample({ run, view, controls }: Pick<Column, 'run' | 'view'> & { controls?: ReactNode }) {
   return (
@@ -183,11 +183,8 @@ function Sample({ run, view, controls }: Pick<Column, 'run' | 'view'> & { contro
 
 type Pair = [string, string];
 
-/**
- * The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. A
- * fixed or random effects model's sits in two named groups, Sample, and Fit once rule 5 shows it (P2.2).
- */
-function Fit({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precision?: Precision }) {
+/** The fit's numbers that no SE type changes: the rows a model stands on, and its R-squareds once rule 5 shows them. */
+export function fitPairs({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precision?: Precision }): { sample: Pair[]; fit: Pair[] } {
   const f = formats(precision);
   const { panel } = view;
   const [fewest, average, most] = panel?.rowsPerUnit ?? [];
@@ -202,32 +199,95 @@ function Fit({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precisio
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
       : []),
-    [view.seType === 'cluster' ? (groupedBy(run) === 'units' ? 'Units − 1 (df for t)' : 'Clusters − 1 (df for t)') : view.estimator === 're' ? 'Units − 1 (df for t)' : 'Residual df', formatCount(view.df)],
   ];
-  const pairs: Pair[] = [];
+  const fit: Pair[] = [];
   if (view.fit.state !== 'hidden') {
     const three = view.fit.panel?.r2;
-    if (three) for (const [name, r2] of Object.entries(three)) pairs.push([`R-squared (${name})`, f.r2(r2)]);
-    else if (view.fit.r2 !== undefined) pairs.push([view.estimator === 'fe' ? 'R-squared (within)' : 'R-squared', f.r2(view.fit.r2)]);
-    if (view.fit.adjR2 !== undefined) pairs.push(['Adj R-squared', f.r2(view.fit.adjR2)]);
-    if (view.fit.panel?.unitShare !== undefined) pairs.push(['Error variance from units', f.r2(view.fit.panel.unitShare)]);
+    if (three) for (const [name, r2] of Object.entries(three)) fit.push([`R-squared (${name})`, f.r2(r2)]);
+    else if (view.fit.r2 !== undefined) fit.push([view.estimator === 'fe' ? 'R-squared (within)' : 'R-squared', f.r2(view.fit.r2)]);
+    if (view.fit.adjR2 !== undefined) fit.push(['Adj R-squared', f.r2(view.fit.adjR2)]);
+    if (view.fit.panel?.unitShare !== undefined) fit.push(['Error variance from units', f.r2(view.fit.panel.unitShare)]);
   }
-  const F = view.fit.state === 'shown' && 'stat' in view.fit.f ? view.fit.f : null;
+  return { sample, fit };
+}
+
+type OverallF = { se: string; statistic: number; df: number[]; p: number };
+
+/** The overall F of runs that differ in SE type alone, once per type and only from those looked at, and why the data can't give one. */
+export function overallF(runs: { se: string; view: RunView }[]): { fs: OverallF[]; noF: string[] } {
+  const shown = runs.flatMap(({ se, view: { fit, panel } }) => (fit.state === 'shown' ? [{ se, f: fit.f, panel }] : []));
+  const own = shown.flatMap(({ se, f }) => ('stat' in f ? [{ se, statistic: f.stat, df: f.df, p: f.p }] : []));
   // A fixed or random effects model's F is the model's own SE type's alone (P2.2).
-  const others = panel ? [] : [
-    { se: 'HC3', f: F?.hc3 },
-    { se: 'classical', f: F?.classical },
-  ];
+  const others = shown.flatMap(({ f, panel }) => ('stat' in f && !panel ? [{ se: 'HC3', f: f.hc3 }, { se: 'classical', f: f.classical }] : []));
   const beside = others.flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const fs = F ? oncePerSe([{ se: seName(view.seType), statistic: F.stat, df: F.df, p: F.p }, ...beside]) : [];
-  const noF = view.fit.state === 'shown' ? [view.fit.f, ...others.map((other) => other.f)].flatMap((f) => (f && 'unavailable' in f ? [f.unavailable] : [])) : [];
-  const dfOf = (df: number[]) => df.map(formatCount).join(', ');
-  const ownDfs = new Set(fs.map((x) => dfOf(x.df))).size > 1;
-  const fHead = F && (ownDfs ? 'F' : `F(${dfOf(F.df)})`);
-  if (fHead && fs.length === 1) pairs.push([fHead, f.stat(F.stat)], ['Prob > F', f.p(F.p)]);
+  const noF = [...shown, ...others].flatMap(({ f }) => (f && 'unavailable' in f ? [f.unavailable] : []));
+  return { fs: inSeOrder(oncePerSe([...own, ...beside])), noF: [...new Set(noF)] };
+}
+
+const dfOf = (df: number[]) => df.map(formatCount).join(', ');
+const ownDfs = (fs: OverallF[]) => new Set(fs.map((x) => dfOf(x.df))).size > 1;
+const fHead = (fs: OverallF[]) => (ownDfs(fs) ? 'F' : `F(${dfOf(fs[0]?.df ?? [])})`);
+
+export function FTable({ fs, precision }: { fs: OverallF[]; precision?: Precision }) {
+  const f = formats(precision);
+  return (
+    <Table className="res-ftable">
+      <thead>
+        <tr>
+          <Td />
+          {fs.map((x) => (
+            <Th key={x.se} scope="col" num>
+              {x.se}
+            </Th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th scope="row">{fHead(fs)}</th>
+          {fs.map((x) => (
+            <Td key={x.se} num>
+              {f.stat(x.statistic)}
+            </Td>
+          ))}
+        </tr>
+        {ownDfs(fs) && (
+          <tr>
+            <th scope="row">Degrees of freedom</th>
+            {fs.map((x) => (
+              <Td key={x.se} num>
+                {dfOf(x.df)}
+              </Td>
+            ))}
+          </tr>
+        )}
+        <tr>
+          <th scope="row">Prob &gt; F</th>
+          {fs.map((x) => (
+            <Td key={x.se} num>
+              {f.p(x.p)}
+            </Td>
+          ))}
+        </tr>
+      </tbody>
+    </Table>
+  );
+}
+
+/**
+ * The fit as Stata's header block: label and value pairs, with F and Prob > F headed by SE type when there are several. A
+ * fixed or random effects model's sits in two named groups, Sample, and Fit once rule 5 shows it (P2.2).
+ */
+function Fit({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precision?: Precision }) {
+  const f = formats(precision);
+  const { sample, fit: pairs } = fitPairs({ run, view, precision });
+  sample.push([view.seType === 'cluster' ? (groupedBy(run) === 'units' ? 'Units − 1 (df for t)' : 'Clusters − 1 (df for t)') : view.estimator === 're' ? 'Units − 1 (df for t)' : 'Residual df', formatCount(view.df)]);
+  const { fs, noF } = overallF([{ se: seName(view.seType), view }]);
+  const [only, ...more] = fs;
+  if (only && more.length === 0) pairs.push([fHead(fs), f.stat(only.statistic)], ['Prob > F', f.p(only.p)]);
   return (
     <div className="res-fit tn">
-      {panel ? (
+      {view.panel ? (
         <>
           <Group name="Sample" pairs={sample} />
           {pairs.length > 0 && <Group name="Fit" pairs={pairs} />}
@@ -240,48 +300,7 @@ function Fit({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precisio
           {why}
         </p>
       ))}
-      {fHead && fs.length > 1 && (
-        <Table className="res-ftable">
-          <thead>
-            <tr>
-              <Td />
-              {fs.map((x) => (
-                <Th key={x.se} scope="col" num>
-                  {x.se}
-                </Th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">{fHead}</th>
-              {fs.map((x) => (
-                <Td key={x.se} num>
-                  {f.stat(x.statistic)}
-                </Td>
-              ))}
-            </tr>
-            {ownDfs && (
-              <tr>
-                <th scope="row">Degrees of freedom</th>
-                {fs.map((x) => (
-                  <Td key={x.se} num>
-                    {dfOf(x.df)}
-                  </Td>
-                ))}
-              </tr>
-            )}
-            <tr>
-              <th scope="row">Prob &gt; F</th>
-              {fs.map((x) => (
-                <Td key={x.se} num>
-                  {f.p(x.p)}
-                </Td>
-              ))}
-            </tr>
-          </tbody>
-        </Table>
-      )}
+      {more.length > 0 && <FTable fs={fs} precision={precision} />}
     </div>
   );
 }
@@ -318,6 +337,14 @@ export type CoefTableProps = {
   precision?: Precision;
 };
 
+/** Before the look a hidden estimate's cell says when it shows, in words only; the variable of interest's carries the rule's info link (5.5). */
+export const Waits = ({ isFocus }: { isFocus: boolean }) => (
+  <span className="res-waits muted">
+    shows at the lock
+    {isFocus && <InfoLink entry="lockrule" />}
+  </span>
+);
+
 type Drawn = CoefView | ({ state: 'shown'; term: string } & Effect);
 
 /** The coefficients under their headings, the interval as two columns under one heading (section 10). */
@@ -345,17 +372,10 @@ export function CoefTable({ run, focus, unit = null, only, brief = false, classi
     const hc3 = shown?.hc3 && !('unavailable' in shown.hc3) ? shown.hc3 : null;
     const ci = small ? hc3?.ci : own?.ci;
     const isFocus = coef.term === focus;
-    // Before the look a hidden estimate's cell says when it shows, in words only; the variable of interest's carries the rule's info link (5.5).
-    const waiting = (
-      <span className="res-waits muted">
-        shows at the lock
-        {isFocus && <InfoLink entry="lockrule" />}
-      </span>
-    );
     const num = (x: number | undefined, format: (x: number) => string) => (x === undefined ? '' : <Num x={x} format={format} />);
     const ses = sesOf(coef);
     const cells: ReactNode[] = [
-      coef.state !== 'hidden' ? num(coef.estimate, f.value) : waiting,
+      coef.state !== 'hidden' ? num(coef.estimate, f.value) : <Waits isFocus={isFocus} />,
       ...ses.map((x) => x !== undefined && seCell(x, (n) => num(n, f.value))),
       ...(brief ? [] : [...(small ? [num(own?.p, f.p), num(hc3?.p, f.p)] : [num(own?.t, f.stat), num(own?.p, f.p)]), num(ci?.[0], f.value), num(ci?.[1], f.value)]),
     ];

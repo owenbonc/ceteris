@@ -25,15 +25,18 @@ export function tableForms(table: HTMLTableElement): { html: string; text: strin
 
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Copies the table in the card (or the element marked data-copy) around a Copy table button. */
+/** Copies the table in the card (or the element marked data-copy) around a Copy table button; every one but those folded away where it is marked "all" (5.10). */
 export function copyFrom(button: Element): Promise<void> {
-  const table = button.closest('[data-copy], .card')?.querySelector('table');
-  return table ? copyTable(table) : Promise.reject(new Error('There is no table here to copy.'));
+  const around = button.closest<HTMLElement>('[data-copy], .card');
+  const tables = [...(around?.querySelectorAll('table') ?? [])].filter((table) => !table.closest('details:not([open])'));
+  const [first, ...more] = around?.dataset.copy === 'all' ? tables : tables.slice(0, 1);
+  return first ? copyTables(first, ...more) : Promise.reject(new Error('There is no table here to copy.'));
 }
 
 /** Through main: the session grants the page no clipboard permission (main denies every permission request). */
-export function copyTable(table: HTMLTableElement): Promise<void> {
-  return window.ceteris.invoke('clipboard:table', tableForms(table));
+export function copyTables(...tables: HTMLTableElement[]): Promise<void> {
+  const forms = tables.map(tableForms);
+  return window.ceteris.invoke('clipboard:table', { html: forms.map(({ html }) => html).join('<br>'), text: forms.map(({ text }) => text).join('\n\n') });
 }
 
 export function CopyTableButton() {
