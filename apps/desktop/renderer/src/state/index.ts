@@ -1,11 +1,12 @@
 // The renderer's project store and the hooks every screen reads. The rule-5 bridge is private to this folder: steps get
 // masked views from the run actions and open results from `engine`, and only lock and promote reveal.
+// The parts import one way, in the order layers.test.ts gives.
 import { datasetActions } from './datasets';
-import { failureActions } from './failure';
-import { libraryActions } from './library';
+import { fail, failureActions } from './failure';
+import { libraryActions, load } from './library';
 import { runActions } from './runs';
-import { sessionActions } from './session';
-import { screenActions } from './store';
+import { quit, sessionActions } from './session';
+import { api, onFirstScreen, screenActions } from './store';
 
 export { engine } from './engine';
 export { plainMessage, failureKind, askedFor } from './failure';
@@ -42,5 +43,10 @@ export {
   type Estimating,
   type LoadingDataset,
 } from './store';
+
+onFirstScreen(() => {
+  api().on('app:closeRequested', () => void quit().catch(fail));
+  load();
+});
 
 export const actions = { ...screenActions, ...failureActions, ...libraryActions, ...sessionActions, ...datasetActions, ...runActions };

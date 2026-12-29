@@ -3,10 +3,9 @@ import * as domain from '@ceteris/project';
 import { isolated } from '../ui/name';
 import { loadingWhile, loadShown, read, scripts } from './datasets';
 import { theBridge, versions } from './engine';
-import { plainMessage, trying } from './failure';
-import { actions } from './index';
+import { fail, plainMessage, trying } from './failure';
 import { refreshLibrary } from './library';
-import { api, current, newId, now, seated, set, state, type Route, type Session, type StartInput } from './store';
+import { api, current, navigate, newId, now, seated, set, state, type Route, type Session, type StartInput } from './store';
 import { catchUp, CLOSED, keepTyped, open, queued, queuedOpen, replaceOpen, save, SAVING, unsaved } from './writes';
 
 const closedListeners = new Set<() => void>();
@@ -120,7 +119,7 @@ export async function quit(): Promise<void> {
     const timer = setTimeout(() => {
       quitting = 'stalled';
       open.warned = null;
-      actions.fail(new Error(stillWaiting()));
+      fail(new Error(stillWaiting()));
     }, QUIT_WAIT_MS);
     let closing = open;
     try {
@@ -136,7 +135,7 @@ export async function quit(): Promise<void> {
       const project = closing === open ? current().project : null;
       if (project && open.warned !== project) {
         open.warned = project;
-        actions.fail(unclosed(error));
+        fail(unclosed(error));
         return;
       }
     } finally {
@@ -181,7 +180,7 @@ async function started({ question, dataset, groupId }: StartInput): Promise<void
         });
       enter({ project, path: null, log: entries, warnings: [], place: null }, state.route);
     });
-    actions.navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
+    navigate(loaded ? { screen: 'dataset', dataset: loaded.meta.hash, step: 'data' } : { screen: 'estimand', threadId, step: 'estimand' });
   });
 }
 
@@ -231,8 +230,9 @@ export const sessionActions = {
   },
 
   /** A project from the sidebar or Search: from its file, or from its working copy when it has none (5.11). */
-  openListed: ({ id, path }: { id: string; path: string | null }, options?: { place?: ProjectPlace }): Promise<void> =>
-    path === null ? actions.restoreProject(id, options) : actions.openProject(path, options),
+  openListed({ id, path }: { id: string; path: string | null }, options?: { place?: ProjectPlace }): Promise<void> {
+    return path === null ? this.restoreProject(id, options) : this.openProject(path, options);
+  },
 
   /** as: always ask where, for Save As; saved as another file, the project carries on under that file's new id. */
   async saveProject(as: boolean): Promise<void> {
@@ -272,6 +272,25 @@ export const sessionActions = {
 
   async closeProject(): Promise<void> {
     await close();
+  },
+
+  /** Archiving the open project closes it first, as Close does, so every change reaches its file (4.1). */
+  async archiveProject(projectId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      if (archived && state.session?.project.id === projectId) await close();
+      await api().invoke('project:archive', { projectId, archived });
+    });
+    await refreshLibrary();
+  },
+
+  async archiveGroup(groupId: string, archived: boolean): Promise<void> {
+    await queuedOpen(async () => {
+      const openId = state.session?.project.id;
+      // Main's list, not the sidebar's cached one, which a move just made may not have reached.
+      if (archived && openId !== undefined && (await api().invoke('groups:list')).find((g) => g.id === groupId)?.projects.includes(openId)) await close();
+      await api().invoke('groups:archive', { groupId, archived });
+    });
+    await refreshLibrary();
   },
 
   /** Renames the open project; one whose close was queued first is renamed by its id once it is closed. */

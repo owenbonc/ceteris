@@ -1,7 +1,6 @@
 import type { Project } from '@ceteris/contracts';
 import * as domain from '@ceteris/project';
-import { plainMessage, trying } from './failure';
-import { actions } from './index';
+import { fail, plainMessage, trying } from './failure';
 import { api, current, seated, set, state } from './store';
 
 /** One read at a time: a change waits for the read in flight, and after a failed one starts another. */
@@ -77,7 +76,7 @@ export async function whileOpen<T>(asked: Promise<T>): Promise<T> {
   try {
     return await opened.answer(asked);
   } catch (error) {
-    if (opened !== open) actions.fail(error);
+    if (opened !== open) fail(error);
     throw error;
   }
 }
@@ -138,7 +137,7 @@ export async function saveShown(next: domain.Change): Promise<void> {
   await save(next).catch((error: unknown) => {
     // Taking a change always makes a new log, though the project itself may stay the same.
     if (current().log === log) throw error;
-    actions.fail(error);
+    fail(error);
   });
 }
 

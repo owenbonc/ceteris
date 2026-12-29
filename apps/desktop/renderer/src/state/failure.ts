@@ -36,11 +36,13 @@ export async function trying<T>(attempt: string, job: () => Promise<T>): Promise
   }
 }
 
+/** Shows a failed action where the user is looking, until dismissed or its attempt goes through. */
+export function fail(error: unknown): void {
+  set({ failure: { message: plainMessage(error), attempt: attemptOf(error) } });
+}
+
 export const failureActions = {
-  /** Shows a failed action where the user is looking, until dismissed or its attempt goes through. */
-  fail: (error: unknown): void => {
-    set({ failure: { message: plainMessage(error), attempt: attemptOf(error) } });
-  },
+  fail,
 
   dismissFailure: (): void => {
     set({ failure: null });

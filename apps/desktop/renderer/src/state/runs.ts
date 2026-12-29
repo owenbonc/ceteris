@@ -2,9 +2,8 @@ import { ESTIMATORS, type CardState, type Dataset, type FrameKey, type HelperReq
 import { EngineError, isRefusal } from '@ceteris/engine-bridge';
 import * as domain from '@ceteris/project';
 import { engine, theBridge } from './engine';
-import { alternative, askedFor, attempts, plainMessage, trying } from './failure';
-import { actions } from './index';
-import { asksOn, current, deskOf, estimating, modelOnScreen, newId, now, putOnScreen, set, setDesk, state, withDesk, type Estimating, type State } from './store';
+import { alternative, askedFor, attempts, fail, plainMessage, trying } from './failure';
+import { asksOn, current, deskOf, estimating, modelOnScreen, navigate, newId, now, putOnScreen, set, setDesk, state, withDesk, type Estimating, type State } from './store';
 import { append, edit, open, persist, saveShown, take, write, type OpenProject } from './writes';
 
 /** Runs an estimate, kept on the desk until it gives its model; a refusal is about the terms asked with, so it is dropped once they have changed (5.5). */
@@ -60,7 +59,7 @@ async function reveal(runId: string, change: (project: Project) => domain.Change
     // The look is logged, so the result shows whether or not the project saves.
     if (next.project !== project) {
       await write(next.project).catch((error: unknown) => {
-        actions.fail(new Error(`The result shows and the project’s log has it, but Ceteris couldn’t save the project. It tries again with your next change and when the project closes: ${plainMessage(error)}`, { cause: error }));
+        fail(new Error(`The result shows and the project’s log has it, but Ceteris couldn’t save the project. It tries again with your next change and when the project closes: ${plainMessage(error)}`, { cause: error }));
       });
     }
     return shown;
@@ -214,7 +213,7 @@ export const runActions = {
         // In the project though its save failed, the run is still a row to add.
         const run = state.session?.project.runs.find((r) => r.id === fresh.id);
         if (!run) throw error;
-        actions.fail(error);
+        fail(error);
         return { run };
       });
       return added.run;
@@ -267,7 +266,7 @@ export const runActions = {
       putOnScreen(threadId, runId);
       const view = await reveal(runId, (project) => domain.lock(project, { threadId, runId, openCards, reason, now: at, log: current().log }));
       const { route } = state;
-      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && deskOf(state, threadId).onScreen === runId) actions.navigate({ ...route, step: 'result' });
+      if (route.screen === 'estimand' && route.step === 'check' && route.threadId === threadId && deskOf(state, threadId).onScreen === runId) navigate({ ...route, step: 'result' });
       return view;
     }),
 
