@@ -140,6 +140,16 @@ test('Summary on WAGE1 shows statistics, a distribution and correlations, and a 
   // The correlation table starts with the first six number columns, and the user's choice replaces them (5.3).
   const columns = page.getByRole('button', { name: 'Columns to correlate' });
   await expect(columns).toContainText('6 columns');
+  // Whole numbers and decimals in one column end under its heading's last letter (section 10).
+  const ragged = await page.evaluate(`[...document.querySelectorAll('.su-stats tr')].flatMap((row, _, [head]) => [...row.cells].flatMap((cell, i) => {
+    const end = (el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return text.getBoundingClientRect().right;
+    };
+    return i > 0 && cell.textContent && Math.abs(end(cell) - end(head.cells[i])) > 0.5 ? [cell.textContent + ' under ' + head.cells[i].textContent] : [];
+  }))`);
+  expect(ragged).toEqual([]);
   await expect(page.locator('.su-corr tbody tr')).toHaveCount(6);
   await columns.click();
   await page.getByRole('menuitemcheckbox', { name: 'wage', exact: true }).click();
