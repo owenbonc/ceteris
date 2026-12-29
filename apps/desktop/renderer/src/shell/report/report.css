@@ -122,6 +122,9 @@
   display: block;
   font-weight: 400;
 }
+.rep-by-se .rep-of {
+  display: inline;
+}
 .rep-block .rep-fit > tr:first-child > * {
   border-top: 1px solid var(--line);
 }

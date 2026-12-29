@@ -53,6 +53,7 @@ thead th { font-weight: 600; vertical-align: bottom; border-bottom-color: var(--
 /* An SE type's heading can hold a cluster column's name, so it wraps and the numbers keep their width. */
 .rep-block thead th.num { white-space: normal; min-width: 10ch; overflow-wrap: anywhere; }
 .rep-of { display: block; font-weight: 400; }
+.rep-by-se .rep-of { display: inline; }
 .rep-fit > tr:first-child > * { border-top: 1px solid var(--line-strong); }
 .rep-by-se th[scope='row'], .rep-by-se .rep-effect, .res-table th[scope='row'] { font-weight: 400; }
 .rep-fold > summary { cursor: pointer; padding-block: var(--space-1); }

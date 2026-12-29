@@ -1694,13 +1694,13 @@ describe('Report', () => {
       const threadId = await ready();
       const main = await run(threadId, terms);
       const [hc0, byFemale] = [await run(threadId, terms, main, 'HC0'), await clustered(threadId, 'female', main)];
-      for (const id of [hc0, byFemale]) await store.actions.runTest(id, { kind: 'joint', terms: ['exper'] });
       for (const id of [main, hc0]) await store.actions.runTest(id, { kind: 'white' });
+      for (const id of [main, hc0, byFemale]) await store.actions.runTest(id, { kind: 'joint', terms: ['exper'] });
       const other = await run(threadId, ['educ', 'exper', 'tenure'], main);
       await store.actions.lock(threadId, main, []);
       await report(threadId);
       const tests = () => [...block().querySelectorAll('.tl-item')].map((item) => [...item.querySelectorAll('tbody tr')].map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)));
-      expect(tests()).toEqual([[['HC0', 'F(2, 520) = 32.32'], ['clustered by female', 'F(2, 59) = 36.36'], ['classical', 'F(2, 520) = 31.31']]]);
+      expect(tests()).toEqual([[['HC1', 'F(2, 520) = 33.33'], ['HC0', 'F(2, 520) = 32.32'], ['clustered by female', 'F(2, 59) = 36.36'], ['classical', 'F(2, 520) = 31.31']]]);
       expect(within(block()).getByText(/^The same numbers as the reported model’s/).textContent).toBe('The same numbers as the reported model’s, printed under the result: White.');
       cleanup();
       await store.actions.lock(threadId, other, []);
@@ -1733,7 +1733,7 @@ describe('Report', () => {
       await store.actions.lock(threadId, main, []);
       await store.actions.promote(threadId, main, await run(threadId, ['educ', 'educ_sq'], main, 'HC0'));
       await report(threadId);
-      expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1 Run 1', '0.007'], ['HC0 Run 2', '0.007'], ['educ’s effect at educ = 12.560 (its mean) = 0.091'], ['HC1 Run 1', '0.012'], ['HC0 Run 2', '0.032']]);
+      expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1 Run 1', '0.007'], ['HC0 Run 2', '0.007'], ['educ’s effect at educ = 12.560 (its mean): 0.091'], ['HC1 Run 1', '0.012'], ['HC0 Run 2', '0.032']]);
     });
 
     test('Copy table copies the block’s two tables, and the folded ones once they are open', async () => {

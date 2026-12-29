@@ -81,9 +81,13 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
     names,
   );
 
-  const heading = (line: SeLine): ReactNode => (
+  const heading = (line: SeLine, more = ''): ReactNode => (
     <>
-      <Sentence text={line.se} names={names} /> <span className="rep-of muted">{runOf(line)}</span>
+      <Sentence text={line.se} names={names} />{' '}
+      <span className="rep-of muted">
+        {runOf(line)}
+        {more}
+      </span>
     </>
   );
   const seCells = (cell: LineCell): ReactNode => cell && ('unavailable' in cell ? <NoSeMark /> : <Num x={cell.se} format={f.value} />);
@@ -123,7 +127,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
   const headed = (read: Read) => (
     <tr>
       <th scope="rowgroup" colSpan={7} className="rep-effect">
-        <Sentence text={read.label} names={names} /> = <Num x={read.effect.estimate} format={f.value} />
+        <Sentence text={read.label} names={names} />: <Num x={read.effect.estimate} format={f.value} />
       </th>
     </tr>
   );
@@ -251,9 +255,7 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
               <Table className="rep-by-se">
                 <thead>
                   <tr>
-                    <Th scope="col">
-                      {heading(line)}, df {formatCount(line.row.view.df)}
-                    </Th>
+                    <Th scope="col">{heading(line, `, df ${formatCount(line.row.view.df)}`)}</Th>
                     <Th scope="col" num>
                       t
                     </Th>
