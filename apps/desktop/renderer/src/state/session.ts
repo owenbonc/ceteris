@@ -303,7 +303,7 @@ export const sessionActions = {
       const { route } = state;
       if (route.screen === 'estimand' && route.threadId === threadId) navigate(furthest(next.project));
       await write(next.project).catch((error: unknown) => {
-        throw unsaved(error, ' The estimand is removed all the same, and Ceteris tries again with your next change and when the project closes.');
+        fail(unsaved(error, ' The estimand is removed all the same, and Ceteris tries again with your next change and when the project closes.'));
       });
     }),
 

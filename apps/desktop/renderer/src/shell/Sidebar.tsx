@@ -192,6 +192,8 @@ function ProjectTree({ view, onToggle, onRemoved }: { view: ProjectView; onToggl
   const session = useSession();
   const route = useRoute();
   const [removing, setRemoving] = useState<EstimandEntry | null>(null);
+  // Apart from removing, so the dialog keeps its words as it fades out.
+  const [asking, setAsking] = useState(false);
   if (!session) return null;
   const tree = projectTree(session.project, session.log, route);
   const isOpen = (key: string) => view.open.includes(key);
@@ -245,15 +247,29 @@ function ProjectTree({ view, onToggle, onRemoved }: { view: ProjectView; onToggl
           plus={<IconButton icon="plus" size="sm" label="New estimand" className="gplus" onClick={() => { attempt(actions.newEstimand('', only)); }} />}
         >
           {tree.estimands.map((entry) => (
-            <EstimandRow key={entry.id} entry={entry} named={tree.datasets.length > 1} route={route} open={isOpen(entry.id)} last={view.last[entry.id]} onToggle={() => { onToggle(entry.id); }} onRemove={() => { if (entry.remove === 'asks') setRemoving(entry); else remove(entry.id); }} />
+            <EstimandRow
+              key={entry.id}
+              entry={entry}
+              named={tree.datasets.length > 1}
+              route={route}
+              open={isOpen(entry.id)}
+              last={view.last[entry.id]}
+              onToggle={() => { onToggle(entry.id); }}
+              onRemove={() => {
+                if (entry.remove !== 'asks') {
+                  remove(entry.id);
+                  return;
+                }
+                setRemoving(entry);
+                setAsking(true);
+              }}
+            />
           ))}
         </Section>
       )}
       <ConfirmDialog
-        open={removing !== null}
-        onOpenChange={(next) => {
-          if (!next) setRemoving(null);
-        }}
+        open={asking}
+        onOpenChange={setAsking}
         title="Remove this estimand?"
         description={`${removing?.question ? `“${removing.question}”` : 'It'} and everything written for it leave the project. This can’t be undone.`}
         confirm="Remove"

@@ -402,6 +402,7 @@ describe("the open project's tree", () => {
       expect(remove).toHaveBeenCalledTimes(calls);
     }
     expect(remove).toHaveBeenLastCalledWith('t');
+    await waitFor(() => { expect(document.activeElement).toBe(row('Estimands')); });
   });
 
   test('an estimand with a run has no menu, and a right-click on its row opens the sidebar’s (5.4)', async () => {

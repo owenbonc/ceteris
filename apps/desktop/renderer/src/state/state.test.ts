@@ -1216,7 +1216,8 @@ describe('Remove on an estimand (5.4)', () => {
     await expect(removing).rejects.toThrow('nothing was changed');
     expect(session()).toEqual(before);
     main.writesFail(new Error('disk full'));
-    await expect(store.actions.removeEstimand(threadId)).rejects.toThrow('The estimand is removed all the same');
+    await store.actions.removeEstimand(threadId);
+    expect(store.useFailure()).toContain('The estimand is removed all the same');
     expect(session().project.threads).toEqual([]);
     expect(store.useRoute()).toMatchObject({ screen: 'dataset' });
     main.writesFail(null);
