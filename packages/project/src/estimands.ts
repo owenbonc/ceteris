@@ -33,7 +33,7 @@ export function removable(log: LogEntry[], threadId: string): boolean {
   const listed = estimandsIn(log);
   return !log.some(
     (e) =>
-      ((e.type === 'run' || e.type === 'look' || (e.type === 'release' && e.released)) && e.threadId === threadId) ||
+      ((e.type === 'run' || e.type === 'look' || e.type === 'release') && e.threadId === threadId) ||
       (e.type === 'estimandCreated' && e.from === threadId && listed.has(e.threadId)),
   );
 }

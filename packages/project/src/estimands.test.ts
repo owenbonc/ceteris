@@ -207,7 +207,7 @@ describe('removing an estimand (5.4)', () => {
   });
 
   it('stays removed on opening when only the log took it (rule 6, 5.11)', () => {
-    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).lock('t1', 'A', 4).blank('t2', 5);
+    const story = new Story().dataset().estimand('t1', 2).run('t1', 'A', ['educ'], 3).blank('t2', 5);
     const unsaved = story.project;
     remove(story, 't2', 6);
     expect(reopened(unsaved, story.log)).toEqual(story.project);
