@@ -10,7 +10,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { call } from '../ipc';
 import { projectFiles, type ProjectChannel } from './index';
-import { engine, python, unzipTo } from './rerun.test-util';
+import { APART, engine, python, unzipTo } from './rerun.test-util';
 
 const dialog = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showOpenDialog: vi.fn(), showMessageBox: vi.fn() }));
 const shell = vi.hoisted(() => ({ showItemInFolder: vi.fn() }));
@@ -70,10 +70,11 @@ const script = `# -*- coding: utf-8 -*-
 #     python analysis.py
 import pandas
 `;
+const helper = '# This is Ceteris’s own code\n';
 // The head of analysis.do, and the note in its place when the engine couldn't write it.
 const doFile = '* Ceteris do-file for the project Returns to education.\nversion 17\n';
 const doFallback = '* Ceteris couldn’t write this script: the engine stopped.\n* second line\n';
-const noScripts = { python: '', stata: '' };
+const noScripts = { python: '', helper: '', stata: '' };
 const fallback = "# Ceteris couldn't write this script: the engine stopped.\n# Ceteris ran Python 3.14.2 with these libraries:\n#     pip install other\n";
 
 const KEPT = '“Returns to education” had changes in Ceteris that this file doesn’t, so Ceteris kept them as a separate project with no file, in the sidebar under the same name.';
@@ -179,16 +180,17 @@ describe('saving a project', () => {
     const { project, entries } = await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, stata: doFile }, versions })).toEqual({ path: file, projectId: 'p1' });
+    expect(await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, helper, stata: doFile }, versions })).toEqual({ path: file, projectId: 'p1' });
     const files = await unzipped(file);
     expect(Object.keys(files).sort()).toEqual(
-      ['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
+      ['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'recipe.json', 'results.json', 'versions.json'].sort(),
     );
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(JSON.parse(text(files['recipe.json']))).toEqual(project);
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(JSON.parse(text(files['results.json']))).toEqual({ A: results });
     expect(text(files['analysis.py'])).toBe(script);
+    expect(text(files['ceteris_replication.py'])).toBe(helper);
     expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     expect(text(files['README.txt'])).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
@@ -199,7 +201,7 @@ describe('saving a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: fallback, stata: doFile }, versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: fallback, helper: '', stata: doFile }, versions });
     const readme = text((await unzipped(file))['README.txt']);
     expect(readme).toContain('Ceteris couldn’t write analysis.py');
     expect(readme).not.toContain('pip install');
@@ -210,7 +212,7 @@ describe('saving a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, stata: doFallback }, versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: script, helper: '', stata: doFallback }, versions });
     const readme = text((await unzipped(file))['README.txt']);
     expect(readme).toContain('Ceteris couldn’t write analysis.do');
     expect(readme).not.toContain('do analysis.do');
@@ -283,11 +285,11 @@ describe('saving a project', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'first\n', stata: '' }, versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'first\n', helper: '', stata: '' }, versions });
     const before = await readFile(file);
 
     vi.mocked(rename).mockRejectedValueOnce(new Error('disk full'));
-    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'second\n', stata: '' }, versions })).rejects.toThrow('disk full');
+    await expect(invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'second\n', helper: '', stata: '' }, versions })).rejects.toThrow('disk full');
     expect(await readFile(file)).toEqual(before);
     expect(await readdir(dir)).toEqual(['returns.ctrs', 'user-data']);
   });
@@ -297,7 +299,7 @@ describe('saving a project', () => {
     const file = path.join(dir, 'returns.ctrs');
     await writeFile(path.join(dir, '.returns.ctrs.tmp'), 'half a zip');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'whole\n', stata: '' }, versions });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'whole\n', helper: '', stata: '' }, versions });
     expect(text((await unzipped(file))['analysis.py'])).toBe('whole\n');
     expect(await readdir(dir)).toEqual(['returns.ctrs', 'user-data']);
   });
@@ -481,19 +483,20 @@ describe('the replication package', () => {
     const { entries } = await started();
     const file = path.join(dir, 'returns replication.zip');
     saveTo(file);
-    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: script, stata: doFile }, versions })).toBe(file);
+    expect(await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: script, helper, stata: doFile }, versions })).toBe(file);
     expect(dialog.showSaveDialog).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('contains its datasets') as unknown }));
     const files = await unzipped(file);
-    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
+    expect(Object.keys(files).sort()).toEqual(['README.txt', 'analysis.do', 'analysis.py', 'ceteris_replication.py', `data/${hash}/wage1.csv`, 'log.jsonl', 'report.html', 'versions.json'].sort());
     expect(files[`data/${hash}/wage1.csv`]).toEqual(csv);
     expect(files['log.jsonl']).toEqual(new Uint8Array(await readFile(path.join(userData, 'working', 'p1', 'log.jsonl'))));
     expect(lines(files['log.jsonl'])).toEqual(entries);
     expect(text(files['report.html'])).toBe(report);
     expect(text(files['analysis.py'])).toBe(script);
+    expect(text(files['ceteris_replication.py'])).toBe(helper);
     expect(text(files['analysis.do'])).toBe(doFile);
     expect(JSON.parse(text(files['versions.json']))).toEqual({ app: '0.1.0', ...versions });
     const readme = text(files['README.txt']);
-    for (const name of ['report.html', 'analysis.py', 'analysis.do', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
+    for (const name of ['report.html', 'analysis.py', 'ceteris_replication.py', 'analysis.do', 'data/', 'log.jsonl', 'versions.json']) expect(readme).toContain(name);
     expect(readme).toContain(`install Python 3.14.2 and the libraries Ceteris ran with:\n\n    ${PINS}\n`);
     expect(await readdir(dir)).toEqual(['returns replication.zip', 'user-data']);
   });
@@ -515,15 +518,15 @@ describe('the replication package', () => {
     await invoke('project:create', { project: created, groupId: null, entries: [] });
     await invoke('project:addData', { projectId: 'p1', hash: data, name: 'wage1.csv', bytes: wage1 });
     await invoke('project:write', { project });
-    const scripts = 'import json, sys; from ceteris_engine.export import export_python; from ceteris_engine.export_stata import export_stata; p = json.load(sys.stdin); json.dump({"python": export_python(p), "stata": export_stata(p)}, sys.stdout)';
-    const analysis = JSON.parse(python(['-c', scripts], { cwd: engine, input: JSON.stringify(project) })) as { python: string; stata: string };
+    const scripts = 'import json, sys; from ceteris_engine.export import export_python, replication; from ceteris_engine.export_stata import export_stata; p = json.load(sys.stdin); json.dump({"python": export_python(p), "helper": replication(), "stata": export_stata(p)}, sys.stdout)';
+    const analysis = JSON.parse(python(['-c', scripts], { cwd: engine, input: JSON.stringify(project) })) as { python: string; helper: string; stata: string };
     const file = path.join(dir, 'replication.zip');
     saveTo(file);
     await invoke('project:exportPackage', { projectId: 'p1', report, analysis, versions });
     const folder = path.join(dir, 'unzipped');
     await unzipTo(file, folder);
     // Wooldridge Example 3.2 (equation 3.19): log(wage) on educ, exper and tenure gives educ .092.
-    expect(python(['-I', 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
+    expect(python([...APART, 'analysis.py'], { cwd: folder })).toMatch(/\beduc\b.*0\.09203/);
     // No Stata here, so the engine's tests' reading of the commands runs the do-file as unzipped, from its folder.
     const stata = 'import sys; sys.path.append(sys.argv[1]); from pathlib import Path; from stata import Stata; print(Stata(Path(".")).run(Path("analysis.do").read_text("utf-8")).runs[1][0]["coefs"]["educ"][0])';
     expect(Number(python(['-c', stata, path.join(engine, 'tests')], { cwd: folder }))).toBeCloseTo(0.0920290, 6);
@@ -537,7 +540,7 @@ describe('the replication package', () => {
     await started();
     const file = path.join(dir, 'returns replication.zip');
     saveTo(file);
-    await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: fallback, stata: doFile }, versions });
+    await invoke('project:exportPackage', { projectId: 'p1', report, analysis: { python: fallback, helper: '', stata: doFile }, versions });
     const readme = text((await unzipped(file))['README.txt']);
     expect(readme).toContain('Ceteris couldn’t write analysis.py');
     expect(readme).not.toContain('pip install');
@@ -1558,7 +1561,7 @@ describe('closing and quitting', () => {
     saveTo(file);
     await invoke('project:save', { projectId: 'p1', as: false, analysis: noScripts, versions });
     await invoke('project:write', { project: { ...project, name: 'Wages' } });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'closed\n', stata: '' }, versions }, place: null });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'closed\n', helper: '', stata: '' }, versions }, place: null });
     expect(dialog.showSaveDialog).toHaveBeenCalledTimes(1);
     expect(dialog.showMessageBox).not.toHaveBeenCalled();
     const files = await unzipped(file);
@@ -2022,8 +2025,8 @@ describe('renaming a project that isn’t open', () => {
     await started();
     const file = path.join(dir, 'returns.ctrs');
     saveTo(file);
-    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'import pandas\n', stata: '' }, versions });
-    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'import pandas\n', stata: '' }, versions }, place: null });
+    await invoke('project:save', { projectId: 'p1', as: false, analysis: { python: 'import pandas\n', helper: '', stata: '' }, versions });
+    await invoke('project:close', { projectId: 'p1', file: { analysis: { python: 'import pandas\n', helper: '', stata: '' }, versions }, place: null });
     return file;
   }
 

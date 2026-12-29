@@ -1,7 +1,7 @@
-"""The functions every exported script defines itself (5.10): export_python writes their source into it as it stands.
+"""The functions ceteris_replication.py defines itself (5.10): replication writes their source into it as it stands.
 
-Each uses only its neighbours here, the engine's definitions and constants that export_python writes into the script
-too, and the libraries the script's opening imports."""
+Each uses only its neighbours here, the engine's definitions and constants that replication writes into the file too,
+and the libraries the file's opening imports."""
 
 import json
 from io import BytesIO
@@ -29,7 +29,7 @@ from ..regression.panel_ols import fixed_spread, panel_ols, r_squareds, shares_k
 from ..regression.reasons import no_f, no_se
 from ..regression.two_stage import overidentified, two_stage
 
-# The script sets its own: the data folder beside it.
+# ceteris_replication.py sets its own: the data folder beside it.
 DATA = Path("data")
 
 

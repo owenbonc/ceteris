@@ -445,7 +445,8 @@ export const requests = {
   // recipes: the helpers read a loaded column by its recipe, like the same recipe built in Model (5.5).
   helper: { payload: z.strictObject({ ...keyed, helper: helperRequest, recipes }), result: helperResult },
   diagnose: { payload: z.strictObject({ key: frameKey, spec: modelSpec }), result: diagnoseResult },
-  exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
+  // script: analysis.py; helper: ceteris_replication.py, which it imports, the same for every project (5.10).
+  exportPython: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string(), helper: z.string() }) },
   exportStata: { payload: z.strictObject({ project }), result: z.strictObject({ script: z.string() }) },
 } satisfies Record<string, { payload: z.ZodType; result: z.ZodType }>;
 

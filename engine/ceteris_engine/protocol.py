@@ -418,7 +418,7 @@ def _diagnose(p: dict[str, Any]) -> Any:
 
 
 def _export_python(p: dict[str, Any]) -> dict[str, Any]:
-    return {"script": export.export_python(_object(p, "project"))}
+    return {"script": export.export_python(_object(p, "project")), "helper": export.replication()}
 
 
 def _export_stata(p: dict[str, Any]) -> dict[str, Any]:
