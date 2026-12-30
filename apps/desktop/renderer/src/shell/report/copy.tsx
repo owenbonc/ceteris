@@ -15,6 +15,8 @@ export function tableForms(table: HTMLTableElement): { html: string; text: strin
   const copy = table.cloneNode(true) as HTMLTableElement;
   for (const control of copy.querySelectorAll('button, [hidden]')) control.remove();
   for (const number of copy.querySelectorAll<HTMLElement>('[data-exact]')) number.textContent = number.dataset.exact ?? '';
+  // React draws "SE (HC1)" as several text nodes, which are one line.
+  copy.normalize();
   const rows = [...copy.rows].map((row) => [...row.cells].map((cell) => lines(cell)));
   for (const [r, row] of [...copy.rows].entries())
     for (const [c, cell] of [...row.cells].entries()) cell.innerHTML = (rows[r]?.[c] ?? []).map(escape).join('<br>');

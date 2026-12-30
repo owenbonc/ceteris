@@ -75,7 +75,7 @@ let clusters = 545;
 let identifyingUnits: number | null = null;
 // The rows a cluster column's missing values cost, by column.
 let lostRows: Record<string, number> = {};
-// While true, a joint or linear test's statistic follows the SE type, as the engine's does.
+// While true, a joint test's statistic and reading follow the SE type, as the engine's do, and HC3 is beside it and F in a small-sample estimand.
 let bySe = false;
 // While set, the data hold educ's square, and the engine answers its helper with this or refuses it.
 let square: { turningPoint: object; marginal?: object } | EngineFailure | null = null;
@@ -150,7 +150,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         ...(gap && { gap }),
         r2: s.r2,
         ...(kind === 'ols' && { adjR2: s.r2 - 0.001 }),
-        f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
+        f: { stat: 65.43 * k, p: 0.00001, df: [k, clustered ? 59 : 520], robust: true, ...(clustered && { classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }), ...(bySe && hc3 && { hc3: { statistic: 57.57, df: [k, 520], p: 0.00001 }, classical: { statistic: 71.25, df: [k, 520], p: 0.00001 } }) },
         seType: spec.se,
         mde: { value: 0.0207, se: 0.0074, unit: 'level' },
       };
@@ -168,7 +168,7 @@ function engine(type: string, payload: Record<string, unknown>): unknown {
         return { test: 'hausman', statistic: 9.96, df: [3, 544], p: 0.00002, reading: 'The fixed and random effects estimates differ.', terms: ['south'], textbook, conclusion: { significant: true, borderline: false } };
       if (bySe && (payload.test as { kind: string }).kind === 'joint') {
         const { se } = payload.spec as ModelSpec;
-        return { test: 'joint', statistic: { classical: 31.31, HC0: 32.32, HC1: 33.33, HC2: 34.34, HC3: 35.35, cluster: 36.36 }[se], df: [2, clustered ? 59 : 520], p: 0.0123, ...(clustered && { identifyingUnits: null }), classical: { statistic: 31.31, df: [2, 520], p: 0.0123 }, reading: 'They matter.', terms: (payload.test as { terms: string[] }).terms, conclusion: { significant: true, borderline: false } };
+        return { test: 'joint', statistic: { classical: 31.31, HC0: 32.32, HC1: 33.33, HC2: 34.34, HC3: 35.35, cluster: 36.36 }[se], df: [2, clustered ? 59 : 520], p: 0.0123, ...(clustered && { identifyingUnits: null }), classical: { statistic: 31.31, df: [2, 520], p: 0.0123 }, ...(payload.smallSample === true && { hc3: { statistic: 35.35, df: [2, 520], p: 0.0123 } }), reading: se === 'HC0' ? 'They don’t matter.' : 'They matter.', terms: (payload.test as { terms: string[] }).terms, conclusion: { significant: true, borderline: false } };
       }
       return { test: (payload.test as { kind: string }).kind, statistic: 24.61, df: [2, clustered ? 59 : 520], ...(clustered && { classical: { statistic: 23.94, df: [2, 520], p: 0.00002 }, identifyingUnits }), p: 0.00002, reading: 'tenure and south matter together at the 5 percent level.', conclusion: { significant: true, borderline: false } };
     }
@@ -1650,6 +1650,8 @@ describe('Report', () => {
         ['HC2 Run 3, not looked at', '0.007', '', '520', '', '', ''],
       ]);
       expect(project().runs.find(({ id }) => id === estimate)?.lookedAt).toBeUndefined();
+      // The fold leaves out the terms a run's view withholds: educ of both runs not looked at.
+      expect([...block().querySelectorAll('details table')].map((table) => (table as HTMLTableElement).rows.length)).toEqual([3, 4, 3]);
       // Only the run looked at has an overall F, and the test on educ of the one that isn't has none.
       expect([...block().querySelectorAll('.res-ftable, .res-fit')].map((fit) => fit.textContent).join()).not.toContain('71.25');
       expect(block().querySelector('.tl-item')).toBeNull();
@@ -1658,6 +1660,20 @@ describe('Report', () => {
       const file = await exported(threadId);
       const own = [CLUSTERED, SE_ROWS.HC2 as typeof CLUSTERED].flatMap(({ p, ci }) => [p, ...ci]);
       for (const x of own) for (const text of [box, file, forms.html, forms.text]) for (const form of [formatValue(x), String(x)]) expect(text).not.toContain(form);
+    });
+
+    test('rule 5: a test that only the reported model shows an answer to is neither printed in the block nor called the same as another run’s', async () => {
+      bySe = true;
+      const threadId = await ready();
+      const hidden = await clustered(threadId, 'female');
+      const main = await run(threadId, terms, hidden);
+      for (const id of [main, hidden]) await store.actions.runTest(id, { kind: 'joint', terms });
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(block().querySelector('.tl-item')).toBeNull();
+      expect(within(block()).queryByText(/^The same numbers/)).toBeNull();
+      // The reported model's line leads, wherever its run stands.
+      expect(tables()[1]?.slice(1).map(([name]) => name)).toEqual(['HC1 Run 2', 'clustered by female Run 1, not looked at']);
     });
 
     test('rule 5: with none of them looked at, the block shows no estimate of the variable of interest, no R² and no F', async () => {
@@ -1701,6 +1717,7 @@ describe('Report', () => {
       await report(threadId);
       const tests = () => [...block().querySelectorAll('.tl-item')].map((item) => [...item.querySelectorAll('tbody tr')].map((row) => [...row.querySelectorAll('td')].slice(0, 2).map((cell) => cell.textContent)));
       expect(tests()).toEqual([[['HC1', 'F(2, 520) = 33.33'], ['HC0', 'F(2, 520) = 32.32'], ['clustered by female', 'F(2, 59) = 36.36'], ['classical', 'F(2, 520) = 31.31']]]);
+      expect([...block().querySelectorAll('.tl-item > span')].slice(0, 2).map((reading) => reading.textContent)).toEqual(['HC1 and clustered by female: They matter.', 'HC0: They don’t matter.']);
       expect(within(block()).getByText(/^The same numbers as the reported model’s/).textContent).toBe('The same numbers as the reported model’s, printed under the result: White.');
       cleanup();
       await store.actions.lock(threadId, other, []);
@@ -1725,13 +1742,30 @@ describe('Report', () => {
       expect(rows()).toEqual([['HC1 Run 1', '22.22'], ['HC3 Run 2', '22.22'], ['classical Run 3, not looked at', '']]);
     });
 
+    test('under the small-sample rule the block’s F and tests have HC3’s own numbers once, beside the run looked at', async () => {
+      [small, bySe] = [true, true];
+      const threadId = await ready();
+      const unseen = await run(threadId, terms, undefined, 'HC2');
+      const classical = await run(threadId, terms, unseen, 'classical');
+      const main = await run(threadId, terms, unseen);
+      for (const id of [main, classical]) await store.actions.runTest(id, { kind: 'joint', terms });
+      await store.actions.lock(threadId, classical, []);
+      await store.actions.lock(threadId, main, []);
+      await report(threadId);
+      expect(tables()[1]?.slice(1).map(([name, , t]) => [name, t])).toEqual([['HC1 Run 3', '22.22'], ['HC2 Run 1, not looked at', ''], ['HC3 beside Run 2', '3.30'], ['classical Run 2', '22.22']]);
+      const rows = (selector: string) => [...block().querySelectorAll(`${selector} tr`)].map((row) => [...(row as HTMLTableRowElement).cells].map((cell) => cell.textContent));
+      expect(rows('.res-ftable').slice(0, 2)).toEqual([['', 'HC1', 'HC3', 'classical'], ['F(2, 520)', '130.86', '57.57', '130.86']]);
+      expect(rows('.tl-stats tbody').map((cells) => cells.slice(0, 2))).toEqual([['HC1', 'F(2, 520) = 33.33'], ['HC3', 'F(2, 520) = 35.35'], ['classical', 'F(2, 520) = 31.31']]);
+    });
+
     test('where the reading is a combination of coefficients, its effect’s rows follow the coefficient’s, headed by its estimate', async () => {
       const threadId = await ready();
       helps = (_, spec) => ({ kind: 'quadratic', form: 'level', at: 12.56, marginal: { estimate: 0.0912, se: spec.se === 'HC0' ? 0.0321 : 0.0123, t: 2, p: 0.0011, ci: [0.07, 0.11], ownSignificant: true, conclusion: { significant: true, borderline: false } }, turningPoint: { unavailable: 'none' } });
       await store.actions.changeTerms(hash, () => [{ id: 'q', name: 'educ_sq', kind: 'power', inputs: ['educ'], params: { power: 2 } }]);
       const main = await run(threadId, ['educ', 'educ_sq']);
+      // Looked at by a lock of its own, and never a robustness row.
+      await store.actions.lock(threadId, await run(threadId, ['educ', 'educ_sq'], main, 'HC0'), []);
       await store.actions.lock(threadId, main, []);
-      await store.actions.promote(threadId, main, await run(threadId, ['educ', 'educ_sq'], main, 'HC0'));
       await report(threadId);
       expect(tables()[1]?.slice(1).map((row) => row.slice(0, 2))).toEqual([['HC1 Run 1', '0.007'], ['HC0 Run 2', '0.007'], ['educ’s effect at educ = 12.560 (its mean): 0.091'], ['HC1 Run 1', '0.012'], ['HC0 Run 2', '0.032']]);
     });
@@ -1748,6 +1782,9 @@ describe('Report', () => {
       expect(opened.html.match(/<table/g)).toHaveLength(4);
       expect(opened.text.split('\n\n')).toHaveLength(4);
       expect(opened.text).toContain(String(secretsOf(2).estimate));
+      expect(opened.text.split('\n')[0]).toBe('Term\tEstimate\tSE (HC1) Run 1\tSE (HC0) Run 2, not looked at');
+      // The copy takes each value's digits from here (section 10).
+      expect([...block().querySelectorAll('.rep-fit [data-exact]')].map((value) => value.getAttribute('data-exact'))).toEqual(['0.5202', '0.5192']);
     });
 
     test('SE types whose columns don’t fit put each term’s numbers under its name, each labelled by its heading, and take their columns back when they fit', async () => {

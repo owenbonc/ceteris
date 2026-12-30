@@ -366,6 +366,13 @@ describe('byEquation (5.10)', () => {
     expect(groups(after(), [run('1', {}), run('2', { ...change, se: 'HC3' })])).toEqual([['1'], ['2']]);
   });
 
+  it('puts a run clustered by a column renamed since with the runs after the rename, in either order', () => {
+    const renamed = after([rename('r', 'female', 'sex')]);
+    const [before, now] = [run('1', { se: 'cluster', clusterBy: 'female' }), run('2', {}, { pipelineHash: next.pipelineHash, recipeHash: next.recipeHash })];
+    expect(groups(renamed, [before, now])).toEqual([['1', '2']]);
+    expect(groups(renamed, [now, before])).toEqual([['2', '1']]);
+  });
+
   it('keeps another estimand’s runs, and runs on other data, apart', () => {
     expect(groups(after(), [run('1', {}), run('2', { se: 'HC3' }, { threadId: 't2' })])).toEqual([['1'], ['2']]);
     const filtered = after([{ id: 'f', kind: 'filter', enabled: true, params: { column: 'wage', op: '>', value: 5 } }]);

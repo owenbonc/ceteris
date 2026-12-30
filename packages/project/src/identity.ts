@@ -139,11 +139,11 @@ const clusterColumn = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.cluster
 /** Whether run is seen's model, the SE type aside: one equation, and one cluster column, since clustering drops the rows missing it (rule 10). */
 export const sameModel = (project: Project, seen: Run, run: Run): boolean => clusterColumn(seen.spec) === clusterColumn(run.spec) && sameEquation(project, seen, run);
 
-/** The runs by equation (sameEquation), each group where its first run stands (5.10). */
+/** The runs by equation, each group where its first run stands (5.10); compared both ways, since a cluster column renamed between two runs makes one way miss. */
 export function byEquation<T extends { run: Run }>(project: Project, runs: T[]): T[][] {
   const groups: [T, ...T[]][] = [];
   for (const item of runs) {
-    const group = groups.find(([first]) => sameEquation(project, first.run, item.run));
+    const group = groups.find(([{ run }]) => sameEquation(project, run, item.run) || sameEquation(project, item.run, run));
     if (group) group.push(item);
     else groups.push([item]);
   }

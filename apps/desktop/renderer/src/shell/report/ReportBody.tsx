@@ -18,7 +18,6 @@ import { robustnessTable, type Line } from '../../workflows/regression/robustnes
 import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
 import { Block } from './Block';
-import { blocksOf } from './blocks';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
 import { type EstimandData, type PanelData, type ReportData, type RunData } from './load';
@@ -515,7 +514,7 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           </tbody>
         </Table>
       </div>
-      {blocksOf(data.project, runs).map((item) => {
+      {estimand.blocks.map((item) => {
         if ('runs' in item) return <Block key={item.runs[0].run.id} data={data} estimand={estimand} block={item} precision={precision} />;
         return item.run.id !== thread.lockedRunId && <Alone key={item.run.id} data={data} estimand={estimand} row={item} precision={precision} />;
       })}

@@ -1,6 +1,5 @@
-// Runs that differ only in SE type, as one block (5.10): each estimate once with a column per SE type, the variable of
-// interest's t, df, p and interval by SE type under it, the same for every term folded away, then the overall F and the
-// tests. Every number comes from a run's masked view, the shared ones from a run looked at (rule 5).
+// Runs that differ only in SE type, as one block (5.10). Every number comes from a run's masked view, the shared ones from
+// a run looked at (rule 5).
 import type { CoefView } from '@ceteris/contracts';
 import { runName, unitOf } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
@@ -134,14 +133,15 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
 
   const overall = overallF(lines.flatMap(({ se, row, beside }) => (beside ? [] : [{ se, view: row.view }])));
   const others = runs.filter((row) => row !== reported);
-  // The tests of the runs under other SE types, each beside the reported model's own answer to it.
-  const tests = alike(others.flatMap(({ tests: run }) => run.map(({ request }) => request)), (request) => request).map(([request]) => {
+  const tests = alike(others.flatMap(({ tests: run }) => run.map(({ request }) => request)), (request) => request).flatMap(([request]) => {
     const sides = lines.flatMap(({ row, se, beside }): TestSide[] => {
       const view = beside ? undefined : row.tests.find((test) => JSON.stringify(test.request) === JSON.stringify(request))?.view;
       return view?.state === 'shown' ? [{ se, run: row.run, view }] : [];
     });
+    // An answer the other runs withhold isn't compared with the reported model's, which is printed under the result (rule 5).
+    if (sides.every(({ run }) => run === reported?.run)) return [];
     const above = sides.some(({ run }) => run === reported?.run) && alike(sides, ownNumbers).length === 1;
-    return { request, sides, above };
+    return [{ request, sides, above }];
   });
   const printedAbove = tests.filter(({ above }) => above).map(({ request }) => testName(request, (runId) => every.find(({ run }) => run.id === runId)?.number ?? 0));
   const numbers = [...runs, ...failed].map(({ number }) => number).sort((a, b) => a - b).map(String);
@@ -299,12 +299,12 @@ export function Block({ data, estimand, block, precision }: { data: ReportData; 
           )}
           {overall.noF.map((why) => (
             <p key={why} className="small muted">
-              {why}
+              <Sentence text={why} names={names} />
             </p>
           ))}
         </div>
       )}
-      {tests.some(({ above, sides }) => !above && sides.length > 0) && (
+      {tests.some(({ above }) => !above) && (
         <ul className="tl">
           {tests.map(({ request, sides: [side, ...more], above }) => side && !above && <TestResult key={JSON.stringify(request)} request={request} sides={[side, ...more]} binary={new Set(anchor.view.binary)} precision={precision} />)}
         </ul>

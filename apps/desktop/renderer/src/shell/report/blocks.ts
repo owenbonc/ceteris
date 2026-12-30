@@ -1,5 +1,4 @@
-// The runs that differ only in SE type, as the report's blocks (5.10): which runs form one, which run its shared numbers
-// come from, and its lines, one per SE type. All from masked views, and the shared numbers from a run looked at (rule 5).
+// The runs that differ only in SE type, as the report's blocks (5.10), from masked views alone (rule 5).
 import type { CoefView, Project, RunView } from '@ceteris/contracts';
 import { byEquation, sameValue } from '@ceteris/project';
 import { hc3Column, inSeOrder, seChoiceLabel } from '../../workflows/regression/shared';

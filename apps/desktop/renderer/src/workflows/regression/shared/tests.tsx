@@ -431,7 +431,6 @@ function Unanswered({ test: { request, failed, retry } }: { test: UnansweredTest
 /** One run's answer to a test. se: its SE type's name in the test's table. */
 export type TestSide = { se: string; run: Asked; view: Extract<TestView, { state: 'shown' }> };
 
-/** Items whose key is the same together, in the order each key first comes. */
 export function alike<T>(items: T[], keyOf: (item: T) => unknown): [T, ...T[]][] {
   const groups = new Map<string, [T, ...T[]]>();
   for (const item of items) {
@@ -443,14 +442,10 @@ export function alike<T>(items: T[], keyOf: (item: T) => unknown): [T, ...T[]][]
   return [...groups.values()];
 }
 
-/** The numbers a test gives under its run's own SE type, or why it gives none: the same for two runs exactly when the SE type doesn't change them. */
+/** The same for two runs exactly when the SE type doesn't change the test's numbers. */
 export const ownNumbers = ({ view }: Pick<TestSide, 'view'>) => ('unavailable' in view ? view.unavailable : [view.statistic, view.df, view.p, view.oneSidedP]);
 
-/**
- * One test, led by its question and reading, then its null, in words in Detailed, and its statistics as a table; one the
- * data can't give has its reason in place of both. sides: the runs it was run on, which differ in SE type alone (5.10):
- * what the engine gives the same for all of them shows once.
- */
+/** sides: the runs the test was run on, which differ in SE type alone (5.10); what the engine gives the same for all of them shows once. */
 export function TestResult({ request, sides, binary, precision }: { request: TestRequest; sides: [TestSide, ...TestSide[]]; binary: ReadonlySet<string>; precision?: Precision }) {
   const f = formats(precision);
   const [{ view: first }] = sides;
@@ -473,7 +468,7 @@ export function TestResult({ request, sides, binary, precision }: { request: Tes
   });
   const beside = sides.flatMap(({ view }): Row[] => ('unavailable' in view ? [] : [...(view.hc3 ? [{ se: 'HC3', ...view.hc3 }] : []), ...(view.classical ? [{ se: 'classical', ...view.classical }] : [])]));
   // One row per SE type, in the results table's order: the model's own, HC3, then classical (section 10).
-  const rows = inSeOrder(oncePerSe([...mine, ...beside.filter(({ se }) => !sides.some((side) => side.se === se))]));
+  const rows = inSeOrder([...mine, ...oncePerSe(beside).filter(({ se }) => !sides.some((side) => side.se === se))]);
   const oneSided = rows.some((row) => 'oneSidedP' in row && row.oneSidedP !== undefined);
   const readings = alike(sides.flatMap(({ se, view }) => ('unavailable' in view ? [] : [{ se, reading: view.reading }])), ({ reading }) => reading);
   return (
@@ -515,8 +510,8 @@ export function TestResult({ request, sides, binary, precision }: { request: Tes
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
-              <tr key={row.se}>
+            {rows.map((row, i) => (
+              <tr key={i}>
                 <Td>
                   <Sentence text={row.se} names={names} />
                 </Td>
@@ -581,7 +576,6 @@ export function TestResult({ request, sides, binary, precision }: { request: Tes
   );
 }
 
-/** A run's tests in the order they were run. */
 export function TestList({ tests, run, binary, precision }: TestListProps) {
   return (
     <ul className="tl">

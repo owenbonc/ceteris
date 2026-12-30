@@ -181,11 +181,12 @@ function Sample({ run, view, controls }: Pick<Column, 'run' | 'view'> & { contro
   );
 }
 
-type Pair = [string, string];
+type Pair = [string, ReactNode];
 
 /** The fit's numbers that no SE type changes: the rows a model stands on, and its R-squareds once rule 5 shows them. */
 export function fitPairs({ run, view, precision }: Pick<Column, 'run' | 'view'> & { precision?: Precision }): { sample: Pair[]; fit: Pair[] } {
   const f = formats(precision);
+  const r2Of = (x: number) => <Num x={x} format={f.r2} />;
   const { panel } = view;
   const [fewest, average, most] = panel?.rowsPerUnit ?? [];
   const sample: Pair[] = [
@@ -194,7 +195,7 @@ export function fitPairs({ run, view, precision }: Pick<Column, 'run' | 'view'> 
       ? ([
           [`Units (${unitOf(run.spec) ?? ''})`, formatCount(panel.units)],
           ['Rows per unit: fewest', formatCount(fewest)],
-          ['average', formatAverage(average)],
+          ['average', <Num key="average" x={average} format={formatAverage} />],
           ['most', formatCount(most)],
           ...(panel.belowMost > 0 ? ([[`units with fewer than ${formatCount(most)}`, formatCount(panel.belowMost)]] satisfies Pair[]) : []),
         ] satisfies Pair[])
@@ -203,25 +204,25 @@ export function fitPairs({ run, view, precision }: Pick<Column, 'run' | 'view'> 
   const fit: Pair[] = [];
   if (view.fit.state !== 'hidden') {
     const three = view.fit.panel?.r2;
-    if (three) for (const [name, r2] of Object.entries(three)) fit.push([`R-squared (${name})`, f.r2(r2)]);
-    else if (view.fit.r2 !== undefined) fit.push([view.estimator === 'fe' ? 'R-squared (within)' : 'R-squared', f.r2(view.fit.r2)]);
-    if (view.fit.adjR2 !== undefined) fit.push(['Adj R-squared', f.r2(view.fit.adjR2)]);
-    if (view.fit.panel?.unitShare !== undefined) fit.push(['Error variance from units', f.r2(view.fit.panel.unitShare)]);
+    if (three) for (const [name, r2] of Object.entries(three)) fit.push([`R-squared (${name})`, r2Of(r2)]);
+    else if (view.fit.r2 !== undefined) fit.push([view.estimator === 'fe' ? 'R-squared (within)' : 'R-squared', r2Of(view.fit.r2)]);
+    if (view.fit.adjR2 !== undefined) fit.push(['Adj R-squared', r2Of(view.fit.adjR2)]);
+    if (view.fit.panel?.unitShare !== undefined) fit.push(['Error variance from units', r2Of(view.fit.panel.unitShare)]);
   }
   return { sample, fit };
 }
 
 type OverallF = { se: string; statistic: number; df: number[]; p: number };
 
-/** The overall F of runs that differ in SE type alone, once per type and only from those looked at, and why the data can't give one. */
+/** The overall F by SE type of the runs looked at, and why the data can't give one, named by its SE type where there are several. */
 export function overallF(runs: { se: string; view: RunView }[]): { fs: OverallF[]; noF: string[] } {
   const shown = runs.flatMap(({ se, view: { fit, panel } }) => (fit.state === 'shown' ? [{ se, f: fit.f, panel }] : []));
   const own = shown.flatMap(({ se, f }) => ('stat' in f ? [{ se, statistic: f.stat, df: f.df, p: f.p }] : []));
   // A fixed or random effects model's F is the model's own SE type's alone (P2.2).
   const others = shown.flatMap(({ f, panel }) => ('stat' in f && !panel ? [{ se: 'HC3', f: f.hc3 }, { se: 'classical', f: f.classical }] : []));
   const beside = others.flatMap(({ se, f }) => (f && 'statistic' in f ? [{ se, ...f }] : []));
-  const noF = [...shown, ...others].flatMap(({ f }) => (f && 'unavailable' in f ? [f.unavailable] : []));
-  return { fs: inSeOrder(oncePerSe([...own, ...beside])), noF: [...new Set(noF)] };
+  const noF = [...shown, ...others].flatMap(({ se, f }) => (f && 'unavailable' in f ? [`${runs.length > 1 ? `${se}: ` : ''}${f.unavailable}`] : []));
+  return { fs: inSeOrder([...own, ...oncePerSe(beside).filter(({ se }) => !shown.some((run) => run.se === se))]), noF: [...new Set(noF)] };
 }
 
 const dfOf = (df: number[]) => df.map(formatCount).join(', ');
@@ -235,8 +236,8 @@ export function FTable({ fs, precision }: { fs: OverallF[]; precision?: Precisio
       <thead>
         <tr>
           <Td />
-          {fs.map((x) => (
-            <Th key={x.se} scope="col" num>
+          {fs.map((x, i) => (
+            <Th key={i} scope="col" num>
               {x.se}
             </Th>
           ))}
@@ -245,8 +246,8 @@ export function FTable({ fs, precision }: { fs: OverallF[]; precision?: Precisio
       <tbody>
         <tr>
           <th scope="row">{fHead(fs)}</th>
-          {fs.map((x) => (
-            <Td key={x.se} num>
+          {fs.map((x, i) => (
+            <Td key={i} num>
               {f.stat(x.statistic)}
             </Td>
           ))}
@@ -254,8 +255,8 @@ export function FTable({ fs, precision }: { fs: OverallF[]; precision?: Precisio
         {ownDfs(fs) && (
           <tr>
             <th scope="row">Degrees of freedom</th>
-            {fs.map((x) => (
-              <Td key={x.se} num>
+            {fs.map((x, i) => (
+              <Td key={i} num>
                 {dfOf(x.df)}
               </Td>
             ))}
@@ -263,8 +264,8 @@ export function FTable({ fs, precision }: { fs: OverallF[]; precision?: Precisio
         )}
         <tr>
           <th scope="row">Prob &gt; F</th>
-          {fs.map((x) => (
-            <Td key={x.se} num>
+          {fs.map((x, i) => (
+            <Td key={i} num>
               {f.p(x.p)}
             </Td>
           ))}
