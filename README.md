@@ -1,4 +1,4 @@
-<img src="docs/readme/hero.png" width="100%" alt="Ceteris: regression estimates you can defend. A free desktop app for applied econometrics. Beside the words, the app icon drawn as a causal graph of the wage equation: an arrow from educ to wage, with exper, tenure and female boxed above it, all else equal.">
+<img src="docs/readme/hero.png" width="100%" alt="Ceteris: regression estimates you can defend. A free desktop app for applied econometrics. Beside the words, the app icon drawn as a causal graph of the wage equation: an arrow from educ to wage, with exper, tenure and female held fixed in a box above it.">
 
 # Ceteris
 
