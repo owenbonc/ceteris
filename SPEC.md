@@ -854,7 +854,7 @@ Slice 2c:
 
 - P2-23. Stata do-file is in the Export submenu, and a saved `.ctrs` file and a replication package hold `analysis.do`, regenerated on save.
 - P2-24. For a fixture project with every estimator, SE type, Clean block and term recipe, the do-file holds every dataset, block, term and run in order, uses only commands Stata 17 ships, and guards every condition against missing values.
-- P2-25. Owen ran the check pack in Stata and every number the do-file claims printed PASS at a relative $10^{-6}$ (recorded in the PR).
+- P2-25. Carried into Phase 3 (Owen, December 30: his university's Stata access is down, so Phase 2 merges without it). Owen runs the check pack in Stata and every number the do-file claims prints PASS at a relative $10^{-6}$ (recorded in the PR). Until then no number in a do-file has been checked against Stata itself, only against the test suite's imitation of it.
 
 Every slice:
 
