@@ -122,18 +122,32 @@ export function readsTheSame(then: Dataset, now: Dataset, names: string[]): bool
 }
 
 /**
- * Whether run is seen's model, the SE type aside, by 5.10's identity: the same estimand, estimator, outcome, terms as a
- * set, rows left out and cluster column (clustering drops the rows missing it, rule 10), on data that hasn't changed from
- * seen's to run's as 5.5 compares it. false when a snapshot, the estimand or its dataset is missing.
+ * Whether two runs have one equation, their SE types aside, by 5.10's identity: the same estimand, estimator, outcome,
+ * terms as a set and rows left out, on data that hasn't changed from seen's to run's as 5.5 compares it. A cluster column
+ * can still cost one of them rows (rule 10). false when a snapshot, the estimand or its dataset is missing.
  */
-export function sameModel(project: Project, seen: Run, run: Run): boolean {
+export function sameEquation(project: Project, seen: Run, run: Run): boolean {
   const thread = project.threads.find((t) => t.id === run.threadId);
   const dataset = project.datasets.find((d) => d.meta.hash === thread?.dataset);
   if (seen.threadId !== run.threadId || !dataset || !project.pipelines[run.pipelineHash] || !project.recipes[run.recipeHash]) return false;
-  const frame = frameOf(project, dataset, run);
-  const cluster = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
-  const since = snapshotsSince(project, frame, seen, { ...run.spec, ...draftOf(seen.spec).se });
-  return cluster(seen.spec) === cluster(run.spec) && !since.equation && !since.data;
+  const since = snapshotsSince(project, frameOf(project, dataset, run), seen, { ...run.spec, ...draftOf(seen.spec).se });
+  return !since.equation && !since.data;
+}
+
+const clusterColumn = (spec: ModelSpec) => (spec.se === 'cluster' ? spec.clusterBy : null);
+
+/** Whether run is seen's model, the SE type aside: one equation, and one cluster column, since clustering drops the rows missing it (rule 10). */
+export const sameModel = (project: Project, seen: Run, run: Run): boolean => clusterColumn(seen.spec) === clusterColumn(run.spec) && sameEquation(project, seen, run);
+
+/** The runs by equation, each group where its first run stands (5.10); compared both ways, since a cluster column renamed between two runs makes one way miss. */
+export function byEquation<T extends { run: Run }>(project: Project, runs: T[]): T[][] {
+  const groups: [T, ...T[]][] = [];
+  for (const item of runs) {
+    const group = groups.find(([{ run }]) => sameEquation(project, run, item.run) || sameEquation(project, item.run, run));
+    if (group) group.push(item);
+    else groups.push([item]);
+  }
+  return groups;
 }
 
 /**

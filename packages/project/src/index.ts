@@ -60,7 +60,7 @@ export {
   setSource,
   type ColumnType,
 } from './datasets';
-export { changedSince, findRun, findRunNow, readsTheSame, sameEstimator, sameModel, sameSpec, specNames, specVariables } from './identity';
+export { byEquation, changedSince, findRun, findRunNow, readsTheSame, sameEstimator, sameModel, sameSpec, specNames, specVariables } from './identity';
 export { addRun, addTest, claimRun, landRun, lostRuns, nestedTest, nests, noteRun, recordRun, runName, termsLine } from './runs';
 export { changeRecipe, changeTerms, recipeFixed, renameColumn, renameInputs, renameTerm, usedBy } from './terms';
 export {

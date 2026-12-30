@@ -8,16 +8,19 @@ import { judgedIn, readings, readsIn, unread, type Judged, type Readings, type T
 import { askPanel, type PanelAnswer } from '../../workflows/regression/robustness/alternatives';
 import { shapeWords } from '../datasets/logic';
 import { focusName } from '../history/runs';
+import { blocksOf, type RunBlock } from './blocks';
 
 /** failed: why the engine gave no answer for its numbers, or with a view for a test on it, which the report has in their place (5.10). */
 export type RunData = { run: Run; number: number; tests: TestItem[] } & ({ view: RunView; failed?: string } | { view?: undefined; failed: string });
 /**
- * Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by, by run id
- * (5.8); panel: what the reported model's panel lets Robustness's estimator rows hold (P2.2), or why it can't be read.
+ * Its readings are the reported model's; judged: what Robustness judges that model and each of its rows by (5.8), and
+ * the same of each run in a block (5.10), by run id; panel: what the reported model's panel lets Robustness's estimator
+ * rows hold (P2.2), or why it can't be read.
  */
 export type EstimandData = Readings & {
   thread: Thread;
   runs: RunData[];
+  blocks: (RunBlock | RunData)[];
   judged: ReadonlyMap<string, Judged>;
   panel: { answer?: PanelAnswer; unread?: string };
 };
@@ -98,18 +101,21 @@ async function panelData(dataset: Dataset): Promise<[string, PanelData][]> {
 async function estimandData(project: Project, thread: Thread): Promise<EstimandData> {
   const dataset = project.datasets.find((d) => d.meta.hash === thread.dataset);
   const runs: RunData[] = [];
-  if (dataset) for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(run, runs.length + 1, run.id === thread.lockedRunId));
+  const judged = new Map<string, Judged>();
+  const unlocked = { thread, runs, helpers: [], refused: [], binary: new Set<string>(), level: (term: string) => term, judged, blocks: [], panel: {} };
+  if (!dataset) return unlocked;
+  for (const run of project.runs.filter((r) => r.threadId === thread.id)) runs.push(await runData(run, runs.length + 1, run.id === thread.lockedRunId));
   const main = runs.find(({ run }) => run.id === thread.lockedRunId);
   const focus = main && focusName(project, thread, main.run);
-  if (!main || !dataset || !focus) return { thread, runs, helpers: [], refused: [], binary: new Set(), level: (term) => term, judged: new Map(), panel: {} };
-  const read = await readings(project, dataset, main.run, focus, main.view);
-  const rows = new Set([main.run.id, ...(thread.robustness[main.run.id] ?? []).map((row) => row.runId)]);
-  const judged = new Map<string, Judged>();
+  const read = main && focus && (await readings(project, dataset, main.run, focus, main.view));
+  const blocks = blocksOf(project, runs);
+  const inBlocks = blocks.flatMap((item) => ('runs' in item ? item.runs.map(({ run }) => run.id) : []));
+  const rows = new Set([...(main ? [main.run.id, ...(thread.robustness[main.run.id] ?? []).map((row) => row.runId)] : []), ...inBlocks]);
   for (const { run, view, failed } of runs.filter((r) => rows.has(r.run.id))) {
     const by = view ? await judgedIn(project, dataset, run, focusName(project, thread, run), view).catch((error: unknown) => unread(run, reasonOf(error))) : unread(run, failed);
     if (by) judged.set(run.id, by);
   }
-  return { thread, runs, ...read, judged, panel: await panelRows(project, dataset, main.run) };
+  return read ? { ...unlocked, ...read, blocks, panel: await panelRows(project, dataset, main.run) } : { ...unlocked, blocks };
 }
 
 async function reported(project: Project): Promise<ReportedResult[]> {

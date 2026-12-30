@@ -12,7 +12,7 @@ function headingsOf(table: HTMLTableElement): Heading[] {
 
 export const manyNumbers = (table: HTMLTableElement): boolean => headingsOf(table).filter(({ num }) => num).length > 3;
 
-/** Each cell given its heading, and every part its role, written out because a grid drops a table's own. */
+/** Each cell given its heading, but one marked data-unheaded, whose row has a heading of its own, and every part its role, written out because a grid drops a table's own. */
 export function headed(table: HTMLTableElement): void {
   const headings = headingsOf(table);
   const [head, ...rows] = table.rows;
@@ -28,7 +28,7 @@ export function headed(table: HTMLTableElement): void {
       at += cell.colSpan;
       const across = cell.colSpan > 1 && headings[at - 1]?.whole !== under?.whole;
       cell.setAttribute('role', cell.tagName === 'TH' ? 'rowheader' : 'cell');
-      if (cell.tagName === 'TD') cell.dataset.label = across ? '' : ((cell.colSpan === 1 ? under?.heading : under?.whole) ?? '');
+      if (cell.tagName === 'TD') cell.dataset.label = across || cell.hasAttribute('data-unheaded') ? '' : ((cell.colSpan === 1 ? under?.heading : under?.whole) ?? '');
     }
   }
 }
@@ -48,4 +48,26 @@ export function stackedTables(node: HTMLElement | null) {
   const drawn = new MutationObserver(stack);
   drawn.observe(node, { childList: true, subtree: true });
   return () => { drawn.disconnect(); };
+}
+
+/** A ref for a table's place: the table keeps its columns while they fit it, and is stacked while they don't. */
+export function stackedWhenWide(place: HTMLElement | null) {
+  const table = place?.querySelector('table');
+  if (!place || !table) return;
+  const columns = table.className;
+  const fit = () => {
+    table.className = columns;
+    if (place.scrollWidth <= place.clientWidth) return;
+    headed(table);
+    table.className = 'stacked';
+  };
+  fit();
+  const sized = new ResizeObserver(fit);
+  sized.observe(place);
+  const drawn = new MutationObserver(fit);
+  drawn.observe(table, { childList: true, characterData: true, subtree: true });
+  return () => {
+    sized.disconnect();
+    drawn.disconnect();
+  };
 }

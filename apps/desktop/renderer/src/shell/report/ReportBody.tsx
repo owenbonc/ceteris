@@ -1,8 +1,8 @@
 // The report (5.10), drawn from what loadReport read, in one column: the project's context, then each estimand's
 // question, reported model with its label, result, a 2SLS model's other two regressions and reasons, robustness, open
-// cards, sample changes, columns released and every model estimated. Nothing prints twice: the reported model's table
-// and tests are under its result only. Every number comes from a masked view through the shared pieces, so a run not
-// looked at shows none of its hidden numbers (rule 5).
+// cards, sample changes, columns released and every model estimated, those that differ only in SE type as one block.
+// Nothing prints twice: the reported model's table and tests are under its result only. Every number comes from a masked
+// view through the shared pieces, so a run not looked at shows none of its hidden numbers (rule 5).
 import type { Dataset, LogEntry, Thread } from '@ceteris/contracts';
 import { chanceLines, columnName, countLine, estimandMarking, frameOf, lastLock, modelLabel, refusedRows, renameLine, runName, sampleChanges, variableName } from '@ceteris/project';
 import { useId, type ReactNode } from 'react';
@@ -17,6 +17,7 @@ import { panelUnread } from '../../workflows/regression/robustness/alternatives'
 import { robustnessTable, type Line } from '../../workflows/regression/robustness/table';
 import { CoefTable, Division, FirstStage, Helpers, NoSeMark, Num, ReducedForm, ResultsTable, SeWarningsCell, SeWarningsNote, TestList, Weak, equationLine, estimatorOf, formats, judgingHc3, namesOf, noSeReasons, readsIn, saidOf, seCell, seChoiceLabel, seIn, stageTitle, type Precision, type Read } from '../../workflows/regression/shared';
 import { focusName } from '../history/runs';
+import { Block } from './Block';
 import { CopyTableButton } from './copy';
 import { SIGNS, blockLine, labelLine, markingLine, roleOf, testName } from './lines';
 import { type EstimandData, type PanelData, type ReportData, type RunData } from './load';
@@ -440,6 +441,27 @@ function Changes({ data, estimand }: { data: ReportData; estimand: EstimandData 
   );
 }
 
+/** A run whose equation no other run shares, in a table of its own with its tests. */
+function Alone({ data: { project }, estimand: { thread }, row, precision }: { data: ReportData; estimand: EstimandData; row: RunData; precision: Precision }) {
+  return (
+    <div className="rep-run" data-copy>
+      <div className="rep-head">
+        <h4>
+          Run {row.number}: <Sentence text={runName(project, row.run)} names={namesOf(project)} />
+        </h4>
+        {row.view && <CopyTableButton />}
+      </div>
+      {row.view && <ResultsTable columns={[{ run: row.run, view: row.view, focus: focusName(project, thread, row.run) }]} precision={precision} />}
+      {row.tests.length > 0 && <TestList tests={row.tests} run={row.run} binary={new Set(row.view?.binary)} precision={precision} />}
+      {row.failed !== undefined && (
+        <p className="small muted">
+          {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function Models({ data, estimand, precision }: { data: ReportData; estimand: EstimandData; precision: Precision }) {
   const { thread, runs } = estimand;
   const number = (runId: string) => runs.find((r) => r.run.id === runId)?.number ?? 0;
@@ -492,25 +514,10 @@ function Models({ data, estimand, precision }: { data: ReportData; estimand: Est
           </tbody>
         </Table>
       </div>
-      {runs
-        .filter((row) => row.run.id !== thread.lockedRunId)
-        .map((row) => (
-          <div key={row.run.id} className="rep-run" data-copy>
-            <div className="rep-head">
-              <h4>
-                Run {row.number}: <Sentence text={runName(data.project, row.run)} names={names} />
-              </h4>
-              {row.view && <CopyTableButton />}
-            </div>
-            {row.view && <ResultsTable columns={[{ run: row.run, view: row.view, focus: focusName(data.project, thread, row.run) }]} precision={precision} />}
-            {row.tests.length > 0 && <TestList tests={row.tests} run={row.run} binary={new Set(row.view?.binary)} precision={precision} />}
-            {row.failed !== undefined && (
-              <p className="small muted">
-                {row.view ? 'Couldn’t give every test on this model' : 'Couldn’t give this model’s numbers'}: {row.failed}
-              </p>
-            )}
-          </div>
-        ))}
+      {estimand.blocks.map((item) => {
+        if ('runs' in item) return <Block key={item.runs[0].run.id} data={data} estimand={estimand} block={item} precision={precision} />;
+        return item.run.id !== thread.lockedRunId && <Alone key={item.run.id} data={data} estimand={estimand} row={item} precision={precision} />;
+      })}
     </section>
   );
 }

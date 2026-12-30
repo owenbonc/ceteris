@@ -2,7 +2,7 @@ import type { CleanBlock, ColumnRecipe, Dataset, ModelSpec, Project, Run, TermRe
 import { describe, expect, it } from 'vitest';
 import { addRun, changedSince, changeTerms, draftOf, findRun, findRunNow, frameOf, nests, runName, seStart, setColumnRecipe, specNow, specToEstimate, startingModel } from './index';
 import { at, hash, record, rename, run, spec, Story, wage1 } from './fixtures.test-util';
-import { sameModel, sameSpec, snapshotsSince } from './identity';
+import { byEquation, sameModel, sameSpec, snapshotsSince } from './identity';
 
 const as = (change: object) => ({ outcome: 'lwage', regressors: ['educ', 'exper'], estimator: { kind: 'ols' }, se: 'HC1', ...change }) as ModelSpec;
 const fe = (unit: string) => as({ estimator: { kind: 'fe', unit }, se: 'classical' });
@@ -345,5 +345,37 @@ describe('a model’s instruments are part of the model (P2.3, P2.5)', () => {
     expect(startingModel({ ...project, datasets: [panel] }, panel, b).estimator).toBeNull();
     // Rows that repeat a period stop only the panel estimators.
     expect(specToEstimate(panel, { ...draftOf(b.spec), se: seStart(panel) }, 9)).toEqual({ spec: { ...b.spec, se: 'cluster', clusterBy: 'married' } });
+  });
+});
+
+describe('byEquation (5.10)', () => {
+  const run = (id: string, spec: object, more: Partial<Run> = {}): Run => ({ ...seen, id, spec: as(spec), ...more });
+  const groups = (project: Project, runs: Run[]) => byEquation(project, runs.map((r) => ({ run: r }))).map((group) => group.map((item) => item.run.id));
+
+  it('puts runs that differ only in SE type together, whatever column each clusters by, where the first of them stands', () => {
+    const runs = [run('1', {}), run('2', { regressors: ['educ'] }), run('3', { se: 'HC3' }), run('4', { se: 'cluster', clusterBy: 'married' }), run('5', { regressors: ['exper', 'educ'], se: 'cluster', clusterBy: 'female' }), run('6', { regressors: ['educ'], se: 'classical' })];
+    expect(groups(after(), runs)).toEqual([['1', '3', '4', '5'], ['2', '6']]);
+  });
+
+  it.each([
+    ['outcome', { outcome: 'wage' }],
+    ['terms', { regressors: ['educ', 'tenure'] }],
+    ['estimator', { estimator: { kind: 'fe', unit: 'married' } }],
+    ['rows left out', { excludeRows: [3] }],
+  ])('keeps another %s apart', (_what, change) => {
+    expect(groups(after(), [run('1', {}), run('2', { ...change, se: 'HC3' })])).toEqual([['1'], ['2']]);
+  });
+
+  it('puts a run clustered by a column renamed since with the runs after the rename, in either order', () => {
+    const renamed = after([rename('r', 'female', 'sex')]);
+    const [before, now] = [run('1', { se: 'cluster', clusterBy: 'female' }), run('2', {}, { pipelineHash: next.pipelineHash, recipeHash: next.recipeHash })];
+    expect(groups(renamed, [before, now])).toEqual([['1', '2']]);
+    expect(groups(renamed, [now, before])).toEqual([['2', '1']]);
+  });
+
+  it('keeps another estimand’s runs, and runs on other data, apart', () => {
+    expect(groups(after(), [run('1', {}), run('2', { se: 'HC3' }, { threadId: 't2' })])).toEqual([['1'], ['2']]);
+    const filtered = after([{ id: 'f', kind: 'filter', enabled: true, params: { column: 'wage', op: '>', value: 5 } }]);
+    expect(groups(filtered, [run('1', {}), run('2', { se: 'HC3' }, { pipelineHash: next.pipelineHash, recipeHash: next.recipeHash })])).toEqual([['1'], ['2']]);
   });
 });

@@ -183,8 +183,8 @@ test.afterAll(async () => {
 });
 
 /**
- * What an exported report cuts, breaks across lines, leaves without its heading or runs past its place in one of its two
- * drawings, at each window width: at Full precision with the longest number a value can print in every cell of numbers.
+ * What an exported report cuts, breaks across lines, leaves without its heading, a table's own included, or runs past
+ * its place in one of its two drawings, at each window width: at Full precision with the longest number a value can print in every cell of numbers.
  */
 const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
   ceteris.evaluate(async ({ BrowserWindow }, { html, drawing, widths, longest }) => {
@@ -198,6 +198,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
         cut.push(...(await win.webContents.executeJavaScript(`(async () => {
           const full = ${String(drawing === 'full')};
           document.getElementById('full').checked = full;
+          // Open, since a closed fold's cells keep the last width's layout.
+          for (const fold of document.querySelectorAll('details')) fold.open = true;
           if (full) for (const number of document.querySelectorAll('.full td.num:not(:empty)')) number.textContent = ${JSON.stringify(longest)};
           while (innerWidth !== ${String(width)}) await new Promise((done) => setTimeout(done, 20));
           const page = document.documentElement;
@@ -205,7 +207,8 @@ const cutIn = (drawing: 'display' | 'full', html: string, widths: number[]) =>
           const grid = (cell) => getComputedStyle(cell.closest('tr')).display === 'grid';
           const headed = (cell) => getComputedStyle(cell, '::before').content.includes(cell.dataset.label);
           const cells = [...document.querySelectorAll('.${drawing} td')].filter((cell) => cell.scrollWidth > cell.clientWidth || (cell.matches('.num') && wraps(cell)) || (grid(cell) && headed(cell) === cell.matches(':empty')));
-          return [...(page.scrollWidth > page.clientWidth ? ['the page, by ' + String(page.scrollWidth - page.clientWidth)] : []), ...cells.map((cell) => cell.dataset.label ?? cell.textContent)].map((what) => what + ' at ${String(width)}');
+          const titles = [...document.querySelectorAll('.${drawing} .rep-title')].filter((title) => getComputedStyle(title.closest('tr')).clipPath !== 'none');
+          return [...(page.scrollWidth > page.clientWidth ? ['the page, by ' + String(page.scrollWidth - page.clientWidth)] : []), ...titles.map((title) => 'the heading ' + title.textContent), ...cells.map((cell) => cell.dataset.label ?? cell.textContent)].map((what) => what + ' at ${String(width)}');
         })()`)) as string[]);
       }
       return cut;
