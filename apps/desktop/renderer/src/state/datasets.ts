@@ -43,15 +43,15 @@ export async function loadingWhile<T>(source: DatasetSource, of: OpenProject | n
   }
 }
 
-/** analysis.py and analysis.do, regenerated on every save (5.10); a project still saves when the engine can't write one. */
+/** analysis.py, its ceteris_replication.py and analysis.do, regenerated on every save (5.10); a project still saves when the engine can't write one. */
 export async function scripts(project: Project): Promise<Analysis> {
   const [python, stata] = await Promise.all([script('exportPython', project), script('exportStata', project)]);
-  return { python, stata };
+  return { python: python.script, helper: python.helper, stata: stata.script };
 }
 
-async function script(type: 'exportPython' | 'exportStata', project: Project, again = true): Promise<string> {
+async function script(type: 'exportPython' | 'exportStata', project: Project, again = true): Promise<{ script: string; helper: string }> {
   try {
-    return (await engine.request(type, { project: domain.withPrintedTests(project) })).script;
+    return { helper: '', ...(await engine.request(type, { project: domain.withPrintedTests(project) })) };
   } catch (error) {
     // Queued behind other work, it ends with that work's Stop or crash, through no fault of its own (section 8).
     if (again && wentUnanswered(error)) return script(type, project, false);
@@ -60,7 +60,8 @@ async function script(type: 'exportPython' | 'exportStata', project: Project, ag
     const lines = note.split(/\r\n|\r|\n/);
     // Even in a comment Stata reads macros, and /* and /// carry it on to the next line.
     const commented = type === 'exportPython' ? lines.map((line) => `# ${line}`) : lines.map((line) => `* ${line.replace(/`/g, "'").replace(/\$/g, '$ ').replace(/(?<=[/*])(?=[/*])/g, ' ')}`);
-    return `${commented.join('\n')}\n`;
+    const text = `${commented.join('\n')}\n`;
+    return { script: text, helper: text };
   }
 }
 

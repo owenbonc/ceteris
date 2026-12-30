@@ -6,7 +6,7 @@ import pytest
 import wooldridge
 
 from ceteris_engine import protocol
-from ceteris_engine.export import export_python
+from ceteris_engine.export import replication
 from ceteris_engine.regression import estimate
 
 # How the tests' CSV files are split and decoded, as a request says it.
@@ -43,8 +43,7 @@ def wooldridge_data() -> Callable[[str], pd.DataFrame]:
 
 @pytest.fixture(scope="session")
 def script() -> dict:
-    """The names an exported script defines before its first run."""
-    empty = {"name": "p", "datasets": [], "threads": [], "runs": [], "pipelines": {}, "recipes": {}}
-    names = {"__file__": __file__, "__name__": "analysis"}
-    exec(compile(export_python(empty), "analysis.py", "exec"), names)
+    """The names ceteris_replication.py defines, which an exported analysis.py runs on."""
+    names = {"__file__": __file__, "__name__": "ceteris_replication"}
+    exec(compile(replication(), "ceteris_replication.py", "exec"), names)
     return names

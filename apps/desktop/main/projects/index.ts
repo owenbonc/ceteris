@@ -7,7 +7,7 @@ import { access, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import type { Handlers } from '../ipc';
 import { pack, readme, renamed, replicationReadme, unpack, versionWarnings, type Unpacked } from './ctrs';
-import { inWords, readNamed, serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
+import { HELPER, inWords, readNamed, serial, sha256, whyUnwritten, withExtension, writeAtomic, writeExport } from './files';
 import { libraryFile } from './library';
 import { workingCopies, type WorkingCopy } from './working';
 
@@ -48,12 +48,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
     return projectId;
   };
 
-  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, the two scripts and the versions. */
+  /** What a .ctrs file and the replication package share: the log, every dataset as loaded, the scripts and the versions. */
   async function shared(projectId: string, analysis: Analysis, versions: EngineVersions): Promise<Record<string, Uint8Array | string>> {
     const project = await working.project(projectId);
     const files: Record<string, Uint8Array | string> = {
       'log.jsonl': await working.raw(projectId, 'log.jsonl'),
       'analysis.py': analysis.python,
+      [HELPER]: analysis.helper,
       'analysis.do': analysis.stata,
       'versions.json': `${JSON.stringify({ app: version, ...versions }, null, 2)}\n`,
     };

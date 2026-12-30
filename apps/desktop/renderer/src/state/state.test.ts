@@ -461,7 +461,7 @@ describe('an engine that gives no answer', () => {
     engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('cancelled'));
     await store.actions.saveProject(false);
     expect(asked.sort()).toEqual(['exportPython', 'exportPython', 'exportStata', 'exportStata']);
-    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', helper: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is not asked again for a script it failed on through a fault of its own, which would only repeat', async () => {
@@ -470,7 +470,7 @@ describe('an engine that gives no answer', () => {
     engine.intercept((type) => /^export/.test(type) && !!asked.push(type), failing('internal'));
     await store.actions.saveProject(false);
     expect(asked.sort()).toEqual(['exportPython', 'exportStata']);
-    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
+    expect(main.sent('project:save').at(-1)?.analysis).toEqual({ python: '# Ceteris couldn\'t write this script: No answer.\n', helper: '# Ceteris couldn\'t write this script: No answer.\n', stata: '* Ceteris couldn\'t write this script: No answer.\n' });
   });
 
   it('is sent the dataset being added again too, when it was replaced while their rows were compared', async () => {
@@ -4333,7 +4333,7 @@ describe('saving and reopening', () => {
     engine.intercept((type) => type === 'exportPython', () => Promise.reject(new Error('first\r\nsecond\rthird\nprint("ran")')));
     await store.actions.saveProject(false);
     expect(main.sent('project:save')).toMatchObject([
-      { analysis: { python: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', stata: '* analysis\n' } },
+      { analysis: { python: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', helper: '# Ceteris couldn\'t write this script: first\n# second\n# third\n# print("ran")\n', stata: '* analysis\n' } },
     ]);
     expect(session().path).toBe(`/projects/${question}.ctrs`);
   });
