@@ -42,13 +42,18 @@ A project holds datasets and estimands. An estimand is the quantity you set out 
 flowchart TB
   subgraph dataset["Each dataset"]
     direction LR
-    data["<b>Data</b><br/>load a file"] --> clean["<b>Clean</b><br/>health check,<br/>fixes you can undo"] --> summary["<b>Summary</b><br/>statistics<br/>per column"]
+    data["<b>Data</b><br/>load a file"] --> clean["<b>Clean</b><br/>health check,<br/>fixes you can undo"] --> summary["<b>Summary</b><br/>statistics per column"]
   end
-  subgraph estimand["Each estimand"]
+  subgraph before["Each estimand, before you look"]
     direction LR
-    question["<b>Estimand</b><br/>the question, outcome,<br/>variable of interest,<br/>expected sign"] --> model["<b>Model</b><br/>build the<br/>equation"] --> check["<b>Check</b><br/>one card per<br/>assumption"] --> lock{{"Lock and<br/>see result"}} --> result["<b>Result</b>"] --> robustness["<b>Robustness</b>"] --> report["<b>Report</b>"]
+    estimand["<b>Estimand</b><br/>question, outcome,<br/>variable of interest,<br/>expected sign"] --> model["<b>Model</b><br/>build the equation"] --> check["<b>Check</b><br/>one card per assumption"]
   end
-  dataset --> estimand
+  lock{{"<b>Lock and see result</b>"}}
+  subgraph after["After the lock"]
+    direction LR
+    result["<b>Result</b><br/>reading, table,<br/>hypothesis tests"] --> robustness["<b>Robustness</b><br/>other reasonable<br/>choices"] --> report["<b>Report</b><br/>every model tried,<br/>exports"]
+  end
+  dataset --> before --> lock --> after
 ```
 
 ## Look on purpose: the lock
@@ -65,13 +70,14 @@ Running a regression, glancing at the coefficient and then adjusting the model u
 | How precise the model is: the standard error and the smallest effect it could detect | Shown | Shown |
 
 ```mermaid
-flowchart LR
-  specify["Specify<br/>the model"] --> estimate["Estimate<br/>(answer hidden)"] --> check["Check the<br/>assumptions"]
+flowchart TB
+  specify["Specify the model"] --> estimate["Estimate<br/>the answer on your variable stays hidden"]
+  estimate --> check["Check the assumptions"]
   check -- "change the model" --> specify
-  check --> lock{{"Lock and<br/>see result"}}
-  lock --> result["Result<br/>(the look is logged)"]
-  result -- "change the model<br/>after looking" --> specify
-  result --> report["Report: pre-specified,<br/>or chosen after looking"]
+  check --> lock{{"Lock and see result"}}
+  lock --> result["Result<br/>the look is logged"]
+  result -- "change the model after looking" --> specify
+  result --> report["Report<br/>pre-specified, or chosen after looking"]
 ```
 
 You can always unlock, change the model and lock again. Nothing is forbidden; it is recorded. The report lists every model that was estimated and when each was first looked at, and labels the reported one **Pre-specified** only if it was settled before the first look.
