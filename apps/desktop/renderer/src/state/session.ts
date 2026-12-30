@@ -312,7 +312,7 @@ export const sessionActions = {
     await refreshLibrary();
   },
 
-  /** Remove (5.4): the screen leaves the estimand with it, before the project is written, so no step shows without its estimand. */
+  /** Delete, for an estimand (5.4): the screen leaves the estimand with it, before the project is written, so no step shows without its estimand. */
   removeEstimand: (threadId: string): Promise<void> =>
     open.queued(async () => {
       const { project, log } = current();
@@ -322,7 +322,7 @@ export const sessionActions = {
       const { route } = state;
       if (route.screen === 'estimand' && route.threadId === threadId) navigate(furthest(next.project));
       await write(next.project).catch((error: unknown) => {
-        fail(unsaved(error, ' The estimand is removed all the same, and Ceteris tries again with your next change and when the project closes.'));
+        fail(unsaved(error, ' The estimand is deleted all the same, and Ceteris tries again with your next change and when the project closes.'));
       });
     }),
 

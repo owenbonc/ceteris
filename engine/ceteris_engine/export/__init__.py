@@ -411,7 +411,15 @@ def _imports(code: str) -> str:
     if not names:
         return ""
     listed = textwrap.fill(", ".join(names), 100, initial_indent="    ", subsequent_indent="    ")
-    lines = ["", *(["import numpy as np", ""] if "np" in used else [])]
+    lines = [
+        "",
+        "import sys",
+        "",
+        "# Python looks in this folder last, so a script here named like a library, such as numbers.py, doesn't hide it.",
+        "sys.path.append(sys.path.pop(0))",
+        "",
+        *(["import numpy as np", ""] if "np" in used else []),
+    ]
     # Checked before the names are imported, since another version may not have them all.
     lines += [
         "import ctrs_func",

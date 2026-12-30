@@ -67,7 +67,6 @@ const script = `# -*- coding: utf-8 -*-
 #
 # Ceteris ran Python 3.14.2 with these libraries; other versions can change the last digits of a result:
 #     ${PINS}
-#     python analysis.py
 import pandas
 `;
 const helper = '# This is Ceteris’s own code\n';
@@ -1821,6 +1820,19 @@ describe('deleting a project with no file', () => {
     expect(await invoke('project:confirmDelete', { projectId: 'p1' })).toBe(true);
     await expect(invoke('project:delete', { projectId: 'p1' })).rejects.toThrow('close it before deleting');
     expect(await readdir(path.join(userData, 'working'))).toEqual(['p1']);
+  });
+
+  it('is remembered for each project, so asking about another while one still closes loses neither answer', async () => {
+    await started('p1');
+    await invoke('project:close', { projectId: 'p1', file: { analysis: noScripts, versions }, place: null });
+    await started('p2');
+    await invoke('project:close', { projectId: 'p2', file: { analysis: noScripts, versions }, place: null });
+    for (const projectId of ['p1', 'p2']) {
+      answer(0);
+      await invoke('project:confirmDelete', { projectId });
+    }
+    for (const projectId of ['p1', 'p2']) await invoke('project:delete', { projectId });
+    expect(await invoke('project:recent')).toEqual([]);
   });
 
   it('is refused once a save after the question has given the project a file', async () => {

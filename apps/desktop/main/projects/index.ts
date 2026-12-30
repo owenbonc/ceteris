@@ -38,8 +38,8 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
   const working = workingCopies(userData);
   // The project open in the window: the only one the renderer may change.
   let current: string | null = null;
-  // The project the user last answered Delete for, until it is deleted or another is asked about.
-  let confirmedDelete: string | null = null;
+  // The projects the user has answered Delete for, each until its delete starts: one may still be closing when another is asked about.
+  const confirmed = new Set<string>();
   const now = () => new Date().toISOString();
   /** One job at a time on a project's files, so a save never reads them mid-write. */
   const inCopy = <T>(projectId: string, job: () => Promise<T>) => serial(working.dir(projectId), job);
@@ -221,15 +221,13 @@ export function projectFiles({ userData, window, version }: ProjectContext): { h
 
     // Asked while the project may still be open, so Cancel leaves it so; only this question's Delete lets project:delete run.
     async 'project:confirmDelete'({ projectId }) {
-      confirmedDelete = null;
       if (!(await confirmDelete((await deletable(projectId)).name))) return false;
-      confirmedDelete = projectId;
+      confirmed.add(projectId);
       return true;
     },
 
     async 'project:delete'({ projectId }) {
-      if (confirmedDelete !== projectId) throw new Error('Ceteris deletes a project only once you confirm it.');
-      confirmedDelete = null;
+      if (!confirmed.delete(projectId)) throw new Error('Ceteris deletes a project only once you confirm it.');
       await inCopy(projectId, async () => {
         // Checked in its turn: a save asked for after the question may have given it a file.
         await deletable(projectId);

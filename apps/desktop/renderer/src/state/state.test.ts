@@ -1224,7 +1224,7 @@ describe('Remove on an estimand (5.4)', () => {
     expect(session()).toEqual(before);
     main.writesFail(new Error('disk full'));
     await store.actions.removeEstimand(threadId);
-    expect(store.useFailure()).toContain('The estimand is removed all the same');
+    expect(store.useFailure()).toContain('The estimand is deleted all the same');
     expect(session().project.threads).toEqual([]);
     expect(store.useRoute()).toMatchObject({ screen: 'dataset' });
     main.writesFail(null);
@@ -1235,7 +1235,7 @@ describe('Remove on an estimand (5.4)', () => {
     const answer = Promise.withResolvers<undefined>();
     let asked = false;
     engine.intercept((type) => type === 'estimate' && (asked = true), () => answer.promise.then(() => undefined));
-    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand was removed while its model was being estimated, so the model wasn’t kept.');
+    const refused = expect(store.actions.estimate(threadId, draftOf(spec(['educ'])))).rejects.toThrow('The estimand was deleted while its model was being estimated, so the model wasn’t kept.');
     await vi.waitFor(() => { expect(asked).toBe(true); });
     await store.actions.removeEstimand(threadId);
     answer.resolve(undefined);

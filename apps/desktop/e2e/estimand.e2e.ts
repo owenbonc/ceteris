@@ -378,7 +378,7 @@ test('releasing a nested control shows its result before the lock, through the e
   expect(errors).toEqual([]);
 });
 
-test('Remove takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
+test('Delete takes a blank estimand out at once and a written one after asking, and neither script nor the report names it; one with a run has no menu (5.4)', async () => {
   const kept = 'Does spending per pupil raise scores?';
   const gone = 'Do longer hours raise scores?';
   const plus = () => sidebar().getByRole('button', { name: 'New estimand', exact: true }).click();

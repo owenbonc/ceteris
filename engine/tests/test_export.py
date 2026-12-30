@@ -1905,6 +1905,17 @@ def test_the_script_runs_only_on_the_helper_version_it_was_exported_with(tmp_pat
     assert done.returncode == 0 and "Run 1: wage on educ" in done.stdout
 
 
+def test_a_script_named_like_a_library_runs(tmp_path):
+    f = Fixture(tmp_path)
+    thread = f.thread(f.sample("wage1"), {"column": "educ"}, small_sample=False)
+    f.run(thread, "educ", {"outcome": "wage", "regressors": ["educ"], "estimator": {"kind": "ols"}, "se": "HC1"})
+    (tmp_path / "ctrs_func.py").write_text(replication())
+    for name in ("numbers.py", "pandas.py"):
+        (tmp_path / name).write_text(export_python(f.project))
+        done = subprocess.run([sys.executable, *APART, name], cwd=tmp_path, capture_output=True, text=True)
+        assert (done.returncode, done.stderr) == (0, "") and "Run 1: wage on educ" in done.stdout
+
+
 def test_the_helper_version_follows_its_contents(monkeypatch):
     before = export._replication_version()
     assert export._replication_version() == before

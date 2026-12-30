@@ -111,7 +111,7 @@ export const runActions = {
        */
       const stillAsked = () => {
         const now = current().project.threads.find((t) => t.id === threadId);
-        if (!now) throw new Error('The estimand was removed while its model was being estimated, so the model wasn’t kept.');
+        if (!now) throw new Error('The estimand was deleted while its model was being estimated, so the model wasn’t kept.');
         if (now.dataset !== dataset || !domain.sameRef(now.estimand.outcome, estimand.outcome) || !domain.sameRef(now.estimand.focus, estimand.focus))
           throw new Error('The estimand changed while this model was being estimated, so the model wasn’t kept. Estimate again on Model.');
         if (!domain.sameValue(domain.datasetOf(current().project, dataset).panel, own.panel))
