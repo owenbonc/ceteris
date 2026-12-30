@@ -114,9 +114,9 @@ The controls' coefficients show. For educ only the standard error does, so you c
 
 One card per assumption, each with a status, its tests and a reading in plain English. Assumptions the data can't test, such as zero conditional mean, get guided reasoning about omitted variables, measurement error and bad controls, never a fake test.
 
-![Check step: cards MLR.1 to MLR.6 and influential points with their statuses, the smallest detectable effect, and Lock and see result](docs/readme/check-assumption-cards.png)
+![Check step: 3 need your attention, MLR.1, MLR.2 and MLR.4, each with its reason; the rest in one line under them; the smallest detectable effect, and Lock and see result](docs/readme/check-assumption-cards.png)
 
-Here RESET rejects the functional form (MLR.1), 30 rows are influential, and zero conditional mean waits to be reasoned through. All of that is on the table before the result is. The bar at the bottom gives the smallest effect this model could detect.
+Check opens on the assumptions that need you, with the rest in one line under them. Here RESET rejects the functional form (MLR.1), random sampling and zero conditional mean wait to be reasoned through, and 30 rows are influential. All of that is on the table before the result is. The bar at the bottom gives the smallest effect this model could detect.
 
 ### Result
 
