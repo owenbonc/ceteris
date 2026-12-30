@@ -10,6 +10,26 @@ It is for economics students, and for economists and analysts who reason well ab
 
 The return to a year of education on the bundled WAGE1 sample, after the model was locked: the reading in plain units, the expected and found sign, and the label saying the model was settled before the first look.
 
+## Get Ceteris
+
+There is no release yet. The first one will put installers for macOS and Windows on the [Releases page](https://github.com/owenbonc/ceteris/releases). Until then, the app has to be built from source, which an agent can do for you.
+
+**Ask your agent.** Paste this into Claude Code, Codex, Cursor or any other agent that can run commands on your computer:
+
+```text
+Install the desktop app Ceteris on this computer from https://github.com/owenbonc/ceteris
+
+1. Look at the repository's Releases page. If it has a release, download the newest installer for my system and processor from there, and from nowhere else.
+2. If it has no release, clone the repository and follow "Build the app to use it" in docs/DEVELOPING.md. Ask me before you install any tool the build needs, such as Node.js or pnpm.
+3. Put the app where my other apps are, open it, and tell me when its start screen shows.
+
+The app isn't signed by Apple or Microsoft yet, so the system may block a downloaded copy. Don't turn off or work around that protection: tell me what it says and where I can allow the app myself.
+```
+
+The same words keep working once there is a release.
+
+**Or build it yourself:** [a few commands](docs/DEVELOPING.md#build-the-app-to-use-it), with git, Node.js and pnpm installed.
+
 ## Contents
 
 - [What you can do with it](#what-you-can-do-with-it)
@@ -224,7 +244,7 @@ Each ships with the app, under File, Open Sample Dataset. They are the public da
 
 **Built:** guided OLS on cross-sections, panel data (pooled OLS, fixed effects, random effects), instrumental variables (2SLS), the report, and the Python and Stata exports.
 
-**Not yet:** there is no release or installer. When there is one, it will be a download for macOS and Windows from this repository's GitHub Releases. Until then the app runs from source: see [Building Ceteris from source](docs/DEVELOPING.md).
+**Not yet:** there is no release or installer. [Get Ceteris](#get-ceteris) says how to run it until there is.
 
 **Not covered yet:** binary outcomes (logit and probit), time series methods, difference-in-differences and event studies, and regression discontinuity. Models with more than one instrumented regressor are not covered either.
 
