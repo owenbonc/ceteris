@@ -1,6 +1,6 @@
 import { READING } from '@ceteris/contracts/reading.test-util';
 import type { LogEntry, Project, RecentProject } from '@ceteris/contracts';
-import { addDataset, askOnAnotherDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, setCard } from '@ceteris/project';
+import { addDataset, askOnAnotherDataset, confirmCard, createProject, editEstimand, newEstimand, pickDataset, reach, removeEstimand, setCard } from '@ceteris/project';
 import { describe, expect, test } from 'vitest';
 import { FRESH_VIEW, blockPassed, foldedTo, keptOrder, library, projectTree, rowStep, searchResults, sidebarWidth, slideBy, toggled, visited } from './tree';
 
@@ -166,6 +166,15 @@ describe("the open project's tree", () => {
     const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
     const picked = pickDataset(loaded.project, { threadId: 't', dataset: hash, now: at });
     expect(projectTree(picked.project, [...asked.entries, ...loaded.entries, ...picked.entries], route).estimands[0]?.writing).toBe(false);
+  });
+
+  test('on the question-first track, a new estimand is still being written once the first is removed (5.4)', () => {
+    const asked = newEstimand(createProject({ id: 'q', name: 'Q', track: 'question-first', now: at }), { threadId: 't', text: 'Q?', dataset: null, now: at });
+    const loaded = addDataset(asked.project, { dataset: { meta, clean: [], terms: [], overlap: [], recipeHistory: [], panel: null }, now: at });
+    const second = newEstimand(loaded.project, { threadId: 't2', text: '', dataset: hash, now: at });
+    const log = [...asked.entries, ...loaded.entries, ...second.entries];
+    const removed = removeEstimand(second.project, { threadId: 't', now: at, log });
+    expect(projectTree(removed.project, [...log, ...removed.entries], { screen: 'start', groupId: null }).estimands).toMatchObject([{ id: 't2', writing: true, remove: 'now' }]);
   });
 
   test('an estimand started after a look on its dataset carries the compass and says why', () => {

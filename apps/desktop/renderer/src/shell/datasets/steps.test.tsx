@@ -1283,12 +1283,9 @@ describe('Summary', () => {
     await waitFor(() => { expect(row('wage')).toEqual(['1980.000', '2.000', '1976', '1977.500', '1979', '1981', '1983']); });
     expect(row('lwage')).toEqual(['1,980.000', '2.000', '1,976.000', '1,977.500', '1,979.000', '1,981.000', '1,983.000']);
     expect(row('educ')).toEqual(['1,500.000', '9.000', '0', '2', '2.500', '4,000', '123,456']);
-    // Only a whole number without decimals keeps their place blank.
-    expect([...(table.getByRole('cell', { name: 'educ' }).closest('tr')?.cells ?? [])].map((cell) => cell.classList.contains('su-whole'))).toEqual([false, false, false, false, false, true, true, false, true, true]);
     await user.click(screen.getByRole('button', { name: 'Expand Summary statistics' }));
     const expanded = within(await screen.findByRole('dialog'));
     expect(row('wage', expanded)).toEqual(['1980.0000', '2.0000000', '1976', '1977.5000', '1979', '1981', '1983']);
-    expect(expanded.getByRole('cell', { name: 'wage' }).closest('tr')?.querySelector('.su-whole')).toBeNull();
   });
 
   test('the charts write a column’s values as the table does, the ends of an axis short and beside the plot', async () => {

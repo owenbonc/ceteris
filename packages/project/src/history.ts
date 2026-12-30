@@ -136,9 +136,19 @@ function overlap(log: LogEntry[], target: string, source: string): number | null
   return shares.findLast((s) => s.of === target && s.in === source)?.share;
 }
 
+/** Every estimand the log has started and not removed (5.4). */
+export function estimandsIn(log: LogEntry[]): Set<string> {
+  const threads = new Set<string>();
+  for (const entry of log) {
+    if (entry.type === 'estimandCreated') threads.add(entry.threadId);
+    if (entry.type === 'estimandRemoved') threads.delete(entry.threadId);
+  }
+  return threads;
+}
+
 /** The report's opening count, for example "5 estimands: 2 planned, 3 exploratory" (5.10). */
 export function countLine(log: LogEntry[]): string {
-  const threads = new Set(log.flatMap((entry) => (entry.type === 'estimandCreated' ? [entry.threadId] : [])));
+  const threads = estimandsIn(log);
   const exploratory = [...threads].filter((id) => estimandMarking(log, id).kind === 'exploratory').length;
   return `${String(threads.size)} estimand${threads.size === 1 ? '' : 's'}: ${String(threads.size - exploratory)} planned, ${String(exploratory)} exploratory`;
 }

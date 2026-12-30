@@ -1,6 +1,6 @@
 // Pure domain logic over the Project model, no Electron or DOM. Each operation returns the next state and the
 // log.jsonl entries that record it; the 5.10 label and 5.4 marking are worked out from the log alone (./history), and
-// opening applies its looks, runs, locks and rows to the project again (./replay).
+// opening applies its looks, runs, locks, rows and removals to the project again (./replay).
 
 export { builtFrom, columnName, columnRecipes, datasetColumns, frameOf, heldFor, hiddenFrom, nameNow, recipesOf, refOf, sameRef, specNow, termNames, variableName, type BuiltColumn } from './variables';
 export { answersOf, entriesOf, settledAnswers, unmatchedAnswer, unmatchedAnswers } from './answers';
@@ -73,8 +73,11 @@ export {
   pageComplete,
   pickDataset,
   reach,
+  removable,
+  removeEstimand,
   setCard,
   setReleased,
+  written,
 } from './estimands';
 export { AppMadeRunError, landing, lastLock, lock, lockInForce, lockReplaced, promote, refusedRows, refuseRow, unlock, type LockId } from './lock';
 export { markLooked, reopened } from './replay';

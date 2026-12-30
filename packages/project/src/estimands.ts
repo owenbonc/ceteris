@@ -1,6 +1,8 @@
 import { termRecipe, variableRef, type CardState, type DatasetStep, type Estimand, type EstimandStep, type LogEntry, type Project, type TermRecipe, type Thread, type VariableRef } from '@ceteris/contracts';
 import { freeName } from './datasets';
+import { estimandsIn } from './history';
 import { datasetOf, estimated, sameValue, threadOf, unchanged, updateDataset, updateThread, withStep, type Change } from './project';
+import { logged } from './replay';
 import { columnName, heldFor, sameRef, termNames } from './variables';
 
 const blankEstimand: Estimand = { text: '', outcome: null, focus: null, unit: null, reading: null, expected: null };
@@ -24,6 +26,26 @@ export function newEstimand(
     project: { ...project, threads: [...project.threads, freshThread(threadId, dataset, { ...blankEstimand, text })] },
     entries: [{ type: 'estimandCreated', at: now, threadId, dataset }],
   };
+}
+
+/** Whether anything was done under it (5.4), by the log, which keeps a run or a release the project lost or cleared. */
+export function removable(log: LogEntry[], threadId: string): boolean {
+  const listed = estimandsIn(log);
+  return !log.some(
+    (e) =>
+      ((e.type === 'run' || e.type === 'look' || e.type === 'release') && e.threadId === threadId) ||
+      (e.type === 'estimandCreated' && e.from === threadId && listed.has(e.threadId)),
+  );
+}
+
+/** Whether its page or its steps hold anything the user put there; the dataset alone doesn't count (5.4). */
+export const written = (thread: Thread): boolean => !sameValue(thread, freshThread(thread.id, thread.dataset, blankEstimand));
+
+/** Takes an estimand nothing was done under out of the project; the log keeps that it was there (5.4). */
+export function removeEstimand(project: Project, { threadId, now, log }: { threadId: string; now: string; log: LogEntry[] }): Change {
+  threadOf(project, threadId);
+  if (!removable(log, threadId)) throw new Error('An estimand with a model, a released column or a copy can’t be removed: the report counts it (5.4).');
+  return logged(project, { type: 'estimandRemoved', at: now, threadId });
 }
 
 const made = (recipe: TermRecipe) => ({
