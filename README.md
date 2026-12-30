@@ -1,4 +1,4 @@
-<img src="docs/design/app-icon.png" alt="Ceteris app icon" width="96">
+<img src="docs/readme/hero.png" width="100%" alt="Ceteris: regression estimates you can defend. A free desktop app for applied econometrics. Beside the words, the app icon drawn as a causal graph of the wage equation: an arrow from educ to wage, with exper, tenure and female held fixed in a box above it.">
 
 # Ceteris
 
@@ -39,27 +39,13 @@ The return to a year of education on the bundled WAGE1 sample, after the model w
 
 A project holds datasets and estimands. An estimand is the quantity you set out to estimate: the coefficient on your variable of interest, for a given outcome. Each dataset and each estimand has its own steps, and the sidebar keeps them in this order.
 
-```mermaid
-flowchart TB
-  subgraph dataset["Each dataset"]
-    direction LR
-    data["<b>Data</b><br/>load a file"] --> clean["<b>Clean</b><br/>health check,<br/>fixes you can undo"] --> summary["<b>Summary</b><br/>statistics per column"]
-  end
-  subgraph before["Each estimand, before you look"]
-    direction LR
-    estimand["<b>Estimand</b><br/>question, outcome,<br/>variable of interest,<br/>expected sign"] --> model["<b>Model</b><br/>build the equation"] --> check["<b>Check</b><br/>one card per assumption"]
-  end
-  lock{{"<b>Lock and see result</b>"}}
-  subgraph after["After the lock"]
-    direction LR
-    result["<b>Result</b><br/>reading, table,<br/>hypothesis tests"] --> robustness["<b>Robustness</b><br/>other reasonable<br/>choices"] --> report["<b>Report</b><br/>every model tried,<br/>exports"]
-  end
-  dataset --> before --> lock --> after
-```
+<img src="docs/readme/steps.png" width="760" alt="The steps in order. Each dataset: Data (load a file), Clean (health check, fixes you can undo), Summary (statistics per column). Each estimand, before you look: Estimand (question, outcome, variable of interest, expected sign), Model (build the equation), Check (one card per assumption). Then Lock and see result. After the lock: Result (reading, table, hypothesis tests), Robustness (other reasonable choices), Report (every model tried, exports).">
 
 ## Look on purpose: the lock
 
 Running a regression, glancing at the coefficient and then adjusting the model until it looks right is the easiest way to fool yourself. Ceteris separates specifying a model from looking at its answer.
+
+<img src="docs/readme/lock.png" width="760" alt="The wage equation's table before and after the lock. Before: educ's estimate reads 'shows at the lock' beside its standard error of 0.008, and R-squared is hidden, while exper, tenure and female show in full. After: educ's estimate is 0.087 and R-squared 0.3923, and every other number is the same.">
 
 | | Before the lock | After the lock |
 | --- | --- | --- |
@@ -70,16 +56,7 @@ Running a regression, glancing at the coefficient and then adjusting the model u
 | Assumption checks and specification tests | Shown | Shown |
 | How precise the model is: the standard error and the smallest effect it could detect | Shown | Shown |
 
-```mermaid
-flowchart TB
-  specify["Specify the model"] --> estimate["Estimate<br/>the answer on your variable stays hidden"]
-  estimate --> check["Check the assumptions"]
-  check -- "change the model" --> specify
-  check --> lock{{"Lock and see result"}}
-  lock --> result["Result<br/>the look is logged"]
-  result -- "change the model after looking" --> specify
-  result --> report["Report<br/>pre-specified, or chosen after looking"]
-```
+<img src="docs/readme/loop.png" width="760" alt="The loop. Specify the model, estimate it with the answer on your variable hidden, and check the assumptions; from Check you can change the model and go round again. Then Lock and see result: the look is logged. From Result you can change the model after looking, or go on to the report, which says whether the model was pre-specified or chosen after looking.">
 
 You can always unlock, change the model and lock again. Nothing is forbidden; it is recorded. The report lists every model that was estimated and when each was first looked at, and labels the reported one **Pre-specified** only if it was settled before the first look.
 
